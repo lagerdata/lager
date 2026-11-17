@@ -200,8 +200,10 @@ Disable Net? [y/N]:
 Show comprehensive power supply state including measurements, setpoints, and protection status.
 
 ```bash
-lager supply NET_NAME state [--box TEXT]
+lager supply NET_NAME state [--box TEXT] [--json]
 ```
+
+Add `--json` to print the state as one JSON object. The `state` field holds the setpoints, the measurements, and the protection limits.
 
 **Example output (Rigol DP800):**
 

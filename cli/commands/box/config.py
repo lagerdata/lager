@@ -20,6 +20,7 @@ import time
 from typing import Any, Optional
 
 import click
+from ...output import json_flag_default
 import requests
 
 from ...box_storage import explicit_box_option, get_box_ip
@@ -243,7 +244,7 @@ def box_config(ctx: click.Context, box: Optional[str]) -> None:
 
 @box_config.command("show", help="Print the current box_config.json.")
 @click.option("--box", help="Lager Box name or IP (comma-separated for fanout)")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def show_cmd(
     ctx: click.Context,
@@ -704,7 +705,7 @@ def _entry_timestamp(entry: dict):
     "--verb", "verb_filter",
     help="Show only entries matching this verb exactly (e.g., `apt-add`, `set-applied-hash`).",
 )
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def audit_cmd(
     ctx: click.Context,
@@ -748,7 +749,7 @@ def audit_cmd(
     help="Show pending changes vs. the last applied config.",
 )
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def diff_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     resolved = _resolve_box(ctx, box)
@@ -772,7 +773,7 @@ def diff_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
 
 @box_config.command("status", help="One-line summary of box config state.")
 @click.option("--box", help="Lager Box name or IP (comma-separated for fanout)")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def status_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     """Quick health check: clean vs. drifted, field counts, last audit entry.
@@ -2206,7 +2207,7 @@ def mount_group() -> None:
 
 @mount_group.command("list", help="List configured mounts.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def mount_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2341,7 +2342,7 @@ def volume_group() -> None:
 
 @volume_group.command("list", help="List configured volumes.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def volume_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2404,7 +2405,7 @@ def pip_group() -> None:
 
 @pip_group.command("list", help="List user-installed pip packages.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def pip_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2522,7 +2523,7 @@ def apt_group() -> None:
 
 @apt_group.command("list", help="List configured apt packages.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def apt_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2598,7 +2599,7 @@ def _parse_vid_pid(ctx: click.Context, token: str) -> tuple:
 
 @udev_group.command("list", help="List configured udev rules.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def udev_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2671,7 +2672,7 @@ def sysctl_group() -> None:
 
 @sysctl_group.command("list", help="List configured sysctl values.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def sysctl_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2752,7 +2753,7 @@ def env_group() -> None:
 
 @env_group.command("list", help="List configured env vars.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def env_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -2850,7 +2851,7 @@ def network_mode_group() -> None:
 
 @network_mode_group.command("show", help="Show the configured container network.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def network_mode_show_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     resolved = _resolve_box(ctx, box)
@@ -3065,7 +3066,7 @@ def mcp_token_group() -> None:
     help="Show whether the box MCP server asks for a token. Never shows the token.",
 )
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def mcp_token_status_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     resolved = _resolve_box(ctx, box)
@@ -3145,7 +3146,7 @@ def cargo_group() -> None:
 
 @cargo_group.command("list", help="List configured cargo crates.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def cargo_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(
@@ -3206,7 +3207,7 @@ def npm_group() -> None:
 
 @npm_group.command("list", help="List configured npm packages.")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output raw JSON")
 @click.pass_context
 def npm_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     _list_field(

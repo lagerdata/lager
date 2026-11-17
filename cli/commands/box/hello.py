@@ -7,6 +7,7 @@
     Test box connectivity and show version
 """
 import click
+from ...output import json_flag_default
 import requests
 from ...box_storage import resolve_and_validate_box_with_name
 from ...core.net_group import BoxCommand
@@ -49,11 +50,28 @@ def _ref_suffix(box_ref, box_version=None):
     return ' ' + click.style(f'({box_ref} -- not a release build)', fg='yellow')
 
 
+def _release_kind(box_ref):
+    """Classify `/status`'s ref for JSON: release / fork / not_release / None."""
+    if not box_ref:
+        return None
+    ref_name = str(box_ref).split('@', 1)[0]
+    if ':' in ref_name:
+        return 'fork'
+    if looks_like_release_tag(ref_name):
+        return 'release'
+    return 'not_release'
+
+
 @click.command(cls=BoxCommand)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-def hello(ctx, box):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default,
+              help='Print the result as one JSON object.')
+def hello(ctx, box, as_json):
     """Test box connectivity and show version"""
+    from ...output import emit, wants_json
+    as_json = wants_json(as_json)
+
     # Resolve and validate the box
     # Read-only: proceeds under another holder's lock, with a note.
     resolved_box, box_name = resolve_and_validate_box_with_name(ctx, box, read_only=True)
@@ -63,9 +81,10 @@ def hello(ctx, box):
     port = 9000
 
     # Display header
-    click.echo()
-    click.echo(f'Box: {display_name}')
-    click.echo(f'IP: {resolved_box}')
+    if not as_json:
+        click.echo()
+        click.echo(f'Box: {display_name}')
+        click.echo(f'IP: {resolved_box}')
 
     try:
         # Bearer header for gateway-fronted boxes ({} for plain boxes); a
@@ -90,24 +109,37 @@ def hello(ctx, box):
             # "no ref recorded" on a box that simply cannot report one.
             box_ref = data.get('ref')
 
-        if box_version:
-            click.echo(f'Version: {box_version}{_ref_suffix(box_ref, box_version)}')
-        else:
-            click.echo(f'Version: {click.style("Unknown", fg="yellow")}')
+        if not as_json:
+            if box_version:
+                click.echo(f'Version: {box_version}{_ref_suffix(box_ref, box_version)}')
+            else:
+                click.echo(f'Version: {click.style("Unknown", fg="yellow")}')
 
         # Test connectivity with /hello endpoint
         hello_url = f'http://{resolved_box}:{port}/hello'
         hello_response = requests.get(hello_url, timeout=10, **auth)
         hello_response = _check_gateway(hello_response, resolved_box)
 
-        click.echo()
-        if hello_response.status_code == 200:
-            click.secho(f'{display_name} is online and responding!', fg='green')
-        else:
-            click.secho(f'{display_name} responded with HTTP {hello_response.status_code}', fg='yellow')
-
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
         from ...errors import connection_error
         raise connection_error(e, host=display_name)
 
+    online = hello_response.status_code == 200
+    if as_json:
+        emit({
+            'box': box_name,
+            'ip': resolved_box,
+            'version': box_version,
+            'ref': box_ref,
+            'ref_kind': _release_kind(box_ref),
+            'online': online,
+            'http_status': hello_response.status_code,
+        })
+        return
+
+    click.echo()
+    if online:
+        click.secho(f'{display_name} is online and responding!', fg='green')
+    else:
+        click.secho(f'{display_name} responded with HTTP {hello_response.status_code}', fg='yellow')
     click.echo()

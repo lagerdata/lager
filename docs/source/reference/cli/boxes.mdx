@@ -171,6 +171,8 @@ lager boxes          # same as list
 
 The command queries each box API on port 9000 (`/lock` and `/status`) to display real-time version, status and lock information.
 
+Add `--json` to print the boxes as one JSON object, with no live table. Each box has `name`, `ip`, `version`, `status`, `reachable`, and `locked_by`.
+
 All boxes are queried at the same time. A box that is powered down or
 mid-update now costs only its own timeout. It no longer delays the others.
 On a terminal the table is printed straight away, with every row reading

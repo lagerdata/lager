@@ -7,6 +7,7 @@
     Default settings management commands
 """
 import click
+from ...output import json_flag_default
 from texttable import Texttable
 from ...config import read_config_file, write_config_file
 from ...core.group_usage import LagerGroup
@@ -14,43 +15,64 @@ from ...box_storage import load_boxes
 from ...sort_utils import natural_sort_key
 
 
+def _display_name(key):
+    """The `lager defaults add` spelling of a stored [LAGER] key."""
+    if key == 'gateway_id':
+        return 'box'
+    if key == 'serial_device':
+        return 'serial-port'
+    if key.startswith('net_'):
+        # Convert net_power_supply to supply-net (special case for power supply)
+        net_type = key[4:]  # Remove 'net_' prefix
+        if net_type == 'power_supply':
+            return 'supply-net'
+        return f"{net_type.replace('_', '-')}-net"
+    return key.replace('_', '-')
+
+
+def _show_defaults(as_json=False):
+    """List the defaults as a table, or as one JSON object."""
+    from ...output import emit, wants_json
+    import os
+
+    config = read_config_file()
+    entries = []
+    if config.has_section('LAGER'):
+        entries = [(_display_name(key), config.get('LAGER', key))
+                   for key in config.options('LAGER')]
+
+    if wants_json(as_json):
+        # LAGER_BOX overrides the default box for every command, so an agent
+        # needs it to know which box a command without --box will reach.
+        emit({'defaults': dict(entries), 'env_box': os.environ.get('LAGER_BOX')})
+        return
+
+    if not entries:
+        click.echo("No defaults are currently set. Add one with: lager defaults add")
+        return
+
+    table = Texttable()
+    table.set_deco(Texttable.HEADER)
+    table.set_cols_dtype(['t', 't'])
+    table.set_cols_align(["l", "l"])
+    table.add_row(['Default', 'Value'])
+    for display_name, value in entries:
+        table.add_row([display_name, value])
+
+    click.echo(table.draw())
+
+
+_JSON_HELP = 'Print the defaults as one JSON object.'
+
+
 @click.group(cls=LagerGroup, invoke_without_command=True)
 @click.pass_context
-def defaults(ctx):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help=_JSON_HELP)
+def defaults(ctx, as_json):
     """Manage default settings"""
     if ctx.invoked_subcommand is None:
         # Default behavior: list defaults
-        config = read_config_file()
-
-        if not config.has_section('LAGER') or not config.options('LAGER'):
-            click.echo("No defaults are currently set. Add one with: lager defaults add")
-            return
-
-        table = Texttable()
-        table.set_deco(Texttable.HEADER)
-        table.set_cols_dtype(['t', 't'])
-        table.set_cols_align(["l", "l"])
-        table.add_row(['Default', 'Value'])
-
-        for key in config.options('LAGER'):
-            value = config.get('LAGER', key)
-            # Make the display name more user-friendly
-            if key == 'gateway_id':
-                display_name = 'box'
-            elif key == 'serial_device':
-                display_name = 'serial-port'
-            elif key.startswith('net_'):
-                # Convert net_power_supply to supply-net (special case for power supply)
-                net_type = key[4:]  # Remove 'net_' prefix
-                if net_type == 'power_supply':
-                    display_name = 'supply-net'
-                else:
-                    display_name = f"{net_type.replace('_', '-')}-net"
-            else:
-                display_name = key.replace('_', '-')
-            table.add_row([display_name, value])
-
-        click.echo(table.draw())
+        _show_defaults(as_json)
 
 
 # Every net default `lager defaults add` can set: (option and delete subcommand
@@ -171,12 +193,12 @@ def add(box, serial_port, user, **nets):
 
 @defaults.command('list')
 @click.pass_context
-def list_defaults(ctx):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help=_JSON_HELP)
+def list_defaults(ctx, as_json):
     """
         List default settings
     """
-    # Reuse the default behavior
-    ctx.invoke(defaults)
+    _show_defaults(as_json)
 
 
 @defaults.group()

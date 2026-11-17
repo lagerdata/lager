@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 
 from ...context import get_default_net
 from ...core.net_group import NetCommand
@@ -41,7 +42,7 @@ def _level_label(value: int) -> str:
 # from --help, so scripts that pass --hold still run.
 @click.option("--hold", is_flag=True, default=False, hidden=True,
               help="Has no effect: the output level persists after the command returns")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.argument("netname", required=False, metavar="[NET_NAME]")
 @click.argument("level", required=False, metavar="[LEVEL]",

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 from ...context import get_impl_path, get_default_net
 from ..development.python import run_python_internal
 from ..utility.webcam import _gated_link_note, _gated_token, _open_in_browser, _viewer_url
@@ -1421,7 +1422,7 @@ def _scope_link_note(ctx, gate, box, box_ip: str) -> bool:
 @click.option("--capture-mode", type=CAPTURE_MODE_CHOICES, default="auto", help="Triggering mode (auto, normal, or single)")
 @click.option("--coupling", type=COUPLING_STREAM_CHOICES, default="dc", help="Input coupling type (dc or ac)")
 @click.option("--quiet", "-q", is_flag=True, help="Minimal output")
-@click.option("--json", "json_output", is_flag=True, help="JSON output format")
+@click.option("--json", "json_output", is_flag=True, default=json_flag_default, help="JSON output format")
 @click.option("--verbose", is_flag=True, help="Verbose debugging output")
 def stream_start(ctx, box, channel, volts_per_div, time_per_div, trigger_level, trigger_slope, capture_mode, coupling, quiet, json_output, verbose):
     """
@@ -1586,7 +1587,7 @@ def stream_web(ctx, box, port):
 @click.option("--duration", "-d", type=float, default=1.0, help="Capture duration in seconds (default: 1.0)")
 @click.option("--samples", "-n", type=int, default=None, help="Maximum number of samples to capture (optional)")
 @click.option("--quiet", "-q", is_flag=True, help="Minimal output")
-@click.option("--json", "json_output", is_flag=True, help="JSON output format")
+@click.option("--json", "json_output", is_flag=True, default=json_flag_default, help="JSON output format")
 @click.option("--verbose", is_flag=True, help="Verbose debugging output")
 def stream_capture(ctx, box, output, duration, samples, quiet, json_output, verbose):
     """

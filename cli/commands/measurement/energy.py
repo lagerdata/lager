@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 from ...context import get_default_net
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
@@ -134,7 +135,7 @@ energy.net_examples = [
     show_default=True,
     help="Integration duration in seconds",
 )
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def read_energy(ctx, box, duration, as_json):
@@ -154,7 +155,7 @@ def read_energy(ctx, box, duration, as_json):
     show_default=True,
     help="Measurement duration in seconds",
 )
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def stats(ctx, box, duration, as_json):

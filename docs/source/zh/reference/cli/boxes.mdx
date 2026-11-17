@@ -172,6 +172,8 @@ lager boxes          # same as list
 
 该命令查询每台 Box 在端口 9000 上的 API（`/lock` 和 `/status`），以显示实时的版本、状态和锁信息。
 
+添加 `--json` 可把 Box 列表作为一个 JSON 对象输出，不显示实时表格。每台 Box 都有 `name`、`ip`、`version`、`status`、`reachable` 和 `locked_by`。
+
 所有 Box 会同时查询。已关机或正在更新的 Box 只消耗它自己的超时时间，不会再让其他 Box 一起等待。在终端中，表格会立即打印出来，每一行先显示 `pending`。尚未应答的 `status` 和 `locked by` 单元格旁边会有一个旋转指示符。各行会随着对应 Box 的应答逐一填入。下方的倒计时显示尚未应答的 Box 还剩多少时间：
 
 ```text

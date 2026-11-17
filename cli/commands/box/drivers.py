@@ -15,6 +15,7 @@ import json
 import os
 
 import click
+from ...output import json_flag_default
 from texttable import Texttable
 
 from ...box_storage import resolve_and_validate_box
@@ -73,7 +74,7 @@ def drivers(ctx):
 
 @drivers.command('list')
 @click.option('--box', required=False, help='Lager Box name or IP')
-@click.option('--json', 'as_json', is_flag=True, help='Print the box response as JSON')
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help='Print the box response as JSON')
 @click.pass_context
 def list_cmd(ctx, box, as_json):
     """

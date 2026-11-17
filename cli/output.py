@@ -95,6 +95,16 @@ def wants_json(local=False):
     return resolve_mode() == 'json'
 
 
+def json_flag_default():
+    """Default for a command's ``--json`` flag: on when JSON mode is selected.
+
+    Click evaluates a subcommand's defaults after the root callback has read
+    ``--output``, so ``lager --output json adc a1`` and ``LAGER_OUTPUT=json``
+    reach every command's own JSON branch without a flag on each command.
+    """
+    return resolve_mode() == 'json'
+
+
 def emit(data, human=None, *, local_json=False):
     """Print a command's result.
 

@@ -99,6 +99,8 @@ debug-net     DEBUG_SWD
 未设置任何默认值时，该命令打印
 `No defaults are currently set. Add one with: lager defaults add`。不带子命令运行 `lager defaults`，输出与 `list` 相同。
 
+添加 `--json` 可把默认值作为一个 JSON 对象输出。`env_box` 字段显示 `LAGER_BOX`，它会覆盖默认 Box。
+
 ### `delete`
 
 删除特定的默认设置。`delete` 命令为每类默认值提供了子命令。

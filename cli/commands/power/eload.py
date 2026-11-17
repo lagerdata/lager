@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 
 from ...core.net_group import NetGroup
 # Import consolidated helpers from cli.core.net_helpers
@@ -178,7 +179,7 @@ eload.net_examples = [
 
 
 def _mode_options(func):
-    func = click.option("--json", "as_json", is_flag=True, default=False,
+    func = click.option("--json", "as_json", is_flag=True, default=json_flag_default,
                         help="Emit a machine-readable JSON object instead of formatted text")(func)
     func = click.option("--box", required=False, help="Lager Box name or IP")(func)
     return func
@@ -233,7 +234,7 @@ def cp(ctx, value, box, as_json):
 
 
 @eload.command()
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.pass_context

@@ -27,6 +27,8 @@ from typing import Any
 
 import click
 
+from ..output import json_flag_default
+
 NET_HTTP_PORT = 9000
 DRIVERS_HTTP_TIMEOUT = 30
 # Discovery runs while click resolves the command name, before any output.
@@ -309,7 +311,7 @@ def _action_command(dtype: str, action: str, spec: dict) -> click.Command:
         _click_option(name, aspec) for name, aspec in spec.get('args', {}).items()]
     params += [
         click.Option(['--box'], required=False, help='Lager Box name or IP'),
-        click.Option(['--json', 'as_json'], is_flag=True,
+        click.Option(['--json', 'as_json'], is_flag=True, default=json_flag_default,
                      help="Print the action's result as JSON"),
     ]
     from .net_group import NetSubCommand

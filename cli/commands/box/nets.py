@@ -16,6 +16,7 @@ from typing import Any, List, Optional
 from collections import defaultdict
 
 import click
+from ...output import json_flag_default
 from texttable import Texttable
 import shutil
 
@@ -1210,11 +1211,22 @@ def _print_state_reasons(
         )
 
 
-def _list_nets(ctx: click.Context, box: str) -> None:
+def _list_nets(ctx: click.Context, box: str, as_json: bool = False) -> None:
     """
-    Fetch nets over HTTP and print the table.
+    Fetch nets over HTTP and print the table, or the full records as JSON.
+
+    The JSON records are the box's own, so they carry each net's metadata
+    when set: ``purpose``, ``dut_connection``, ``test_hints``, ``tags`` and
+    ``notes`` (see ``lager nets describe``).
     """
-    _display_table(_fetch_saved_nets(ctx, box))
+    records = _fetch_saved_nets(ctx, box)
+    if as_json:
+        from ...output import emit
+        from ...box_storage import get_box_name_by_ip
+        # `box` is the resolved IP; name the box the way `hello --json` does.
+        emit({"box": get_box_name_by_ip(box) or box, "ip": box, "nets": records})
+        return
+    _display_table(records)
 
 def _save_nets_batch(ctx: click.Context, box: str, nets_data: List[dict]) -> None:
     """
@@ -1258,13 +1270,16 @@ class _NetsGroup(NetGroupHelpMixin, click.Group):
     help="List and manage saved nets",
 )
 @click.option("--box", help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help="Print the saved nets, with their metadata, as one JSON object.")
 @click.pass_context
-def nets(ctx: click.Context, box: str | None) -> None:  # noqa: D401
+def nets(ctx: click.Context, box: str | None, as_json: bool) -> None:  # noqa: D401
     """
     If no sub-command is supplied, default to "list".
     """
     if ctx.invoked_subcommand is None:
-        _list_nets(ctx, _resolve_box(ctx, box, read_only=True))
+        from ...output import wants_json
+        _list_nets(ctx, _resolve_box(ctx, box, read_only=True), as_json=wants_json(as_json))
 
 
 # --------------------------------------------------------------------------- #
@@ -3349,7 +3364,7 @@ def describe_cmd(
 
 @nets.command("state", help="Show live hardware state for all saved nets")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output as raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output as raw JSON")
 @click.pass_context
 def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
     """Query every net's current hardware state and display it alongside
@@ -3359,6 +3374,8 @@ def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
     one-line summary per net (e.g. ``enabled``, ``HIGH (1)``,
     ``CH1/on/3.30V/0.12A``).  Roles without a live probe show ``–``.
     """
+    from ...output import wants_json
+    as_json = wants_json(as_json)
     resolved_box = _resolve_box(ctx, box)
     records = _fetch_saved_nets(ctx, resolved_box)
 
@@ -3409,7 +3426,7 @@ def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
 @nets.command("show", help="Show full details of a saved net, including metadata")
 @click.argument("name")
 @click.option("--box", help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, help="Output as raw JSON")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output as raw JSON")
 @click.pass_context
 def show_cmd(
     ctx: click.Context,
@@ -3418,14 +3435,22 @@ def show_cmd(
     as_json: bool,
 ) -> None:
     """Display all fields of a net, including user-provided metadata."""
+    from ... import exit_codes
+    from ...output import wants_json
+    as_json = wants_json(as_json)
     resolved_box = _resolve_box(ctx, box, read_only=True)
 
     recs = _fetch_saved_nets(ctx, resolved_box)
 
     target = next((r for r in recs if r.get("name") == name), None)
     if not target:
+        if as_json:
+            from ...errors import LagerError
+            raise LagerError(f"Net '{name}' not found on {resolved_box}.",
+                             fixes=["See the saved nets: lager nets"],
+                             exit_code=exit_codes.NOT_FOUND)
         click.secho(f"Net '{name}' not found on {resolved_box}.", fg="yellow")
-        ctx.exit(1)
+        ctx.exit(exit_codes.NOT_FOUND)
 
     if as_json:
         click.echo(json.dumps(target, indent=2))

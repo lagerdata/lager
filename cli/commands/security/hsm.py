@@ -18,6 +18,7 @@ import os
 import sys
 
 import click
+from ...output import json_flag_default
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     resolve_box,
@@ -159,7 +160,7 @@ OBJECT_ID = _ObjectId()
 
 @hsm.command(name="info", help="Show firmware, serial and log usage (no login)")
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def info(ctx, box, as_json):
@@ -200,7 +201,7 @@ def blink(ctx, box, seconds, auth_key_id, password_stdin):
 @click.option("--type", "object_type", type=click.Choice(OBJECT_TYPES), default=None,
               help="Show only objects of this type")
 @click.option("--label", default=None, help="Show only objects with this label")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON array instead of a table")
 @_login_options
 @click.pass_context
@@ -253,7 +254,7 @@ def _domain_ranges(domains) -> str:
 @click.option("--capability", "capabilities", multiple=True,
               help="Capability to give the key (repeatable). "
                    "Default: the signing capability for the algorithm")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of the PEM")
 @_login_options
 @click.pass_context

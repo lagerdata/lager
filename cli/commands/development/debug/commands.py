@@ -8,6 +8,7 @@
 """
 import itertools
 import click
+from ....output import json_flag_default
 from click.exceptions import Abort, Exit
 import json
 import re
@@ -197,22 +198,21 @@ def _get_debug_net(ctx, box, net_name=None):
         return cached_net
 
     # Cache miss - fetch from the box's :9000 HTTP API
-    from ....core.net_helpers import fetch_nets
+    from ....core.net_helpers import fetch_nets_checked, missing_net_error
 
-    nets = fetch_nets(box)
+    nets, reachable = fetch_nets_checked(box)
     debug_nets = [n for n in nets if n.get("role") == "debug"]
+    available = [n.get("name") for n in debug_nets]
 
     if net_name:
         # Find specific debug net
         target_net = next((n for n in debug_nets if n.get("name") == net_name), None)
         if not target_net:
-            click.secho(f"Debug net '{net_name}' not found.", fg='red', err=True)
-            ctx.exit(1)
+            missing_net_error(box, net_name, 'debug', available, reachable).die()
     else:
         # Find first available debug net
         if not debug_nets:
-            click.secho("No debug nets found. Create one with: lager nets add [NAME] debug [DEVICE_TYPE] [ADDRESS]", fg='red', err=True)
-            ctx.exit(1)
+            missing_net_error(box, None, 'debug', available, reachable).die()
         target_net = debug_nets[0]
 
     # Cache the result before returning
@@ -631,7 +631,7 @@ def _debug(ctx, box):
               help='SWD/JTAG speed in kHz (e.g., 100, 4000) or "adaptive"')
 @click.option('--quiet', is_flag=True, default=False,
               help='Suppress informational messages')
-@click.option('--json', 'json_output', is_flag=True, default=False,
+@click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
               help='Output results in JSON format')
 @click.option('--rtt', is_flag=True, default=False,
               help='Automatically stream RTT logs after starting GDB server')
@@ -1848,8 +1848,13 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         ctx.exit(1)
     erase_range_requested = erase_start is not None
 
-    # Confirm the erase operation (skip if quiet or json mode)
+    # Confirm the erase operation (skip if quiet or json mode). Only the
+    # command's own --json skips it: the global JSON mode (--output json,
+    # LAGER_OUTPUT) selects the output format and never approves an erase.
     if not yes and not quiet and not json_output:
+        from ....output import prompts_allowed, confirmation_required_error
+        if not prompts_allowed():
+            raise confirmation_required_error(f"Erase flash on {device_type}?")
         if erase_range_requested:
             click.echo(
                 f"WARNING: This will erase {_format_erase_range(erase_start, erase_size)} "
@@ -1864,6 +1869,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
             click.echo(f"WARNING: This will erase ALL flash memory on {device_type}")
         click.echo("This operation cannot be undone!")
         confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
+    json_output = json_output or json_flag_default()
 
     client = _get_service_client(target_box)
     if not client:
@@ -2033,7 +2039,7 @@ def reset(ctx, box, halt, force_reconnect):
 @click.argument('start_addr', type=MemoryAddressType())
 @click.argument('length', type=MemoryAddressType())
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--json', 'json_output', is_flag=True, default=False,
+@click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
               help='Output results in JSON format')
 @click.option('--halt', is_flag=True, default=False,
               help='Halt the device during memory read (keeps debugger connected).')
@@ -2199,8 +2205,12 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
 @click.command(cls=NetSubCommand)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-def status(ctx, box):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default,
+              help='Print the status as one JSON object.')
+def status(ctx, box, as_json):
     """Show debug net status and information"""
+    from ....output import emit, wants_json
+    as_json = wants_json(as_json)
     target_box = box
 
     net_name = getattr(ctx.obj, 'net_name', None)
@@ -2227,6 +2237,19 @@ def status(ctx, box):
         # An older box does not report it, and a probe can be inconclusive.
         # Say so rather than printing a confident No.
         attached_text = 'Unknown'
+
+    if as_json:
+        client.close()
+        emit({
+            'net': info_data.get('net_name'),
+            'device': info_data.get('device'),
+            'arch': info_data.get('arch'),
+            'probe': info_data.get('probe'),
+            'gdbserver_running': running,
+            # None when the box cannot tell (older box, inconclusive probe).
+            'target_attached': attached,
+        })
+        return
 
     click.echo(f"Debug Net Information:")
     click.echo(f"  Name: {info_data.get('net_name')}")
