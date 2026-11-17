@@ -26,6 +26,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from click.testing import CliRunner
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))))
@@ -181,3 +183,41 @@ def test_non_interactive_rtt_keeps_http_stream():
     assert result.exit_code == 0
     assert ws_calls == []
     assert ("rtt", NET) in client.calls
+
+
+# ---------- --duration: a read-only RTT stream that ends on its own ----------
+
+class _TimedClient(FakeClient):
+    def __init__(self):
+        super().__init__()
+        self.rtt_timeout = 'unset'
+
+    def rtt(self, net=None, channel=0, timeout=None, **kwargs):
+        self.rtt_timeout = timeout
+        return iter((b'boot ok\n',))
+
+
+def test_duration_is_the_streams_timeout_on_the_box():
+    client = _TimedClient()
+    result, _ = run_gdbserver(client, ["--rtt", "--duration", "5"])
+    assert result.exit_code == 0, result.output
+    assert client.rtt_timeout == 5.0
+    assert b'boot ok' in result.stdout_bytes
+
+
+def test_without_duration_the_stream_is_unbounded():
+    client = _TimedClient()
+    run_gdbserver(client, ["--rtt"])
+    assert client.rtt_timeout is None
+
+
+@pytest.mark.parametrize("args", [
+    ["--duration", "5"],
+    ["--rtt", "--interactive", "--duration", "5"],
+])
+def test_duration_needs_a_read_only_stream(args):
+    client = _TimedClient()
+    result, ws_calls = run_gdbserver(client, args)
+    assert result.exit_code == 2
+    assert "--duration bounds a read-only RTT stream" in result.output
+    assert client.calls == [] and ws_calls == []

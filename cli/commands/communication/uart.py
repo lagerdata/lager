@@ -93,6 +93,16 @@ def _get_uart_net(ctx, box, netname):
     return None
 
 
+def _uart_net_missing(ctx, box, netname):
+    """Exit NOT_FOUND (3) for a UART net the box does not have."""
+    from ...core.net_helpers import missing_net_error
+    available = [n.get("name") for n in _list_uart_nets(ctx, box)]
+    err = missing_net_error(box, netname, 'uart', available)
+    if not available:
+        err.fixes.append(f"No serial number on the adapter: lager nets add {netname} uart /dev/ttyUSB0 [LABEL]")
+    err.die()
+
+
 def _run_query_instruments(ctx: click.Context, box_ip: str) -> list[dict]:
     """Query instruments on the box (:9000/instruments/list) for device paths.
 
@@ -316,7 +326,7 @@ def display_nets(ctx, box, netname: str | None):
 
 
 def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=None,
-                       expect_echo=True):
+                       expect_echo=True, bounds=None):
     """
     Connect to UART via WebSocket (both read-only and interactive modes).
 
@@ -332,6 +342,8 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
             exact take-over command
         expect_echo: Interactive only: the device echoes each command, so the
             client hides that echo (False for --no-echo)
+        bounds: Read-only only: ``duration``/``until``/``max_bytes``/``send``
+            for connect_uart_readonly (see UARTWebSocketClient)
     """
     import time
 
@@ -346,7 +358,7 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
         from .websocket_client import connect_uart_readonly
         box_url = f'http://{box_ip}:9000'
         connect_func = connect_uart_readonly
-        extra = {}
+        extra = {k: v for k, v in (bounds or {}).items() if v is not None}
 
     # Retry logic for WebSocket connection
     max_retries = 2
@@ -434,15 +446,47 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
               help='Interactive mode: the device echoes each command back, and '
                    'that echo is hidden. Use --no-echo for a device that does '
                    'not echo, to show every received line')
+@click.option('--duration', type=click.FloatRange(min=0.1), default=None, metavar='SECONDS',
+              help='Read for this many seconds, then exit. With --until, exit 5 '
+                   'if the pattern does not appear in time')
+@click.option('--until', 'until_pattern', default=None, metavar='REGEX',
+              help='Read until the received text matches this regular expression, then exit 0')
+@click.option('--max-bytes', type=click.IntRange(min=1), default=None,
+              help='Exit after printing this many bytes')
+@click.option('--send', default=None, metavar='TEXT',
+              help='Write TEXT and the line ending to the port, then read. '
+                   'Use with --duration or --until')
 def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxoff, rtscts, dsrdtr,
-         list_sessions, force, interactive, opost, line_ending, echo):
+         list_sessions, force, interactive, opost, line_ending, echo,
+         duration, until_pattern, max_bytes, send):
     """Connect to UART serial port.
 
     With no NET_NAME, lists the UART nets saved on the box. Passing
     'serial-port' after the net name prints the /dev path currently backing
     the net instead of connecting. --sessions reports which nets are currently
     held, and --force takes a held net over.
+
+    A plain read runs until Ctrl+C. For a script or an AI agent, bound it with
+    --duration, --until, or --max-bytes, and use --send to write a command
+    first.
     """
+    import re
+    bounded = duration is not None or until_pattern is not None or max_bytes is not None
+    if interactive and (bounded or send is not None):
+        raise click.UsageError(
+            '--duration, --until, --max-bytes and --send are for a read; '
+            'they cannot be used with --interactive.')
+    if send is not None and not bounded:
+        raise click.UsageError(
+            '--send needs --duration, --until or --max-bytes, so the read '
+            'that follows it ends.')
+    until = None
+    if until_pattern is not None:
+        try:
+            until = re.compile(until_pattern)
+        except re.error as e:
+            raise click.BadParameter(f'not a valid regular expression: {e}',
+                                     param_hint="'--until'")
     # Session listing needs no netname and no lock: it only reads which
     # sessions hold a net. Under the box lock, a second user could not even see
     # who held the net they were refused. _skip_lock_check because the plain
@@ -475,8 +519,7 @@ def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxof
 
         net_config = _get_uart_net(ctx, target_box, netname)
         if not net_config:
-            click.secho(f"Error: UART net '{netname}' not found", fg='red', err=True)
-            ctx.exit(1)
+            _uart_net_missing(ctx, target_box, netname)
 
         inst_list = _run_query_instruments(ctx, target_box)
         usb_serial = net_config.get("pin", "")
@@ -511,13 +554,7 @@ def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxof
     # Load net configuration
     net_config = _get_uart_net(ctx, target_box, netname)
     if not net_config:
-        click.secho(f"Error: UART net '{netname}' not found", fg='red', err=True)
-        click.echo(f"\nRun 'lager uart' to see available UART nets on {target_box}", err=True)
-        click.echo(f"\nTo create a new UART net:", err=True)
-        click.echo(f"  1. Find available UART devices: lager instruments --box {target_box}", err=True)
-        click.echo(f"  2a. Standard: lager nets add {netname} uart [DEVICE_SERIAL] [ADDRESS]", err=True)
-        click.echo(f"  2b. No serial on adapter: lager nets add {netname} uart /dev/ttyUSB0 [LABEL]", err=True)
-        ctx.exit(1)
+        _uart_net_missing(ctx, target_box, netname)
 
     # Validate TTY for interactive mode
     if interactive:
@@ -575,6 +612,8 @@ def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxof
     _connect_uart_http(
         ctx, target_box, netname, overrides, interactive, box_label=box_name or box,
         expect_echo=echo,
+        bounds={'duration': duration, 'until': until, 'max_bytes': max_bytes,
+                'send': send},
     )
 
 
@@ -583,5 +622,7 @@ uart.net_examples = [
     "lager uart uart1 --baudrate 115200 --box <BOX>",
     "lager uart uart1 --interactive --box <BOX>",
     "lager uart uart1 --interactive --no-echo --box <BOX>",
+    "lager uart uart1 --duration 5 --box <BOX>",
+    "lager uart uart1 --send 'version' --until 'v[0-9.]+' --duration 10 --box <BOX>",
     "lager uart --box <BOX>         (list UART nets)",
 ]

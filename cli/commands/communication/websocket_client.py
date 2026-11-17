@@ -9,6 +9,7 @@ with the box Python container.
 """
 import sys
 import threading
+import time
 
 # Guarded exactly as cli/status.py guards them. These are POSIX-only, and an
 # unconditional import made this module -- and so `lager uart` in interactive
@@ -92,7 +93,9 @@ class UARTWebSocketClient:
     """WebSocket client for interactive UART sessions."""
 
     def __init__(self, box_url: str, netname: str, overrides: dict, interactive: bool = True,
-                 box_label: Optional[str] = None, expect_echo: bool = True):
+                 box_label: Optional[str] = None, expect_echo: bool = True,
+                 duration: Optional[float] = None, until=None,
+                 max_bytes: Optional[int] = None, send: Optional[str] = None):
         """
         Initialize UART WebSocket client.
 
@@ -104,6 +107,13 @@ class UARTWebSocketClient:
             box_label: The --box the user typed, for actionable error hints
             expect_echo: The device echoes each command back, so hide that
                 echo. False (--no-echo) shows every received line.
+            duration: Read-only: stop after this many seconds of reading.
+            until: Read-only: a compiled regex; stop once the received text
+                matches it. With ``duration``, no match in time exits
+                ``exit_codes.TIMEOUT``.
+            max_bytes: Read-only: stop after printing this many bytes.
+            send: Read-only: a line to write (plus the line ending) once the
+                session is up, before reading.
         """
         self.box_url = box_url
         self.netname = netname
@@ -128,6 +138,21 @@ class UARTWebSocketClient:
         self.suppress_next_line = False  # Suppress device echo of command
         self.echo_buffer = bytearray()  # Bytes held while they may be the echo
         self.pending_echo = b''  # The command whose echo we are waiting for
+
+        # Bounds that let a script or agent read a port and get its prompt
+        # back. None means unbounded: read until Ctrl+C, as before.
+        self.duration = duration
+        self.until = until
+        self.max_bytes = max_bytes
+        self.send = send
+        self.bytes_seen = 0
+        self.matched = False
+        # Why a bounded read stopped: 'match', 'max_bytes' or 'duration'.
+        # None when the box ended the session (disconnect, error, stop).
+        self.stop_reason = None
+        # Received text the `until` pattern is matched against; capped so a
+        # long read cannot grow it without bound.
+        self.match_window = ''
 
         # Convert line_ending string to bytes
         line_ending = overrides.get('line_ending', 'lf')
@@ -205,13 +230,53 @@ class UARTWebSocketClient:
                 # Under the lock, so the stdin thread cannot re-arm the echo
                 # filter between filtering and writing.
                 with self.output_lock:
+                    if self.stop_event.is_set() and self._bounded():
+                        # A bound was already reached; drop what trails it.
+                        return
                     if self.suppress_next_line:
                         bytes_data = self._filter_echo(bytes_data)
+                    if self.max_bytes is not None:
+                        bytes_data = bytes_data[:max(0, self.max_bytes - self.bytes_seen)]
                     if bytes_data:
                         sys.stdout.buffer.write(bytes_data)
                         sys.stdout.buffer.flush()
+                        self.bytes_seen += len(bytes_data)
+                    self._check_bounds(bytes_data)
         except Exception as e:
             click.secho(f"\nError processing UART data: {e}", fg='red', err=True)
+
+    _MATCH_WINDOW = 65536
+
+    def _bounded(self) -> bool:
+        return (self.duration is not None or self.until is not None
+                or self.max_bytes is not None)
+
+    def _check_bounds(self, data: bytes) -> None:
+        """Stop the session once ``--until`` matches or ``--max-bytes`` is met."""
+        if self.until is not None and data:
+            self.match_window = (self.match_window
+                                 + data.decode('utf-8', errors='replace'))[-self._MATCH_WINDOW:]
+            if self.until.search(self.match_window):
+                self.matched = True
+                self.stop_reason = 'match'
+                self.stop_event.set()
+                return
+        if self.max_bytes is not None and self.bytes_seen >= self.max_bytes:
+            self.stop_reason = 'max_bytes'
+            self.stop_event.set()
+
+    def bounded_exit_code(self) -> int:
+        """The exit code of a read that ended on its own (no error)."""
+        from ... import exit_codes
+        if self.stop_reason is None:
+            # The box ended the session before any bound was reached; its
+            # error (if any) is already on stderr.
+            return exit_codes.FAILURE
+        if self.until is not None and not self.matched:
+            # The pattern never appeared: the caller asked for it, so this is
+            # the failure it needs to see, not a quiet success.
+            return exit_codes.TIMEOUT
+        return exit_codes.OK
 
     def _filter_echo(self, data: bytes) -> bytes:
         """Strip the device's echo of the last command; return the bytes to print.
@@ -470,11 +535,25 @@ class UARTWebSocketClient:
             if self.interactive:
                 stdin_thread = threading.Thread(target=self._read_stdin_thread, daemon=True)
                 stdin_thread.start()
+            elif self.send is not None:
+                line = self.send.encode() + self.line_ending_bytes
+                self.sio.emit('uart_write', {'data': line.hex()}, namespace='/uart')
 
-            # Wait for stop event
+            # Wait for stop event, or for --duration to run out.
+            deadline = (time.monotonic() + self.duration
+                        if self.duration is not None else None)
             while not self.stop_event.is_set():
-                self.sio.sleep(0.1)
+                if deadline is not None and time.monotonic() >= deadline:
+                    self.stop_reason = 'duration'
+                    break
+                self.sio.sleep(0.05)
 
+            if self._bounded():
+                with self.output_lock:
+                    # Freeze output before teardown: data that arrives while
+                    # the session closes is not part of the bounded read.
+                    self.stop_event.set()
+                return self.bounded_exit_code()
             return 0
 
         except KeyboardInterrupt:
@@ -543,7 +622,10 @@ def connect_uart_interactive(box_url: str, netname: str, overrides: dict,
 
 
 def connect_uart_readonly(box_url: str, netname: str, overrides: dict,
-                          box_label: Optional[str] = None) -> int:
+                          box_label: Optional[str] = None,
+                          duration: Optional[float] = None, until=None,
+                          max_bytes: Optional[int] = None,
+                          send: Optional[str] = None) -> int:
     """
     Connect to read-only UART session via WebSocket.
 
@@ -557,5 +639,6 @@ def connect_uart_readonly(box_url: str, netname: str, overrides: dict,
         Exit code (0 for success, non-zero for error)
     """
     client = UARTWebSocketClient(box_url, netname, overrides, interactive=False,
-                                 box_label=box_label)
+                                 box_label=box_label, duration=duration, until=until,
+                                 max_bytes=max_bytes, send=send)
     return client.connect_and_run()
