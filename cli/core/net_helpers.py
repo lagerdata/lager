@@ -1026,7 +1026,8 @@ def validate_net_exists(
         box: Box IP address
         netname: Name of the net to validate
         role: Expected role (e.g., 'adc', 'dac', 'power-supply')
-        exit_on_error: If True, calls ctx.exit(1) on failure
+        exit_on_error: If True, exits on failure: 3 (not found) or 4 (box
+                       unreachable), per cli.exit_codes
 
     Returns:
         Net dict if found, None if not found and exit_on_error=False
@@ -1050,31 +1051,46 @@ def validate_net_exists(
         # An unreachable box also yields an empty listing. Reporting that as
         # "net not found" — and then telling the user to create a net that
         # already exists on the box — points the diagnosis at the wrong thing.
+        from .. import exit_codes
+        from ..output import resolve_mode, echo_error_envelope
+        as_json = resolve_mode() == 'json'
+
         if not reachable:
-            click.secho(
-                f"Error: cannot reach box at {box}:{NET_HTTP_PORT}, so net "
-                f"'{netname}' is unverified. Check network/Tailscale "
-                f"and that the box is online and updated.",
-                fg='red', err=True,
-            )
+            problem = (f"cannot reach box at {box}:{NET_HTTP_PORT}, so net "
+                       f"'{netname}' is unverified. Check network/Tailscale "
+                       f"and that the box is online and updated.")
+            if as_json:
+                echo_error_envelope(problem, exit_code=exit_codes.UNREACHABLE)
+            else:
+                click.secho(f"Error: {problem}", fg='red', err=True)
             if exit_on_error:
-                ctx.exit(1)
+                ctx.exit(exit_codes.UNREACHABLE)
             return None
 
         available = [n.get('name') for n in nets]
-        click.secho(f"Error: Net '{netname}' with role {shown} not found", fg='red', err=True)
-        if available:
-            # Named by role where there is only one, which is every caller but
-            # the scope: "Available scope or scope-channel nets" reads worse
-            # than listing them, and which of the two a net is does not change
-            # how it is typed.
-            what = f"{roles[0]} nets" if len(roles) == 1 else "nets"
-            click.secho(f"Available {what}: {', '.join(available)}", err=True)
+        # Named by role where there is only one, which is every caller but
+        # the scope: "Available scope or scope-channel nets" reads worse
+        # than listing them, and which of the two a net is does not change
+        # how it is typed.
+        what = f"{roles[0]} nets" if len(roles) == 1 else "nets"
+        create = f"lager nets add [NAME] {roles[0]} [DEVICE] [ADDRESS]"
+        if as_json:
+            echo_error_envelope(
+                f"Net '{netname}' with role {shown} not found",
+                exit_code=exit_codes.NOT_FOUND,
+                cause=(f"Available {what}: {', '.join(available)}" if available
+                       else f"No {roles[0]} nets configured."),
+                fixes=[] if available else [f"Create one: {create}"],
+            )
         else:
-            click.secho(f"No {roles[0]} nets configured. Create one with:", err=True)
-            click.secho(f"  lager nets add [NAME] {roles[0]} [DEVICE] [ADDRESS]", err=True)
+            click.secho(f"Error: Net '{netname}' with role {shown} not found", fg='red', err=True)
+            if available:
+                click.secho(f"Available {what}: {', '.join(available)}", err=True)
+            else:
+                click.secho(f"No {roles[0]} nets configured. Create one with:", err=True)
+                click.secho(f"  {create}", err=True)
         if exit_on_error:
-            ctx.exit(1)
+            ctx.exit(exit_codes.NOT_FOUND)
         return None
     return matching
 

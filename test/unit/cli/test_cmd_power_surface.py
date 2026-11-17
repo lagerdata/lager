@@ -43,9 +43,11 @@ def _battery(box):
     ["enable"],
 ])
 def test_supply_output_changes_are_not_sent_unconfirmed(lager, power, argv):
-    # Declining is not an error (exit 0); what matters is that nothing went out.
+    # Declining exits 7 (exit_codes.DECLINED), so a script can tell it from
+    # success; what matters most is that nothing went out.
     result = lager("supply", "supply1", *argv, input="n\n")
     assert "[y/N]" in result.output
+    assert result.exit_code == 7, result.output
     assert power.posts == []
 
 
@@ -109,6 +111,7 @@ def test_supply_box_error_is_a_non_zero_exit(lager, power):
 def test_battery_output_changes_are_not_sent_unconfirmed(lager, power, argv):
     result = lager("battery", "battery1", *argv, input="n\n")
     assert "[y/N]" in result.output
+    assert result.exit_code == 7, result.output
     assert power.posts == []
 
 

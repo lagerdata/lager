@@ -11,6 +11,7 @@ import click
 from texttable import Texttable
 
 from ...context import get_default_box, get_default_net
+from ...output import confirm
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     resolve_box,
@@ -207,9 +208,7 @@ def move(ctx, timeout, x, y, z, yes, box):
     resolved = _resolve_box_for_command(ctx, box)
     if not _validate_arm_net(ctx, resolved, net):
         return
-    if not yes and not click.confirm(f"Move arm to X={x}, Y={y}, Z={z}?", default=False):
-        click.echo("Aborting")
-        return
+    confirm(f"Move arm to X={x}, Y={y}, Z={z}?", default=False, yes=yes)
     _run(ctx, {"netname": net, "command": "move", "x": x, "y": y, "z": z, "timeout": timeout}, resolved)
 
 
@@ -226,9 +225,7 @@ def delta(ctx, timeout, dx, dy, dz, yes, box):
     resolved = _resolve_box_for_command(ctx, box)
     if not _validate_arm_net(ctx, resolved, net):
         return
-    if not yes and not click.confirm(f"Move arm by dX={dx}, dY={dy}, dZ={dz}?", default=False):
-        click.echo("Aborting")
-        return
+    confirm(f"Move arm by dX={dx}, dY={dy}, dZ={dz}?", default=False, yes=yes)
     _run(ctx, {"netname": net, "command": "move_by", "dx": dx, "dy": dy, "dz": dz, "timeout": timeout}, resolved)
 
 
@@ -241,9 +238,7 @@ def go_home(ctx, yes, box):
     resolved = _resolve_box_for_command(ctx, box)
     if not _validate_arm_net(ctx, resolved, net):
         return
-    if not yes and not click.confirm("Move arm to home position (X0 Y300 Z0)?", default=False):
-        click.echo("Aborting")
-        return
+    confirm("Move arm to home position (X0 Y300 Z0)?", default=False, yes=yes)
     _run(ctx, {"netname": net, "command": "go_home"}, resolved)
 
 
@@ -269,13 +264,10 @@ def disable_motor(ctx, yes, box):
         return
     # M18 cuts the motor current at once: the arm drops onto whatever is below
     # it, and the next move needs a go-home first.
-    if not yes and not click.confirm(
+    confirm(
         "Disable the arm motors? The arm goes limp and drops onto whatever is "
         "below it. Run go-home after enable-motor before the next move.",
-        default=False,
-    ):
-        click.echo("Aborting")
-        return
+        default=False, yes=yes)
     _run(ctx, {"netname": net, "command": "disable_motor"}, resolved)
 
 
@@ -293,14 +285,11 @@ def read_and_save_position(ctx, yes, box):
         return
     # M889 overwrites the arm's stored joint calibration, so an accidental run
     # at the wrong pose offsets every later move until the arm is recalibrated.
-    if not yes and not click.confirm(
+    confirm(
         "M889 replaces the arm's stored calibration with its current pose, and "
         "every later move is computed from it. Continue only if the arm is in "
         "its calibration pose. Recalibrate now?",
-        default=False,
-    ):
-        click.echo("Aborting")
-        return
+        default=False, yes=yes)
     _run(ctx, {"netname": net, "command": "read_and_save_position"}, resolved)
 
 

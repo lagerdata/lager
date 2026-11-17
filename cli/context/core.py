@@ -60,6 +60,7 @@ def get_default_box(ctx):
     import ipaddress
     from ..box_storage import get_box_ip, list_boxes
 
+    from .. import exit_codes
     from ..errors import LagerError
 
     name = os.getenv('LAGER_BOX')
@@ -82,6 +83,7 @@ def get_default_box(ctx):
                     'Pick one for this command: --box [BOX_NAME]',
                     'Or set a default once: lager defaults add --box [BOX_NAME]',
                 ],
+                exit_code=exit_codes.USAGE,
             )
         raise LagerError(
             'No box specified, and you have no saved boxes yet.',
@@ -90,6 +92,7 @@ def get_default_box(ctx):
                 'Add a box: lager boxes add --name [BOX_NAME] --ip [IP_ADDRESS] --user [USERNAME]',
                 'Then use --box [BOX_NAME], or set a default: lager defaults add --box [BOX_NAME]',
             ],
+            exit_code=exit_codes.USAGE,
         )
 
     # Check if the box name is a local box that should be resolved to an IP

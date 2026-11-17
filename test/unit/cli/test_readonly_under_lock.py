@@ -187,7 +187,7 @@ def test_a_read_only_command_proceeds_with_a_note(box, lock, args):
 def test_a_state_changing_command_is_still_refused(box, lock, args):
     box["lock"] = lock
     result = _run(args)
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 6, result.output
     assert "is locked by" in result.output
     assert "To force unlock: lager boxes unlock" in result.output
     assert "running read-only" not in result.output
@@ -212,7 +212,7 @@ NETS_TARGETS = {
 def test_nets_delete_is_refused_however_the_box_is_named(box, target):
     box["lock"] = USER_LOCK
     result = _run(["nets", "delete", "n1", "gpio", "--yes", *target])
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 6, result.output
     assert "is locked by bob" in result.output
 
 
@@ -237,7 +237,7 @@ class TestCheckBoxLock:
         box["lock"] = USER_LOCK
         with pytest.raises(SystemExit) as exc:
             box_storage._check_box_lock(BOX_IP, BOX)
-        assert exc.value.code == 1
+        assert exc.value.code == 6  # exit_codes.LOCKED
 
     def test_our_own_lock_prints_nothing(self, box, capsys):
         box["lock"] = {"locked": True, "user": "alice", "holder_type": "user"}

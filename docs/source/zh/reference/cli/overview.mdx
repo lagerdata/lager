@@ -158,10 +158,66 @@ lager adc adc1
 | `--version` | 显示 CLI 版本 |
 | `--debug` | 显示调试输出 |
 | `--colorize` | 启用彩色终端输出 |
+| `--output [text\|json]` | 选择输出格式。默认值为 `$LAGER_OUTPUT`，否则为 `text` |
 | `--help` | 显示帮助和命令组列表 |
 
 `--box` 不是全局选项。每条需要与 Box 通信的命令都有自己的 `--box`，写在命令之后。每条命令也都接受 `--help`。在 `lager install` 和 `lager update` 上，`--version`
 指定要部署的 Box 版本，而不是 CLI 版本。
+
+## 脚本与 AI 智能体
+
+以下规则让脚本或 AI 智能体在没有人值守终端的情况下使用 CLI。
+
+### JSON 输出
+
+`lager --output json <command>` 为单次运行选择 JSON 输出。要为所有运行选择 JSON 输出，请设置 `LAGER_OUTPUT=json`。命令自己的 `--json` 标志也会选择 JSON 输出。
+
+在 JSON 模式下，命令把结果作为一个 JSON 对象写到 stdout。命令失败时，它把一个 JSON 对象写到 stderr。这个对象就是错误信封：
+
+```json
+{"error": {"code": "unreachable", "exit_code": 4,
+           "problem": "Timed out connecting to the box at 10.0.0.5.",
+           "cause": "The box did not answer in time.",
+           "fixes": ["Wait a few seconds and try again."],
+           "lager_version": "0.64.0"}}
+```
+
+文本输出不变。没有 JSON 形式的命令在 JSON 模式下仍输出文本。
+
+### 退出码
+
+退出码说明命令失败的原因：
+
+| 退出码 | 名称 | 含义 |
+|------|------|---------|
+| 0 | | 成功 |
+| 1 | `failure` | 没有更具体退出码的失败 |
+| 2 | `usage` | 选项或参数不正确，或没有选择 Box |
+| 3 | `not_found` | Box、Net、仪器或驱动不存在 |
+| 4 | `unreachable` | Box 没有响应 |
+| 5 | `timeout` | 操作没有在时限内完成 |
+| 6 | `locked` | 另一个用户持有该 Box 的锁 |
+| 7 | `declined` | 用户在确认提示中回答了"否" |
+| 8 | `confirmation_required` | 命令需要确认，但没有人可以回答 |
+| 9 | `not_supported` | Box 或仪器不支持该请求 |
+
+`名称` 一列就是错误信封中的 `code` 字段。
+
+`lager python`、`lager exec`、`lager devenv` 和 `lager lease` 以它们所运行程序的退出码退出。该退出码可以是任意数字。请用错误信封来识别来自 lager 本身的失败。
+
+### 确认
+
+会改变硬件状态的命令（例如 `lager supply <net> enable`）会请求确认。添加 `--yes` 可跳过该问题。
+
+在以下任一情况下，CLI 不会提问，而是以退出码 8 退出：
+
+- 选择了 JSON 输出。
+- 设置了 `LAGER_NONINTERACTIVE=1`。
+- stdin 在回答之前关闭。
+
+AI 智能体必须先获得人的批准，才能添加 `--yes`。
+
+在没有终端的情况下，不带命令的 `lager` 会显示帮助，而不会启动交互式终端。
 
 ## 提示
 

@@ -908,7 +908,7 @@ def _resolve_box(ctx: click.Context, box_opt: Optional[str] = None, *,
     note naming the holder and proceeds.
     """
     import ipaddress
-    from ...box_storage import _check_box_lock, explicit_box_option, get_box_ip, list_boxes
+    from ...box_storage import _check_box_lock, explicit_box_option, get_box_ip
 
     def _warn_version_skew(ip, name):
         # `lager nets` is :9000-only; warn (once per process) before a
@@ -941,24 +941,8 @@ def _resolve_box(ctx: click.Context, box_opt: Optional[str] = None, *,
             _warn_version_skew(target_box, None)
             return target_box
         # Not a valid IP and not in local boxes
-        # Show helpful error message
-        click.secho(f"Error: Box '{target_box}' is not recorded in the system.", fg='red', err=True)
-        click.echo("", err=True)
-
-        saved_boxes = list_boxes()
-        if saved_boxes:
-            click.echo("Available boxes:", err=True)
-            for name, ip in sorted(saved_boxes.items(), key=lambda x: _natural_sort_key(x[0])):
-                if isinstance(ip, dict):
-                    ip = ip.get('ip', 'unknown')
-                click.echo(f"  - {name} ({ip})", err=True)
-        else:
-            click.echo("No boxes are currently saved.", err=True)
-
-        click.echo("", err=True)
-        click.echo("To add a new box, use:", err=True)
-        click.echo(f"  lager boxes add --name {target_box} --ip [IP_ADDRESS] --user [USERNAME]", err=True)
-        ctx.exit(1)
+        from ...box_storage import box_not_found_error
+        raise box_not_found_error(target_box)
 
     # get_default_box already handles local box resolution
     resolved = get_default_box(ctx)

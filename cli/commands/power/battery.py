@@ -26,12 +26,14 @@ from ...core.net_helpers import (
     resolve_box,
     resolve_box_locked,
     validate_net,
+    validate_net_exists,
     display_nets,
     echo_box_request_failure,
     NET_HTTP_PORT,
     NET_ROLES,
 )
 from ...context import get_default_net
+from ...output import confirm
 from ...errors import LagerError, connection_error, is_connection_error
 from .battery_model_csv import parse_model_csv, write_model_csv
 
@@ -504,12 +506,11 @@ def enable(ctx, box, yes):
     """Enable battery simulator output"""
     resolved_box = resolve_box_locked(ctx, box, 'battery')
     netname = require_netname(ctx, "battery")
-
-    if yes or click.confirm(f"Enable Net?", default=False):
-        pass
-    else:
-        click.echo("Aborting")
+    # Check the net before asking, so a missing net exits 3.
+    if validate_net_exists(ctx, resolved_box, netname, BATTERY_ROLE) is None:
         return
+
+    confirm("Enable Net?", default=False, yes=yes)
 
     _run_backend(ctx, resolved_box, 'enable_battery', netname=netname)
 
@@ -522,12 +523,11 @@ def disable(ctx, box, yes):
     """Disable battery simulator output"""
     resolved_box = resolve_box_locked(ctx, box, 'battery')
     netname = require_netname(ctx, "battery")
-
-    if yes or click.confirm(f"Disable Net?", default=False):
-        pass
-    else:
-        click.echo("Aborting")
+    # Check the net before asking, so a missing net exits 3.
+    if validate_net_exists(ctx, resolved_box, netname, BATTERY_ROLE) is None:
         return
+
+    confirm("Disable Net?", default=False, yes=yes)
 
     _run_backend(ctx, resolved_box, 'disable_battery', netname=netname)
 

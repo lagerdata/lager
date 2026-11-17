@@ -300,7 +300,7 @@ class TestAcquireBoxLock:
         )
         assert state == 'already_ours'
 
-    def test_409_fail_fast_exits_1(self, monkeypatch):
+    def test_409_fail_fast_exits_locked(self, monkeypatch):
         monkeypatch.setattr(requests, 'post', lambda *a, **k: _FakeResp(
             409, {'error': 'locked', 'lock': {'user': 'bob'}},
         ))
@@ -308,7 +308,7 @@ class TestAcquireBoxLock:
             box_storage.acquire_box_lock(
                 '10.0.0.1', 'lab-box', 'alice', wait_seconds=0, quiet=True,
             )
-        assert exc.value.code == 1
+        assert exc.value.code == 6  # exit_codes.LOCKED
 
     @pytest.mark.parametrize('status', [404, 500])
     def test_no_lock_api_exits_1_by_default(self, monkeypatch, status):
@@ -340,7 +340,7 @@ class TestAcquireBoxLock:
                 '10.0.0.1', 'lab-box', 'alice',
                 wait_seconds=0, quiet=True, fail_open=True,
             )
-        assert exc.value.code == 1
+        assert exc.value.code == 6  # exit_codes.LOCKED
 
     def test_409_then_200_with_wait(self, monkeypatch):
         responses = iter([
@@ -1682,12 +1682,12 @@ class TestCheckBoxLock:
         self._locked_by(monkeypatch, 'mine')
         box_storage._check_box_lock('10.0.0.1', 'MASTER')   # must not raise
 
-    def test_a_foreign_lock_still_exits_1(self, monkeypatch, capsys):
+    def test_a_foreign_lock_still_exits_locked(self, monkeypatch, capsys):
         monkeypatch.setattr(box_storage, 'get_lager_user', lambda: 'alice')
         self._locked_by(monkeypatch, 'bob')
         with pytest.raises(SystemExit) as exc:
             box_storage._check_box_lock('10.0.0.1', 'MASTER')
-        assert exc.value.code == 1
+        assert exc.value.code == 6  # exit_codes.LOCKED
         assert 'locked by' in capsys.readouterr().err
 
     def test_an_unlocked_box_passes(self, monkeypatch):
@@ -1779,7 +1779,7 @@ class TestAcquireRecognisesOurOwnLockAcrossProcesses:
         with pytest.raises(SystemExit) as exc:
             box_storage.acquire_box_lock(
                 '10.0.0.1', 'MASTER', CI_HOLDER.format(9999), wait_seconds=0)
-        assert exc.value.code == 1
+        assert exc.value.code == 6  # exit_codes.LOCKED
 
     def test_a_dev_users_own_lock_still_works(self, monkeypatch):
         monkeypatch.setattr(
