@@ -6,4 +6,6 @@
 
 - **`LAGER_NONINTERACTIVE=1` stops every confirmation prompt.** A command that
   needs a confirmation exits with code 8 and tells you to re-run with `--yes`.
-  JSON mode does the same, so a prompt can never corrupt JSON output.
+  JSON mode does the same, so a prompt can never corrupt JSON output. A
+  command that asks for a value, not a yes or no, exits 2 and tells you to
+  give the value as an option.

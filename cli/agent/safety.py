@@ -1,0 +1,476 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+    lager.agent.safety
+
+    What each `lager` command does to the bench, for AI agents and scripts.
+
+    Every visible command is in exactly one class:
+
+    * ``read``        -- reads the box, the bench or local config, and changes
+                         nothing. An agent may run it without asking.
+    * ``actuate``     -- changes the state of an instrument or the DUT: power,
+                         flash, bus writes, motion, USB power. An agent asks a
+                         human first.
+    * ``admin``       -- changes the box, its software, its saved nets, the
+                         local configuration or credentials. An agent asks a
+                         human first.
+    * ``interactive`` -- needs a human at a terminal (a TUI, a shell, an
+                         editor). An agent does not run it.
+
+    The table is the source for the skill's safety section and the generated
+    command reference (``tools/gen_agent_commands.py``), which fails when a
+    command is missing here, so a new command cannot ship unclassified.
+"""
+
+READ = 'read'
+ACTUATE = 'actuate'
+ADMIN = 'admin'
+INTERACTIVE = 'interactive'
+CLASSES = (READ, ACTUATE, ADMIN, INTERACTIVE)
+
+
+def _paths(text):
+    """One command path per non-blank line; ``#`` starts a comment."""
+    out = []
+    for line in text.splitlines():
+        line = line.split('#', 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+_READ = _paths('''
+    adc
+    agent guide
+    agent status
+    arm
+    arm get-acceleration
+    arm position
+    battery
+    battery model-export
+    battery models
+    battery state
+    bench export
+    binaries
+    binaries list
+    ble info
+    ble scan
+    ble-sniffer
+    ble-sniffer capture
+    ble-sniffer status
+    blufi scan
+    blufi status
+    blufi version
+    blufi wifi-scan
+    box-config
+    box-config apt list
+    box-config audit
+    box-config cargo list
+    box-config diff
+    box-config env list
+    box-config export
+    box-config mcp-token status
+    box-config mount list
+    box-config network-mode show
+    box-config npm list
+    box-config pip list
+    box-config show
+    box-config status
+    box-config sysctl list
+    box-config udev list
+    box-config validate
+    box-config volume list
+    boxes
+    boxes export
+    boxes list
+    debug
+    debug health
+    debug memrd
+    debug status
+    defaults
+    defaults list
+    devenv commands
+    devenv env list
+    devenv mount list
+    devenv show
+    diagnose
+    dmm
+    drivers
+    drivers list
+    drivers show
+    dut show
+    eload
+    eload state
+    energy
+    energy read
+    energy stats
+    gpi
+    hello
+    hsm
+    hsm info
+    hsm objects
+    hsm pubkey
+    i2c
+    i2c read
+    i2c scan
+    instruments
+    logic
+    logic measure dc-neg
+    logic measure dc-pos
+    logic measure freq
+    logic measure period
+    logic measure pw-neg
+    logic measure pw-pos
+    logs docker
+    logs size
+    nets
+    nets show
+    nets show-script
+    nets state
+    router dhcp-leases
+    router interfaces
+    router system-info
+    router wireless-clients
+    router wireless-interfaces
+    scope
+    scope cursor
+    scope display
+    scope measure duty-cycle-neg
+    scope measure duty-cycle-pos
+    scope measure freq
+    scope measure period
+    scope measure pulse-width-neg
+    scope measure pulse-width-pos
+    scope measure vavg
+    scope measure vmax
+    scope measure vmin
+    scope measure vpp
+    scope measure vrms
+    scope status
+    scope stream capture
+    scope stream status
+    scope trigger
+    solar
+    spi
+    spi read
+    supply
+    supply state
+    thermocouple
+    uart                    # --send writes to the device: see NOTES
+    usb
+    usb state
+    watt
+    watt all
+    watt current
+    watt power
+    watt voltage
+    webcam
+    webcam snapshot
+    webcam url
+    whoami
+''')
+
+_ACTUATE = _paths('''
+    arm disable-motor
+    arm enable-motor
+    arm go-home
+    arm move
+    arm move-by
+    arm read-and-save-position
+    arm set-acceleration
+    battery batt-empty
+    battery batt-full
+    battery capacity
+    battery clear
+    battery clear-ocp
+    battery clear-ovp
+    battery current-limit
+    battery disable
+    battery enable
+    battery mode
+    battery model
+    battery ocp
+    battery ovp
+    battery set
+    battery soc
+    battery voc
+    ble connect
+    ble disconnect
+    ble-sniffer stop
+    blufi connect
+    blufi provision
+    custom
+    dac
+    debug disconnect
+    debug erase
+    debug flash
+    debug gdbserver
+    debug reset
+    eload cc
+    eload cp
+    eload cr
+    eload cv
+    exec
+    gpo
+    hsm blink
+    hsm sign
+    i2c config
+    i2c transfer
+    i2c write
+    lease
+    logic cursor hide
+    logic cursor move-a
+    logic cursor move-b
+    logic cursor set-a
+    logic cursor set-b
+    logic disable
+    logic enable
+    logic start
+    logic start-single
+    logic stop
+    logic trigger edge
+    logic trigger i2c
+    logic trigger pulse
+    logic trigger spi
+    logic trigger uart
+    nets apply-power-up
+    python
+    router block-internet
+    router connect
+    router disable-interface
+    router enable-interface
+    router reboot
+    router run
+    scope acquire
+    scope autoscale
+    scope coupling
+    scope cursor hide
+    scope cursor move-a
+    scope cursor move-b
+    scope cursor off
+    scope cursor set-a
+    scope cursor set-b
+    scope cursor time
+    scope cursor volts
+    scope disable
+    scope display fft
+    scope display math
+    scope display persistence
+    scope display xy
+    scope display zoom
+    scope enable
+    scope fft
+    scope force
+    scope probe
+    scope roll
+    scope scale
+    scope start
+    scope stop
+    scope stream config
+    scope stream start
+    scope stream stop
+    scope timebase
+    scope trigger edge
+    scope trigger holdoff
+    scope trigger i2c
+    scope trigger pulse
+    scope trigger spi
+    scope trigger uart
+    solar irradiance
+    solar mpp-current
+    solar mpp-voltage
+    solar resistance
+    solar set
+    solar stop
+    solar temperature
+    solar voc
+    spi config
+    spi transfer
+    spi write
+    supply clear-ocp
+    supply clear-ovp
+    supply current
+    supply disable
+    supply enable
+    supply set
+    supply voltage
+    usb cycle
+    usb disable
+    usb enable
+    usb recover
+    usb toggle
+    webcam start
+    webcam start-all
+    webcam stop
+    webcam stop-all
+''')
+
+_ADMIN = _paths('''
+    agent install
+    agent uninstall
+    battery model-create
+    binaries add
+    binaries remove
+    box-config apply
+    box-config apt add
+    box-config apt remove
+    box-config cargo add
+    box-config cargo remove
+    box-config copy
+    box-config edit
+    box-config env set
+    box-config env unset
+    box-config import
+    box-config init
+    box-config mcp-token disable
+    box-config mcp-token enable
+    box-config mcp-token rotate
+    box-config mount add
+    box-config mount remove
+    box-config network-mode set
+    box-config network-mode unset
+    box-config npm add
+    box-config npm remove
+    box-config pip add
+    box-config pip import-legacy
+    box-config pip remove
+    box-config repair
+    box-config reset
+    box-config restart
+    box-config sysctl set
+    box-config sysctl unset
+    box-config udev add
+    box-config udev remove
+    box-config volume add
+    box-config volume remove
+    boxes add
+    boxes add-all
+    boxes delete
+    boxes delete-all
+    boxes edit
+    boxes import
+    boxes lock
+    boxes unlock
+    defaults add
+    defaults delete adc-net
+    defaults delete arm-net
+    defaults delete battery-net
+    defaults delete ble-sniffer-net
+    defaults delete box
+    defaults delete dac-net
+    defaults delete debug-net
+    defaults delete dmm-net
+    defaults delete eload-net
+    defaults delete energy-net
+    defaults delete gpio-net
+    defaults delete i2c-net
+    defaults delete logic-net
+    defaults delete scope-net
+    defaults delete serial-port
+    defaults delete solar-net
+    defaults delete spi-net
+    defaults delete supply-net
+    defaults delete thermocouple-net
+    defaults delete uart-net
+    defaults delete usb-net
+    defaults delete user
+    defaults delete watt-meter-net
+    defaults delete webcam-net
+    defaults delete-all
+    devenv add
+    devenv create
+    devenv delete
+    devenv env set
+    devenv env unset
+    devenv mount add
+    devenv mount remove
+    devenv set
+    devenv unset
+    drivers install
+    drivers reinstall-deps
+    drivers remove
+    dut add-doc
+    dut edit
+    hsm delete
+    hsm generate
+    hsm reset
+    install
+    install-wheel
+    login
+    logout
+    logs clean
+    nets add
+    nets add-all
+    nets add-batch
+    nets add-custom
+    nets assign
+    nets delete
+    nets delete-all
+    nets describe
+    nets remove-script
+    nets rename
+    nets set-capture
+    nets set-power-up
+    nets set-script
+    router add-net
+    router reset
+    ssh-setup
+    uninstall
+    update
+''')
+
+_INTERACTIVE = _paths('''
+    battery tui
+    devenv terminal
+    nets tui
+    scope stream web
+    ssh
+    supply tui
+    terminal
+''')
+
+
+def _build():
+    table = {}
+    for cls, paths in ((READ, _READ), (ACTUATE, _ACTUATE),
+                       (ADMIN, _ADMIN), (INTERACTIVE, _INTERACTIVE)):
+        for path in paths:
+            if path in table:
+                raise ValueError(f'{path!r} is classified twice')
+            table[path] = cls
+    return table
+
+
+#: Command path (``'supply voltage'``) -> safety class.
+SAFETY = _build()
+
+#: Commands whose class depends on their arguments.
+NOTES = {
+    'uart': 'reads; `--send` writes to the device (actuate)',
+    'debug gdbserver': '`--rtt` alone only reads, but starting the server can halt or reset the target',
+    'supply voltage': 'reads with no value',
+    'supply current': 'reads with no value',
+    'battery mode': 'reads with no value',
+    'battery soc': 'reads with no value',
+    'battery voc': 'reads with no value',
+    'battery capacity': 'reads with no value',
+    'battery current-limit': 'reads with no value',
+    'battery ocp': 'reads with no value',
+    'battery ovp': 'reads with no value',
+    'battery batt-full': 'reads with no value',
+    'battery batt-empty': 'reads with no value',
+    'solar irradiance': 'reads with no value',
+    'solar temperature': 'reads with no value',
+    'solar resistance': 'reads with no value',
+    'boxes lock': 'changes who may use a shared box',
+    'python': 'runs a script on the box; the script decides what it touches',
+    'exec': 'runs a command in the dev environment',
+    'lease': 'runs a command against a leased box',
+}
+
+
+def classify(path):
+    """The safety class of a command path, or ``None`` if unclassified."""
+    return SAFETY.get(path)

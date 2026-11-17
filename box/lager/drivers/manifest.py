@@ -78,7 +78,7 @@ RESERVED_TYPES = frozenset({
     'scope-channel', 'solar', 'spi', 'thermocouple', 'uart', 'usb',
     'watt-meter', 'waveform', 'webcam', 'wifi',
     # Top-level CLI commands
-    'authorize', 'bench', 'binaries', 'ble', 'blufi', 'box', 'box-config',
+    'agent', 'authorize', 'bench', 'binaries', 'ble', 'blufi', 'box', 'box-config',
     'boxes', 'custom', 'defaults', 'devenv', 'diagnose', 'drivers', 'dut',
     'energy', 'exec', 'hello', 'install', 'install-wheel', 'instruments', 'lease',
     'login', 'logout', 'logs', 'nets', 'python', 'ssh', 'ssh-setup', 'supply',

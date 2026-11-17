@@ -84,7 +84,7 @@ from .commands.box.drivers import drivers
 from .commands.custom import custom
 
 # Utility commands (from commands.utility package)
-from .commands.utility import defaults, binaries, update, exec_, logs, webcam, install, uninstall, install_wheel, login, logout, whoami, lease
+from .commands.utility import defaults, binaries, update, exec_, logs, webcam, install, uninstall, install_wheel, login, logout, whoami, lease, agent
 
 def _check_venv_shadowing():
     """Warn if a system-installed lager is shadowing the venv version."""
@@ -195,7 +195,7 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
                                     "ssh", "ssh-setup", "defaults", "webcam"]),
         ("Install & maintenance", ["update", "install", "uninstall",
                                    "install-wheel", "binaries", "logs",
-                                   "terminal"]),
+                                   "terminal", "agent"]),
     ]
 
     def make_context(self, info_name, args, parent=None, **extra):
@@ -368,6 +368,7 @@ cli.add_command(logout)
 cli.add_command(whoami)
 cli.add_command(lease)
 cli.add_command(terminal_cmd)
+cli.add_command(agent)
 
 def _schedule_update_check(ctx):
     """Start a background update check and register a close callback to show the result."""

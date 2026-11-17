@@ -28,6 +28,7 @@ from .uninstall import uninstall
 from .install_wheel import install_wheel
 from .login import login, logout, whoami
 from .lease import lease
+from .agent import agent
 
 __all__ = [
     "defaults",
@@ -40,6 +41,7 @@ __all__ = [
     "uninstall",
     "install_wheel",
     "lease",
+    "agent",
     "login",
     "logout",
     "whoami",
