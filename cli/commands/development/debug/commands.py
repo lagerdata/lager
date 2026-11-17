@@ -662,9 +662,12 @@ def _debug(ctx, box):
 @click.option('--no-tunnel', is_flag=True, default=False,
               help='On a box behind a gateway, start the GDB server and return '
                    'without opening a local tunnel to it')
+@click.option('--duration', type=click.FloatRange(min=0.1), default=None, metavar='SECONDS',
+              help='Stream RTT for this many seconds, then exit (requires --rtt or '
+                   '--rtt-reset; not with --interactive)')
 def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, interactive,
               rtt_channel, reset, gdb_port, rtt_search_addr, rtt_search_size, rtt_chunk_size,
-              local_port, no_tunnel):
+              local_port, no_tunnel, duration):
     """Start the GDB server for the probe (JLinkGDBServer or OpenOCD)
 
     On a box behind an authenticating gateway, the GDB port is reachable
@@ -676,6 +679,10 @@ def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, 
     if interactive and not (rtt or rtt_reset):
         click.secho("Error: --interactive requires --rtt or --rtt-reset", fg='red', err=True)
         ctx.exit(1)
+    if duration is not None and (interactive or not (rtt or rtt_reset)):
+        raise click.UsageError(
+            '--duration bounds a read-only RTT stream: use it with --rtt or '
+            '--rtt-reset, and without --interactive.')
 
     # Validate GDB port range only when the user explicitly passed --gdb-port.
     if gdb_port is not None:
@@ -869,7 +876,7 @@ def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, 
             rtt_reset=rtt_reset, interactive=interactive,
             rtt_channel=rtt_channel, reset=reset,
             rtt_search_addr=rtt_search_addr, rtt_search_size=rtt_search_size,
-            rtt_chunk_size=rtt_chunk_size, tunnel=tunnel,
+            rtt_chunk_size=rtt_chunk_size, tunnel=tunnel, duration=duration,
         )
         if tunnel is not None and not streaming:
             _serve_tunnel_foreground(tunnel, box_label, net_label, quiet=quiet)
@@ -924,7 +931,7 @@ def _serve_tunnel_foreground(tunnel, box_label, net_label, *, quiet):
 def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
                             rtt_reset, interactive, rtt_channel, reset,
                             rtt_search_addr, rtt_search_size, rtt_chunk_size,
-                            tunnel):
+                            tunnel, duration=None):
     """What `gdbserver` does once the server is up: RTT, a reset, or nothing.
 
     ``tunnel``, when set, serves the GDB port from a background thread for
@@ -1046,7 +1053,9 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
 
         try:
             # Stream RTT data to stdout
-            for chunk in client.rtt(net=debug_net, channel=rtt_channel, timeout=None, **rtt_search_params):
+            # --duration: the box ends the stream after that many seconds.
+            for chunk in client.rtt(net=debug_net, channel=rtt_channel, timeout=duration,
+                                    **rtt_search_params):
                 # Write directly to stdout in binary mode for maximum performance
                 import sys
                 try:

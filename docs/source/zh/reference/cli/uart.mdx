@@ -35,6 +35,10 @@ lager uart [NETNAME] [OPTIONS]
 | `--echo` / `--no-echo` | 交互模式：设备是否回显每条命令（默认 `--echo`） |
 | `--sessions` | 列出持有该 Net 的 UART 会话，然后退出 |
 | `--force` | 如果另一个会话持有该 Net，则接管它 |
+| `--duration SECONDS` | 读取这段时间，然后退出 |
+| `--until REGEX` | 读取，直到收到的文本匹配该正则表达式，然后退出 |
+| `--max-bytes N` | 命令输出这么多字节后退出 |
+| `--send TEXT` | 把 `TEXT` 和行结束符写入串口，然后读取 |
 
 ---
 
@@ -49,6 +53,22 @@ lager uart SERIAL1 --box my-lager-box
 # With specific baudrate
 lager uart SERIAL1 --baudrate 115200
 ```
+
+### 有界读取（脚本与 AI 智能体）
+
+没有限制的读取会一直持续，直到你按下 Ctrl+C。脚本或 AI 智能体必须设置一个限制，让命令自行停止：
+
+```bash
+# Read for 5 seconds
+lager uart SERIAL1 --duration 5 --box my-lager-box
+
+# Send a command, and read until the reply appears (10 seconds maximum)
+lager uart SERIAL1 --send 'version' --until 'v[0-9.]+' --duration 10 --box my-lager-box
+```
+
+当 `--until` 找到匹配，或时间限制、字节限制结束读取时，退出码为 0。如果在 `--duration` 结束之前 `--until` 没有找到匹配，退出码为 5。如果 Box 在达到限制之前关闭会话，退出码为 1。`--send` 需要一个限制。这些选项不能与 `--interactive` 一起使用。
+
+`--send` 会向设备写入数据。AI 智能体必须先获得人的批准，才能使用 `--send`。
 
 ### 交互模式
 

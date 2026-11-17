@@ -61,6 +61,7 @@ lager debug [NET_NAME] gdbserver [OPTIONS]
 - `--rtt-chunk-size HEX` - RTT 搜索的读取块大小（十六进制，例如 `0x1000`）
 - `--local-port PORT` - 在网关之后的 Box 上，隧道使用的本地端口（默认与 Box 上 GDB 服务器的端口相同）
 - `--no-tunnel` - 在网关之后的 Box 上，启动 GDB 服务器后直接返回，不建立隧道
+- `--duration SECONDS` - 流式读取 RTT 这段时间，然后退出。与 `--rtt` 或 `--rtt-reset` 一起使用，不能与 `--interactive` 一起使用
 
 **示例：**
 

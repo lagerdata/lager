@@ -61,6 +61,7 @@ lager debug [NET_NAME] gdbserver [OPTIONS]
 - `--rtt-chunk-size HEX` - Read chunk size for the RTT search (hex, e.g., `0x1000`)
 - `--local-port PORT` - Local port for the tunnel on a box behind a gateway (default: the same port as the GDB server on the box)
 - `--no-tunnel` - On a box behind a gateway, start the GDB server and return without a tunnel to it
+- `--duration SECONDS` - Stream RTT for this time, then exit. Use it with `--rtt` or `--rtt-reset`, without `--interactive`
 
 **Examples:**
 
