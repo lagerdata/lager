@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 from ...context import get_default_net
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
@@ -126,7 +127,7 @@ def _read_options(func):
         help="Averaging window in seconds (longer = lower noise / higher resolution)",
     )(func)
     func = click.option(
-        "--json", "as_json", is_flag=True, default=False,
+        "--json", "as_json", is_flag=True, default=json_flag_default,
         help="Emit a machine-readable JSON object instead of formatted text",
     )(func)
     return func

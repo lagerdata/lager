@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 
 from ...context import get_default_net
 from ...core.net_group import NetCommand
@@ -46,7 +47,7 @@ def _level_label(value: int) -> str:
 @click.option("--scan-rate", type=int, default=None, help="LabJack streaming sample rate in Hz (advanced)")
 @click.option("--scans-per-read", type=int, default=None, help="LabJack scans per read batch (advanced)")
 @click.option("--poll-interval", type=float, default=None, help="Poll interval in seconds for non-streaming drivers (advanced)")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.argument("netname", required=False, metavar="[NET_NAME]")
 def gpi(ctx, box, wait_for, timeout, scan_rate, scans_per_read, poll_interval,

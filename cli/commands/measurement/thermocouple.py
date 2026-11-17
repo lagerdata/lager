@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import click
+from ...output import json_flag_default
 from ...context import get_default_net
 from ...core.net_group import NetCommand
 from ...core.net_helpers import (
@@ -25,7 +26,7 @@ THERMOCOUPLE_ROLE = "thermocouple"
 @click.command(name="thermocouple", cls=NetCommand, help="Read thermocouple temperature in degrees Celsius")
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.argument("netname", required=False, metavar="[NET_NAME]")
 def thermocouple(ctx, box, netname, as_json):

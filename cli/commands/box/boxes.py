@@ -7,6 +7,7 @@
     Box commands for managing local configurations
 """
 import click
+from ...output import json_flag_default
 import json
 import queue
 import shutil
@@ -446,7 +447,23 @@ class _LiveTable:
         self._painted = 0
 
 
-def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT):
+def _row_json(row):
+    """One box as a JSON object for `lager boxes --json`."""
+    return {
+        'name': row.name,
+        'ip': row.ip,
+        'user': row.user,
+        'version': row.version_raw or None,
+        'version_display': row.version if row.version not in ('', '-') else None,
+        'status': row.status,
+        'reachable': row.status in _OK_STATUSES,
+        'locked_by': row.locked_by or None,
+        'busy': row.busy or None,
+        'auth_denied': row.auth_denied,
+    }
+
+
+def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT, as_json=False):
     """Query all boxes for their versions and display status table.
 
     Boxes are probed concurrently and the table is drawn immediately, so an
@@ -469,6 +486,10 @@ def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT):
     saved_boxes = list_boxes()
 
     if not saved_boxes:
+        if as_json:
+            from ...output import emit
+            emit({'cli_version': cli_version, 'boxes': []})
+            return
         click.echo("No boxes found. Add boxes with: lager boxes add --name [NAME] --ip [IP_ADDRESS] --user [USERNAME]")
         return
 
@@ -502,6 +523,9 @@ def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT):
     give_up_at = countdown_to + _STRAGGLER_GRACE
 
     table = _LiveTable(boxes, countdown_to)
+    if as_json:
+        # No in-place repaint: stdout carries exactly one JSON object.
+        table._live = False
     table.paint()
 
     interrupted = False
@@ -546,6 +570,11 @@ def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT):
     if interrupted:
         click.secho('Stopped waiting. Boxes that did not answer are marked '
                     f'"{_CANCELLED}".', fg='yellow', err=True)
+
+    if as_json:
+        from ...output import emit
+        emit({'cli_version': cli_version, 'boxes': [_row_json(r) for r in results]})
+        return
 
     needs_update_count = sum(1 for r in results if r.status == 'needs update')
     newer_count = sum(1 for r in results if r.status == 'newer')
@@ -636,13 +665,18 @@ def _list_boxes_live(port=9000, timeout=_DEFAULT_STATUS_TIMEOUT):
         click.secho('Use --user to specify your username next time: lager boxes lock --box [BOX_NAME] --user [USERNAME]', fg='yellow')
 
 
+_JSON_OPTION_HELP = 'Print the boxes as one JSON object.'
+
+
 @click.group(cls=LagerGroup, invoke_without_command=True)
 @click.pass_context
-def boxes(ctx):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help=_JSON_OPTION_HELP)
+def boxes(ctx, as_json):
     """Manage box names and IP addresses"""
     if ctx.invoked_subcommand is None:
         # Default behavior: query all boxes for their versions
-        _list_boxes_live()
+        from ...output import wants_json
+        _list_boxes_live(as_json=wants_json(as_json))
 
 
 @boxes.command()
@@ -1056,10 +1090,11 @@ def delete_all(yes):
 
 @boxes.command('list')
 @click.pass_context
-def list_duts_cmd(ctx):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help=_JSON_OPTION_HELP)
+def list_duts_cmd(ctx, as_json):
     """List boxes"""
-    # Reuse the default behavior
-    ctx.invoke(boxes)
+    from ...output import wants_json
+    _list_boxes_live(as_json=wants_json(as_json))
 
 
 @boxes.command('export')

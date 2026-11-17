@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import click
+from ..output import json_flag_default
 from texttable import Texttable
 
 from ..core.custom_drivers import describe_actions, driver_request, echo_result, remember_drivers
@@ -68,7 +69,7 @@ def _driver_for_net(drivers, netname):
 @click.argument('action', required=False, metavar='[ACTION]')
 @click.argument('action_args', nargs=-1, type=click.UNPROCESSED, metavar='[--ARG VALUE]...')
 @click.option('--box', required=False, help='Lager Box name or IP')
-@click.option('--json', 'as_json', is_flag=True, help="Print the action's result as JSON")
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default, help="Print the action's result as JSON")
 @click.pass_context
 def custom(ctx, netname, action, action_args, box, as_json):
     """

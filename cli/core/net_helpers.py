@@ -1095,6 +1095,38 @@ def validate_net_exists(
     return matching
 
 
+def missing_net_error(box, netname, role, available, reachable=True):
+    """The LagerError for a net a command needs and the box does not have.
+
+    For commands that read the net list themselves instead of calling
+    :func:`validate_net_exists`. ``netname`` None means the command wanted
+    any net of ``role`` and there is none. An unreachable box exits
+    ``UNREACHABLE`` (4), not ``NOT_FOUND`` (3), because the net may exist.
+    """
+    from .. import exit_codes
+    from ..errors import LagerError
+    create = f"lager nets add {netname or '[NAME]'} {role} [DEVICE] [ADDRESS]"
+    if not reachable:
+        return LagerError(
+            f"Cannot reach box at {box}:{NET_HTTP_PORT}, so its {role} nets are unverified.",
+            fixes=['Check the network or Tailscale, and that the box is online.',
+                   f'lager hello --box {box}'],
+            exit_code=exit_codes.UNREACHABLE,
+        )
+    problem = (f"{role.upper() if role == 'uart' else role.capitalize()} net "
+               f"'{netname}' not found" if netname else f"No {role} nets found")
+    return LagerError(
+        problem,
+        cause=(f"Available {role} nets: {', '.join(available)}" if available
+               else f"No {role} nets are configured on {box}."),
+        fixes=([] if available else [
+            f"Find the instrument: lager instruments --box {box}",
+            f"Create the net: {create}",
+        ]),
+        exit_code=exit_codes.NOT_FOUND,
+    )
+
+
 def validate_range(
     ctx: click.Context,
     value: float,

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 
 import click
+from ...output import json_flag_default
 from click.exceptions import Abort, Exit
 
 from ...core.net_group import NetGroup
@@ -88,7 +89,7 @@ def _validate_supply_limits(ctx, voltage=None, current=None, ovp=None, ocp=None)
 
 # ---------- Supply-specific backend runner ----------
 
-def _run_backend(ctx, box, action: str, **params):
+def _run_backend(ctx, box, action: str, *, as_json: bool = False, **params):
     """Drive the power supply over the box's warm HTTP endpoint.
 
     Posts to :9000/supply/command, which shares the instrument connection with
@@ -106,33 +107,50 @@ def _run_backend(ctx, box, action: str, **params):
     url = f"http://{box}:{NET_HTTP_PORT}/supply/command"
     payload = {"netname": netname, "action": action, "params": params}
 
+    from ...errors import LagerError, connection_error
+    from ...output import emit, wants_json
+    as_json = wants_json(as_json)
+
     try:
         response = requests.post(url, json=payload, timeout=10,
                                  headers=auth_headers_for_box(box))
         response = _check_gateway(response, box)
     except (requests.ConnectionError, requests.Timeout) as e:
+        if as_json:
+            raise connection_error(e, host=box)
         echo_box_request_failure(box, e, timeout=10)
         raise SystemExit(1)
     except requests.RequestException as e:
+        if as_json:
+            raise LagerError(f"supply request to box failed: {e}")
         click.secho(f"Error: supply request to box failed: {e}", fg='red', err=True)
         raise SystemExit(1)
 
     try:
         result = response.json()
     except ValueError:
-        click.secho(
-            f"Error: box returned a non-JSON response (HTTP {response.status_code}).",
-            fg='red', err=True,
-        )
+        problem = f"box returned a non-JSON response (HTTP {response.status_code})."
+        if as_json:
+            raise LagerError(problem)
+        click.secho(f"Error: {problem}", fg='red', err=True)
         raise SystemExit(1)
 
     if response.status_code == 200 and result.get('success'):
-        click.echo(f"[OK] {result.get('message', 'Command executed')}")
+        message = result.get('message', 'Command executed')
+        if as_json:
+            # `state` is the structured read the box sends for the state
+            # action (voltage/current set and measured, limits, enabled).
+            emit({'net': netname, 'action': action, 'message': message,
+                  'state': result.get('state')})
+            return
+        click.echo(f"[OK] {message}")
         return
 
     error = box_command_error(
         result, response.status_code, '/supply/command',
         f"supply command failed (HTTP {response.status_code})")
+    if as_json:
+        raise LagerError(str(error))
     click.secho(f"Error: {error}", fg='red', err=True)
     raise SystemExit(1)
 
@@ -274,11 +292,13 @@ def enable(ctx, box, yes):
 @supply.command()
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-def state(ctx, box):
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default,
+              help='Print the state as one JSON object.')
+def state(ctx, box, as_json):
     """Read power state"""
     resolved_box = resolve_box_locked(ctx, box, 'supply')
     netname = require_netname(ctx, "supply")
-    _run_backend(ctx, resolved_box, action="state", netname=netname)
+    _run_backend(ctx, resolved_box, action="state", netname=netname, as_json=as_json)
 
 
 @supply.command(name="set")

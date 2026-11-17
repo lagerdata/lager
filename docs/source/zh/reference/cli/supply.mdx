@@ -193,8 +193,10 @@ Disable Net? [y/N]:
 显示完整的电源状态，包括测量值、设定值和保护状态。
 
 ```bash
-lager supply NET_NAME state [--box TEXT]
+lager supply NET_NAME state [--box TEXT] [--json]
 ```
+
+添加 `--json` 可把状态作为一个 JSON 对象输出。`state` 字段包含设定值、测量值和保护限值。
 
 **输出示例（Rigol DP800）：**
 

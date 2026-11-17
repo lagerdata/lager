@@ -7,6 +7,7 @@
     Instruments commands
 """
 import click
+from ...output import json_flag_default
 import shutil
 import requests
 from texttable import Texttable
@@ -18,9 +19,13 @@ from ._device_identity import ambiguous_addresses, describe_ambiguity
 
 @click.command(cls=BoxCommand)
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option('--json', 'as_json', is_flag=True, default=json_flag_default,
+              help='Print the instruments as one JSON object.')
 @click.pass_context
-def instruments(ctx, box: str | None) -> None:
+def instruments(ctx, box: str | None, as_json: bool) -> None:
     """List attached instruments"""
+    from ...output import emit, wants_json
+    as_json = wants_json(as_json)
     # Resolve and validate the box name
     resolved_box = resolve_and_validate_box(ctx, box)
 
@@ -35,6 +40,9 @@ def instruments(ctx, box: str | None) -> None:
         )
         resp = _check_gateway(resp, resolved_box)
     except requests.exceptions.RequestException as e:
+        if as_json:
+            from ...errors import connection_error
+            raise connection_error(e, host=resolved_box)
         click.secho(f"Error querying instruments: {e}", fg="red", err=True)
         click.secho(
             "Check box connectivity with 'lager hello'.", fg="yellow", err=True,
@@ -50,6 +58,13 @@ def instruments(ctx, box: str | None) -> None:
             instruments_data = None
 
     if not isinstance(instruments_data, list):
+        if as_json:
+            from ...errors import LagerError
+            raise LagerError(
+                'The instrument data from the box did not parse.',
+                cause=f'HTTP {resp.status_code}: {(resp.text or "")[:500]}',
+                fixes=['Check the box with: lager hello'],
+            )
         click.secho(
             "Error: The instrument data from the box did not parse",
             fg="red",
@@ -59,6 +74,14 @@ def instruments(ctx, box: str | None) -> None:
         if detail:
             click.secho(f"Box response (HTTP {resp.status_code}): {detail[:500]}", fg="yellow", err=True)
         ctx.exit(1)
+
+    if as_json:
+        ambiguous_json = ambiguous_addresses(instruments_data) if instruments_data else set()
+        emit({'instruments': [
+            {**dev, 'ambiguous': dev.get('address') in ambiguous_json}
+            for dev in instruments_data
+        ]})
+        return
 
     if not instruments_data:
         click.echo("No instruments detected.")

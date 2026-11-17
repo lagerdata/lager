@@ -722,9 +722,16 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
         except Exception:
             pass
         process_id = (data or {}).get('lager_process_id') or lager_process_id
-        click.echo(f'Process detached (Process ID: {process_id})')
-        click.echo(f'To reattach: lager python --reattach {process_id} --box {box_label}')
-        click.echo(f'To kill: lager python --kill {process_id} --box {box_label}')
+        reattach = f'lager python --reattach {process_id} --box {box_label}'
+        kill = f'lager python --kill {process_id} --box {box_label}'
+        from ...output import emit, wants_json
+        if wants_json():
+            emit({'process_id': process_id, 'box': box_label,
+                  'reattach': reattach, 'kill': kill})
+        else:
+            click.echo(f'Process detached (Process ID: {process_id})')
+            click.echo(f'To reattach: {reattach}')
+            click.echo(f'To kill: {kill}')
         _detach_lock_handoff(data, box_label)
         return
 
