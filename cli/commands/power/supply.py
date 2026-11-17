@@ -39,6 +39,7 @@ from ...core.net_helpers import (
     NET_ROLES,
 )
 from ...context import get_default_net
+from ...output import confirm
 
 
 SUPPLY_ROLE = NET_ROLES["power_supply"]  # "power-supply"
@@ -189,9 +190,8 @@ def voltage(ctx, box, value, ocp, ovp, yes):
     # Validate upper bounds
     _validate_supply_limits(ctx, voltage=value, ovp=ovp, ocp=ocp)
 
-    if value is not None and not (yes or click.confirm(f"Set voltage to {value} V?", default=False)):
-        click.echo("Aborting")
-        return
+    if value is not None:
+        confirm(f"Set voltage to {value} V?", default=False, yes=yes)
 
     _run_backend(
         ctx, resolved_box,
@@ -226,9 +226,8 @@ def current(ctx, box, value, ocp, ovp, yes):
     # Validate upper bounds
     _validate_supply_limits(ctx, current=value, ovp=ovp, ocp=ocp)
 
-    if value is not None and not (yes or click.confirm(f"Set current to {value} A?", default=False)):
-        click.echo("Aborting")
-        return
+    if value is not None:
+        confirm(f"Set current to {value} A?", default=False, yes=yes)
 
     _run_backend(
         ctx, resolved_box,
@@ -246,11 +245,13 @@ def current(ctx, box, value, ocp, ovp, yes):
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 def disable(ctx, box, yes):
     """Disable supply output"""
-    if not yes and not click.confirm("Disable Net?", default=False):
-        click.echo("Aborting")
-        return
     resolved_box = resolve_box_locked(ctx, box, 'supply')
     netname = require_netname(ctx, "supply")
+    # Check the net before asking, so a missing net exits 3 rather than
+    # asking a question about a net that is not there.
+    if validate_net_exists(ctx, resolved_box, netname, SUPPLY_ROLE) is None:
+        return
+    confirm("Disable Net?", default=False, yes=yes)
     _run_backend(ctx, resolved_box, action="disable", netname=netname)
 
 
@@ -260,11 +261,13 @@ def disable(ctx, box, yes):
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 def enable(ctx, box, yes):
     """Enable supply output"""
-    if not yes and not click.confirm("Enable Net?", default=False):
-        click.echo("Aborting")
-        return
     resolved_box = resolve_box_locked(ctx, box, 'supply')
     netname = require_netname(ctx, "supply")
+    # Check the net before asking, so a missing net exits 3 rather than
+    # asking a question about a net that is not there.
+    if validate_net_exists(ctx, resolved_box, netname, SUPPLY_ROLE) is None:
+        return
+    confirm("Enable Net?", default=False, yes=yes)
     _run_backend(ctx, resolved_box, action="enable", netname=netname)
 
 

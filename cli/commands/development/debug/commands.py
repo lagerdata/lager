@@ -20,6 +20,7 @@ from ....core.param_types import MemoryAddressType, HexArrayType, BinfileType, B
 from ....box_storage import get_box_ip, get_box_name_by_ip, get_box_user
 from ....core.net_group import NetGroupHelpMixin, NetSubCommand
 from ....errors import LagerError
+from ....output import confirm
 from ....gateway_auth import auth_server_for_box
 from ....gateway_tunnel import (
     ROUTE_DIRECT, ROUTE_TUNNEL, ROUTE_UNREACHABLE, GatewayCannotTunnel, GatewayTunnel,
@@ -1862,9 +1863,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         else:
             click.echo(f"WARNING: This will erase ALL flash memory on {device_type}")
         click.echo("This operation cannot be undone!")
-        if not click.confirm("Do you want to continue?"):
-            click.echo("Chip erase cancelled.")
-            ctx.exit(0)
+        confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
 
     client = _get_service_client(target_box)
     if not client:
@@ -2140,9 +2139,11 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
     if start_addr > max_address or (start_addr + length) > max_address + 1:
         click.secho(f"Warning: the read range from 0x{start_addr:x} passes the 32-bit maximum", fg='yellow', err=True)
         click.secho(f"Maximum valid address is 0x{max_address:x}", fg='yellow', err=True)
-        if not click.confirm("Continue anyway?", default=False):
+        try:
+            confirm("Continue anyway?", default=False, declined_message=None)
+        except BaseException:
             client.close()
-            ctx.exit(0)
+            raise
 
     try:
         memory_data = client.read_memory(debug_net, start_addr, length, no_reset=no_reset)

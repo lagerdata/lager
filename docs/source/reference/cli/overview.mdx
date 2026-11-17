@@ -159,12 +159,76 @@ These options go before the command group, for example `lager --version`:
 | `--version` | Show the CLI version |
 | `--debug` | Show debug output |
 | `--colorize` | Enable colored terminal output |
+| `--output [text\|json]` | Select the output format. The default is `$LAGER_OUTPUT`, or `text` |
 | `--help` | Show help and the list of command groups |
 
 `--box` is not a global option. Each command that talks to a box takes its own
 `--box`, after the command. Every command also takes `--help`. On
 `lager install` and `lager update`, `--version` names the box version to deploy,
 not the CLI version.
+
+## Scripts and AI Agents
+
+These rules let a script or an AI agent use the CLI without a human at a terminal.
+
+### JSON Output
+
+`lager --output json <command>` selects JSON output for one run. To select it for
+all runs, set `LAGER_OUTPUT=json`. A command's own `--json` flag also selects it.
+
+In JSON mode, a command writes its result to stdout as one JSON object. When a
+command fails, it writes one JSON object to stderr. This object is the error
+envelope:
+
+```json
+{"error": {"code": "unreachable", "exit_code": 4,
+           "problem": "Timed out connecting to the box at 10.0.0.5.",
+           "cause": "The box did not answer in time.",
+           "fixes": ["Wait a few seconds and try again."],
+           "lager_version": "0.64.0"}}
+```
+
+Text output does not change. A command that has no JSON form writes text in
+JSON mode.
+
+### Exit Codes
+
+The exit code tells you why a command failed:
+
+| Code | Name | Meaning |
+|------|------|---------|
+| 0 | | Success |
+| 1 | `failure` | A failure that has no more specific code |
+| 2 | `usage` | Incorrect options or arguments, or no box selected |
+| 3 | `not_found` | The box, net, instrument, or driver does not exist |
+| 4 | `unreachable` | The box did not answer |
+| 5 | `timeout` | The operation did not finish in the time limit |
+| 6 | `locked` | Another user holds the box lock |
+| 7 | `declined` | The user answered "no" at a confirmation prompt |
+| 8 | `confirmation_required` | The command needs a confirmation, and nobody can answer |
+| 9 | `not_supported` | The box or instrument does not support the request |
+
+The `Name` column is the `code` field of the error envelope.
+
+`lager python`, `lager exec`, `lager devenv`, and `lager lease` exit with the
+code of the program they run. That code can be any number. Use the error
+envelope to find a failure that comes from lager.
+
+### Confirmations
+
+Commands that change the hardware, such as `lager supply <net> enable`, ask for
+a confirmation. Add `--yes` to skip the question.
+
+The CLI does not ask, and exits with code 8, when one of these is true:
+
+- JSON output is selected.
+- `LAGER_NONINTERACTIVE=1` is set.
+- stdin closes before an answer.
+
+An AI agent must get approval from a human before it adds `--yes`.
+
+With no terminal, `lager` with no command shows help. It does not start the
+interactive terminal.
 
 ## Tips
 

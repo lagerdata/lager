@@ -1,0 +1,417 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""
+Agent mode: what a script or AI agent driving `lager` can rely on.
+
+* `--output json` / `LAGER_OUTPUT=json` select JSON output, and a failure in
+  that mode is one JSON envelope on stderr.
+* Exit codes name the failure (cli.exit_codes), so a caller can tell an
+  unreachable box from a missing net from a refused lock.
+* A confirmation nobody can answer fails fast with exit 8 instead of hanging
+  or reading as success, and a "no" exits 7 instead of 0.
+* Bare `lager` with no terminal prints help instead of opening the REPL.
+"""
+
+import json
+
+import click
+import pytest
+from click.testing import CliRunner
+
+from cli import exit_codes, output
+from cli.errors import LagerError, connection_error, die
+
+
+def _envelope(text):
+    """The one JSON error line in ``text`` (stderr)."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    assert len(lines) == 1, text
+    body = json.loads(lines[0])
+    assert set(body) == {'error'}
+    return body['error']
+
+
+# ---------------------------------------------------------------------------
+# Output mode
+# ---------------------------------------------------------------------------
+
+class TestResolveMode:
+    def test_default_is_text(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        assert output.resolve_mode() == 'text'
+
+    def test_env_selects_json(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        monkeypatch.setenv('LAGER_OUTPUT', 'JSON')
+        assert output.resolve_mode() == 'json'
+
+    def test_unknown_env_value_is_ignored(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        monkeypatch.setenv('LAGER_OUTPUT', 'yaml')
+        assert output.resolve_mode() == 'text'
+
+    @pytest.mark.parametrize('argv', [
+        ['lager', '--output', 'json', 'hello'],
+        ['lager', '--output=json', 'hello'],
+        ['lager', '--debug', '--output', 'json', 'hello'],
+    ])
+    def test_root_option_in_argv_selects_json_before_parsing(self, monkeypatch, argv):
+        monkeypatch.setattr('sys.argv', argv)
+        assert output.resolve_mode() == 'json'
+
+    def test_output_after_the_command_name_is_not_the_root_option(self, monkeypatch):
+        # `lager python t.py --output json` passes --output to the script.
+        monkeypatch.setattr('sys.argv', ['lager', 'python', 't.py', '--output', 'json'])
+        assert output.resolve_mode() == 'text'
+
+    def test_flag_beats_env(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', '--output', 'text', 'hello'])
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        assert output.resolve_mode() == 'text'
+
+    def test_a_commands_json_flag_switches_the_process(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', 'nets', 'show', '--json'])
+        assert output.wants_json(local=False) is False
+        assert output.wants_json(local=True) is True
+        assert output.resolve_mode() == 'json'
+
+
+class TestEmit:
+    def test_json_is_one_compact_object_on_stdout(self, capsys):
+        output.set_mode('json')
+        output.emit({'a': 1}, lambda d: click.echo('human'))
+        out = capsys.readouterr().out
+        assert json.loads(out) == {'a': 1}
+        assert out.count('\n') == 1
+
+    def test_text_calls_the_human_renderer(self, capsys):
+        output.emit({'a': 1}, lambda d: click.echo(f"a is {d['a']}"))
+        assert capsys.readouterr().out == 'a is 1\n'
+
+    def test_json_must_be_an_object(self):
+        output.set_mode('json')
+        with pytest.raises(TypeError):
+            output.emit([1, 2])
+
+
+class TestRootOption:
+    def test_version_as_json(self, lager):
+        result = lager('--output', 'json', '--version')
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == {'version': __import__('cli').__version__}
+
+    def test_mode_does_not_leak_into_the_next_invocation(self, lager):
+        lager('--output', 'json', '--version')
+        result = lager('--version')
+        assert not result.stdout.startswith('{')
+
+
+# ---------------------------------------------------------------------------
+# Error envelope
+# ---------------------------------------------------------------------------
+
+class TestErrorEnvelope:
+    def test_lager_error_in_json_mode(self, capsys):
+        output.set_mode('json')
+        LagerError('Boom.', cause='Because.', fixes=['Do X'],
+                   exit_code=exit_codes.UNREACHABLE).show()
+        err = _envelope(capsys.readouterr().err)
+        assert err['code'] == 'unreachable'
+        assert err['exit_code'] == 4
+        assert err['problem'] == 'Boom.'
+        assert err['cause'] == 'Because.'
+        assert err['fixes'] == ['Do X']
+        assert err['lager_version']
+
+    def test_text_mode_is_unchanged(self, capsys):
+        LagerError('Boom.', fixes=['Do X']).show()
+        err = capsys.readouterr().err
+        assert 'Error: Boom.' in err
+        assert '{' not in err
+
+    def test_explicit_code_overrides_the_derived_one(self, capsys):
+        output.set_mode('json')
+        LagerError('x', code='custom_thing').show()
+        assert _envelope(capsys.readouterr().err)['code'] == 'custom_thing'
+
+    def test_die_uses_the_envelope(self, capsys):
+        output.set_mode('json')
+        with pytest.raises(SystemExit) as exc:
+            die('Gone.', exit_code=exit_codes.NOT_FOUND)
+        assert exc.value.code == 3
+        assert _envelope(capsys.readouterr().err)['code'] == 'not_found'
+
+    def test_usage_error_in_json_mode(self, lager):
+        result = lager('--output', 'json', 'nets', '--no-such-option')
+        assert result.exit_code == 2
+        err = _envelope(result.stderr)
+        assert err['code'] == 'usage'
+        assert 'no-such-option' in err['problem']
+        assert any('--help' in fix for fix in err['fixes'])
+        assert result.stdout == ''
+
+    def test_usage_error_in_text_mode_keeps_clicks_message(self, lager):
+        result = lager('nets', '--no-such-option')
+        assert result.exit_code == 2
+        assert 'Usage:' in result.stderr
+        assert '{' not in result.stderr
+
+    def test_root_usage_error_in_json_mode(self, lager, monkeypatch):
+        # Root options fail to parse before any callback runs, so only the
+        # argv sniff can see --output; CliRunner does not set sys.argv.
+        argv = ['--output', 'json', '--no-such-root-option']
+        monkeypatch.setattr('sys.argv', ['lager', *argv])
+        result = lager(*argv)
+        assert result.exit_code == 2
+        assert _envelope(result.stderr)['code'] == 'usage'
+
+
+# ---------------------------------------------------------------------------
+# Exit codes
+# ---------------------------------------------------------------------------
+
+class TestExitCodeTable:
+    def test_codes_do_not_collide_with_pass_through_codes(self):
+        ours = set(exit_codes.NAMES)
+        assert not ours & {75, 124, 127, 130, 137, 255}
+        assert all(code < 64 for code in ours)
+
+    @pytest.mark.parametrize('message, code', [
+        ('Read timed out.', exit_codes.TIMEOUT),
+        ('[Errno 61] Connection refused', exit_codes.UNREACHABLE),
+        ('Failed to resolve host', exit_codes.UNREACHABLE),
+        ('No route to host', exit_codes.UNREACHABLE),
+        ('something else entirely', exit_codes.UNREACHABLE),
+    ])
+    def test_connection_failures(self, message, code):
+        assert connection_error(OSError(message), host='10.0.0.1').exit_code == code
+
+    def test_unknown_box_is_not_found(self, monkeypatch):
+        import cli.box_storage as bs
+        monkeypatch.setattr(bs, 'list_boxes', lambda: {})
+        assert bs.box_not_found_error('nope').exit_code == exit_codes.NOT_FOUND
+
+    def test_no_box_selected_is_usage(self, monkeypatch):
+        import cli.box_storage as bs
+        from cli.context.core import get_default_box
+        monkeypatch.delenv('LAGER_BOX', raising=False)
+        monkeypatch.setattr(bs, 'list_boxes', lambda: {})
+
+        class _Obj:
+            default_box = None
+
+        class _Ctx:
+            obj = _Obj()
+
+        with pytest.raises(LagerError) as exc:
+            get_default_box(_Ctx())
+        assert exc.value.exit_code == exit_codes.USAGE
+
+    @pytest.mark.parametrize('mode', ['text', 'json'])
+    def test_foreign_lock_exits_locked(self, capsys, mode):
+        from cli.box_storage import _exit_locked
+        output.set_mode(mode)
+        with pytest.raises(SystemExit) as exc:
+            _exit_locked('bench-a', 'someone@host', waited=30)
+        assert exc.value.code == exit_codes.LOCKED
+        err = capsys.readouterr().err
+        if mode == 'json':
+            env = _envelope(err)
+            assert env['code'] == 'locked'
+            assert 'someone@host' in env['problem']
+        else:
+            assert "Error: Box 'bench-a' is locked by someone@host" in err
+            assert 'Gave up after waiting 30s.' in err
+
+    def test_quiet_lock_refusal_prints_nothing(self, capsys):
+        from cli.box_storage import _exit_locked
+        with pytest.raises(SystemExit):
+            _exit_locked('bench-a', 'someone', quiet=True)
+        assert capsys.readouterr().err == ''
+
+
+class TestValidateNetExists:
+    def _run(self, monkeypatch, records, reachable):
+        import cli.core.net_helpers as nh
+        monkeypatch.setattr(nh, 'fetch_nets_checked', lambda box: (records, reachable))
+
+        @click.command()
+        @click.pass_context
+        def cmd(ctx):
+            nh.validate_net_exists(ctx, '10.0.0.1', 'psu9', 'power-supply')
+
+        return CliRunner().invoke(cmd, [])
+
+    def test_missing_net_is_not_found(self, monkeypatch):
+        result = self._run(monkeypatch, [{'name': 'psu1', 'role': 'power-supply'}], True)
+        assert result.exit_code == exit_codes.NOT_FOUND
+        assert "Net 'psu9' with role 'power-supply' not found" in result.stderr
+        assert 'Available power-supply nets: psu1' in result.stderr
+
+    def test_unreachable_box_is_unreachable(self, monkeypatch):
+        result = self._run(monkeypatch, [], False)
+        assert result.exit_code == exit_codes.UNREACHABLE
+        assert 'cannot reach box' in result.stderr
+
+    def test_missing_net_as_json(self, monkeypatch):
+        output.set_mode('json')
+        result = self._run(monkeypatch, [], True)
+        assert result.exit_code == exit_codes.NOT_FOUND
+        env = _envelope(result.stderr)
+        assert env['code'] == 'not_found'
+        assert any('lager nets add' in fix for fix in env['fixes'])
+
+
+# ---------------------------------------------------------------------------
+# Confirmations
+# ---------------------------------------------------------------------------
+
+class TestConfirmHelper:
+    def _run(self, *, yes=False, input=None):
+        @click.command()
+        def cmd():
+            output.confirm('Do it?', yes=yes)
+            click.echo('DONE')
+        return CliRunner().invoke(cmd, [], input=input)
+
+    def test_yes_skips_the_prompt(self):
+        result = self._run(yes=True)
+        assert result.exit_code == 0
+        assert 'Do it?' not in result.output
+        assert 'DONE' in result.output
+
+    def test_approved(self):
+        result = self._run(input='y\n')
+        assert result.exit_code == 0
+        assert 'DONE' in result.output
+
+    def test_declined_exits_declined(self):
+        result = self._run(input='n\n')
+        assert result.exit_code == exit_codes.DECLINED
+        assert 'Aborting' in result.output
+        assert 'DONE' not in result.output
+
+    def test_no_answer_on_stdin_is_confirmation_required(self):
+        result = self._run(input='')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert 'DONE' not in result.output
+
+    def test_noninteractive_never_prompts(self, monkeypatch):
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', '1')
+        result = self._run(input='y\n')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert 'Do it?' not in result.stdout
+        assert '--yes' in result.stderr
+
+    def test_json_mode_never_prompts(self):
+        output.set_mode('json')
+        result = self._run(input='y\n')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert result.stdout == ''
+        assert _envelope(result.stderr)['code'] == 'confirmation_required'
+
+
+@pytest.fixture
+def power(fake_box):
+    fake_box.net('supply1', 'power-supply', instrument='rigol_dp800')
+    return fake_box
+
+
+class TestActuationCommands:
+    def test_supply_enable_without_a_human_sends_nothing(self, lager, power, monkeypatch):
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', '1')
+        result = lager('supply', 'supply1', 'enable')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert power.posts == []
+
+    def test_supply_voltage_with_yes_is_sent(self, lager, power, monkeypatch):
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', '1')
+        result = lager('supply', 'supply1', 'voltage', '3.3', '--yes')
+        assert result.exit_code == 0, result.output
+        assert power.posts
+
+    def test_unmigrated_prompt_at_end_of_input_is_confirmation_required(self, lager, fake_box):
+        # `defaults delete-all` still calls click.confirm itself; the root
+        # group turns its end-of-input Abort into exit 8.
+        lager('defaults', 'add', '--supply-net', 'supply1')
+        result = lager('defaults', 'delete-all', input='')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert '--yes' in result.stderr
+
+
+    def test_a_commands_own_abort_is_not_a_confirmation(self, lager, fake_box):
+        # `boxes add` raises click.Abort after a validation message; that is
+        # not a prompt nobody answered, so it keeps exit 1.
+        result = lager('boxes', 'add', '--name', ' ', '--ip', '10.0.0.1',
+                        '--user', 'benchuser', input='')
+        assert result.exit_code == exit_codes.FAILURE
+        assert 'cannot be empty' in result.output
+
+
+class TestDirectClickPrompts:
+    """Commands that call click.confirm / click.prompt themselves.
+
+    In JSON mode or with LAGER_NONINTERACTIVE the root group stops those
+    prompts before they print, so stdout keeps only the command's output.
+    """
+
+    def test_confirm_in_json_mode_exits_8_and_prints_no_question(self, lager, fake_box):
+        lager('defaults', 'add', '--supply-net', 'supply1')
+        result = lager('--output', 'json', 'defaults', 'delete-all')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+        assert '?' not in result.stdout
+        assert _envelope(result.stderr)['code'] == 'confirmation_required'
+
+    def test_confirm_with_noninteractive_exits_8(self, lager, fake_box, monkeypatch):
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', '1')
+        lager('defaults', 'add', '--supply-net', 'supply1')
+        result = lager('defaults', 'delete-all', input='y\n')
+        assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+
+    def test_prompts_still_work_for_a_human(self, lager, fake_box):
+        lager('defaults', 'add', '--supply-net', 'supply1')
+        result = lager('defaults', 'delete-all', input='y\n')
+        assert result.exit_code == 0
+
+    def test_a_value_prompt_is_a_usage_error(self, monkeypatch):
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', '1')
+        with output.guard_prompts():
+            with pytest.raises(LagerError) as exc:
+                click.prompt('Port')
+        assert exc.value.exit_code == exit_codes.USAGE
+        assert exc.value.problem == 'Input required: Port'
+
+    def test_the_guard_restores_click(self):
+        before = (click.confirm, click.prompt)
+        with output.guard_prompts():
+            assert click.confirm is not before[0]
+        assert (click.confirm, click.prompt) == before
+
+
+class TestMissingNetBeforeTheQuestion:
+    """A missing net exits 3 before lager asks about it."""
+
+    @pytest.mark.parametrize('group,action', [
+        ('supply', 'enable'), ('supply', 'disable'),
+        ('battery', 'enable'), ('battery', 'disable'),
+    ])
+    def test_missing_net_is_not_found_not_a_confirmation(self, lager, fake_box, group, action):
+        result = lager('--output', 'json', group, 'nosuch', action, '--box', 'bench-a')
+        assert result.exit_code == exit_codes.NOT_FOUND
+        assert _envelope(result.stderr)['code'] == 'not_found'
+        assert fake_box.posts == []
+
+
+# ---------------------------------------------------------------------------
+# Bare `lager`
+# ---------------------------------------------------------------------------
+
+def test_bare_lager_without_a_terminal_prints_help_not_the_repl(lager, monkeypatch):
+    import cli.main as m
+
+    def _no_repl():
+        raise AssertionError('the REPL must not start without a terminal')
+    monkeypatch.setattr(m, '_launch_terminal', _no_repl)
+    result = lager()
+    assert result.exit_code == 0
+    assert 'Usage:' in result.output

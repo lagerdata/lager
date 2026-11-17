@@ -262,7 +262,7 @@ class TestTopLevelFunnel:
         code = self._run_with(monkeypatch,
                               ConnectionRefusedError('[Errno 61] Connection refused'))
         err = plain(capsys.readouterr().err)
-        assert code == 1
+        assert code == 4  # exit_codes.UNREACHABLE
         assert 'refused' in err.lower()
 
     def test_lager_error_uses_own_rendering(self, monkeypatch, capsys):

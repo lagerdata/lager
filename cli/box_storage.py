@@ -634,6 +634,34 @@ def _lock_held_by_self(locked_by):
 _lock_check_unsupported_warned = set()
 
 
+def _exit_locked(display, holder, *, waited=0, quiet=False):
+    """Report a box held by someone else and exit with ``exit_codes.LOCKED``.
+
+    Text mode prints the same lines as before; JSON output mode prints the
+    error envelope instead. ``quiet`` suppresses both.
+    """
+    import click
+    from . import exit_codes
+    from .output import resolve_mode, echo_error_envelope
+
+    fix = f"To force unlock: lager boxes unlock --box {display} --force"
+    if not quiet:
+        if resolve_mode() == 'json':
+            echo_error_envelope(
+                f"Box '{display}' is locked by {holder}",
+                exit_code=exit_codes.LOCKED,
+                cause=f"Gave up after waiting {waited}s." if waited > 0 else None,
+                fixes=[fix],
+            )
+        else:
+            click.secho(f"Error: Box '{display}' is locked by {holder}",
+                        fg='red', err=True)
+            if waited > 0:
+                click.echo(f"Gave up after waiting {waited}s.", err=True)
+            click.echo(fix, err=True)
+    raise SystemExit(exit_codes.LOCKED)
+
+
 def _check_box_lock(ip, box_name, read_only=False):
     """Check if a box is locked by another user. Exits if locked.
 
@@ -681,15 +709,7 @@ def _check_box_lock(ip, box_name, read_only=False):
                             fg='yellow', err=True,
                         )
                         return
-                    click.secho(
-                        f"Error: Box '{display}' is locked by {display_user}",
-                        fg='red', err=True,
-                    )
-                    click.echo(
-                        f"To force unlock: lager boxes unlock --box {display} --force",
-                        err=True,
-                    )
-                    raise SystemExit(1)
+                    _exit_locked(display, display_user)
     except (requests.exceptions.RequestException, SystemExit) as e:
         if isinstance(e, SystemExit):
             raise
@@ -1080,21 +1100,8 @@ def acquire_box_lock(
 
             now = time.monotonic()
             if now >= deadline:
-                if not quiet:
-                    display_other = format_lock_user(other)
-                    click.secho(
-                        f"Error: Box '{display}' is locked by {display_other}",
-                        fg='red', err=True,
-                    )
-                    if wait_seconds > 0:
-                        click.echo(
-                            f"Gave up after waiting {wait_seconds}s.", err=True,
-                        )
-                    click.echo(
-                        f"To force unlock: lager boxes unlock --box {display} --force",
-                        err=True,
-                    )
-                raise SystemExit(1)
+                _exit_locked(display, format_lock_user(other),
+                             waited=wait_seconds, quiet=quiet)
 
             if not waited_message_printed and not quiet:
                 remaining = int(deadline - now)
@@ -2059,6 +2066,7 @@ def box_not_found_error(box_name):
     add the new one. Shared by every box-resolution path so the message is
     identical no matter which command hit it.
     """
+    from . import exit_codes
     from .errors import LagerError
 
     saved_boxes = list_boxes()
@@ -2078,6 +2086,7 @@ def box_not_found_error(box_name):
             f'Add it: lager boxes add --name {box_name} --ip [IP_ADDRESS] --user [USERNAME]',
             'Or use an existing name / an IP address with --box.',
         ],
+        exit_code=exit_codes.NOT_FOUND,
     )
 
 

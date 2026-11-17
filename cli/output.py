@@ -1,0 +1,251 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+    lager.output
+
+    Output mode for the CLI: human text, or JSON for scripts and AI agents.
+
+    The mode comes from, in order:
+
+    1. the root option ``lager --output json <command>``,
+    2. a command's own ``--json`` flag (which switches the whole invocation,
+       so a failure after that point is reported as JSON too),
+    3. the ``LAGER_OUTPUT`` environment variable (``text`` or ``json``),
+    4. ``text``.
+
+    In JSON mode, a command's result is one JSON object on stdout, and a
+    failure is one JSON object on stderr -- the *error envelope*::
+
+        {"error": {"code": "unreachable", "exit_code": 4,
+                   "problem": "...", "cause": "...", "fixes": ["..."],
+                   "lager_version": "0.64.0"}}
+
+    ``code`` and ``exit_code`` come from :mod:`cli.exit_codes`. Text mode
+    output is unchanged.
+"""
+import json
+import os
+import sys
+
+import click
+
+from . import exit_codes
+
+MODES = ('text', 'json')
+
+#: Set by the root ``--output`` option or a command's ``--json`` flag.
+_mode_override = None
+
+
+def set_mode(mode):
+    """Fix the output mode for the rest of this process."""
+    global _mode_override
+    if mode not in MODES:
+        raise ValueError(f'unknown output mode: {mode!r}')
+    _mode_override = mode
+
+
+def reset_mode():
+    """Forget any mode set by :func:`set_mode` (used by tests)."""
+    global _mode_override
+    _mode_override = None
+
+
+def _argv_mode(argv):
+    """The root ``--output`` value from argv, or ``None``.
+
+    Read straight from argv so an error raised before Click has parsed the
+    root options is still rendered in the mode the caller asked for. Only
+    the options ahead of the first command name count: ``--output`` further
+    right belongs to a subcommand (or to a script ``lager python`` runs).
+    """
+    for i, token in enumerate(argv):
+        if token == '--output':
+            return argv[i + 1] if i + 1 < len(argv) else None
+        if token.startswith('--output='):
+            return token.split('=', 1)[1]
+        if not token.startswith('-'):
+            return None
+    return None
+
+
+def resolve_mode():
+    """The output mode in effect: ``'text'`` or ``'json'``."""
+    if _mode_override:
+        return _mode_override
+    mode = _argv_mode(sys.argv[1:])
+    if mode in MODES:
+        return mode
+    env = (os.environ.get('LAGER_OUTPUT') or '').strip().lower()
+    if env in MODES:
+        return env
+    return 'text'
+
+
+def wants_json(local=False):
+    """True when this command should print JSON.
+
+    ``local`` is the command's own ``--json`` flag. Passing it as true also
+    switches the process to JSON mode, so a later error is an envelope.
+    """
+    if local:
+        set_mode('json')
+        return True
+    return resolve_mode() == 'json'
+
+
+def emit(data, human=None, *, local_json=False):
+    """Print a command's result.
+
+    In JSON mode, write ``data`` (a dict) as one compact JSON line on stdout.
+    Otherwise call ``human(data)``, or pretty-print ``data`` if no ``human``
+    renderer is given.
+    """
+    if wants_json(local_json):
+        if not isinstance(data, dict):
+            raise TypeError('JSON output must be a top-level object')
+        click.echo(json.dumps(data, default=str))
+    elif human is not None:
+        human(data)
+    else:
+        click.echo(json.dumps(data, indent=2, default=str))
+
+
+def _truthy(value):
+    return (value or '').strip().lower() not in ('', '0', 'false', 'no', 'off')
+
+
+def prompts_allowed():
+    """False when lager must never stop to ask a question.
+
+    That is JSON mode (a prompt would corrupt the output an agent parses) or
+    ``LAGER_NONINTERACTIVE=1``. Otherwise lager still prompts, reading the
+    answer from stdin even when it is a pipe (``yes | lager ...``).
+    """
+    return resolve_mode() != 'json' and not _truthy(os.environ.get('LAGER_NONINTERACTIVE'))
+
+
+def stdin_is_tty():
+    """True when stdin is a terminal a human can type into."""
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (ValueError, OSError):
+        # A closed or detached stdin.
+        return False
+
+
+def stdout_is_tty():
+    try:
+        return sys.stdout is not None and sys.stdout.isatty()
+    except (ValueError, OSError):
+        return False
+
+
+def confirmation_required_error(prompt=None):
+    """The LagerError for a confirmation nobody is there to give."""
+    from .errors import LagerError
+    return LagerError(
+        f'Confirmation required: {prompt}' if prompt else 'Confirmation required.',
+        cause='This command asks before it acts, and there is no one to answer.',
+        fixes=['Re-run with --yes once a human has approved this action.'],
+        exit_code=exit_codes.CONFIRMATION_REQUIRED,
+    )
+
+
+def error_envelope(problem, *, exit_code=exit_codes.FAILURE, code=None,
+                   cause=None, fixes=None):
+    """The JSON error envelope as a dict."""
+    from . import __version__
+    body = {
+        'code': code or exit_codes.name_for(exit_code),
+        'exit_code': exit_code,
+        'problem': problem,
+    }
+    if cause:
+        body['cause'] = cause
+    body['fixes'] = list(fixes or [])
+    body['lager_version'] = __version__
+    return {'error': body}
+
+
+def echo_error_envelope(problem, **kwargs):
+    """Write the error envelope as one line on stderr."""
+    click.echo(json.dumps(error_envelope(problem, **kwargs), default=str), err=True)
+
+
+def input_required_error(prompt=None):
+    """The LagerError for a value prompt nobody is there to answer."""
+    from .errors import LagerError
+    text = str(prompt).strip().rstrip(':').strip() if prompt else ''
+    return LagerError(
+        f'Input required: {text}' if text else 'Input required.',
+        cause='This command asks for a value, and there is no one to answer.',
+        fixes=['Pass the value as an option. See the command --help.'],
+        exit_code=exit_codes.USAGE,
+    )
+
+
+class guard_prompts:
+    """Stop every Click prompt when prompts are not allowed.
+
+    ``confirm()`` above is the helper commands should use, but many older
+    commands call ``click.confirm`` and ``click.prompt`` directly. In JSON
+    mode those would print the question on stdout, in the middle of the
+    output an agent parses. Inside this block, while ``prompts_allowed()``
+    is false, ``click.confirm`` fails with ``CONFIRMATION_REQUIRED`` (8) and
+    ``click.prompt`` fails with ``USAGE`` (2), and neither prints anything.
+    When prompts are allowed they behave as usual.
+    """
+
+    def __enter__(self):
+        import click.termui as termui
+        self._saved = (click.confirm, click.prompt, termui.confirm, termui.prompt)
+        real_confirm, real_prompt = termui.confirm, termui.prompt
+
+        def guarded_confirm(text, *args, **kwargs):
+            if not prompts_allowed():
+                raise confirmation_required_error(str(text).strip() or None)
+            return real_confirm(text, *args, **kwargs)
+
+        def guarded_prompt(text, *args, **kwargs):
+            if not prompts_allowed():
+                raise input_required_error(text)
+            return real_prompt(text, *args, **kwargs)
+
+        click.confirm = termui.confirm = guarded_confirm
+        click.prompt = termui.prompt = guarded_prompt
+        return self
+
+    def __exit__(self, *exc):
+        import click.termui as termui
+        click.confirm, click.prompt, termui.confirm, termui.prompt = self._saved
+        return False
+
+
+def confirm(prompt, *, yes=False, default=False, declined_message='Aborting'):
+    """Ask the human to approve an action; return only if they do.
+
+    * ``yes`` true (the command's ``--yes`` flag): approve without asking.
+    * Prompts not allowed (JSON mode, ``LAGER_NONINTERACTIVE``): fail with
+      ``CONFIRMATION_REQUIRED`` (8) without printing the prompt.
+    * stdin ends before an answer: also ``CONFIRMATION_REQUIRED``.
+    * The human answers "no": print ``declined_message`` and exit
+      ``DECLINED`` (7).
+    """
+    if yes:
+        return True
+    if not prompts_allowed():
+        raise confirmation_required_error(prompt)
+    try:
+        answer = click.confirm(prompt, default=default)
+    except click.Abort as exc:
+        # End of input (EOFError as context) rather than Ctrl-C at a terminal.
+        if isinstance(exc.__context__, EOFError) and not stdin_is_tty():
+            raise confirmation_required_error(prompt) from None
+        raise
+    if answer:
+        return True
+    if declined_message:
+        click.echo(declined_message)
+    raise click.exceptions.Exit(exit_codes.DECLINED)

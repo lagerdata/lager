@@ -121,6 +121,53 @@ def _decode_environment():
             os.environ[key] = urllib.parse.unquote(os.environ[key])
 
 
+class _agent_error_translation:
+    """Report two Click failure kinds in a form scripts and agents can use.
+
+    * A usage error (bad option, missing argument) in JSON output mode
+      becomes the JSON error envelope, still exiting 2. Text mode keeps
+      Click's own usage message.
+    * ``click.Abort`` from a prompt that hit end-of-input, with no terminal
+      on stdin, exits ``CONFIRMATION_REQUIRED`` (8) with a hint to
+      re-run with ``--yes``, instead of a bare "Aborted!" and exit 1 that
+      cannot be told apart from any other failure.
+    """
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        from .errors import LagerError
+        from .output import resolve_mode, stdin_is_tty, confirmation_required_error
+        from . import exit_codes
+
+        if exc is None:
+            return False
+        if isinstance(exc, click.UsageError) and resolve_mode() == 'json':
+            fixes = []
+            if exc.ctx is not None:
+                fixes.append(f'See the usage: {exc.ctx.command_path} --help')
+            raise LagerError(
+                exc.format_message(), fixes=fixes,
+                exit_code=exc.exit_code, code=exit_codes.name_for(exit_codes.USAGE),
+            ) from exc
+        if isinstance(exc, click.Abort) and _abort_was_end_of_input(exc) \
+                and not stdin_is_tty():
+            raise confirmation_required_error() from exc
+        return False
+
+
+def _abort_was_end_of_input(exc):
+    """True when ``click.Abort`` came from a prompt that read end-of-input.
+
+    Click's prompts raise ``Abort() from None`` on EOFError: the cause is
+    hidden but the EOFError stays as ``__context__``. A command's own
+    ``raise click.Abort()`` after a validation message has no such context,
+    and keeps its plain "Aborted!" and exit 1.
+    """
+    return isinstance(exc.__context__, EOFError)
+
+
 class SectionedGroup(CommandFirstUsageMixin, click.Group):
     """Root CLI group that lists commands under category headings.
 
@@ -150,6 +197,17 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
                                    "install-wheel", "binaries", "logs",
                                    "terminal"]),
     ]
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        # Root option parsing (`lager --bogus`) fails here, before invoke.
+        with _agent_error_translation():
+            return super().make_context(info_name, args, parent=parent, **extra)
+
+    def invoke(self, ctx):
+        # Subcommand parsing and every command body run inside here.
+        from .output import guard_prompts
+        with _agent_error_translation(), guard_prompts():
+            return super().invoke(ctx)
 
     def resolve_command(self, ctx, args):
         """Resolve built-in commands as usual; fall back to custom drivers.
@@ -214,8 +272,11 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
 @click.option('--version', 'see_version', is_flag=True, help='See package version')
 @click.option('--debug', 'debug', is_flag=True, help='Show debug output', default=False)
 @click.option('--colorize', 'colorize', is_flag=True, help='Enable colored terminal output', default=False)
+@click.option('--output', 'output_mode', type=click.Choice(['text', 'json']), default=None,
+              help='Output format. json: results as one JSON object on stdout, '
+                   'errors as one JSON object on stderr. Default: $LAGER_OUTPUT, else text.')
 @click.option('--interpreter', '-i', required=False, default=None, help='Select a specific interpreter / user interface', hidden=True)
-def cli(ctx=None, see_version=None, debug=False, colorize=False, interpreter=None):
+def cli(ctx=None, see_version=None, debug=False, colorize=False, output_mode=None, interpreter=None):
     """
         Lager CLI
     """
@@ -224,12 +285,22 @@ def cli(ctx=None, see_version=None, debug=False, colorize=False, interpreter=Non
     if os.getenv('LAGER_DECODE_ENV'):
         _decode_environment()
 
+    # Each invocation starts from the flag/env; a JSON mode set by an earlier
+    # in-process invocation (the REPL, tests) must not leak into this one.
+    from .output import reset_mode, set_mode
+    reset_mode()
+    if output_mode:
+        set_mode(output_mode)
+
     if see_version:
-        click.echo(__version__)
+        from .output import emit
+        emit({'version': __version__}, lambda data: click.echo(data['version']))
         click.get_current_context().exit(0)
     if ctx.invoked_subcommand is None:
-        # Launch interactive terminal when no subcommand is given
-        if not _launch_terminal():
+        # Launch the interactive terminal only for a human at a terminal. A
+        # script or agent (no TTY) would hang in the REPL; give it help.
+        from .output import stdin_is_tty, stdout_is_tty
+        if not (stdin_is_tty() and stdout_is_tty()) or not _launch_terminal():
             click.echo(ctx.get_help())
     else:
         setup_context(ctx, debug, colorize, interpreter)
@@ -300,8 +371,10 @@ cli.add_command(terminal_cmd)
 
 def _schedule_update_check(ctx):
     """Start a background update check and register a close callback to show the result."""
-    # Skip in CI or when explicitly disabled
-    if os.getenv('CI') or os.getenv('LAGER_NO_UPDATE_CHECK'):
+    # Skip in CI, when explicitly disabled, and in JSON output mode, where
+    # the notice would land in output a script or agent parses.
+    from .output import resolve_mode
+    if os.getenv('CI') or os.getenv('LAGER_NO_UPDATE_CHECK') or resolve_mode() == 'json':
         return
     thread, result_holder = start_background_check()
     ctx.call_on_close(lambda: notify_if_update_available(__version__, thread, result_holder))

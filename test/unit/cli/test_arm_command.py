@@ -57,7 +57,7 @@ class TestReadAndSavePosition(_ArmCommandTest):
     def test_declining_the_prompt_sends_nothing(self):
         result, output = _invoke(
             ['arm1', 'read-and-save-position', '--box', 'DEMO'], input='n\n')
-        assert result.exit_code == 0
+        assert result.exit_code == 7  # exit_codes.DECLINED
         assert 'M889' in output
         assert 'Aborting' in output
         self.post.assert_not_called()
@@ -124,7 +124,7 @@ class TestDisableMotor(_ArmCommandTest):
     def test_declining_the_prompt_sends_nothing(self):
         result, output = _invoke(['arm1', 'disable-motor', '--box', 'DEMO'],
                                  input='n\n')
-        assert result.exit_code == 0
+        assert result.exit_code == 7  # exit_codes.DECLINED
         assert 'goes limp' in output
         assert 'Aborting' in output
         self.post.assert_not_called()

@@ -5,6 +5,21 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _output_mode_reset(monkeypatch):
+    """Start every test in text mode with prompts allowed.
+
+    The output mode is process-wide (see cli.output); a test that switches it
+    to JSON must not change how the next test's command renders.
+    """
+    from cli import output
+    monkeypatch.delenv('LAGER_OUTPUT', raising=False)
+    monkeypatch.delenv('LAGER_NONINTERACTIVE', raising=False)
+    output.reset_mode()
+    yield
+    output.reset_mode()
+
+
+@pytest.fixture(autouse=True)
 def _gateway_login_store_off_the_real_home(tmp_path_factory, monkeypatch):
     """Keep every test away from the developer's own gateway login.
 

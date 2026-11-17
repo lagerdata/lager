@@ -176,6 +176,9 @@ def test_terminal_without_its_dependencies_exits_non_zero(lager, monkeypatch):
 
 def test_bare_lager_without_terminal_dependencies_shows_help(lager, monkeypatch):
     monkeypatch.setitem(sys.modules, "cli.terminal.ui.repl", None)
+    # A human at a terminal: lager tries the REPL first.
+    monkeypatch.setattr("cli.output.stdin_is_tty", lambda: True)
+    monkeypatch.setattr("cli.output.stdout_is_tty", lambda: True)
     result = lager()
     assert result.exit_code == 0
     assert "Showing help instead" in result.output

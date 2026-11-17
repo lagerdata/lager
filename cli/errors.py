@@ -29,6 +29,8 @@ import sys
 
 import click
 
+from . import exit_codes
+
 
 def _debug_enabled():
     """True when the user asked for raw/technical output.
@@ -106,20 +108,32 @@ class LagerError(click.ClickException):
         raw:       The underlying exception/text, shown only under --debug.
     """
 
-    def __init__(self, problem, *, cause=None, fixes=None, exit_code=1, raw=None):
+    def __init__(self, problem, *, cause=None, fixes=None, exit_code=1, raw=None,
+                 code=None):
         super().__init__(problem)
         self.problem = problem
         self.cause = cause
         self.fixes = list(fixes) if fixes else []
         self.exit_code = exit_code
         self.raw = raw
+        # Machine-readable name for the JSON envelope; derived from
+        # ``exit_code`` (see cli.exit_codes) unless given.
+        self.code = code
 
     def format_message(self):
         # Used by Click in a few code paths that stringify the exception.
         return render_error(self.problem, self.cause, self.fixes, raw=self.raw)
 
     def show(self, file=None):
-        # Click calls this in standalone mode; write the full styled block.
+        # Click calls this in standalone mode. In JSON output mode write the
+        # one-line error envelope instead of the styled block.
+        from .output import resolve_mode, echo_error_envelope
+        if resolve_mode() == 'json':
+            echo_error_envelope(
+                self.problem, exit_code=self.exit_code, code=self.code,
+                cause=self.cause, fixes=self.fixes,
+            )
+            return
         click.echo(self.format_message(), err=True)
 
     def die(self):
@@ -134,14 +148,15 @@ class LagerError(click.ClickException):
         sys.exit(self.exit_code)
 
 
-def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None):
+def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None, code=None):
     """Print an actionable error to stderr and exit the process.
 
     A convenience for the many call sites that today do a red ``secho``
     followed by ``ctx.exit(1)``. Equivalent to raising :class:`LagerError`,
     but usable where raising would be awkward (e.g. deep in a callback).
     """
-    click.echo(render_error(problem, cause, fixes, raw=raw), err=True)
+    LagerError(problem, cause=cause, fixes=fixes, exit_code=exit_code, raw=raw,
+               code=code).show()
     sys.exit(exit_code)
 
 
@@ -195,6 +210,7 @@ def connection_error(exc, host=None):
                 f'Confirm it is reachable: lager hello {box}'.rstrip(),
             ],
             raw=exc,
+            exit_code=exit_codes.TIMEOUT,
         )
 
     if 'connection refused' in text or 'errno 111' in text or 'errno 61' in text:
@@ -206,6 +222,7 @@ def connection_error(exc, host=None):
                 f'Restart the service: lager ssh {box} then sudo docker restart lager',
             ],
             raw=exc,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     if ('name or service not known' in text
@@ -221,6 +238,7 @@ def connection_error(exc, host=None):
                 'If using a Tailscale/VPN hostname, make sure the VPN is connected.',
             ],
             raw=exc,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     if 'no route to host' in text or 'network is unreachable' in text:
@@ -232,6 +250,7 @@ def connection_error(exc, host=None):
                 'If the box is remote, connect your VPN/Tailscale and retry.',
             ],
             raw=exc,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     # Generic fallback: still better than a bare traceback.
@@ -243,6 +262,7 @@ def connection_error(exc, host=None):
             'Check your network/VPN connection and the box IP (lager boxes).',
         ],
         raw=exc,
+        exit_code=exit_codes.UNREACHABLE,
     )
 
 
@@ -308,6 +328,7 @@ def ssh_error(stderr, ip, user=None):
                 'Confirm SSH is running and port 22 is not firewalled.',
             ],
             raw=stderr or None,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     if 'no route to host' in text or 'network is unreachable' in text:
@@ -316,6 +337,7 @@ def ssh_error(stderr, ip, user=None):
             cause='The box is on a network this machine cannot currently reach.',
             fixes=['Confirm the box is powered on and on the same network (or connect your VPN).'],
             raw=stderr or None,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     if ('could not resolve' in text
@@ -326,6 +348,7 @@ def ssh_error(stderr, ip, user=None):
             cause='DNS returned no address for the box hostname.',
             fixes=['Check the spelling, or use the box IP address. List boxes: lager boxes'],
             raw=stderr or None,
+            exit_code=exit_codes.UNREACHABLE,
         )
 
     if 'host key verification failed' in text:
