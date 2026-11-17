@@ -46,6 +46,9 @@ if __name__ == "__main__":
         package_data={
             'cli.deployment.scripts': ['*.sh'],
             'cli.deployment.security': ['*.sh'],
+            # The agent guide `lager agent` installs (see cli/agent/).
+            'cli.agent': ['skill/lager/*.md', 'skill/lager/references/*.md',
+                          'templates/*.md'],
         },
         include_package_data=True,
         install_requires='''

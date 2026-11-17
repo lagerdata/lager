@@ -51,6 +51,7 @@
                 "pages": [
                   "source/reference/cli/overview",
                   "source/reference/cli/terminal",
+                  "source/reference/cli/agent",
                   "source/reference/cli/hello",
                   "source/reference/cli/boxes",
                   "source/reference/cli/locking",
@@ -577,6 +578,7 @@
                 "pages": [
                   "source/zh/reference/cli/overview",
                   "source/zh/reference/cli/terminal",
+                  "source/zh/reference/cli/agent",
                   "source/zh/reference/cli/hello",
                   "source/zh/reference/cli/boxes",
                   "source/zh/reference/cli/locking",

@@ -148,3 +148,18 @@ jobs:
           "$RUNNER_TEMP/sdistenv/bin/python" tools/check_imports.py \
             --package cli --baseline tools/packaging_import_baseline.txt
         shell: bash
+
+      - name: The wheel and sdist ship the agent guide
+        # `lager agent` reads its skill files from package data
+        # (cli/agent/skill/, cli/agent/templates/). A setup.py package_data
+        # change drops them without any import failing, so print every topic
+        # from both installed artifacts.
+        run: |
+          for env in wheelenv sdistenv; do
+            for topic in $("$RUNNER_TEMP/$env/bin/lager" agent guide --list); do
+              out=$("$RUNNER_TEMP/$env/bin/lager" agent guide --topic "$topic")
+              [ -n "$out" ] || { echo "$env: agent guide topic '$topic' is empty" >&2; exit 1; }
+            done
+            echo "$env: every agent guide topic prints"
+          done
+        shell: bash

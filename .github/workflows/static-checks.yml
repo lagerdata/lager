@@ -292,6 +292,17 @@ jobs:
         run: python tools/check_docs.py
         shell: bash
 
+      # The agent skill bundled in the wheel (cli/agent/skill/) carries a
+      # command reference generated from the click tree, with each command's
+      # safety class from cli/agent/safety.py. Fails when the reference is
+      # stale, when a command is unclassified, or when the table names a
+      # command that is gone -- so an agent is never told a command is safe
+      # that nobody classified.
+      - name: Agent command reference matches the CLI
+        if: always()
+        run: python tools/gen_agent_commands.py --check
+        shell: bash
+
       # The two checks above ask whether the docs are CORRECT. This asks whether
       # they are CONSISTENT: one spelling per term, American spelling, approved
       # modals, and a sentence-length cap. The rules are docs/STYLE.md, derived

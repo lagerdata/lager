@@ -225,6 +225,9 @@ The CLI does not ask, and exits with code 8, when one of these is true:
 - `LAGER_NONINTERACTIVE=1` is set.
 - stdin closes before an answer.
 
+In the same conditions, a command that asks for a value exits with code 2.
+Give the value as an option.
+
 An AI agent must get approval from a human before it adds `--yes`.
 
 With no terminal, `lager` with no command shows help. It does not start the

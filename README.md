@@ -151,6 +151,22 @@ Exact model numbers, channel counts, and the command each maps to are in the
 [Supported Instruments reference](https://docs.lagerdata.com/source/supported-instruments/supported-instruments),
 which is the authoritative list.
 
+## AI Coding Agents
+
+An AI coding agent such as Claude Code, Codex, or Cursor can drive the `lager`
+CLI. Give it the bundled guide:
+
+```bash
+lager agent install                 # Claude Code skill for this repository
+lager agent install --target all    # also AGENTS.md (Codex) and a Cursor rule
+```
+
+The guide tells the agent to name the box, to use JSON output, and to put a time
+limit on each stream. It also tells the agent to ask a human before a command that
+changes the bench. `lager --output json` gives results and errors as JSON, and the
+exit code tells why a command failed. See the
+[`lager agent` reference](https://docs.lagerdata.com/source/reference/cli/agent).
+
 ## AI Agents (MCP)
 
 Every box runs an [MCP](https://modelcontextprotocol.io) server on port 8100. An
