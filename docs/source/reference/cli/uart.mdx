@@ -35,6 +35,10 @@ lager uart [NETNAME] [OPTIONS]
 | `--echo` / `--no-echo` | Interactive mode: whether the device echoes each command back (default: `--echo`) |
 | `--sessions` | List the UART sessions that hold a net, then exit |
 | `--force` | Take over the net if another session holds it |
+| `--duration SECONDS` | Read for this time, then exit |
+| `--until REGEX` | Read until the received text matches this regular expression, then exit |
+| `--max-bytes N` | Exit after the command prints this number of bytes |
+| `--send TEXT` | Write `TEXT` and the line ending to the port, then read |
 
 ---
 
@@ -49,6 +53,27 @@ lager uart SERIAL1 --box my-lager-box
 # With specific baudrate
 lager uart SERIAL1 --baudrate 115200
 ```
+
+### Bounded Reads (Scripts and AI Agents)
+
+A read with no limit continues until you push Ctrl+C. A script or an AI agent
+must set a limit, so that the command stops on its own:
+
+```bash
+# Read for 5 seconds
+lager uart SERIAL1 --duration 5 --box my-lager-box
+
+# Send a command, and read until the reply appears (10 seconds maximum)
+lager uart SERIAL1 --send 'version' --until 'v[0-9.]+' --duration 10 --box my-lager-box
+```
+
+The exit code is 0 when `--until` finds a match, or when the time limit or the
+byte limit ends the read. If `--until` finds no match before `--duration` ends,
+the exit code is 5. If the box closes the session before a limit, the exit code
+is 1. `--send` needs a limit. These options do not operate with `--interactive`.
+
+`--send` writes to the device. An AI agent must get approval from a human
+before it uses `--send`.
 
 ### Interactive Mode
 
