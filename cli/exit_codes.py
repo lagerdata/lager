@@ -45,6 +45,9 @@ DECLINED = 7
 CONFIRMATION_REQUIRED = 8
 #: The box, instrument, or this command does not support the request.
 NOT_SUPPORTED = 9
+#: ``LAGER_READ_ONLY`` is set and this command is not a read. A human runs
+#: it, or unsets the variable.
+READ_ONLY = 10
 
 #: Stable machine-readable names, used as ``error.code`` in the JSON envelope.
 NAMES = {
@@ -57,6 +60,7 @@ NAMES = {
     DECLINED: 'declined',
     CONFIRMATION_REQUIRED: 'confirmation_required',
     NOT_SUPPORTED: 'not_supported',
+    READ_ONLY: 'read_only',
 }
 
 

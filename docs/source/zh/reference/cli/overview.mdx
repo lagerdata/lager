@@ -200,6 +200,7 @@ lager adc adc1
 | 7 | `declined` | 用户在确认提示中回答了"否" |
 | 8 | `confirmation_required` | 命令需要确认，但没有人可以回答 |
 | 9 | `not_supported` | Box 或仪器不支持该请求 |
+| 10 | `read_only` | 设置了 `LAGER_READ_ONLY`，而该命令不是读取命令 |
 
 `名称` 一列就是错误信封中的 `code` 字段。
 
@@ -220,6 +221,14 @@ lager adc adc1
 AI 智能体必须先获得人的批准，才能添加 `--yes`。
 
 在没有终端的情况下，不带命令的 `lager` 会显示帮助，而不会启动交互式终端。
+
+### 只读模式
+
+设置 `LAGER_READ_ONLY=1` 后，只运行读取命令。其他任何命令都会在执行任何操作之前以退出码 10 退出，其中包括 `lager python`，因为脚本可能改变测试台。`lager agent guide --topic commands` 会显示哪些命令是读取命令。
+
+有两个命令取决于其选项。`lager supply <net> voltage` 和 `lager supply <net> current` 在不提供值时是读取。`lager uart` 是读取，但带 `--send`、`--interactive` 或 `--force` 时会被拒绝。
+
+在不得改变测试台的 AI 智能体会话中使用它。`--help` 和 `--version` 仍然可用。
 
 ## 提示
 
