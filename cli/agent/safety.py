@@ -19,9 +19,10 @@
     * ``interactive`` -- needs a human at a terminal (a TUI, a shell, an
                          editor). An agent does not run it.
 
-    The table is the source for the skill's safety section and the generated
-    command reference (``tools/gen_agent_commands.py``), which fails when a
-    command is missing here, so a new command cannot ship unclassified.
+    The table is the source for the skill's safety section, the generated
+    command reference (``tools/gen_agent_commands.py``, which fails when a
+    command is missing here, so a new command cannot ship unclassified), and
+    ``LAGER_READ_ONLY`` (:mod:`cli.agent.read_only`), which runs only ``read``.
 """
 
 READ = 'read'
@@ -471,6 +472,40 @@ NOTES = {
 }
 
 
+#: Commands classed ``actuate`` that only read when every one of these
+#: parameters is left out (``lager supply NET voltage`` reads the voltage).
+READS_WITHOUT = {
+    'supply voltage': ('value', 'ocp', 'ovp'),
+    'supply current': ('value', 'ocp', 'ovp'),
+}
+
+#: Commands classed ``read`` that change something when any of these
+#: parameters is given (``lager uart NET --send TEXT`` writes to the device).
+ACTUATES_WITH = {
+    'uart': ('send', 'interactive', 'force'),
+}
+
+
 def classify(path):
     """The safety class of a command path, or ``None`` if unclassified."""
     return SAFETY.get(path)
+
+
+def _given(value):
+    return value is not None and value is not False and value != ()
+
+
+def classify_call(path, params):
+    """The safety class of one call: a command path and its parsed parameters.
+
+    Same as :func:`classify`, except for the commands in ``READS_WITHOUT`` and
+    ``ACTUATES_WITH``, whose class depends on what was passed.
+    """
+    cls = classify(path)
+    if cls == ACTUATE and path in READS_WITHOUT:
+        if not any(_given(params.get(name)) for name in READS_WITHOUT[path]):
+            return READ
+    if cls == READ and path in ACTUATES_WITH:
+        if any(_given(params.get(name)) for name in ACTUATES_WITH[path]):
+            return ACTUATE
+    return cls

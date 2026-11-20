@@ -62,6 +62,10 @@ Some `actuate` commands never prompt (`debug flash`, `gpo`, `i2c write`,
 `usb cycle`). The CLI will not stop you, so the class is the rule, not the
 prompt.
 
+If `LAGER_READ_ONLY=1` is set, lager itself refuses every command that is
+not a read, including `lager python`, with exit 10. Do not unset it or work
+around it: tell the human which command you need and why.
+
 Respect the limits in the net metadata (`test_hints`, `purpose`). If a hint
 says "never above 3.6 V", do not ask for 5 V.
 
@@ -158,6 +162,7 @@ lager debug SWD flash --hex build/app.hex --box BOX            # after approval
 | 7 | `declined` | The human said no | Stop that action |
 | 8 | `confirmation_required` | Needs approval | Ask the human, then add `--yes` |
 | 9 | `not_supported` | Box or instrument cannot do it | Report it |
+| 10 | `read_only` | `LAGER_READ_ONLY` is set and this is not a read | Tell the human; do not unset it |
 
 `lager python`, `lager exec` and `lager lease` exit with the code of what they
 ran. There, a JSON error envelope on stderr means lager itself failed.

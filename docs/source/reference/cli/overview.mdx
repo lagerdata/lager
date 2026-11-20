@@ -207,6 +207,7 @@ The exit code tells you why a command failed:
 | 7 | `declined` | The user answered "no" at a confirmation prompt |
 | 8 | `confirmation_required` | The command needs a confirmation, and nobody can answer |
 | 9 | `not_supported` | The box or instrument does not support the request |
+| 10 | `read_only` | `LAGER_READ_ONLY` is set, and the command is not a read |
 
 The `Name` column is the `code` field of the error envelope.
 
@@ -232,6 +233,20 @@ An AI agent must get approval from a human before it adds `--yes`.
 
 With no terminal, `lager` with no command shows help. It does not start the
 interactive terminal.
+
+### Read-only mode
+
+Set `LAGER_READ_ONLY=1` to run only the commands that read. Any other command
+exits with code 10 before it does anything. That includes `lager python`,
+because a script can change the bench. `lager agent guide --topic commands`
+shows which commands read.
+
+Two commands depend on their options. `lager supply <net> voltage` and
+`lager supply <net> current` read when you give no value. `lager uart` reads,
+but with `--send`, `--interactive`, or `--force` it is refused.
+
+Use it for an AI agent session that must not change the bench. `--help` and
+`--version` still work.
 
 ## Tips
 

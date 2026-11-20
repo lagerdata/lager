@@ -17,7 +17,8 @@ This project tests hardware on a Lager box with the `lager` CLI.
   after approval, and only where the command has it. A request for one
   specific action approves that action only.
 - Exit codes: 2 usage, 3 not found, 4 unreachable, 5 timeout, 6 locked (tell
-  the human), 7 declined, 8 needs approval.
+  the human), 7 declined, 8 needs approval, 10 refused by `LAGER_READ_ONLY`
+  (tell the human; never unset it).
 - Workflow: `lager boxes --json`, `lager nets --box BOX --json`,
   `lager dut show --box BOX`, then write a script and run
   `lager python test.py --box BOX --timeout 300`.
