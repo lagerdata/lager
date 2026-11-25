@@ -1535,6 +1535,20 @@ def _cleanup_device_cache():
 atexit.register(_cleanup_device_cache)
 
 
+def start_power_up_watch():
+    """Start the thread that drives declared power-up levels after a power cycle.
+
+    It takes the same per-device locks as ``/invoke``, so it never interleaves
+    with a gpo/gpi call on the same part. A failure to start is logged and
+    never stops the service.
+    """
+    try:
+        from lager import power_up_watch
+        power_up_watch.start(lock_for=_get_device_lock)
+    except Exception:
+        logger.exception("power-up watch did not start")
+
+
 def run_service():
     """Run the hardware invocation service"""
     logger.info(f"Starting Lager Hardware Invocation Service v{SERVICE_VERSION}")
@@ -1546,6 +1560,8 @@ def run_service():
     logger.info(f"  POST /cache/clear_all - Clear device cache AND force-close shared pyvisa sessions")
     logger.info(f"  GET  /cache/stats - Get cache statistics")
     logger.info(f"  POST /labjack/batch_read - Batch register read for nets state")
+
+    start_power_up_watch()
 
     # Run Flask app with threading
     # Using threaded=True for concurrent request handling

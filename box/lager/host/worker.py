@@ -180,4 +180,9 @@ def serve(config_dir: str) -> None:
     app = create_app(endpoint)
     logger.info("Lager host agent %s (%s) serving hardware on %s:%s, config %s",
                 AGENT_VERSION, _platform_name(), endpoint.bind, endpoint.port, config_dir)
+    # The agent serves hardware_service's app itself rather than calling its
+    # run_service(), so the power-up watch is started here too. It polls the
+    # I/O Registry: macOS has no uevent socket.
+    from lager import hardware_service
+    hardware_service.start_power_up_watch()
     app.run(host=endpoint.bind, port=endpoint.port, debug=False, threaded=True)

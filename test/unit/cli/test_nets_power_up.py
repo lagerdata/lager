@@ -234,6 +234,22 @@ def test_an_ftdi_device_reports_host_storage(box):
     assert "Written to flash" not in result.output
 
 
+def test_check_fails_when_nothing_will_drive_an_ftdi_part(box):
+    dev = dict(_ftdi_device(written=True), backstop=False)
+    box.plan = {"mode": "plan", "undeclared": [], "in_sync": True, "devices": [dev]}
+    result = _invoke("apply-power-up", "--check")
+    assert result.exit_code == 1
+    assert "power-up watch is off" in result.output
+    box.plan["devices"] = [dict(dev, backstop=True)]
+    assert _invoke("apply-power-up", "--check").exit_code == 0
+
+
+def test_a_box_predating_the_backstop_is_not_failed(box):
+    dev = _ftdi_device(written=True)        # no "backstop" key at all
+    box.plan = {"mode": "plan", "undeclared": [], "in_sync": True, "devices": [dev]}
+    assert _invoke("apply-power-up", "--check").exit_code == 0
+
+
 def test_json_report(box):
     result = _invoke("apply-power-up", "--check", "--json")
     assert result.exit_code == 1

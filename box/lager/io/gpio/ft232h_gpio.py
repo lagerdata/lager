@@ -405,7 +405,16 @@ class FT232HGPIO(GPIOBase):
             _debug(f"kept direction 0x{direction:04x}; latch untouched")
         else:
             direction, values = self._apply_declared_levels(direction, values)
-            self._restore_cached_outputs(ctrl, direction, values)
+            try:
+                self._restore_cached_outputs(ctrl, direction, values)
+            except GPIOBackendError:
+                # Leave the channel unmarked, so the next open restores again,
+                # and drop this open's handle rather than caching it.
+                try:
+                    ctrl.close()
+                except Exception:
+                    pass
+                raise
 
         try:
             ctrl._ftdi.set_latency_timer(HOLD_LATENCY)
@@ -491,6 +500,14 @@ class FT232HGPIO(GPIOBase):
         power cycle the latch is undefined (often 0xFF / all-HIGH); setting
         the direction first would drive the stale latch until write()
         corrected it.
+
+        A failure is raised, not logged and dropped: the caller marks the
+        channel set up (``HOLD_LATENCY``) only after this returns, and a
+        channel marked set up with its outputs never restored is skipped by
+        every later open -- its pins would stay pulled-up inputs (HIGH). The
+        write fails like that when another process (a ``lager python``
+        script) holds the interface: control requests still reach the part,
+        the bulk write does not.
         """
         if not direction_mask:
             _debug("no cached outputs for this channel; all pins inputs")
@@ -498,10 +515,11 @@ class FT232HGPIO(GPIOBase):
         try:
             ctrl.write(output_value)
             ctrl.set_direction(direction_mask, direction_mask)
-            _debug(f"Restored cached outputs: direction=0x{direction_mask:04x}, "
-                   f"value=0x{output_value:04x}")
         except Exception as e:
-            _debug(f"Warning: failed to restore cached outputs: {e}")
+            raise GPIOBackendError(
+                f"could not restore the outputs of FT232H channel: {e}") from e
+        _debug(f"Restored cached outputs: direction=0x{direction_mask:04x}, "
+               f"value=0x{output_value:04x}")
 
     @classmethod
     def _release_channel(cls, url: str) -> None:

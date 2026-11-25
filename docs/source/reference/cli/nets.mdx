@@ -690,7 +690,7 @@ lager nets set-capture rigol1 --port 1-1.3 --box my-lager-box
 Declare the level that `gpio` nets power up at. Two kinds of net accept a level:
 
 - **LabJack T7 and U3:** The LabJack stores the level in flash and applies it as it boots.
-- **FTDI FT232H, FT2232H and FT4232H, pins AD0-AD7:** The part stores nothing, so the box keeps the level. Lager drives it when it next opens the channel after a power cycle. ACBUS pins (AC0-AC7) do not accept a level. Neither does a channel that also has an `i2c`, `spi`, `uart` or `debug` net, because those nets take the channel out of GPIO mode.
+- **FTDI FT232H, FT2232H and FT4232H, pins AD0-AD7:** The part stores nothing, so the box keeps the level. After a power cycle, the box drives it as soon as the part is back on USB. ACBUS pins (AC0-AC7) do not accept a level. Neither does a channel that also has an `i2c`, `spi`, `uart` or `debug` net, because those nets take the channel out of GPIO mode.
 
 An instrument keeps the levels that `lager gpo` sets only while it has power. At power-on, a LabJack from the factory makes every digital pin an input with a pull-up to 3.3 V, and so does an FTDI part. A load with a high-impedance input sees HIGH until lager next drives the pin. Relay modules, MOSFET gates and driver enables are examples. The box can take tens of seconds to boot, so the load can stay on for that long.
 
@@ -737,10 +737,10 @@ The report lists each device with its declared nets, the level each net declares
 **How each device stores the levels:**
 - **T7:** The T7 saves its whole current I/O configuration, not single pins. The save includes every digital pin, the DAC outputs and the analog input settings. So the command drives the declared pins first, then saves. If a pin that no net declares is an output, the command stops, because the save also freezes that pin. Declare a level for the pin, make it an input again, or use `--allow-undeclared`. The T7 cannot report the levels that it stores, so the box keeps a record of what it saved.
 - **U3:** The U3 stores power-up defaults separately from its live state. The command reads every default, changes only the bits of the declared pins, and writes all the defaults back. It also sets a declared pin to digital, because a pin that powers up analog ignores its direction and state.
-- **FTDI:** The part stores nothing. The box keeps the levels in `/etc/lager/ftdi_power_up.json`. When lager opens a channel that was power-cycled, it drives each declared level instead of the last level that `lager gpo` set. The report shows a part that was power-cycled and that lager did not open after that. Its pins read HIGH until lager opens the channel.
+- **FTDI:** The part stores nothing. The box keeps the levels in `/etc/lager/ftdi_power_up.json`. The hardware service on the box watches the USB bus. When an FTDI part comes back after a power cycle, it drives each declared level instead of the last level that `lager gpo` set. `--check` also fails if that watch is off. The report shows a part that was power-cycled and that lager did not open after that. Its pins read HIGH until lager opens the channel.
 
 **Timing and hardware:**
-- A LabJack applies its stored levels a short time after power-on. An FTDI part gets its levels only when lager next opens the channel. Until then, every pin is a pulled-up input.
+- A LabJack applies its stored levels a short time after power-on. An FTDI part gets its levels after it is back on USB and the box drives them. Until then, every pin is a pulled-up input.
 - For a line that must never go HIGH, also connect an external pull-down of 10 k to GND. It holds the line low from the first moment of power-on.
 - Flash has a limited number of write cycles. The command writes only when a level changes, so you can run it again safely.
 
