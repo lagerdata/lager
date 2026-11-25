@@ -28,6 +28,8 @@ handed its claims over to a script. This driver therefore:
 * marks a channel it has set up by its latency timer (``HOLD_LATENCY``), so
   the next open can tell "still driven" from "power-cycled" without trusting
   the cache;
+* on a power-cycled channel, drives a pin's declared power-up level
+  (``lager.io.gpio.power_up.ftdi``) in place of its cached level;
 * reads output pins from the pin register, not the cache;
 * shares one controller per channel per process, so two nets on one channel
   share one direction mask;
@@ -402,6 +404,7 @@ class FT232HGPIO(GPIOBase):
         if held:
             _debug(f"kept direction 0x{direction:04x}; latch untouched")
         else:
+            direction, values = self._apply_declared_levels(direction, values)
             self._restore_cached_outputs(ctrl, direction, values)
 
         try:
@@ -444,6 +447,40 @@ class FT232HGPIO(GPIOBase):
             direction_mask |= pin_mask
             if state.get("value"):
                 output_value |= pin_mask
+        return direction_mask, output_value
+
+    def _apply_declared_levels(self, direction_mask: int,
+                               output_value: int) -> Tuple[int, int]:
+        """Overlay this channel's declared power-up levels on the cached outputs.
+
+        Runs only on a channel found at its power-up state. A pin with a
+        declared level (``lager nets set-power-up`` + ``apply-power-up``) comes
+        back at that level, not at the last level lager set: the last level
+        may be the one that switches a load on, and coming back to it after a
+        power cycle is exactly what a declared level exists to prevent. The
+        cache is updated to match, so a later open restores the same thing.
+        """
+        try:
+            from .power_up import ftdi as _power_up
+            prefix = self._get_cache_key().rsplit(":", 1)[0] + ":"
+            levels = _power_up.levels_for_channel(prefix)
+        except Exception as exc:  # an unreadable record must not block the open
+            _debug(f"Warning: could not read declared power-up levels: {exc}")
+            return direction_mask, output_value
+        if not levels:
+            return direction_mask, output_value
+        cache = self._load_cache()
+        for pin, level in levels.items():
+            bit = 1 << pin
+            direction_mask |= bit
+            if level == "high":
+                output_value |= bit
+            else:
+                output_value &= ~bit
+            cache[f"{prefix}{pin}"] = {"value": 1 if level == "high" else 0,
+                                       "is_output": True}
+        self._save_cache(cache)
+        _debug(f"declared power-up levels applied: {levels}")
         return direction_mask, output_value
 
     def _restore_cached_outputs(self, ctrl, direction_mask: int,

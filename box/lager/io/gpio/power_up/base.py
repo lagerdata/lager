@@ -87,8 +87,13 @@ class PowerUpBackend:
     #: One sentence on what covers the pin, and when it does not.
     coverage: str = ""
 
-    def validate(self, record: Dict[str, Any]) -> Optional[str]:
-        """Why this gpio net cannot declare a level, or None. Runs at save time."""
+    def validate(self, record: Dict[str, Any],
+                 nets: Iterable[Dict[str, Any]] = ()) -> Optional[str]:
+        """Why this gpio net cannot declare a level, or None. Runs at save time.
+
+        ``nets`` is every saved net, for a check that depends on what else
+        shares the device.
+        """
         return None
 
     def run(self, mode: str, nets: List[Dict[str, Any]],

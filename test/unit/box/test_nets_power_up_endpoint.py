@@ -59,6 +59,7 @@ from lager.nets import net as net_module  # noqa: E402
 
 T7 = "USB0::0x0CD5::0x0007::470000001::INSTR"
 U3 = "USB0::0x0CD5::0x0003::320000001::INSTR"
+FT4 = "USB0::0x0403::0x6011::FT4::INSTR"
 
 
 def _saved_nets():
@@ -70,6 +71,18 @@ def _saved_nets():
         {"name": "AIN", "role": "adc", "instrument": "LabJack_T7", "address": T7, "pin": 0},
         {"name": "FT", "role": "gpio", "instrument": "FTDI_FT232H",
          "address": "USB0::0x0403::0x6014::FT1::INSTR", "pin": 4},
+        {"name": "FT_AC", "role": "gpio", "instrument": "FTDI_FT232H",
+         "address": "USB0::0x0403::0x6014::FT1::INSTR", "pin": "AC2"},
+        # An FT4232H with an i2c net on channel A and gpio nets on A and B.
+        {"name": "Q_A", "role": "gpio", "instrument": "FTDI_FT4232H",
+         "address": FT4, "pin": 3, "params": {"interface": "A"}},
+        {"name": "Q_B", "role": "gpio", "instrument": "FTDI_FT4232H",
+         "address": FT4, "pin": 3, "params": {"interface": "B"}},
+        {"name": "Q_I2C", "role": "i2c", "instrument": "FTDI_FT4232H",
+         "address": FT4, "params": {"interface": "A"}},
+        # An instrument with no power-up backend.
+        {"name": "AAR", "role": "gpio", "instrument": "Aardvark",
+         "address": "2237000001", "pin": 1},
     ]
 
 
@@ -115,11 +128,29 @@ class SetPowerUpTests(_Fixture):
         self.assertEqual(res.status_code, 200)
         self.assertNotIn('power_up', self.record('PUMP'))
 
-    def test_refuses_non_gpio_and_non_labjack_nets(self):
-        for name in ('AIN', 'FT'):
+    def test_refuses_non_gpio_nets_and_instruments_with_no_backend(self):
+        for name in ('AIN', 'AAR'):
             res = self.client.put(f'/nets/{name}/power-up', json={"power_up": "low"})
             self.assertEqual(res.status_code, 400, name)
             self.assertNotIn('power_up', self.record(name))
+
+    def test_an_ftdi_adbus_net_can_declare_a_level(self):
+        res = self.client.put('/nets/FT/power-up', json={"power_up": "low"})
+        self.assertEqual(res.status_code, 200, res.get_json())
+        self.assertEqual(self.record('FT')['power_up'], 'low')
+
+    def test_an_ftdi_acbus_net_is_refused(self):
+        res = self.client.put('/nets/FT_AC/power-up', json={"power_up": "low"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('AD0-AD7', res.get_json()['error'])
+
+    def test_an_ftdi_channel_shared_with_an_i2c_net_is_refused(self):
+        res = self.client.put('/nets/Q_A/power-up', json={"power_up": "low"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('Q_I2C', res.get_json()['error'])
+        # The same pin on the part's other channel is free.
+        res = self.client.put('/nets/Q_B/power-up', json={"power_up": "low"})
+        self.assertEqual(res.status_code, 200, res.get_json())
 
     def test_refuses_a_level_that_is_not_low_or_high(self):
         for value in ("input", "on", 0, ""):
@@ -132,8 +163,10 @@ class SetPowerUpTests(_Fixture):
             self.client.put('/nets/NOPE/power-up', json={"power_up": "low"}).status_code, 404)
 
     def test_whole_record_put_validates_the_field(self):
-        rec = dict(self.record('FT'), power_up='low')
-        self.assertEqual(self.client.put('/nets/FT', json=rec).status_code, 400)
+        rec = dict(self.record('AAR'), power_up='low')
+        self.assertEqual(self.client.put('/nets/AAR', json=rec).status_code, 400)
+        rec = dict(self.record('FT_AC'), power_up='low')
+        self.assertEqual(self.client.put('/nets/FT_AC', json=rec).status_code, 400)
         rec = dict(self.record('PUMP'), power_up='High')
         self.assertEqual(self.client.put('/nets/PUMP', json=rec).status_code, 200)
         self.assertEqual(self.record('PUMP')['power_up'], 'high')
@@ -170,8 +203,21 @@ class ApplyTests(_Fixture):
             self.assertEqual(name, 'power_up_hs')
             self.assertEqual(kw['mode'], 'plan')
         data = res.get_json()
-        self.assertEqual(data['undeclared'], ['SENSE'])
+        # Every gpio net a backend could hold a level for; never the Aardvark.
+        self.assertEqual(data['undeclared'], ['FT', 'FT_AC', 'Q_A', 'Q_B', 'SENSE'])
         self.assertTrue(data['in_sync'])
+
+    def test_an_ftdi_part_gets_its_own_call_named_ftdi(self):
+        self.client.put('/nets/PUMP/power-up', json={"power_up": "low"})
+        self.client.put('/nets/FT/power-up', json={"power_up": "high"})
+        res, calls = self._post({"mode": "plan"},
+                                lambda info, kw: {"in_sync": True, "pins": []})
+        by_device = {c[1]['device_id']: [n['name'] for n in c[2]['nets']] for c in calls}
+        self.assertEqual(by_device['ft232h:FT1'], ['FT'])
+        backends = {d['device_id']: d['backend'] for d in res.get_json()['devices']}
+        self.assertEqual(backends['ft232h:FT1'], 'ftdi')
+        labjack = [b for k, b in backends.items() if k.startswith('labjack')]
+        self.assertEqual(labjack, ['labjack'])
 
     def test_the_lock_identity_matches_invoke(self):
         from lager.http_handlers.net_command import _physical_device_id

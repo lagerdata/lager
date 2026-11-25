@@ -70,6 +70,9 @@ def box():
         {"name": "BLOW", "role": "gpio", "instrument": "LabJack_T7", "address": T7, "pin": "FIO2"},
         {"name": "AIN", "role": "adc", "instrument": "LabJack_T7", "address": T7, "pin": 0},
         {"name": "FT", "role": "gpio", "instrument": "FTDI_FT232H", "address": "x", "pin": 4},
+        {"name": "FT_AC", "role": "gpio", "instrument": "FTDI_FT232H", "address": "x",
+         "pin": "AC2"},
+        {"name": "AAR", "role": "gpio", "instrument": "Aardvark", "address": "y", "pin": 1},
     ]
     with patch("requests.request", fake.request), \
          patch("cli.box_storage._check_box_lock", lambda *a, **k: None), \
@@ -100,6 +103,12 @@ def test_sets_several_nets_in_one_call(box):
     assert "apply-power-up" in result.output
 
 
+def test_an_ftdi_adbus_net_can_declare_a_level(box):
+    result = _invoke("set-power-up", "FT", "low")
+    assert result.exit_code == 0, result.output
+    assert _net(box, "FT")["power_up"] == "low"
+
+
 def test_none_clears_the_level(box):
     _net(box, "PUMP")["power_up"] = "high"
     assert _invoke("set-power-up", "PUMP", "none").exit_code == 0
@@ -119,9 +128,13 @@ def test_an_unknown_level_is_refused(box):
 
 
 def test_a_bad_net_refuses_the_whole_call(box):
-    result = _invoke("set-power-up", "PUMP", "FT", "low")
+    result = _invoke("set-power-up", "PUMP", "AAR", "low")
     assert result.exit_code == 1
-    assert "FTDI_FT232H" in result.output
+    assert "Aardvark" in result.output
+    assert "power_up" not in _net(box, "PUMP")
+    result = _invoke("set-power-up", "PUMP", "FT_AC", "low")
+    assert result.exit_code == 1
+    assert "AD0-AD7" in result.output
     assert "power_up" not in _net(box, "PUMP")
     result = _invoke("set-power-up", "PUMP", "AIN", "NOPE", "low")
     assert result.exit_code == 1
@@ -196,6 +209,29 @@ def test_the_title_comes_from_the_reported_backend(box):
     result = _invoke("apply-power-up", "--check")
     assert "Device (other:1)" in result.output
     assert "LabJack" not in result.output.split("Device (other:1)")[0]
+
+
+def _ftdi_device(written=False, held=True, stale=()):
+    return {"device_id": "ft232h:FT1", "backend": "ftdi", "storage": "host",
+            "model": "FT232H", "serial": "FT1", "held": held, "stale": list(stale),
+            "in_sync": written, "written": written,
+            "pins": [{"net": "FT", "dio_name": "AD4", "dio": 4, "declared": "low",
+                      "stored": "low" if written else "none"}]}
+
+
+def test_an_ftdi_device_reports_host_storage(box):
+    box.plan = {"mode": "plan", "undeclared": [], "in_sync": False,
+                "devices": [_ftdi_device(held=False, stale=["FT1:A:5"])]}
+    box.applied = {"mode": "apply", "undeclared": [], "in_sync": True,
+                   "devices": [_ftdi_device(written=True)]}
+    result = _invoke("apply-power-up", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "FTDI FT232H (serial FT1)" in result.output
+    assert "Kept on the box" in result.output
+    assert "pulled-up inputs (HIGH) right now" in result.output
+    assert "FT1:A:5" in result.output
+    assert "Saved on the box." in result.output
+    assert "Written to flash" not in result.output
 
 
 def test_json_report(box):
