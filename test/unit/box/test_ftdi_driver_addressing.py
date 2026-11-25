@@ -304,6 +304,28 @@ class RestoreTests(_HoldSafeTestCase):
         self.net(4)._ensure_open()
         self.assertEqual(self.ftdi_log, [('latency', self.mod.HOLD_LATENCY)])
 
+    def test_a_failed_restore_leaves_the_channel_unmarked(self):
+        """Another process holding the interface makes the bulk write fail.
+
+        The channel must not be marked set up: a marked channel is skipped by
+        every later open, and its pins would stay pulled-up inputs (HIGH).
+        """
+        self.write_cache({'FT4:C:4': {'value': 0, 'is_output': True}})
+
+        def busy(_value):
+            raise OSError(16, 'Resource busy')
+
+        with mock.patch.object(_FakeController, 'write', side_effect=busy):
+            with self.assertRaises(GPIOBackendError):
+                self.net(4)._ensure_open()
+        self.assertEqual(self.ftdi_log, [], 'latency marker not written')
+        self.assertEqual(FT232HGPIO._controllers, {}, 'failed open not cached')
+        self.assertIn(('close',), _FakeController.instances[-1].log)
+
+        ctrl = self.net(4)._ensure_open()   # the holder let go: restored now
+        self.assertEqual(ctrl.log[1:], [('write', 0), ('set_direction', 0b10000, 0b10000)])
+        self.assertEqual(self.ftdi_log, [('latency', self.mod.HOLD_LATENCY)])
+
 
 class DeclaredLevelTests(_HoldSafeTestCase):
     """A power-cycled channel comes back at its declared power-up levels.

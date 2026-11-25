@@ -12,8 +12,10 @@ level lives on the box, in ``RECORD_FILE``, and the GPIO driver drives it when
 it finds a channel at its power-up state (see ``FT232HGPIO._open_channel``):
 the declared level wins over the last level lager set.
 
-Until the channel is opened again after a power cycle, the pins sit HIGH. A
-pull-down on a line that switches a load is the only cover for that window.
+hardware_service's power-up watch (``lager.power_up_watch``) opens every
+such channel as soon as the part is back on USB (``reconcile_part``). Until
+then the pins sit HIGH; a pull-down on a line that switches a load is the only
+cover for that window.
 
 Only ADBUS pins (AD0-AD7) can declare a level: the driver drives the channel
 in asynchronous bit-bang mode, which reaches the low byte only. A channel that
@@ -120,6 +122,14 @@ def _channel_of(record: Dict[str, Any]):
     return (serial or url or address), _CHANNELS[index or 0]
 
 
+def _backstop_armed() -> bool:
+    try:
+        from lager import power_up_watch
+        return bool(power_up_watch.status().get("armed"))
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
@@ -129,8 +139,8 @@ class FTDIBackend(PowerUpBackend):
     label = "FTDI"
     storage = "host"
     coverage = ("The part stores nothing: its pins come up as pulled-up inputs (HIGH) "
-                "and stay so until lager next opens the channel and drives the declared "
-                "levels. A pull-down on the line is the only cover until then.")
+                "until hardware_service drives the declared levels, once the part is "
+                "back on USB. A pull-down on the line is the only cover until then.")
 
     def validate(self, record, nets=()):
         name = record.get("name")
@@ -240,6 +250,9 @@ class FTDIBackend(PowerUpBackend):
             "held": all(lat == HOLD_LATENCY for lat in latencies.values()),
             "in_sync": (not stale
                         and all(p["stored"] == p["declared"] for p in pins.values())),
+            # Whether hardware_service's power-up watch is running: without it
+            # the levels are driven only when lager next opens the channel.
+            "backstop": _backstop_armed(),
             "_keys": keys,
         }
 
@@ -271,3 +284,97 @@ class FTDIBackend(PowerUpBackend):
 
 
 BACKEND = FTDIBackend()
+
+
+# ---------------------------------------------------------------------------
+# Backstop: drive declared levels as soon as a part is back on USB
+# ---------------------------------------------------------------------------
+
+def declared_groups(nets):
+    """``{device_id: [net, ...]}`` for the FTDI gpio nets that declare a level."""
+    from lager.nets.device_identity import physical_device_id
+
+    groups: Dict[str, list] = {}
+    for rec in nets or ():
+        if rec.get("role") != "gpio" or not FTDIBackend._is_ftdi(rec.get("instrument")):
+            continue
+        try:
+            if normalize_level(rec.get("power_up")) is None:
+                continue
+        except ValueError:
+            continue
+        device_id = physical_device_id("gpio", rec.get("instrument") or "", rec)
+        groups.setdefault(device_id, []).append(rec)
+    return groups
+
+
+def _fresh_usb_view():
+    """Make the next probe see the bus as it is now.
+
+    After a re-plug, pyusb's shared libusb context can still list the part at
+    its old address (no udevd in the box container), and pyftdi caches its
+    own copy on top (see ``lager.util.ftdi_usb``).
+    """
+    from lager.util import ftdi_usb
+    try:
+        if ftdi_usb._shared_context_is_stale():
+            ftdi_usb._refresh_context()
+            return
+    except Exception:
+        pass
+    try:
+        from pyftdi.usbtools import UsbTools
+        UsbTools.flush_cache()
+    except Exception:
+        pass
+
+
+def reconcile_part(recs) -> Dict[str, str]:
+    """Drive the declared levels on every power-cycled channel of one part.
+
+    Called by hardware_service's power-up watcher, under the part's device
+    lock. A channel still at ``HOLD_LATENCY`` was not power-cycled and is left
+    alone. Any other channel is opened, which drives its declared levels
+    (``FT232HGPIO._apply_declared_levels``), then released again, so the
+    watcher never keeps a claim a ``lager python`` script may need.
+
+    Returns ``{channel url: "held" | "driven" | "absent" | "error: ..."}``.
+    """
+    from lager.io.gpio import dispatcher as _disp
+    from lager.io.gpio.ft232h_gpio import FT232HGPIO, HOLD_LATENCY
+
+    _fresh_usb_view()
+    channels: Dict[str, Any] = {}
+    for rec in recs:
+        try:
+            drv, _pin = _disp._dispatcher._resolve_net_and_driver(rec.get("name"))
+        except Exception as exc:
+            channels.setdefault(f"net {rec.get('name')}", f"error: {exc}")
+            continue
+        if isinstance(drv, FT232HGPIO):
+            channels.setdefault(drv._build_url(), drv)
+
+    outcome: Dict[str, str] = {}
+    for url, drv in channels.items():
+        if isinstance(drv, str):
+            outcome[url] = drv
+            continue
+        latency, _serial = drv._probe_channel(url)
+        if latency is None and _serial is None:
+            outcome[url] = "absent"
+            continue
+        if latency == HOLD_LATENCY:
+            outcome[url] = "held"
+            continue
+        # A controller cached from before the power cycle holds a handle to a
+        # device that no longer exists; drop it so the open starts fresh.
+        FT232HGPIO._release_channel(url)
+        try:
+            drv._ensure_open()
+        except Exception as exc:
+            outcome[url] = f"error: {exc}"
+            continue
+        finally:
+            FT232HGPIO._release_channel(url)
+        outcome[url] = "driven"
+    return outcome

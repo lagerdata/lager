@@ -1556,7 +1556,7 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
 
     This only records the level on the box. Run `lager nets apply-power-up` to
     apply it: a LabJack stores it in flash, and an FTDI part's level is kept on
-    the box and driven when lager reopens the channel after a power cycle.
+    the box and driven once the part is back on USB after a power cycle.
     """
     if len(items) < 2:
         raise click.UsageError("Give one or more net names, then the level (low, high or none).")
@@ -1595,6 +1595,15 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
     click.echo(f"Apply it with: lager nets apply-power-up --box {box or resolved_box}")
 
 
+def _power_up_backstops_ok(report: dict) -> bool:
+    """False if a host-stored device reports that nothing will drive its levels.
+
+    A box predating the backstop omits the key, which is not read as a failure.
+    """
+    return not any(d.get("storage") == "host" and d.get("backstop") is False
+                   for d in report.get("devices", []))
+
+
 def _render_power_up_report(report: dict) -> None:
     for dev in report.get("devices", []):
         model = dev.get("model")
@@ -1626,8 +1635,11 @@ def _render_power_up_report(report: dict) -> None:
             click.echo("  " + "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip())
         host = dev.get("storage") == "host"
         if host:
-            click.echo("  Kept on the box: the part stores nothing, so lager drives these "
-                       "levels when it reopens the channel after a power cycle.")
+            click.echo("  Kept on the box: the part stores nothing, so the box drives these "
+                       "levels once the part is back on USB after a power cycle.")
+            if dev.get("backstop") is False:
+                click.secho("  The box's power-up watch is off: the levels are "
+                            "driven only when lager next opens the channel.", fg="yellow")
             if dev.get("held") is False:
                 click.secho("  Power-cycled and not opened since: its pins are pulled-up "
                             "inputs (HIGH) right now.", fg="yellow")
@@ -1667,9 +1679,10 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
     only when something changed.
 
     A LabJack stores the levels in flash and applies them as it boots. An FTDI
-    part stores nothing: the box keeps the levels and drives them when lager
-    reopens the channel after a power cycle. Until then the pins read HIGH, so
-    fit a pull-down to any line that switches a load.
+    part stores nothing: the box keeps the levels, and its hardware service
+    drives them once the part is back on USB after a power cycle. Until then
+    the pins read HIGH, so fit a pull-down to any line that switches a load.
+    --check also fails when that hardware service is not watching for the part.
 
     A T7 saves its whole current I/O configuration (every pin, the DAC outputs,
     the analog input settings), so it refuses while an undeclared pin is an
@@ -1694,7 +1707,7 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
             elif plan.get("in_sync") and not check and not dry_run:
                 click.secho("Every device already matches its nets; nothing written.",
                             fg="green")
-        if check and not plan.get("in_sync"):
+        if check and not (plan.get("in_sync") and _power_up_backstops_ok(plan)):
             ctx.exit(1)
         if errors:
             ctx.exit(1)
