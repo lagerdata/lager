@@ -34,6 +34,10 @@ FAMILIES = (
     Family("labjack", "LabJack T7 and U3",
            re.compile(r"labjack[_\-\s]*(t7|u3)", re.IGNORECASE),
            "lager.io.gpio.power_up.labjack"),
+    # Matches the GPIO dispatcher's FTDI test.
+    Family("ftdi", "FTDI FT232H, FT2232H and FT4232H (AD0-AD7)",
+           re.compile(r"(ft232h|ft2232h|ft4232h|ftdi)", re.IGNORECASE),
+           "lager.io.gpio.power_up.ftdi"),
 )
 
 
@@ -56,7 +60,7 @@ def backend_for(instrument) -> Optional[PowerUpBackend]:
 
 def supported_label() -> str:
     """Every family's label, for "power_up is supported on ..." messages."""
-    return ", ".join(f.label for f in FAMILIES)
+    return "; ".join(f.label for f in FAMILIES)
 
 
 __all__ = ["FAMILIES", "Family", "family_for", "backend_for", "supported_label",

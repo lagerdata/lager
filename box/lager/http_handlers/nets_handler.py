@@ -1425,7 +1425,7 @@ def _power_up_error(record, value):
                 "power_up is supported on %s gpio nets"
                 % (record.get('name'), record.get('instrument') or 'unknown instrument',
                    power_up.supported_label()))
-    return backend.validate(record)
+    return backend.validate(record, Net.get_local_nets())
 
 
 def _power_up_report(mode, allow_undeclared):

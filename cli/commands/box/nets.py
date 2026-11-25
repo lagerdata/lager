@@ -1496,9 +1496,21 @@ def set_capture_cmd(ctx: click.Context, name: str, port_path: str | None,
 # a box older than a family here refuses that family itself.
 _POWER_UP_FAMILIES = (
     ("labjack", "LabJack", re.compile(r"labjack[_\-\s]*(t7|u3)", re.IGNORECASE)),
+    ("ftdi", "FTDI", re.compile(r"(ft232h|ft2232h|ft4232h|ftdi)", re.IGNORECASE)),
 )
-_POWER_UP_SUPPORTED = "LabJack T7 and U3"
+_POWER_UP_SUPPORTED = "LabJack T7 and U3 nets and FTDI nets on AD0-AD7"
 _POWER_UP_LEVELS = ("low", "high", "none")
+
+
+def _is_ftdi_acbus(pin) -> bool:
+    """True for an FTDI ACBUS pin (AC0-AC7, or 8-15), which cannot hold a level."""
+    text = str(pin if pin is not None else "").strip().upper()
+    if text.startswith("AC"):
+        return True
+    try:
+        return int(text) >= 8
+    except ValueError:
+        return False
 
 
 def _power_up_family(instrument) -> Optional[str]:
@@ -1522,13 +1534,17 @@ def _power_up_problem(record: dict) -> Optional[str]:
     """Why ``record`` cannot declare a power-up level, or None."""
     if record.get("role") != "gpio":
         return f"'{record.get('name')}' is a {record.get('role')} net; power-up levels are for gpio nets"
-    if _power_up_family(record.get("instrument")) is None:
+    family = _power_up_family(record.get("instrument"))
+    if family is None:
         return (f"'{record.get('name')}' is on a {record.get('instrument') or 'unknown instrument'}, "
-                f"which lager cannot set a power-up level on; only {_POWER_UP_SUPPORTED} nets can have one")
+                f"which lager cannot set a power-up level on; only {_POWER_UP_SUPPORTED} can have one")
+    if family == "ftdi" and _is_ftdi_acbus(record.get("pin")):
+        return (f"'{record.get('name')}' is on an FTDI ACBUS pin; an FTDI power-up level "
+                "can only be declared on AD0-AD7")
     return None
 
 
-@nets.command("set-power-up", help="Declare the level LabJack gpio nets power up at")
+@nets.command("set-power-up", help="Declare the level gpio nets power up at")
 @click.argument("items", nargs=-1, required=True, metavar="NET... LEVEL")
 @click.option("--box", help="Lager Box name or IP")
 @click.pass_context
@@ -1539,7 +1555,8 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
     a reset, and an input net must stay undeclared.
 
     This only records the level on the box. Run `lager nets apply-power-up` to
-    write it to the LabJack.
+    apply it: a LabJack stores it in flash, and an FTDI part's level is kept on
+    the box and driven when lager reopens the channel after a power cycle.
     """
     if len(items) < 2:
         raise click.UsageError("Give one or more net names, then the level (low, high or none).")
@@ -1575,7 +1592,7 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
             click.secho(f"'{name}' powers up {value.upper()}.", fg="green")
         else:
             click.secho(f"'{name}' has no declared power-up level.", fg="green")
-    click.echo(f"Write it to the LabJack with: lager nets apply-power-up --box {box or resolved_box}")
+    click.echo(f"Apply it with: lager nets apply-power-up --box {box or resolved_box}")
 
 
 def _render_power_up_report(report: dict) -> None:
@@ -1607,25 +1624,35 @@ def _render_power_up_report(report: dict) -> None:
         widths = [max(len(r[i]) for r in rows) for i in range(5)]
         for row in rows:
             click.echo("  " + "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip())
+        host = dev.get("storage") == "host"
+        if host:
+            click.echo("  Kept on the box: the part stores nothing, so lager drives these "
+                       "levels when it reopens the channel after a power cycle.")
+            if dev.get("held") is False:
+                click.secho("  Power-cycled and not opened since: its pins are pulled-up "
+                            "inputs (HIGH) right now.", fg="yellow")
+        if dev.get("stale"):
+            click.secho("  Recorded for pins no net declares (apply removes them): "
+                        + ", ".join(dev["stale"]), fg="yellow")
         if dev.get("undeclared_outputs"):
             click.secho("  Outputs no net declares (frozen as-is by a T7 save): "
                         + ", ".join(dev["undeclared_outputs"]), fg="yellow")
         if dev.get("written"):
-            click.secho("  Written to flash.", fg="green")
+            click.secho("  Saved on the box." if host else "  Written to flash.", fg="green")
         elif dev.get("in_sync"):
             click.echo("  Stored config matches; nothing to write.")
     if report.get("undeclared"):
-        click.secho("LabJack gpio nets with no declared power-up level (they power up as "
+        click.secho("gpio nets with no declared power-up level (they power up as "
                     "pulled-up inputs): " + ", ".join(report["undeclared"]), fg="yellow")
 
 
 @nets.command("apply-power-up",
-              help="Write each LabJack's power-up levels from its gpio nets")
+              help="Apply each device's power-up levels from its gpio nets")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--dry-run", is_flag=True, help="Show the changes and write nothing")
 @click.option("--check", is_flag=True,
-              help="Read only; exit 1 if any LabJack's stored levels differ from its nets")
-@click.option("--yes", is_flag=True, help="Do not ask before driving pins and writing flash")
+              help="Read only; exit 1 if any device's stored levels differ from its nets")
+@click.option("--yes", is_flag=True, help="Do not ask before driving pins and storing levels")
 @click.option("--allow-undeclared", is_flag=True,
               help="On a T7, save outputs that no net declares at their current level")
 @click.option("--json", "as_json", is_flag=True, help="Print the report as JSON")
@@ -1633,11 +1660,16 @@ def _render_power_up_report(report: dict) -> None:
 def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check: bool,
                        yes: bool, allow_undeclared: bool, as_json: bool) -> None:
     """
-    Each gpio net on a LabJack T7 or U3 can declare a power-up level with
-    `lager nets set-power-up`. This command groups the declared nets by
-    LabJack, compares them with what the LabJack has stored, and writes the
-    boot configuration of any LabJack that differs. It drives the declared pins
-    now, and writes flash only when something changed.
+    Each gpio net on a LabJack T7 or U3, or on an FTDI AD0-AD7 pin, can declare
+    a power-up level with `lager nets set-power-up`. This command groups the
+    declared nets by device, compares them with what is stored, and updates any
+    device that differs. It drives the declared pins now, and stores levels
+    only when something changed.
+
+    A LabJack stores the levels in flash and applies them as it boots. An FTDI
+    part stores nothing: the box keeps the levels and drives them when lager
+    reopens the channel after a power cycle. Until then the pins read HIGH, so
+    fit a pull-down to any line that switches a load.
 
     A T7 saves its whole current I/O configuration (every pin, the DAC outputs,
     the analog input settings), so it refuses while an undeclared pin is an
@@ -1658,9 +1690,9 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
         else:
             _render_power_up_report(plan)
             if not plan.get("devices"):
-                click.echo("No LabJack gpio net declares a power-up level.")
+                click.echo("No gpio net declares a power-up level.")
             elif plan.get("in_sync") and not check and not dry_run:
-                click.secho("Every LabJack already matches its nets; nothing written.",
+                click.secho("Every device already matches its nets; nothing written.",
                             fg="green")
         if check and not plan.get("in_sync"):
             ctx.exit(1)
@@ -1673,8 +1705,8 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
         _render_power_up_report(plan)
     if not yes:
         pins = sum(len(d.get("pins", [])) for d in pending)
-        click.confirm(f"Drive {pins} declared pin(s) now and write the boot config of "
-                      f"{len(pending)} LabJack(s)?", abort=True, err=True)
+        click.confirm(f"Drive {pins} declared pin(s) now and store the power-up levels of "
+                      f"{len(pending)} device(s)?", abort=True, err=True)
 
     result = _box_request(ctx, resolved_box, "POST", "/nets/power-up",
                           json_body={"mode": "apply", "allow_undeclared": allow_undeclared})
@@ -1717,8 +1749,8 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
                    "FT4232H. The default is A.")
 @click.option("--power-up", "power_up", default=None,
               type=click.Choice(["low", "high"], case_sensitive=False),
-              help="Level a LabJack T7/U3 gpio net powers up at. Write it to the "
-                   "LabJack afterwards with `lager nets apply-power-up`.")
+              help="Level a gpio net powers up at (LabJack T7/U3, or FTDI AD0-AD7). "
+                   "Apply it afterwards with `lager nets apply-power-up`.")
 @click.pass_context
 def add_cmd(ctx, name, role, channel, address, box, jlink_script, openocd_config,
             sda, scl, cs, sck, mosi, miso, interface, power_up):

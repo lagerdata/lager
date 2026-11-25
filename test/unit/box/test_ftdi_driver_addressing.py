@@ -305,6 +305,65 @@ class RestoreTests(_HoldSafeTestCase):
         self.assertEqual(self.ftdi_log, [('latency', self.mod.HOLD_LATENCY)])
 
 
+class DeclaredLevelTests(_HoldSafeTestCase):
+    """A power-cycled channel comes back at its declared power-up levels.
+
+    The declared level (``lager.io.gpio.power_up.ftdi``'s record) wins over
+    the cached one: the cached level can be the one that switches a load on.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from lager.io.gpio.power_up import ftdi as power_up_ftdi
+        self.record_path = os.path.join(self.tmp.name, 'power_up.json')
+        p = mock.patch.object(power_up_ftdi, 'RECORD_FILE', self.record_path)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def write_record(self, record):
+        with open(self.record_path, 'w') as f:
+            json.dump(record, f)
+
+    def read_cache(self):
+        with open(self.cache_path) as f:
+            return json.load(f)
+
+    def test_declared_low_wins_over_a_cached_high(self):
+        self.write_cache({'FT4:C:4': {'value': 1, 'is_output': True}})
+        self.write_record({'FT4:C:4': {'level': 'low', 'net': 'PUMP'}})
+        ctrl = self.net(4)._ensure_open()
+        self.assertEqual(ctrl.log[1:], [('write', 0), ('set_direction', 0b10000, 0b10000)])
+        self.assertEqual(self.read_cache()['FT4:C:4'], {'value': 0, 'is_output': True})
+
+    def test_a_declared_pin_with_no_cache_entry_is_driven(self):
+        self.write_cache({'FT4:C:1': {'value': 1, 'is_output': True}})
+        self.write_record({'FT4:C:6': {'level': 'high', 'net': 'EN'}})
+        ctrl = self.net(1)._ensure_open()
+        self.assertEqual(ctrl.log[1:], [('write', 0b1000010),
+                                        ('set_direction', 0b1000010, 0b1000010)])
+
+    def test_another_channels_levels_are_left_alone(self):
+        self.write_record({'FT4:D:4': {'level': 'high', 'net': 'OTHER'}})
+        ctrl = self.net(4)._ensure_open()
+        self.assertEqual(ctrl.log, [('configure', 'ftdi://ftdi:4232h:FT4/3', 0)])
+
+    def test_an_unreadable_record_falls_back_to_the_cache(self):
+        self.write_cache({'FT4:C:4': {'value': 1, 'is_output': True}})
+        with open(self.record_path, 'w') as f:
+            f.write('{not json')
+        ctrl = self.net(4)._ensure_open()
+        self.assertEqual(ctrl.log[1:], [('write', 0b10000),
+                                        ('set_direction', 0b10000, 0b10000)])
+
+    def test_a_held_channel_ignores_the_record(self):
+        self.latency = self.mod.HOLD_LATENCY
+        self.write_cache({'FT4:C:4': {'value': 1, 'is_output': True}})
+        self.write_record({'FT4:C:4': {'level': 'low', 'net': 'PUMP'}})
+        ctrl = self.net(4)._ensure_open()
+        self.assertEqual(ctrl.log, [('configure', 'ftdi://ftdi:4232h:FT4/3', 0b10000)])
+        self.assertEqual(self.read_cache()['FT4:C:4']['value'], 1)
+
+
 class HeldChannelTests(_HoldSafeTestCase):
     """A channel still marked as set up is opened without touching a pin."""
 
