@@ -117,7 +117,12 @@ AGENT_REQUIREMENTS = (
 )
 # Drivers for instruments a bench may not have. Each is installed on its own
 # and a failure is reported, not fatal: one vendor package without a build
-# for this Mac must not cost the user every other instrument.
+# for this Mac must not cost the user every other instrument. An entry may
+# name several requirements, separated by spaces, installed together.
+# AVFoundation and the PyObjC packages it imports.
+PYOBJC_WEBCAM = ("pyobjc-core", "pyobjc-framework-Cocoa", "pyobjc-framework-Quartz",
+                 "pyobjc-framework-CoreMedia", "pyobjc-framework-CoreAudio",
+                 "pyobjc-framework-AVFoundation")
 OPTIONAL_AGENT_REQUIREMENTS = (
     ("LabJack T-series", "labjack-ljm==1.23.0"),
     ("FTDI adapters", "pyftdi"),
@@ -133,9 +138,11 @@ OPTIONAL_AGENT_REQUIREMENTS = (
     ("MCC USB-202", "uldaq"),
     # Streams run in the agent: OpenCV opens the camera through AVFoundation,
     # and PyObjC lists the cameras with their IDs. The same OpenCV as the
-    # Box image.
+    # Box image. PyObjC's packages must share one version, and bleak (the
+    # Box image's 0.22.2) needs it below 11, so the whole family is pinned
+    # in one install; unpinned, AVFoundation pulls a newer core.
     ("Webcams", "opencv-python-headless==4.10.0.84"),
-    ("Webcams", "pyobjc-framework-AVFoundation"),
+    ("Webcams", " ".join(f"{name}>=10.3,<11" for name in PYOBJC_WEBCAM)),
 )
 MIN_PYTHON = (3, 10)
 # The oscilloscope daemon does not build with an older Rust.
@@ -578,7 +585,7 @@ def ensure_agent_env(layout: Layout, run: Run = _run,
     skipped = []
     for what, requirement in OPTIONAL_AGENT_REQUIREMENTS:
         result = run([str(layout.python), "-m", "pip", "install", "--quiet",
-                      "--disable-pip-version-check", requirement], timeout=900)
+                      "--disable-pip-version-check", *requirement.split()], timeout=900)
         if result.returncode != 0:
             skipped.append(f"{what} support: {requirement} did not install "
                            f"({_last_line(result.stderr) or 'pip failed'})")

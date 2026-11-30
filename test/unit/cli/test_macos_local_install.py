@@ -586,6 +586,25 @@ def test_an_optional_driver_package_that_fails_is_reported_not_fatal(layout):
         macos_box.ensure_agent_env(layout, required)
 
 
+def test_the_webcam_pyobjc_family_is_installed_together_below_11(layout):
+    """PyObjC's packages must share one version, and bleak 0.22.2 (the Box
+    image's) needs it below 11: AVFoundation on its own pulls a newer core,
+    which then fails to load once bleak puts the old one back."""
+    layout.python.parent.mkdir(parents=True)
+    layout.python.write_text("")
+    run = _Runner()
+    assert macos_box.ensure_agent_env(layout, run) == []
+    pyobjc = [argv for argv, _ in run.calls
+              if any(a.startswith("pyobjc-framework-AVFoundation") for a in argv)]
+    assert len(pyobjc) == 1, "one pip install for the whole family"
+    wanted = [f"{name}>=10.3,<11" for name in macos_box.PYOBJC_WEBCAM]
+    assert pyobjc[0][-len(wanted):] == wanted
+    assert {"pyobjc-core", "pyobjc-framework-Cocoa"} <= set(macos_box.PYOBJC_WEBCAM)
+    for argv, _ in run.calls:
+        requirements = argv[argv.index("--disable-pip-version-check") + 1:]
+        assert all(r and " " not in r for r in requirements), argv
+
+
 def test_config_dir_needs_sudo_only_when_missing(tmp_path):
     etc = tmp_path / "etc"
     etc.mkdir()
