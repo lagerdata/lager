@@ -10,6 +10,7 @@ Manages multiple concurrent webcam streams with unique ports.
 
 import json
 import os
+import shlex
 import subprocess
 import signal
 import time
@@ -26,6 +27,22 @@ SETTINGS_FILE = Path("/etc/lager/webcam_settings.json")
 # freed that range, but the base stays put so a deployed box's camera URLs keep
 # working across an update.
 BASE_PORT = 8086
+# Where a stream listens, and the Python that runs it. A Linux Box listens on
+# every interface and runs the container's python3; the macOS host agent sets
+# its own (lager.host.darwin_webcam).
+STREAM_BIND = "0.0.0.0"
+STREAM_PYTHON = "python3"
+
+
+def device_exists(video_device: str) -> bool:
+    """Whether the camera to stream is there. Replaced on macOS, where a
+    camera is an AVFoundation index rather than a device node."""
+    return os.path.exists(video_device)
+
+
+def stream_host() -> str:
+    """Where this process reaches a running stream's port."""
+    return "127.0.0.1"
 
 
 class WebcamStreamState:
@@ -223,7 +240,7 @@ class WebcamService:
                     self.state.remove_stream(stream_net_name)
 
         # Validate video device exists
-        if not os.path.exists(video_device):
+        if not device_exists(video_device):
             raise RuntimeError(f"Video device {video_device} not found")
 
         # Allocate port
@@ -350,6 +367,7 @@ class WebcamService:
         static_dir = str(Path(__file__).resolve().parents[2] / "static" / "webcam")
         controls_path = str(Path(__file__).resolve().with_name("controls.py"))
         state_path = str(self.state.state_file)
+        bind = STREAM_BIND
         settings_path = str(self.state.settings_file)
 
         # Create a simple Python script that streams the webcam
@@ -682,7 +700,11 @@ def transform(frame):
 
 def open_camera(mode):
     """The device opened in ``mode``, or None."""
-    cap = cv2.VideoCapture(VIDEO_DEVICE)
+    if VIDEO_DEVICE.startswith("avfoundation:"):
+        # macOS: the camera's index among AVFoundation's video devices.
+        cap = cv2.VideoCapture(int(VIDEO_DEVICE.split(":", 1)[1]), cv2.CAP_AVFOUNDATION)
+    else:
+        cap = cv2.VideoCapture(VIDEO_DEVICE)
     if not cap.isOpened():
         return None
     # Force MJPEG so two cameras can share a USB 2.0 bus. Default cv2
@@ -1189,7 +1211,7 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-server = ThreadedHTTPServer(("0.0.0.0", {port}), StreamingHandler)
+server = ThreadedHTTPServer(("{bind}", {port}), StreamingHandler)
 print("Webcam server started on port {port}", file=sys.stderr)
 server.serve_forever()
 '''
@@ -1207,7 +1229,8 @@ server.serve_forever()
         log_path = f"/tmp/webcam_stream_{port}.log"
 
         # Use shell=True with nohup to ensure process persists
-        cmd = f"nohup python3 {script_path} > {log_path} 2>&1 & echo $!"
+        cmd = (f"nohup {shlex.quote(STREAM_PYTHON)} {script_path} > {log_path} 2>&1 "
+               f"& echo $!")
         result = subprocess.run(
             cmd,
             shell=True,

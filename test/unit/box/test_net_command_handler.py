@@ -913,6 +913,8 @@ class TestNetCommandHandler(unittest.TestCase):
         import lager.automation as automation_pkg
 
         fake = types.ModuleType('lager.automation.webcam')
+        # Where the real module says a stream's port is reached on a Linux Box.
+        fake.stream_host = lambda: "127.0.0.1"
         for name, value in svc_attrs.items():
             setattr(fake, name, value)
         with patch.dict(sys.modules, {'lager.automation.webcam': fake}), \

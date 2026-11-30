@@ -1,0 +1,401 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""
+Webcams on a Box whose cameras are on a macOS host.
+
+The host agent runs each webcam net's stream; the container's webcam calls,
+the command route's and a script's net object go to it. Covered: reading
+AVFoundation's camera IDs (a UVC camera's location, vendor and product; the
+built-in camera's plain ID) and the port path a Linux Box records for the
+same USB port; finding a net's camera by an avfoundation, usb-port or USB
+VISA address, refusing an address that names no camera or several, and a
+saved /dev/videoN, with the cameras that are here named; the agent's route
+(behind the link token, only the service's calls, only for a saved webcam
+net, a host name and labels a stream can carry, a failure passed back);
+what the agent's install changes (listen where the agent listens, its own
+Python, AVFoundation devices, the lookups) and a Linux Box's values as
+written in the source; the generated stream script on each; the container's
+stand-ins and the LAGER_HOSTLINK switch in the webcam package, the command
+route (no container-side lookup, the snapshot fetched from the host) and
+Net.get. No camera, OpenCV or AVFoundation is involved.
+"""
+from __future__ import annotations
+
+import ast
+import importlib
+import os
+import sys
+import types
+from unittest import mock
+
+import pytest
+from flask import Flask
+
+from lager.automation.webcam import service, webcam_net_wrapper
+from lager.devices import video_id
+from lager.host import darwin_webcam, webcam_rpc, worker
+from lager.hostlink import auth, config, protocol, webcam_proxy
+
+BOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "box")
+BUILT_IN = {"unique_id": "3642F2CD-E322-42E7-9360-19815B003AA6",
+            "name": "FaceTime HD Camera", "model": "FaceTime HD Camera"}
+LOGITECH = {"unique_id": "0x14100000046d0825", "name": "C270 HD WEBCAM",
+            "model": "UVC Camera VendorID_1133 ProductID_2085"}
+LOGITECH_2 = {"unique_id": "0x14200000046d0825", "name": "C270 HD WEBCAM",
+              "model": "UVC Camera VendorID_1133 ProductID_2085"}
+
+
+def _list(*devices):
+    return lambda: [dict(d) for d in devices]
+
+
+@pytest.fixture
+def restored():
+    """Everything darwin_webcam.install changes, put back."""
+    with mock.patch.dict(service.__dict__), mock.patch.dict(video_id.__dict__), \
+            mock.patch.dict(webcam_net_wrapper.__dict__), \
+            mock.patch.object(service.WebcamService, "_is_process_alive",
+                              service.WebcamService._is_process_alive):
+        yield
+
+
+class TestCameras:
+
+    def test_a_usb_camera_carries_its_port_and_identity(self):
+        builtin, usb = darwin_webcam.cameras(_list(BUILT_IN, LOGITECH))
+        assert (builtin["index"], builtin["vid"], builtin["port_path"]) == (0, None, None)
+        assert (usb["index"], usb["vid"], usb["pid"]) == (1, "046d", "0825")
+        assert usb["location"] == "14100000"
+        assert usb["port_path"] == "20-1"  # bus 0x14, port 1: the Linux name
+
+    def test_the_model_names_the_ids_when_the_unique_id_does_not(self):
+        camera = darwin_webcam.cameras(_list(dict(LOGITECH, unique_id="something-else")))[0]
+        assert (camera["vid"], camera["pid"], camera["port_path"]) == ("046d", "0825", None)
+
+
+class TestResolve:
+
+    def resolve(self, address, devices=(BUILT_IN, LOGITECH), saved="/dev/video0",
+                locations=()):
+        return darwin_webcam.resolve(address, saved, list_devices=_list(*devices),
+                                     usb_location=lambda vid, pid, serial: list(locations))
+
+    def test_by_avfoundation_id(self):
+        assert self.resolve("avfoundation:" + BUILT_IN["unique_id"]) == "avfoundation:0"
+        assert self.resolve("avfoundation:" + LOGITECH["unique_id"]) == "avfoundation:1"
+
+    def test_by_the_usb_port_a_linux_box_recorded(self):
+        assert self.resolve("usb-port:20-1") == "avfoundation:1"
+
+    def test_by_vid_pid_and_serial_through_the_usb_bus(self):
+        address = "USB0::0x046D::0x0825::ABC123::INSTR"
+        assert self.resolve(address, (BUILT_IN, LOGITECH, LOGITECH_2),
+                            locations=["14200000"]) == "avfoundation:2"
+
+    def test_by_vid_and_pid_when_only_one_camera_has_them(self):
+        assert self.resolve("USB0::0x046d::0x0825::::INSTR") == "avfoundation:1"
+
+    def test_two_cameras_of_one_model_need_an_id(self):
+        with pytest.raises(video_id.VideoDeviceNotFound, match="2 cameras match") as caught:
+            self.resolve("USB0::0x046d::0x0825::::INSTR", (LOGITECH, LOGITECH_2))
+        assert "avfoundation:0x14200000046d0825" in str(caught.value)
+
+    @pytest.mark.parametrize("address", [
+        "avfoundation:not-here", "usb-port:3-4", "USB0::0x046d::0x0825::ABC123::INSTR"])
+    def test_a_camera_that_is_not_here_names_those_that_are(self, address):
+        with pytest.raises(video_id.VideoDeviceNotFound) as caught:
+            self.resolve(address)
+        assert "FaceTime HD Camera (avfoundation:%s)" % BUILT_IN["unique_id"] in str(caught.value)
+
+    @pytest.mark.parametrize("address", [None, "", "something"])
+    def test_a_saved_device_node_is_not_a_camera_on_a_mac(self, address):
+        with pytest.raises(video_id.VideoDeviceNotFound, match="/dev/video0"):
+            self.resolve(address)
+
+    def test_no_cameras(self):
+        with pytest.raises(video_id.VideoDeviceNotFound, match="no camera"):
+            self.resolve("usb-port:1-1", ())
+
+
+class TestInstall:
+
+    def test_local_box(self, restored):
+        darwin_webcam.install(bind="127.0.0.1")
+        assert service.STREAM_BIND == "127.0.0.1"
+        assert service.STREAM_PYTHON == sys.executable
+        assert video_id.resolve_video_device is darwin_webcam.resolve
+        assert webcam_net_wrapper.resolve_video_device is darwin_webcam.resolve
+        assert service.device_exists("avfoundation:0")
+        assert not service.device_exists("avfoundation:x")
+
+    def test_box_reached_from_elsewhere(self, restored):
+        darwin_webcam.install(bind="0.0.0.0")
+        assert service.STREAM_BIND == "0.0.0.0"
+
+    def test_a_stream_is_told_from_another_process_by_ps(self, restored):
+        darwin_webcam.install()
+        alive = service.WebcamService()._is_process_alive
+        with mock.patch("subprocess.run") as run:
+            run.return_value.stdout = "/x/python /tmp/webcam_stream_8086.py\n"
+            assert alive(os.getpid(), 8086)
+            assert not alive(os.getpid(), 8087)
+
+    def test_linux_values_as_written_in_the_source(self):
+        with open(os.path.join(BOX, "lager", "automation", "webcam", "service.py")) as fh:
+            tree = ast.parse(fh.read())
+        values = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body
+                  if isinstance(node, ast.Assign) and len(node.targets) == 1
+                  and isinstance(node.targets[0], ast.Name)
+                  and isinstance(node.value, ast.Constant)}
+        assert (values["STREAM_BIND"], values["STREAM_PYTHON"]) == ("0.0.0.0", "python3")
+
+
+class TestStreamScript:
+
+    def _script(self, tmp_path, monkeypatch, device):
+        written = {}
+        monkeypatch.setattr(service, "subprocess", types.SimpleNamespace(
+            run=lambda cmd, **kw: (written.update(cmd=cmd),
+                                   types.SimpleNamespace(returncode=0, stdout="4242\n"))[1]))
+        state = service.WebcamStreamState(tmp_path / "streams.json")
+        svc = service.WebcamService.__new__(service.WebcamService)
+        svc.state = state
+        real_open = open
+        monkeypatch.setattr("builtins.open", lambda path, *a, **k: real_open(
+            tmp_path / os.path.basename(path), *a, **k) if str(path).startswith("/tmp/webcam")
+            else real_open(path, *a, **k))
+        monkeypatch.setattr(service.os, "chmod", lambda *a: None)
+        assert svc._start_streaming_process(device, 8086, "cam1", "localhost") == 4242
+        return (tmp_path / "webcam_stream_8086.py").read_text(), written["cmd"]
+
+    def test_linux(self, tmp_path, monkeypatch):
+        script, cmd = self._script(tmp_path, monkeypatch, "/dev/video0")
+        assert 'ThreadedHTTPServer(("0.0.0.0", 8086)' in script
+        assert 'VIDEO_DEVICE = "/dev/video0"' in script
+        assert cmd.startswith("nohup python3 /tmp/webcam_stream_8086.py ")
+
+    def test_mac(self, tmp_path, monkeypatch, restored):
+        monkeypatch.setattr(service, "STREAM_BIND", "127.0.0.1")
+        monkeypatch.setattr(service, "STREAM_PYTHON", "/Users/me/Application Support/py")
+        script, cmd = self._script(tmp_path, monkeypatch, "avfoundation:1")
+        assert 'ThreadedHTTPServer(("127.0.0.1", 8086)' in script
+        assert "cv2.CAP_AVFOUNDATION" in script
+        assert cmd.startswith("nohup '/Users/me/Application Support/py' ")
+        compile(script, "webcam_stream_8086.py", "exec")
+
+
+NETS = [{"name": "cam1", "role": "webcam", "pin": "video0",
+         "address": "avfoundation:" + BUILT_IN["unique_id"]},
+        {"name": "nopin", "role": "webcam", "address": "usb-port:1-1"},
+        {"name": "supply1", "role": "power-supply", "pin": "video0"}]
+
+
+class TestRoute:
+
+    @pytest.fixture
+    def agent(self, monkeypatch):
+        from lager.nets.net import Net
+
+        monkeypatch.setattr(Net, "get_local_nets", classmethod(lambda cls: NETS))
+        endpoint = config.Endpoint(token=config.new_token(), port=1, connect_host="127.0.0.1")
+        client = worker.install(webcam_rpc.install(Flask("agent")), endpoint).test_client()
+        headers = {"Authorization": auth.bearer_header(endpoint.token),
+                   protocol.PROTOCOL_HEADER: str(protocol.PROTOCOL_VERSION)}
+
+        def call(method, headers=headers, **kwargs):
+            resp = client.post(webcam_rpc.CALL_PATH, json={"method": method, "kwargs": kwargs},
+                               headers=headers)
+            return resp.status_code, resp.get_json()
+        return call
+
+    def test_the_route_needs_the_token(self, agent):
+        with mock.patch.object(service, "stop_stream") as stop:
+            status, _ = agent("stop", headers={}, net_name="cam1")
+        assert status == 401
+        stop.assert_not_called()
+
+    def test_start_finds_the_camera_from_the_saved_net(self, agent):
+        with mock.patch.object(video_id, "resolve_video_device",
+                               return_value="avfoundation:0") as resolve, \
+                mock.patch.object(service, "start_stream",
+                                  return_value={"port": 8086}) as start:
+            status, body = agent("start", net_name="cam1", box_ip="localhost",
+                                 source="cli", started_by="alice")
+        assert (status, body) == (200, {"result": {"port": 8086}})
+        resolve.assert_called_once_with(NETS[0]["address"], "/dev/video0")
+        start.assert_called_once_with("cam1", "avfoundation:0", "localhost",
+                                      source="cli", started_by="alice")
+
+    @pytest.mark.parametrize("method, kwargs", [
+        ("start", {"net_name": "not-saved", "box_ip": "localhost"}),
+        ("start", {"net_name": "supply1", "box_ip": "localhost"}),   # not a webcam
+        ("start", {"net_name": "nopin", "box_ip": "localhost"}),
+        ("start", {"net_name": "cam1", "box_ip": 'x"; import os #'}),
+        ("start", {"net_name": "cam1", "box_ip": "localhost", "source": "a\nb"}),
+        ("start", {"net_name": "cam1", "box_ip": "localhost", "extra": 1}),
+        ("stop", {"net_name": ["cam1"]}),
+        ("info", {"net_name": "cam1", "box_ip": ""}),
+        ("rename", {"old_name": 5, "new_name": "cam1"}),
+        ("rename", {"old_name": "old", "new_name": "not-saved"}),
+        ("__init__", {}), ("_start", {}), ("stream_host", {}),
+    ])
+    def test_refused_before_the_service_is_reached(self, agent, method, kwargs):
+        with mock.patch.object(service, "start_stream") as start, \
+                mock.patch.object(service, "stop_stream") as stop, \
+                mock.patch.object(service, "rename_stream") as rename, \
+                mock.patch.object(service, "get_stream_info") as info:
+            status, body = agent(method, **kwargs)
+        assert status == 400, body
+        for called in (start, stop, rename, info):
+            called.assert_not_called()
+
+    def test_the_other_calls(self, agent):
+        with mock.patch.object(service, "stop_stream", return_value=True) as stop, \
+                mock.patch.object(service, "get_stream_info", return_value={"port": 8086}), \
+                mock.patch.object(service, "get_active_streams", return_value=["cam1"]), \
+                mock.patch.object(service, "rename_stream", return_value=True) as rename:
+            assert agent("stop", net_name="cam1")[1] == {"result": True}
+            assert agent("info", net_name="cam1", box_ip="10.0.0.5")[1] == {"result": {"port": 8086}}
+            assert agent("active")[1] == {"result": ["cam1"]}
+            assert agent("rename", old_name="old", new_name="cam1")[1] == {"result": True}
+        stop.assert_called_once_with("cam1")
+        rename.assert_called_once_with("old", "cam1")
+
+    def test_a_failure_is_passed_back(self, agent):
+        with mock.patch.object(video_id, "resolve_video_device",
+                               side_effect=video_id.VideoDeviceNotFound("No camera matches x")):
+            status, body = agent("start", net_name="cam1", box_ip="localhost")
+        assert status == 500
+        assert body == {"error": "No camera matches x", "type": "VideoDeviceNotFound"}
+
+
+class _Resp:
+    def __init__(self, status, payload):
+        self.status_code, self._payload, self.ok, self.text = status, payload, status < 400, ""
+
+    def json(self):
+        return self._payload
+
+
+class TestContainer:
+
+    def test_the_package_hands_every_call_to_the_agent_under_hostlink(self):
+        import lager.automation.webcam as package
+
+        try:
+            with mock.patch.dict(os.environ, {"LAGER_HOSTLINK": "1"}):
+                importlib.reload(package)
+                for name in ("start_stream", "stop_stream", "get_stream_info",
+                             "get_active_streams", "rename_stream", "stream_host"):
+                    assert getattr(package, name) is getattr(webcam_proxy, name), name
+            for value in (None, "", "0", "true"):
+                env = {k: v for k, v in os.environ.items() if k != "LAGER_HOSTLINK"}
+                if value is not None:
+                    env["LAGER_HOSTLINK"] = value
+                with mock.patch.dict(os.environ, env, clear=True):
+                    importlib.reload(package)
+                    assert package.start_stream is service.start_stream, value
+        finally:
+            importlib.reload(package)
+
+    def test_calls_and_answers(self):
+        posts = []
+
+        def post(url, json=None, timeout=None):
+            posts.append((url, json))
+            return _Resp(200, {"result": {"port": 8086, "url": "http://localhost:8086/"}})
+
+        with mock.patch("requests.post", post):
+            webcam_proxy.start_stream("cam1", "/dev/video0", "localhost", source="cli")
+        assert posts == [(webcam_proxy.CALL_URL, {"method": "start", "kwargs": {
+            "net_name": "cam1", "box_ip": "localhost", "source": "cli", "started_by": None}})]
+
+    def test_errors(self):
+        import requests
+
+        with mock.patch("requests.post", return_value=_Resp(
+                500, {"error": "No camera matches usb-port:1-1"})), \
+                pytest.raises(RuntimeError, match="No camera matches"):
+            webcam_proxy.start_stream("cam1", None, "localhost")
+        with mock.patch("requests.post", side_effect=requests.ConnectionError("refused")), \
+                pytest.raises(RuntimeError, match="host agent"):
+            webcam_proxy.stop_stream("cam1")
+        with mock.patch("requests.post", return_value=_Resp(400, ["x"])), \
+                pytest.raises(RuntimeError, match="refused"):
+            webcam_proxy.get_active_streams()
+
+    def test_a_stream_is_reached_on_the_host(self):
+        with mock.patch("lager.hostlink.tcp_forward.target_host",
+                        return_value="host.docker.internal"):
+            assert webcam_proxy.stream_host() == "host.docker.internal"
+        assert service.stream_host() == "127.0.0.1"
+
+    def test_net_get_hands_a_script_s_webcam_to_the_agent(self, monkeypatch):
+        from lager.hostlink import net_proxy
+        from lager.nets.constants import NetType
+        from lager.nets.net import Net
+
+        monkeypatch.setattr(Net, "get_local_nets", classmethod(lambda cls: NETS))
+        with mock.patch.dict(os.environ, {"LAGER_HOSTLINK": "1"}), \
+                mock.patch.object(net_proxy, "open_net", return_value="stand-in") as opened:
+            assert Net.get("cam1", type=NetType.Webcam) == "stand-in"
+        opened.assert_called_once_with("cam1", "webcam")
+        env = {k: v for k, v in os.environ.items() if k != "LAGER_HOSTLINK"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(net_proxy, "open_net") as opened:
+            assert isinstance(Net.get("cam1", type=NetType.Webcam),
+                              webcam_net_wrapper.WebcamNetWrapper)
+        opened.assert_not_called()
+
+
+class TestCommandRoute:
+    """The Box's command route, as the CLI and web UI reach it."""
+
+    def _post(self, body, fake, hostlink):
+        import lager.automation as automation_pkg
+        from lager.http_handlers import net_command
+
+        app = Flask("box")
+        net_command.register_net_command_routes(app)
+        env = {k: v for k, v in os.environ.items() if k != "LAGER_HOSTLINK"}
+        if hostlink:
+            env["LAGER_HOSTLINK"] = "1"
+        with mock.patch.dict(sys.modules, {"lager.automation.webcam": fake}), \
+                mock.patch.object(automation_pkg, "webcam", fake, create=True), \
+                mock.patch.object(net_command, "Net") as net, \
+                mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(video_id, "resolve_video_device",
+                                  return_value="/dev/video3") as resolve:
+            net.get_local_nets.return_value = NETS
+            resp = app.test_client().post("/net/command", json=body)
+        return resp, resolve
+
+    def _fake(self, **attrs):
+        fake = types.ModuleType("lager.automation.webcam")
+        fake.stream_host = lambda: "host.docker.internal"
+        for name, value in attrs.items():
+            setattr(fake, name, value)
+        return fake
+
+    def test_start_on_a_mac_leaves_finding_the_camera_to_the_agent(self):
+        fake = self._fake(start_stream=mock.Mock(return_value={"url": "u", "port": 8086}))
+        resp, resolve = self._post({"netname": "cam1", "action": "start"}, fake, hostlink=True)
+        assert resp.status_code == 200, resp.get_json()
+        resolve.assert_not_called()
+        fake.start_stream.assert_called_once_with(
+            "cam1", "/dev/video0", "localhost", source="cli", started_by=None)
+
+    def test_start_on_linux_finds_it_here(self):
+        fake = self._fake(start_stream=mock.Mock(return_value={"url": "u", "port": 8086}))
+        resp, resolve = self._post({"netname": "cam1", "action": "start"}, fake, hostlink=False)
+        assert resp.status_code == 200
+        resolve.assert_called_once()
+        assert fake.start_stream.call_args[0][1] == "/dev/video3"
+
+    def test_snapshot_is_fetched_where_the_stream_is(self):
+        fake = self._fake(get_stream_info=mock.Mock(return_value={"port": 8086, "url": "u"}))
+        with mock.patch("requests.get", return_value=mock.Mock(
+                status_code=200, content=b"\xff\xd8x")) as get:
+            resp, _ = self._post({"netname": "cam1", "action": "snapshot"}, fake, hostlink=True)
+        assert resp.status_code == 200
+        get.assert_called_once_with("http://host.docker.internal:8086/snapshot/cam1", timeout=8)
