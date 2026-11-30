@@ -45,6 +45,23 @@ class RigolDaemonError(RuntimeError):
     """The daemon for a Rigol could not be started."""
 
 
+# A Rigol on USB, as nets store it: USB0::0x1AB1::0x0515::<serial>::INSTR.
+_USB_ADDRESS = re.compile(
+    r"^USB[0-9]{0,2}::0x1AB1::0x[0-9A-F]{4}::[A-Z0-9_-]{1,32}::INSTR$", re.IGNORECASE)
+
+
+def is_usb_address(address) -> bool:
+    """Whether ``address`` is a Rigol's USB VISA address."""
+    return isinstance(address, str) and bool(_USB_ADDRESS.fullmatch(address))
+
+
+def _on_host(address) -> bool:
+    """Whether the host agent starts this scope's daemon: a container with
+    no USB (``LAGER_HOSTLINK=1``, a Mac Box) and a scope on USB. A Linux Box
+    never sets the variable; a scope on the network needs no USB."""
+    return os.environ.get("LAGER_HOSTLINK") == "1" and is_usb_address(address)
+
+
 def state_dir() -> str:
     path = os.path.join(tempfile.gettempdir(), "lager-scope-daemons")
     os.makedirs(path, exist_ok=True)
@@ -257,6 +274,9 @@ def ensure(address: str, video: str | None = None) -> str:
         raise RigolDaemonError(
             "the scope net names no instrument address; recreate it with "
             "`lager nets add-all` or set its address")
+    if _on_host(address):
+        from lager.hostlink import scope_proxy
+        return scope_proxy.ensure(address, video)
     paths = _paths(address)
     with _locked(paths["lock"]):
         state = _read_state(paths["state"]) or {}

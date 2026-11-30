@@ -148,7 +148,8 @@ class AgentApplicationTests(unittest.TestCase):
              unittest.mock.patch("lager.host.debug_rpc.install", noop), \
              unittest.mock.patch("lager.host.usb_rpc.install", noop), \
              unittest.mock.patch("lager.host.net_rpc.install", noop), \
-             unittest.mock.patch("lager.host.serial_rpc.install", noop):
+             unittest.mock.patch("lager.host.serial_rpc.install", noop), \
+             unittest.mock.patch("lager.host.scope_rpc.install", noop):
             built = worker.create_app(endpoint)
         client = built.test_client()
         headers = {"Authorization": auth.bearer_header(endpoint.token),

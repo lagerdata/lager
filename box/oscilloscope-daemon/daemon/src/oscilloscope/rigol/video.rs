@@ -578,17 +578,16 @@ mod v4l2 {
 
 /// Open the capture card `spec` names.
 pub fn open(spec: &str) -> Result<Box<dyn FrameSource>> {
-    let path = resolve(spec)?;
     #[cfg(target_os = "linux")]
     {
+        let path = resolve(spec)?;
         Ok(Box::new(V4l2Source::open(&path)?))
     }
+    // Said before `resolve`, which looks the card's port up in Linux sysfs:
+    // the reason is the missing V4L2, not a missing /sys.
     #[cfg(not(target_os = "linux"))]
     {
-        bail!(
-            "capturing video needs V4L2, which only Linux has; cannot open {}",
-            path.display()
-        )
+        bail!("capturing video needs V4L2, which only Linux has; cannot open {spec}")
     }
 }
 
