@@ -3,8 +3,9 @@
 
 """Run the Box's debug service natively on macOS.
 
-The debug service is imported and adjusted from outside; none of its files
-are edited. Three things differ on a Mac, each found on real hardware:
+The debug service is imported and adjusted from outside. Its files are edited
+only to name a setting as a module constant, with the Linux value as the
+default, for this module to set. These things differ on a Mac:
 
 * SEGGER's tools live under ``/Applications/SEGGER/JLink``.
 * J-Link Commander stops at "Connecting to J-Link via USB..." waiting on a
@@ -14,11 +15,20 @@ are edited. Three things differ on a Mac, each found on real hardware:
   that answers those two paths from ``ps`` and passes everything else on.
 * RTT auto-detection starts ``gdb-multiarch``, a Debian name. The ARM GDB
   that is installed is started instead.
+* OpenOCD comes from Homebrew (``brew install open-ocd``), with its scripts
+  under Homebrew's ``share/openocd/scripts``.
+* The GDB servers run natively here, not in a container behind Docker's port
+  forward. In the container they listen on every interface so the forward
+  reaches them; here that would put each probe's GDB port, and OpenOCD's
+  telnet and TCL ports, which take commands that read and write files as the
+  Mac's user, on the network. They listen where the agent listens instead:
+  this Mac only, unless the Box was installed to be reached from elsewhere.
 """
 from __future__ import annotations
 
 import builtins
 import io
+import ipaddress
 import logging
 import os
 import re
@@ -38,6 +48,34 @@ CONNECT_RESULT_WAIT_S = 15.0
 QUIET_CONNECT_COMMAND = "set remote fetch-exec-and-args-packet off"
 GDB_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 _PROC_PATH = re.compile(r"^/proc/(\d+)/(cmdline|stat)$")
+# Where Homebrew puts OpenOCD and its scripts: Apple silicon, then Intel.
+HOMEBREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+OPENOCD_INSTALL_HINT = "install it with `brew install open-ocd`, then run `lager install` again"
+
+
+def is_loopback(bind) -> bool:
+    """Whether an address the agent listens on reaches this Mac only."""
+    if bind == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(bind).is_loopback
+    except ValueError:
+        return False
+
+
+def install_openocd(bind: str) -> None:
+    """Point the OpenOCD backend at Homebrew's OpenOCD; listen like the agent."""
+    from lager.debug import openocd
+
+    for prefix in reversed(HOMEBREW_PREFIXES):
+        for paths, path in ((openocd.OPENOCD_EXE_PATHS, os.path.join(prefix, "bin", "openocd")),
+                            (openocd.OPENOCD_SCRIPT_DIRS,
+                             os.path.join(prefix, "share", "openocd", "scripts"))):
+            if path in paths:
+                paths.remove(path)
+            paths.insert(0, path)
+    openocd.OPENOCD_BIND = "127.0.0.1" if is_loopback(bind) else "0.0.0.0"
+    openocd.OPENOCD_INSTALL_HINT = OPENOCD_INSTALL_HINT
 
 
 def _ps(pid: str, fields: str) -> str:
@@ -185,9 +223,18 @@ def _fresh_controller(gdb_module):
     return get_controller
 
 
-def install(wrapper_dir=None) -> None:
-    """Adjust the already-importable debug modules for macOS."""
+def install(wrapper_dir=None, bind=None) -> None:
+    """Adjust the already-importable debug modules for macOS.
+
+    ``bind`` is the address the agent listens on; the GDB servers listen on
+    this Mac only when it does. None means this Mac only.
+    """
+    from lager.hostlink import config
     from lager.debug import api, gdbserver, jlink, mappings, service
+
+    bind = config.DEFAULT_BIND if bind is None else bind
+    gdbserver.LOCALHOST_ONLY = "1" if is_loopback(bind) else "0"
+    install_openocd(bind)
 
     for module in (api, mappings, service):
         module.open = proc_open
@@ -261,8 +308,14 @@ def serve(port: int, config_dir: str) -> None:
     from lager.debug import service
     from lager.hostlink import config
 
-    install()
     endpoint_file = os.path.join(config_dir, config.ENDPOINT_FILENAME)
+    try:
+        bind = config.load_endpoint(endpoint_file).bind
+    except Exception:  # noqa: BLE001 - this Mac only, the safe default
+        logger.exception("could not read the agent's address; GDB servers listen "
+                         "on this Mac only")
+        bind = config.DEFAULT_BIND
+    install(bind=bind)
     require_token(service.DebugServiceHandler,
                   lambda: config.load_endpoint(endpoint_file).token)
     # The service's own handler calls server.shutdown() from the thread that

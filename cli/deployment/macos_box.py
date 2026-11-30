@@ -154,6 +154,11 @@ ORBSTACK_CASK = "orbstack"
 # A Linux Box has Debian's gdb-multiarch; the agent uses this instead, for
 # RTT auto-detection and target memory access over GDB.
 ARM_GDB = "arm-none-eabi-gdb"
+# OpenOCD debug probes (CMSIS-DAP, ST-Link, FTDI). The formula and its binary
+# have different names.
+OPENOCD_FORMULA = "open-ocd"
+OPENOCD_BINARY = "bin/openocd"
+OPENOCD_INSTALL_TIMEOUT_S = 3600
 LIBUSB_FORMULA = "libusb"
 LIBUSB_DYLIB = "lib/libusb-1.0.dylib"
 # What the agent cannot reach without libusb: pyusb, which pyvisa-py uses for
@@ -732,6 +737,30 @@ def ensure_arm_gdb(run: Run = _run, echo=print) -> Optional[str]:
     return None
 
 
+def ensure_openocd(run: Run = _run, echo=print) -> Optional[str]:
+    """Install OpenOCD through Homebrew. A reason, or None.
+
+    Optional: without it, OpenOCD debug probes are not available; J-Link
+    probes are unaffected.
+    """
+    if homebrew_prefix_with(OPENOCD_BINARY) is not None:
+        return None
+    brew = homebrew_prefix_with("bin/brew")
+    if brew is None:
+        return "OpenOCD is not installed and Homebrew is not available to install it"
+    # Where Homebrew has no prebuilt package for this macOS release (14, for
+    # some of OpenOCD's dependencies) it builds them from source: about 26
+    # minutes measured on an M-series Mac.
+    echo(f"Installing OpenOCD (Homebrew {OPENOCD_FORMULA}). If Homebrew builds it from "
+         "source on this macOS, this can take 30 minutes...")
+    result = run([os.path.join(brew, "bin", "brew"), "install", OPENOCD_FORMULA],
+                 timeout=OPENOCD_INSTALL_TIMEOUT_S)
+    if result.returncode != 0 or homebrew_prefix_with(OPENOCD_BINARY) is None:
+        return (f"`brew install {OPENOCD_FORMULA}` did not install it "
+                f"({_last_line(result.stderr) or 'brew failed'})")
+    return None
+
+
 def ensure_jlink(run: Run = _run, echo=print) -> Optional[str]:
     """Install SEGGER's J-Link software through Homebrew. A reason, or None.
 
@@ -1204,10 +1233,12 @@ def homebrew_installs(skip: Sequence[str] = ()) -> List[str]:
             wanted.append("PicoScope 7")
         if not os.path.exists(find_cargo()):
             wanted.append("Rust")
-    # The ARM GDB serves only debug probes, and J-Link is the only one a Mac
-    # Box drives today, so --skip-jlink leaves it out too.
+    # The ARM GDB serves only RTT auto-detection on a debug probe;
+    # --skip-jlink leaves it out, as it always has.
     if "jlink" not in skip and homebrew_prefix_with(f"bin/{ARM_GDB}") is None:
         wanted.append("an ARM GDB")
+    if homebrew_prefix_with(OPENOCD_BINARY) is None:
+        wanted.append("OpenOCD")
     return wanted
 
 
@@ -1379,6 +1410,7 @@ def install(version: str, cli_version: str, *, echo=print, run: Run = _run,
     else:
         optional("J-Link debugging", lambda: ensure_jlink(run, echo))
         optional("RTT auto-detection", lambda: ensure_arm_gdb(run, echo))
+    optional("OpenOCD debugging", lambda: ensure_openocd(run, echo))
     # The image first: until it is here, the running Box is left alone.
     download.wait(echo)
     echo("Starting the host agent...")

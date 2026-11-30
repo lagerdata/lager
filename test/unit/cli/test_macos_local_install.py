@@ -449,6 +449,26 @@ def test_an_arm_gdb_is_installed_with_brew_only_when_missing():
         assert "Homebrew" in macos_box.ensure_arm_gdb(_Runner(), echo=lambda *_: None)
 
 
+def test_openocd_is_installed_with_brew_only_when_missing():
+    run = _Runner()
+    with mock.patch.object(macos_box, "homebrew_prefix_with",
+                           side_effect=lambda rel: "/opt/homebrew"):
+        assert macos_box.ensure_openocd(run, echo=lambda *_: None) is None
+    assert run.calls == [], "already installed: nothing is run"
+
+    found = {"bin/brew": "/opt/homebrew"}
+    with mock.patch.object(macos_box, "homebrew_prefix_with", side_effect=found.get):
+        reason = macos_box.ensure_openocd(run, echo=lambda *_: None)
+    # The formula is open-ocd; the binary it installs is openocd.
+    assert run.calls[0][0] == ["/opt/homebrew/bin/brew", "install", "open-ocd"]
+    # Homebrew can build it from source (about 26 minutes measured on macOS 14).
+    assert run.calls[0][1]["timeout"] >= 3600
+    assert "brew install open-ocd" in reason, "still absent afterwards"
+
+    with mock.patch.object(macos_box, "homebrew_prefix_with", return_value=None):
+        assert "Homebrew" in macos_box.ensure_openocd(_Runner(), echo=lambda *_: None)
+
+
 def test_rust_is_installed_with_brew_only_when_no_cargo_is_found(tmp_path):
     cargo = tmp_path / "cargo"
     run = _Runner()
@@ -510,8 +530,9 @@ def test_the_agent_is_asked_to_load_libusb_on_its_own_library_path(layout):
 
 def test_libusb_is_installed_only_when_the_agent_cannot_load_one(layout, tmp_path):
     steps = ("build_labjack_library", "install_ljm_library", "ensure_rust", "build_scope_daemon",
-             "ensure_picoscope_app", "ensure_jlink", "ensure_arm_gdb", "start_agent",
-             "start_container", "check_platform", "ensure_config_dir", "write_state")
+             "ensure_picoscope_app", "ensure_jlink", "ensure_arm_gdb", "ensure_openocd",
+             "start_agent", "start_container", "check_platform", "ensure_config_dir",
+             "write_state")
     for loads, expected_installs in ((None, 0), ("cannot load libusb", 1)):
         with contextlib.ExitStack() as stack:
             for name in steps:
@@ -749,11 +770,13 @@ def test_what_homebrew_will_install_is_known_before_the_install(tmp_path):
             mock.patch.object(macos_box, "PICOSCOPE_APP", str(tmp_path / "no")), \
             mock.patch.object(macos_box, "find_cargo", return_value=str(tmp_path / "no")):
         assert macos_box.homebrew_installs() == [
-            "libusb", "OrbStack (Docker)", "SEGGER J-Link", "PicoScope 7", "Rust", "an ARM GDB"]
+            "libusb", "OrbStack (Docker)", "SEGGER J-Link", "PicoScope 7", "Rust", "an ARM GDB",
+            "OpenOCD"]
         assert macos_box.homebrew_installs(["jlink", "picoscope"]) == [
-            "libusb", "OrbStack (Docker)"], "--skip-jlink leaves the ARM GDB out too"
+            "libusb", "OrbStack (Docker)", "OpenOCD"], \
+            "--skip-jlink leaves the ARM GDB out too; OpenOCD has no skip"
         assert macos_box.homebrew_installs(["picoscope"]) == [
-            "libusb", "OrbStack (Docker)", "SEGGER J-Link", "an ARM GDB"]
+            "libusb", "OrbStack (Docker)", "SEGGER J-Link", "an ARM GDB", "OpenOCD"]
     with mock.patch.object(macos_box, "homebrew_prefix_with", return_value=None):
         assert macos_box.homebrew_installs() == [], "no Homebrew: nothing to install with"
 
@@ -764,6 +787,7 @@ def test_install_reports_what_it_set_up_and_leaves_out_what_is_skipped(layout, t
                           "build_labjack_library", "install_ljm_library",
                           "ensure_rust", "build_scope_daemon",
                           "ensure_picoscope_app", "ensure_jlink", "ensure_arm_gdb",
+                          "ensure_openocd",
                           "start_agent", "start_container", "check_platform",
                           "ensure_config_dir", "write_state")}
     others = (mock.patch.object(macos_box, "ensure_docker", return_value=("docker", {})),
@@ -780,8 +804,10 @@ def test_install_reports_what_it_set_up_and_leaves_out_what_is_skipped(layout, t
         called["ensure_arm_gdb"].return_value = "no Homebrew"
         result = macos_box.install("v9.9.9", "9.9.9", echo=lines.append, layout=layout,
                                    source=tmp_path, skip=["jlink", "picoscope"])
+    # OpenOCD has no skip option: it is set up under --skip-jlink too.
     assert result.ready == [macos_box.USB_INSTRUMENTS, "LabJack U3/U6 support",
-                            "LabJack T4/T7/T8 support"]
+                            "LabJack T4/T7/T8 support", "OpenOCD debugging"]
+    called["ensure_openocd"].assert_called_once()
     assert result.skipped == [], "nothing J-Link needs is attempted under --skip-jlink"
     for left_out in ("ensure_jlink", "ensure_arm_gdb", "ensure_picoscope_app",
                      "ensure_rust", "build_scope_daemon"):

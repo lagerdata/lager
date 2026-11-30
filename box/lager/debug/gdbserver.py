@@ -35,6 +35,12 @@ JLINK_GDB_SERVER_PATHS = [
     '/usr/bin/JLinkGDBServerCLExe',
 ]
 
+# JLinkGDBServer's -LocalhostOnly: '0' listens on every interface, so a gdb
+# client off the box can connect (and Docker's port forward reaches it in the
+# box container); '1' listens on 127.0.0.1 only. A host that runs the server
+# natively sets its own.
+LOCALHOST_ONLY = '0'
+
 # Legacy single-probe paths. Multi-probe paths are derived from probes helpers.
 JLINK_PIDFILE = jlink_gdbserver_pidfile(None)
 JLINK_LOGFILE = jlink_gdbserver_logfile(None)
@@ -322,7 +328,7 @@ def start_jlink_gdbserver(device, speed='adaptive', transport='SWD', halt=False,
         '-swoport', str(swo_port),
         '-telnetport', str(telnet_port),
         '-RTTTelnetPort', str(rtt_telnet_port),
-        '-LocalhostOnly', '0',  # Allow connections from any IP (Tailscale)
+        '-LocalhostOnly', LOCALHOST_ONLY,  # '0': any IP (Tailscale); see above
         '-stayrunning', '1',    # Keep server running
         '-nogui',
         '-logtofile',

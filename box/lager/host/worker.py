@@ -126,7 +126,7 @@ def create_app(endpoint: config.Endpoint) -> Flask:
         try:
             from . import darwin_debug
 
-            darwin_debug.install()
+            darwin_debug.install(bind=endpoint.bind)
         except Exception:
             logger.exception("debug support is unavailable")
     from . import debug_rpc, invoke_guard, net_rpc, serial_rpc, usb_rpc

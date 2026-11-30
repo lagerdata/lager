@@ -36,8 +36,8 @@ two parts:
 - **Docker Desktop** or **OrbStack**. If Docker is installed but stopped, the installer
   starts it. If neither is installed, the installer offers to install OrbStack.
 - **Homebrew** (recommended). The installer uses it for libusb, Rust, SEGGER J-Link,
-  PicoScope 7, the ARM GDB, and OrbStack. Without Homebrew, those pieces are reported as
-  "Not set up".
+  PicoScope 7, the ARM GDB, OpenOCD, and OrbStack. Without Homebrew, those pieces are
+  reported as "Not set up".
 - **Python 3.10 or higher** and the Lager CLI: `pip3 install lager-cli`.
 - An administrator account. The installer asks for your password once, to create
   `/etc/lager`.
@@ -62,7 +62,8 @@ It then:
 
 - creates `/etc/lager` (your password is asked for once, by `sudo`);
 - downloads the Box image (several GB the first time);
-- sets up the host agent, LabJack support (U3/U6 and T4/T7/T8), J-Link and the ARM GDB;
+- sets up the host agent, LabJack support (U3/U6 and T4/T7/T8), J-Link, OpenOCD and the
+  ARM GDB;
 - starts the agent and the Box container.
 
 At the end, a **Set up:** line lists what is ready. A **Not set up:** line lists each
@@ -132,6 +133,12 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   the serial port of each adapter that it recognizes.
 - **A LabJack T7 reports no serial number** on macOS, so its address ends in `::::INSTR`.
   Only one T7 per Mac can be told apart.
+- **A debug probe's GDB server accepts connections from this Mac only.** This applies to
+  J-Link and OpenOCD probes. Run `gdb` on the Mac itself. A Box that you installed on
+  another Mac with `lager install --ip` accepts connections as that Box does.
+- **OpenOCD probes are not yet tested on hardware.** macOS's own FTDI serial driver can
+  hold an FTDI chip. If so, an FTDI-based OpenOCD probe does not open on a Mac.
+  CMSIS-DAP and ST-Link probes do not use that driver.
 
 ---
 
@@ -207,7 +214,6 @@ Box on another Mac only on a network that you trust.
 
 These work on a Linux Box but not yet on a Mac Box:
 
-- OpenOCD debug probes (J-Link works);
 - Rigol oscilloscopes and logic analyzers (PicoScope works);
 - webcams and HDMI capture;
 - Bluetooth (BLE) and BluFi;
