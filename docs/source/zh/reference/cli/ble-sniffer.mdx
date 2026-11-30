@@ -1,9 +1,9 @@
 ---
 title: BLE Sniffer
-description: 抓取低功耗蓝牙空口流量，保存为 pcap 文件
+description: 抓取低功耗蓝牙空口流量并保存为 pcap 文件，列出广播设备，或测量它们的 RSSI
 ---
 
-抓取 BLE 嗅探器 Net 收到的低功耗蓝牙空口流量，并在你的电脑上保存为 pcap 文件。嗅探器是一个运行 Nordic nRF Sniffer for Bluetooth LE 固件的 nRF52840 Dongle。Wireshark 和 `tshark` 都可以打开这个文件。
+抓取 BLE 嗅探器 Net 收到的低功耗蓝牙空口流量，并在你的电脑上保存为 pcap 文件。嗅探器是一个运行 Nordic nRF Sniffer for Bluetooth LE 固件的 nRF52840 Dongle。Wireshark 和 `tshark` 都可以打开这个文件。`scan` 和 `rssi` 命令不写文件。`scan` 列出正在广播的设备，`rssi` 报告每个设备的 RSSI。
 
 ## 语法
 
@@ -18,8 +18,10 @@ lager ble-sniffer [NETNAME] [COMMAND] [OPTIONS]
 | 命令 | 说明 |
 |---------|-------------|
 | `capture` | 抓取固定时长，并保存为 pcap 文件 |
-| `stop` | 停止嗅探器上的抓包 |
-| `status` | 显示嗅探器的串口，以及是否有抓包占用它 |
+| `scan` | 列出正在广播的设备，以及它们的地址和广播数据 |
+| `rssi` | 在固定时长内测量每个广播设备的 RSSI |
+| `stop` | 停止嗅探器上的抓包、扫描或 RSSI 测量 |
+| `status` | 显示嗅探器的串口，以及是否有抓包、扫描或 RSSI 测量占用它 |
 
 ## 命令参考
 
@@ -51,13 +53,68 @@ Lager Box 在后台任务中抓包，并把文件写到 `/tmp/lager-output/ble-s
 
 Ctrl+C 会停止 Box 上的抓包，然后下载已记录的内容，并以状态码 130 退出。再按一次 Ctrl+C 会立即以状态码 130 退出，文件留在 Box 上。一次抓包在整个时长内占用嗅探器。对同一嗅探器的第二次抓包会立即失败并报告忙。可以在另一个终端用 `stop` 结束第一次抓包。嗅探器在 2 秒内没有应答时，抓包失败；请拔下并重新插入嗅探器。嗅探器在抓包中途停止应答时，CLI 会保存已记录的包，并以状态码 1 退出。错误会被打印，`--json` 在 `error` 中给出。
 
+### `scan`
+
+```bash
+lager ble-sniffer [NETNAME] scan [--duration S] [--address ADDRESS] [--channel CH] [--json] --box BOX
+```
+
+嗅探器在给定时长内监听广播信道 37、38 和 39。该命令不写 pcap 文件。它为嗅探器听到的每个设备打印一行，平均 RSSI 最强的排在最前。
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--duration`, `-d` `S` | 扫描时长，单位为秒，范围 1 到 86400（默认 5） |
+| `--address ADDRESS` | 只报告该地址的设备，地址格式为 `AA:BB:CC:DD:EE:FF` |
+| `--channel CH` | 只监听这个广播信道：37、38 或 39。要监听两个信道时重复该选项。默认监听全部三个 |
+| `--json` | 输出 JSON 对象，而不是格式化文本 |
+| `--box TEXT` | Lager Box 名称或 IP 地址 |
+
+`Type` 是地址类型，即 `public` 或 `random`。`Name` 是设备广播或扫描响应中的本地名称，没有名称时为 `-`。`RSSI` 是平均值，单位为 dBm。`Advertising` 列以嗅探器听到的 PDU 类型开头，用 `+` 连接。`ADV_IND` 和 `ADV_DIRECT_IND` 表示该设备接受连接。PDU 类型之后的各项来自最近一次广播和扫描响应：
+
+| 项 | 说明 |
+|------|-------------|
+| `flags=0x06` | Flags 字节 |
+| `tx=4` | 发射功率，单位为 dBm |
+| `appearance=0x03C1` | Appearance 值 |
+| `services=180F,180A` | 服务 UUID |
+| `service-data=FE9F` | 每条 Service Data 的 UUID |
+| `manufacturer=0x004C` | 每条 Manufacturer Specific Data 的 Bluetooth SIG 公司编号 |
+
+`--json` 在 `devices` 中为每个设备给出相同的字段。它还增加了 `connectable`、`scannable`，以及服务数据和厂商数据的字节。它还给出十六进制的原始载荷 `data` 和 `scan_response`。
+
+扫描是被动的。嗅探器不发送扫描请求，所以只有在另一个扫描者请求时，它才会显示扫描响应。扫描统计的包与 `rssi` 相同。Ctrl+C、`stop`、`--address` 和嗅探器忙时的行为都与 `rssi` 相同。
+
+### `rssi`
+
+```bash
+lager ble-sniffer [NETNAME] rssi [--duration S] [--address ADDRESS] [--channel CH] [--json] --box BOX
+```
+
+嗅探器的监听方式与 `scan` 相同。该命令为嗅探器听到的每个设备打印一行，平均 RSSI 最强的排在最前。
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--duration`, `-d` `S` | 测量时长，单位为秒，范围 1 到 86400（默认 10） |
+| `--address ADDRESS` | 只报告该地址的设备，地址格式为 `AA:BB:CC:DD:EE:FF` |
+| `--channel CH` | 只监听这个广播信道：37、38 或 39。要监听两个信道时重复该选项。默认监听全部三个 |
+| `--json` | 输出 JSON 对象，而不是格式化文本 |
+| `--box TEXT` | Lager Box 名称或 IP 地址 |
+
+每一行统计来自一个设备且通过 CRC 校验的传统广播包和扫描响应。`Mean`、`Min` 和 `Max` 是嗅探器处的 RSSI，单位为 dBm。`Mean` 是各 dBm 值的平均值。`Ch37`、`Ch38` 和 `Ch39` 是每个广播信道上的平均值，`-` 表示嗅探器在该信道上没有听到这个设备。使用 `--channel` 时，嗅探器停留在你给出的信道上，所以在每个信道上能听到更多的包。`Name` 是设备广播或扫描响应中的本地名称，没有名称时为 `-`。
+
+测量不统计扩展广播，其中包括 LE Coded PHY 上的所有广播。它也不统计连接中的包。要记录这些包，请使用 `capture`。
+
+给出 `--address` 而嗅探器没有听到该设备时，命令会打印警告，`--json` 中的 `devices` 列表为空。
+
+Ctrl+C 会停止 Box 上的测量，打印此前听到的设备，并以状态码 130 退出。测量与抓包一样占用嗅探器。对同一嗅探器的抓包、扫描或第二次测量会立即失败并报告忙。可以在另一个终端用 `stop` 结束这次测量。嗅探器在测量中途停止应答时，命令会打印错误，不打印表格，并以状态码 1 退出。
+
 ### `stop`
 
 ```bash
 lager ble-sniffer [NETNAME] stop [--json] --box BOX
 ```
 
-停止 `capture` 在此嗅探器上启动的抓包。抓包在一秒内结束，其文件在 Box 上保留一天。`lager python` 脚本中的抓包不能用这种方式停止。
+停止 `capture` 在此嗅探器上启动的抓包。抓包在一秒内结束，其文件在 Box 上保留一天。`lager python` 脚本中的抓包不能用这种方式停止。`stop` 也会结束 `scan` 或 `rssi` 启动的扫描或测量。随后该命令会打印此前听到的设备。
 
 ### `status`
 
@@ -65,7 +122,7 @@ lager ble-sniffer [NETNAME] stop [--json] --box BOX
 lager ble-sniffer [NETNAME] status [--json] --box BOX
 ```
 
-报告嗅探器在 Lager Box 上的串口，以及是否有抓包占用它。它还会显示 `capture` 最近一次启动的抓包：状态、包数、已用时间及其在 Box 上的文件。它不会打开嗅探器。
+报告嗅探器在 Lager Box 上的串口，以及是否有抓包、扫描或 RSSI 测量占用它。它还会显示 CLI 最近一次启动的那一项：状态、包数和已用时间。对于抓包，它还会显示其在 Box 上的文件。它不会打开嗅探器。
 
 ## 输出
 
@@ -76,9 +133,28 @@ Saved adv.pcap (48210 bytes, 912 packets, 10 s)
 
 $ lager ble-sniffer sniffer1 capture -d 5 --json --box my-lager-box
 {"netname": "sniffer1", "job": "3f2a9c41d0b7", "file": "sniffer1-20261108T051500Z.pcap", "box_file": null, "bytes": 23814, "packets": 451, "duration": 5.0, "port": "/dev/ttyACM1", "firmware": "5.0.0", "followed": null, "follow_seen": null, "stopped": false, "error": null}
+
+$ lager ble-sniffer sniffer1 scan --box my-lager-box
+Scanning on 'sniffer1' for 5 s (Ctrl+C stops early)...
+Address            Type    Name         RSSI  Advertising
+C0:FF:EE:00:12:34  random  DUT           -48  ADV_IND+SCAN_RSP flags=0x06 tx=4 services=180F,180A manufacturer=0x0059
+00:A0:50:12:34:56  public  Thermometer   -71  ADV_IND flags=0x06 appearance=0x0300 services=1809
+5A:10:22:9C:4E:01  random  -             -74  ADV_NONCONN_IND flags=0x1A manufacturer=0x004C
+3 device(s), 214 packets in 5 s. RSSI is the mean in dBm.
+
+$ lager ble-sniffer sniffer1 rssi -d 10 --box my-lager-box
+Measuring RSSI on 'sniffer1' for 10 s (Ctrl+C stops early)...
+Address            Type    Name        Packets   Mean  Min  Max   Ch37   Ch38   Ch39
+C0:FF:EE:00:12:34  random  DUT             412  -48.2  -55  -44  -47.9  -48.0  -48.6
+00:A0:50:12:34:56  public  Thermometer     157  -71.2  -74  -67  -72.1  -69.3  -73.0
+5A:10:22:9C:4E:01  random  -                 9  -74.0  -77  -71  -73.8  -76.0      -
+3 device(s), 578 packets in 10 s. RSSI is in dBm.
+
+$ lager ble-sniffer sniffer1 rssi -d 5 --address C0:FF:EE:00:12:34 --json --box my-lager-box
+{"netname": "sniffer1", "job": "9b1e04c27a55", "devices": [{"address": "C0:FF:EE:00:12:34", "address_type": "random", "name": "DUT", "packets": 206, "rssi_min": -55, "rssi_mean": -48.2, "rssi_max": -44, "channels": [{"channel": 37, "packets": 70, "rssi_min": -55, "rssi_mean": -47.9, "rssi_max": -44}, {"channel": 38, "packets": 68, "rssi_min": -54, "rssi_mean": -48.0, "rssi_max": -45}, {"channel": 39, "packets": 68, "rssi_min": -55, "rssi_mean": -48.6, "rssi_max": -45}]}], "packets": 206, "duration": 5.0, "port": "/dev/ttyACM1", "firmware": "5.0.0", "stopped": false}
 ```
 
-`duration` 是实测的抓包时长。`followed` 是发送了跟随请求的地址，`follow_seen` 表示是否抓到了该设备的包（不跟随时为 `null`）。pcap 的链路类型是 `NORDIC_BLE`（272）。Wireshark 用它的 `nordic_ble` 解析器解码。包的时间来自嗅探器的微秒时钟。
+`duration` 是实测的抓包、扫描或测量时长。`followed` 是发送了跟随请求的地址，`follow_seen` 表示是否抓到了该设备的包（不跟随时为 `null`）。pcap 的链路类型是 `NORDIC_BLE`（272）。Wireshark 用它的 `nordic_ble` 解析器解码。包的时间来自嗅探器的微秒时钟。
 
 ## 设置嗅探器
 
@@ -115,6 +191,21 @@ lager ble-sniffer sniffer1 capture --rssi-cut-off -60 --box my-lager-box
 
 # Read the capture
 tshark -r dut.pcap
+
+# The devices that advertise, and what they advertise
+lager ble-sniffer sniffer1 scan --box my-lager-box
+
+# The full advertising data of one device, as JSON
+lager ble-sniffer sniffer1 scan --address C0:FF:EE:00:12:34 --json --box my-lager-box
+
+# RSSI of every advertising device for 10 seconds
+lager ble-sniffer sniffer1 rssi --box my-lager-box
+
+# RSSI of one device, as JSON
+lager ble-sniffer sniffer1 rssi -d 5 --address C0:FF:EE:00:12:34 --json --box my-lager-box
+
+# RSSI of one device on channel 38 only
+lager ble-sniffer sniffer1 rssi --address C0:FF:EE:00:12:34 --channel 38 --box my-lager-box
 
 # Sniffer state, and stopping a capture from another shell
 lager ble-sniffer sniffer1 status --box my-lager-box

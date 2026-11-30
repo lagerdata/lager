@@ -23,7 +23,16 @@ A capture is:
    advertising and data PDU event to the pcap
 4. ``GO_IDLE``
 
-Locking, the output file and the result are ``BleSnifferBase.capture``'s.
+A scan, which an RSSI measurement also runs, is steps 1, 3 and 4 with a
+shorter step 2: the hop sequence, which can be one or two of the advertising
+channels, and ``REQ_SCAN_CONT`` with the scan-response flag only. It follows no device and sends no key, so the sniffer stays on the
+advertising channels. In step 3 it adds each good legacy advertising PDU that
+starts with AdvA to the device table, under that address, with its RSSI,
+channel, PDU type and AD structures, and writes nothing. Packets without AdvA
+at that place are not counted: scan and connection requests, which the
+scanner sends, and extended advertising.
+
+Locking, the output file and the result are ``BleSnifferBase``'s.
 
 The request encodings are the ones Nordic's nrfutil-ble-sniffer 0.22.0 sends.
 The pcap uses LINKTYPE_NORDIC_BLE (272), which Wireshark's ``nordic_ble``
@@ -54,16 +63,20 @@ import serial
 
 from lager.devices import serial_id
 from lager.exceptions import BleSnifferBackendError
+from lager.protocols.ble_sniffer import advertising
 from lager.protocols.ble_sniffer.ble_sniffer_net import (
+    ADV_CHANNELS,
     BleSnifferBase,
     CaptureContext,
     CaptureOptions,
     DeviceLost,
+    ScanContext,
+    ScanOptions,
 )
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +97,6 @@ _UNESCAPES = {v: k for k, v in _ESCAPES.items()}
 # frame that grows past this lost its end byte and is dropped.
 _MAX_FRAME = 1024
 
-_HOP_SEQUENCE = (37, 38, 39)
 _BOARD_ID = 0
 _ADV_ACCESS_ADDRESS = 0x8E89BED6
 # Seconds to wait for RESP_VERSION before calling the sniffer unresponsive.
@@ -122,10 +134,9 @@ _FOLLOW_CODED = 0x04
 
 # Legacy advertising PDU types that start with AdvA, and those of them that
 # carry AD structures after it.
-_ADV_TYPES_WITH_ADDRESS = (0x0, 0x1, 0x2, 0x4, 0x6)  # IND, DIRECT_IND, NONCONN, SCAN_RSP, SCAN_IND
-_ADV_TYPES_WITH_DATA = (0x0, 0x2, 0x4, 0x6)
-_AD_SHORT_NAME = 0x08
-_AD_COMPLETE_NAME = 0x09
+_ADV_TYPES_WITH_ADDRESS = tuple(advertising.PDU_NAMES)
+_ADV_TYPES_WITH_DATA = tuple(kind for kind in advertising.PDU_NAMES
+                             if kind != advertising.ADV_DIRECT_IND)
 _PHY_CODED = 2
 # Packet event flags bit: the packet passed its CRC.
 _FLAG_CRC_OK = 0x01
@@ -231,6 +242,16 @@ def parse_frame(raw: bytes) -> Frame | None:
     return Frame(raw, version, raw[5], payload)
 
 
+def hop_payload(channels: Sequence[int]) -> bytes:
+    """``SET_ADV_CHANNEL_HOP_SEQ`` payload: how many channels, then three channel bytes.
+
+    A sequence of fewer than three channels is filled up with channel 37;
+    the firmware hops through the counted ones only.
+    """
+    unused = len(ADV_CHANNELS) - len(channels)
+    return bytes((len(channels), *channels, *(ADV_CHANNELS[:1] * unused)))
+
+
 def follow_payload(address: str, address_type: str, flags: int) -> bytes:
     """``REQ_FOLLOW`` payload: address bytes in the order written, type, 0, flags.
 
@@ -273,6 +294,11 @@ def rssi(frame: Frame) -> int | None:
     return -frame.payload[3] if len(frame.payload) > 3 else None
 
 
+def channel(frame: Frame) -> int | None:
+    """Channel index (0 to 39) a packet event was received on, or None if too short."""
+    return frame.payload[2] if len(frame.payload) > 2 else None
+
+
 def firmware_timestamp_us(frame: Frame) -> int | None:
     """The firmware's 32-bit microsecond receive time of a protocol-3 packet event."""
     if frame.version < 3 or not is_packet_event(frame) or frame.payload[0] < 10:
@@ -304,19 +330,23 @@ def adv_address(frame: Frame) -> tuple[str, str] | None:
     return pdu[3:9][::-1].hex(":").upper(), "random" if pdu[0] & 0x40 else "public"
 
 
+def adv_payload(frame: Frame) -> tuple[int, bytes] | None:
+    """``(PDU type, AD structures)`` of a good legacy advertising PDU that has AdvA.
+
+    The second item is empty for ADV_DIRECT_IND, which carries a target
+    address in that place.
+    """
+    pdu = _legacy_adv_pdu(frame)
+    if pdu is None:
+        return None
+    kind = pdu[0] & 0x0F
+    return kind, pdu[9:3 + pdu[1]] if kind in _ADV_TYPES_WITH_DATA else b""
+
+
 def adv_name(frame: Frame) -> str | None:
     """The local name in a good legacy advertisement or scan response, if it has one."""
-    pdu = _legacy_adv_pdu(frame)
-    if pdu is None or pdu[0] & 0x0F not in _ADV_TYPES_WITH_DATA:
-        return None
-    data = pdu[9:3 + pdu[1]]
-    i = 0
-    while i + 1 < len(data) and data[i]:
-        ad_len, ad_type = data[i], data[i + 1]
-        if ad_type in (_AD_SHORT_NAME, _AD_COMPLETE_NAME):
-            return data[i + 2:i + 1 + ad_len].decode("utf-8", errors="replace")
-        i += 1 + ad_len
-    return None
+    found = adv_payload(frame)
+    return advertising.local_name(found[1]) if found is not None else None
 
 
 def pcap_frame(frame: Frame) -> bytes:
@@ -473,7 +503,8 @@ class NrfSniffer(BleSnifferBase):
     The result of ``capture`` also has ``firmware``, the version the sniffer
     reported; ``followed``, the address a follow request was sent for (None
     when none was); and ``follow_seen``, whether a packet from the followed
-    device was recorded (None without a follow).
+    device was recorded (None without a follow). The results of ``scan`` and
+    ``measure_rssi`` also have ``firmware``.
     """
 
     LINKTYPE = LINKTYPE_NORDIC_BLE
@@ -492,13 +523,10 @@ class NrfSniffer(BleSnifferBase):
                 f"the nRF Sniffer for Bluetooth LE firmware (USB ID {VID}:{PID}).")
 
     def _record(self, port: str, options: CaptureOptions, ctx: CaptureContext) -> dict:
-        transport = open_serial(port)
-        try:
-            return self._run(_Session(transport), options, ctx)
-        except serial.SerialException as e:
-            raise DeviceLost(str(e)) from e
-        finally:
-            _close(transport)
+        return _with_session(port, lambda session: self._run(session, options, ctx))
+
+    def _scan(self, port: str, options: ScanOptions, ctx: ScanContext) -> dict:
+        return _with_session(port, lambda session: self._run_scan(session, options, ctx))
 
     @staticmethod
     def _run(session: _Session, options: CaptureOptions, ctx: CaptureContext) -> dict:
@@ -509,8 +537,7 @@ class NrfSniffer(BleSnifferBase):
             address_type=options.address_type, name=options.follow_by_name,
             flags=((_FOLLOW_ONLY_ADVERTISING if options.only_advertising else 0)
                    | (_FOLLOW_CODED if options.coded else 0)))
-        session.send(PacketId.SET_ADV_CHANNEL_HOP_SEQ,
-                     bytes((len(_HOP_SEQUENCE), *_HOP_SEQUENCE)))
+        session.send(PacketId.SET_ADV_CHANNEL_HOP_SEQ, hop_payload(ADV_CHANNELS))
         session.send(PacketId.REQ_SCAN_CONT, bytes((scan_flags,)))
         session.send(PacketId.SET_TEMPORARY_KEY, bytes(16))
         if follow.address is not None and follow.address_type is not None:
@@ -540,14 +567,54 @@ class NrfSniffer(BleSnifferBase):
                     follow.seen = True
                 ctx.writer.write(bytes((_BOARD_ID,)) + pcap_frame(frame), clock.stamp(frame))
         finally:
-            try:
-                session.send(PacketId.GO_IDLE)
-            except serial.SerialException as e:
-                logger.warning("ble-sniffer: go-idle failed: %s", e)
+            _go_idle(session)
         asked = follow.address is not None or follow.name is not None
         return {"firmware": firmware,
                 "followed": follow.sent[0] if follow.sent else None,
                 "follow_seen": follow.seen if asked else None}
+
+    @staticmethod
+    def _run_scan(session: _Session, options: ScanOptions, ctx: ScanContext) -> dict:
+        firmware = session.version()
+        session.send(PacketId.SET_ADV_CHANNEL_HOP_SEQ, hop_payload(options.hop_sequence))
+        # Scan responses are followed because many devices send their name,
+        # and more of their data, only there.
+        session.send(PacketId.REQ_SCAN_CONT, bytes((_SCAN_FOLLOW_RSP,)))
+        ctx.started()
+        try:
+            for frame in session.frames(time.monotonic() + options.duration, ctx.stop):
+                if not is_packet_event(frame):
+                    continue
+                sender, payload = adv_address(frame), adv_payload(frame)
+                level, heard_on = rssi(frame), channel(frame)
+                if sender is None or payload is None or level is None or heard_on is None:
+                    continue
+                ctx.table.add(sender[0], sender[1], heard_on, level, *payload)
+        finally:
+            _go_idle(session)
+        return {"firmware": firmware}
+
+
+def _with_session(port: str, run: Callable[[_Session], dict]) -> dict:
+    """Open the sniffer, call ``run`` with its session and close it.
+
+    Raises:
+        DeviceLost: The port failed while ``run`` used it.
+    """
+    transport = open_serial(port)
+    try:
+        return run(_Session(transport))
+    except serial.SerialException as e:
+        raise DeviceLost(str(e)) from e
+    finally:
+        _close(transport)
+
+
+def _go_idle(session: _Session) -> None:
+    try:
+        session.send(PacketId.GO_IDLE)
+    except serial.SerialException as e:
+        logger.warning("ble-sniffer: go-idle failed: %s", e)
 
 
 def _close(transport: Transport) -> None:

@@ -7,8 +7,8 @@ The driver talks to ``FakeFirmware``, an in-process stand-in for the serial
 port that decodes the host's requests and answers the way firmware 5.0.0 did
 on a bench dongle: protocol-3 frames, a backlog of empty PING_RESP frames on
 open, and advertising PDU events once scanning starts. A fake clock advances
-on every read, so captures finish without waiting. The frame bytes come from
-a real capture. The /net/command handler is exercised with ``Net`` mocked and
+on every read, so captures, scans and RSSI measurements finish without
+waiting. The frame bytes come from a real capture. The /net/command handler is exercised with ``Net`` mocked and
 the driver replaced, as in test_dmm_siglent_sdm3065x.py.
 """
 
@@ -30,13 +30,15 @@ from lager.exceptions import BleSnifferBackendError
 from lager.http_handlers import net_command
 from lager.http_handlers.usb_scanner import CHANNEL_MAPS, SUPPORTED_USB
 from lager.nets.constants import NetType
-from lager.protocols.ble_sniffer import ble_sniffer_net, capture_jobs, dispatcher
+from lager.protocols.ble_sniffer import advertising, ble_sniffer_net, capture_jobs, dispatcher
 from lager.protocols.ble_sniffer import nrf_sniffer as nrf
 from lager.protocols.ble_sniffer.ble_sniffer_net import (
     BleSnifferBusyError,
     BleSnifferNet,
     CaptureOptions,
+    ScanOptions,
 )
+from lager.protocols.ble_sniffer.devices import DeviceTable
 
 _SERIAL = "C2E15977A9D11709"
 _ADDRESS = f"USB0::0x1915::0x522A::{_SERIAL}::INSTR"
@@ -69,23 +71,31 @@ def _frame(packet_id: int, payload: bytes, counter: int = 0, version: int = 3) -
     return struct.pack("<HBHB", len(payload), version, counter, packet_id) + payload
 
 
-def _meta(flags: int, rssi: int, ts_us: int) -> bytes:
-    return bytes((10, flags, 37, -rssi, 0, 0)) + struct.pack("<I", ts_us)
+def _meta(flags: int, rssi: int, ts_us: int, channel: int = 37) -> bytes:
+    return bytes((10, flags, channel, -rssi, 0, 0)) + struct.pack("<I", ts_us)
+
+
+def _ad(ad_type: int, data: bytes) -> bytes:
+    """One AD structure."""
+    return bytes((len(data) + 1, ad_type)) + data
 
 
 def _adv_event(address: str, *, random: bool = True, name: str | None = None,
                rssi: int = -50, coded: bool = False, crc_ok: bool = True,
-               ts_us: int = 0) -> bytes:
-    """A protocol-3 EVENT_PACKET_ADV_PDU frame for an ADV_IND, with the S1 byte."""
-    ad = bytes.fromhex("020106")
-    if name is not None:
-        encoded = name.encode()
-        ad += bytes((len(encoded) + 1, 0x09)) + encoded
+               ts_us: int = 0, channel: int = 37, pdu_type: int = 0x0,
+               ad: bytes | None = None) -> bytes:
+    """A protocol-3 EVENT_PACKET_ADV_PDU frame, with the S1 byte.
+
+    An ADV_IND with flags and, if given, a complete name, unless ``pdu_type``
+    or ``ad`` (the whole payload after AdvA) say otherwise.
+    """
+    if ad is None:
+        ad = bytes.fromhex("020106") + (_ad(0x09, name.encode()) if name is not None else b"")
     adv_a = bytes.fromhex(address.replace(":", ""))[::-1]
-    header = bytes((0x40 if random else 0x00, len(adv_a) + len(ad)))
+    header = bytes(((0x40 if random else 0x00) | pdu_type, len(adv_a) + len(ad)))
     flags = (0x01 if crc_ok else 0x00) | ((2 if coded else 0) << 4)
     ble = bytes.fromhex("d6be898e") + (b"\x00" if coded else b"") + header + b"\x00"
-    return _frame(0x02, _meta(flags, rssi, ts_us) + ble + adv_a + ad + bytes(3))
+    return _frame(0x02, _meta(flags, rssi, ts_us, channel) + ble + adv_a + ad + bytes(3))
 
 
 def _data_event(rssi: int = -80, ts_us: int = 0) -> bytes:
@@ -248,6 +258,23 @@ class StubDriver(ble_sniffer_net.BleSnifferBase):
         return {"extra": port}
 
 
+class ScanStubDriver(StubDriver):
+    """A ``StubDriver`` that also scans: ``records`` ADV_IND packets from one device."""
+
+    def _scan(self, port, options, ctx):
+        self.options = options
+        if self._fail_before:
+            raise BleSnifferBackendError(self._fail_before)
+        ctx.started()
+        for i in range(self._records):
+            ctx.table.add("AA:BB:CC:DD:EE:FF", "random", 37 + i % 3, -50 - i,
+                          advertising.ADV_IND, _ad(0x09, b"DUT"))
+        if self._lose:
+            raise ble_sniffer_net.DeviceLost("read failed")
+        ctx.stop.wait(options.duration)
+        return {"extra": port}
+
+
 @pytest.fixture
 def locks(tmp_path, monkeypatch):
     """Lock files in tmp_path."""
@@ -289,6 +316,174 @@ class TestBaseDriver:
         assert drv.status() == {"serial": drv.identity, "port": None, "present": False,
                                 "busy": False}
 
+    def test_rssi_template_does_the_common_work(self, locks, tmp_path):
+        drv = ScanStubDriver(records=3)
+        stop_soon = threading.Timer(0.1, ble_sniffer_net.request_stop, (drv.identity,))
+        stop_soon.start()
+        result = drv.measure_rssi(ScanOptions(duration=30))
+        assert result["extra"] == "/dev/stub0" and result["port"] == "/dev/stub0"
+        assert result["packets"] == 3 and result["stopped"] is True
+        assert 0.05 < result["duration"] < 5
+        assert [d["address"] for d in result["devices"]] == ["AA:BB:CC:DD:EE:FF"]
+        assert not ble_sniffer_net.is_locked(drv.identity)
+        assert ble_sniffer_net.request_stop(drv.identity) is False
+        # Only the lock file: a measurement writes nothing else.
+        assert [p.name for p in tmp_path.iterdir()] == [f"lager-ble-sniffer-{drv.identity}.lock"]
+
+    def test_scan_reports_what_was_advertised(self, locks):
+        drv = ScanStubDriver(records=3)
+        threading.Timer(0.1, ble_sniffer_net.request_stop, (drv.identity,)).start()
+        result = drv.scan(ScanOptions(duration=30))
+        assert result["extra"] == "/dev/stub0" and result["port"] == "/dev/stub0"
+        assert result["packets"] == 3 and result["stopped"] is True
+        device, = result["devices"]
+        assert (device["name"], device["pdu_types"], device["rssi_mean"]) == (
+            "DUT", ["ADV_IND"], -51.0)
+        assert "channels" not in device
+        assert not ble_sniffer_net.is_locked(drv.identity)
+
+    def test_scan_device_lost(self, locks):
+        with pytest.raises(BleSnifferBackendError,
+                           match=r"stopped answering during the scan \(read failed\)"):
+            ScanStubDriver(records=2, lose=True).scan(ScanOptions(duration=1))
+
+    def test_rssi_device_lost(self, locks):
+        drv = ScanStubDriver(records=2, lose=True)
+        with pytest.raises(BleSnifferBackendError,
+                           match=r"stopped answering during the RSSI measurement \(read failed\)"):
+            drv.measure_rssi(ScanOptions(duration=1))
+        assert not ble_sniffer_net.is_locked(drv.identity)
+
+    def test_rssi_on_a_driver_without_it(self, locks):
+        drv = StubDriver()
+        with pytest.raises(BleSnifferBackendError, match="cannot scan for devices or measure RSSI"):
+            drv.measure_rssi(ScanOptions(duration=1))
+        assert not ble_sniffer_net.is_locked(drv.identity)
+
+    def test_rssi_missing_device_and_bad_options(self, locks):
+        with pytest.raises(BleSnifferBackendError, match="Stub .* is not connected"):
+            ScanStubDriver(port=None).measure_rssi(ScanOptions(duration=1))
+        with pytest.raises(ValueError, match="between 1 and 86400"):
+            ScanStubDriver().measure_rssi(ScanOptions(duration=0))
+
+
+class TestAdvertisingData:
+
+    def test_structures_stop_at_padding_and_keep_a_cut_one(self):
+        payload = _ad(0x01, b"\x06") + _ad(0x09, b"DUT") + bytes(3) + _ad(0x0A, b"\x04")
+        assert list(advertising.ad_structures(payload)) == [(0x01, b"\x06"), (0x09, b"DUT")]
+        # A length that runs past the end gives the bytes that are there.
+        assert list(advertising.ad_structures(b"\x09\x09Therm")) == [(0x09, b"Therm")]
+        assert list(advertising.ad_structures(b"")) == []
+
+    def test_local_name_takes_the_first_name(self):
+        assert advertising.local_name(_ad(0x08, b"Th") + _ad(0x09, b"Thermometer")) == "Th"
+        assert advertising.local_name(_ad(0x01, b"\x06")) is None
+        assert advertising.local_name(_ad(0x09, b"caf\xc3\xa9")) == "caf\u00e9"
+
+    def test_decode_reads_the_common_fields(self):
+        nus = bytes.fromhex("6e400001b5a3f393e0a9e50e24dcca9e")[::-1]
+        payload = (_ad(0x01, b"\x06") + _ad(0x0A, b"\xf4") + _ad(0x19, b"\xc1\x03")
+                   + _ad(0x03, b"\x0f\x18\x0a\x18") + _ad(0x07, nus)
+                   + _ad(0x16, b"\x9f\xfe\x01\x02") + _ad(0xFF, b"\x4c\x00\x10\x05"))
+        assert advertising.decode(payload) == {
+            "flags": 6, "tx_power": -12, "appearance": 0x03C1,
+            "services": ["180F", "180A", "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"],
+            "service_data": [{"uuid": "FE9F", "data": "0102"}],
+            "manufacturer_data": [{"company_id": 0x004C, "data": "1005"}]}
+
+    def test_decode_skips_what_is_too_short(self):
+        payload = (_ad(0x19, b"\x01") + _ad(0xFF, b"\x4c") + _ad(0x16, b"\x9f")
+                   + _ad(0x03, b"\x0f\x18\x0a") + _ad(0x05, b"\x78\x56\x34\x12"))
+        assert advertising.decode(payload) == {
+            "flags": None, "tx_power": None, "appearance": None,
+            "services": ["180F", "12345678"], "service_data": [], "manufacturer_data": []}
+
+
+class TestDeviceTable:
+
+    def test_rssi_statistics_per_device_and_channel(self):
+        table = DeviceTable()
+        for channel, dbm in ((37, -60), (38, -64), (37, -61), (39, -70)):
+            table.add("11:22:33:44:55:66", "random", channel, dbm, advertising.ADV_NONCONN_IND)
+        table.add("AA:BB:CC:DD:EE:FF", "public", 38, -40, advertising.ADV_IND, _ad(0x09, b"DUT"))
+        assert table.packets == 5
+        near, far = table.rssi()  # strongest mean first
+        assert near == {
+            "address": "AA:BB:CC:DD:EE:FF", "address_type": "public", "name": "DUT",
+            "packets": 1, "rssi_min": -40, "rssi_mean": -40.0, "rssi_max": -40,
+            "channels": [{"channel": 38, "packets": 1, "rssi_min": -40, "rssi_mean": -40.0,
+                          "rssi_max": -40}]}
+        assert far["name"] is None
+        assert (far["packets"], far["rssi_min"], far["rssi_mean"], far["rssi_max"]) == (
+            4, -70, -63.8, -60)
+        assert far["channels"] == [
+            {"channel": 37, "packets": 2, "rssi_min": -61, "rssi_mean": -60.5, "rssi_max": -60},
+            {"channel": 38, "packets": 1, "rssi_min": -64, "rssi_mean": -64.0, "rssi_max": -64},
+            {"channel": 39, "packets": 1, "rssi_min": -70, "rssi_mean": -70.0, "rssi_max": -70}]
+
+    def test_the_longer_name_is_kept(self):
+        table = DeviceTable()
+        for name in (b"Thermo", None, b"Thermometer", b"Th", b""):
+            table.add("11:22:33:44:55:66", "random", 37, -50, advertising.ADV_IND,
+                      b"" if name is None else _ad(0x09, name))
+        assert table.rssi()[0]["name"] == "Thermometer"
+
+    def test_only_keeps_one_address_however_it_is_written(self):
+        table = DeviceTable(only="aa-bb-cc-dd-ee-ff")
+        table.add("AA:BB:CC:DD:EE:FF", "random", 37, -50, advertising.ADV_IND)
+        table.add("11:22:33:44:55:66", "random", 37, -30, advertising.ADV_IND)
+        assert table.packets == 1
+        assert [d["address"] for d in table.rssi()] == ["AA:BB:CC:DD:EE:FF"]
+        assert [d["address"] for d in table.advertisements()] == ["AA:BB:CC:DD:EE:FF"]
+
+    def test_public_and_random_addresses_are_two_devices(self):
+        table = DeviceTable()
+        table.add("AA:BB:CC:DD:EE:FF", "random", 37, -50, advertising.ADV_IND)
+        table.add("AA:BB:CC:DD:EE:FF", "public", 37, -55, advertising.ADV_IND)
+        assert [d["address_type"] for d in table.rssi()] == ["random", "public"]
+
+    def test_advertisement_merges_the_scan_response(self):
+        table = DeviceTable()
+        adv = _ad(0x01, b"\x06") + _ad(0x03, b"\x0f\x18") + _ad(0xFF, b"\x59\x00\x01")
+        rsp = (_ad(0x09, b"DUT") + _ad(0x03, b"\x0f\x18\x0a\x18") + _ad(0x0A, b"\x04")
+               + _ad(0xFF, b"\x59\x00\x01"))
+        table.add("AA:BB:CC:DD:EE:FF", "random", 37, -50, advertising.ADV_IND, b"old")
+        table.add("AA:BB:CC:DD:EE:FF", "random", 38, -52, advertising.ADV_IND, adv)
+        table.add("AA:BB:CC:DD:EE:FF", "random", 38, -51, advertising.SCAN_RSP, rsp)
+        assert table.advertisements() == [{
+            "address": "AA:BB:CC:DD:EE:FF", "address_type": "random", "name": "DUT",
+            "packets": 3, "rssi_mean": -51.0,
+            "pdu_types": ["ADV_IND", "SCAN_RSP"], "connectable": True, "scannable": True,
+            "flags": 6, "tx_power": 4, "appearance": None,
+            "services": ["180F", "180A"],  # the repeated UUID once
+            "service_data": [],
+            "manufacturer_data": [{"company_id": 0x0059, "data": "01"}],
+            "data": adv.hex(),  # the latest advertisement
+            "scan_response": rsp.hex()}]
+
+    @pytest.mark.parametrize("pdu_type, name, connectable, scannable", [
+        (advertising.ADV_IND, "ADV_IND", True, True),
+        (advertising.ADV_DIRECT_IND, "ADV_DIRECT_IND", True, False),
+        (advertising.ADV_NONCONN_IND, "ADV_NONCONN_IND", False, False),
+        (advertising.ADV_SCAN_IND, "ADV_SCAN_IND", False, True),
+    ])
+    def test_pdu_type_tells_connectable_and_scannable(self, pdu_type, name, connectable,
+                                                     scannable):
+        table = DeviceTable()
+        table.add("AA:BB:CC:DD:EE:FF", "public", 37, -50, pdu_type)
+        device, = table.advertisements()
+        assert (device["pdu_types"], device["connectable"], device["scannable"]) == (
+            [name], connectable, scannable)
+        assert device["data"] == "" and device["scan_response"] is None
+
+    def test_a_device_heard_only_in_a_scan_response(self):
+        table = DeviceTable()
+        table.add("AA:BB:CC:DD:EE:FF", "public", 37, -50, advertising.SCAN_RSP, _ad(0x09, b"X"))
+        device, = table.advertisements()
+        assert (device["name"], device["data"], device["pdu_types"]) == ("X", None, ["SCAN_RSP"])
+        assert device["connectable"] is False and device["scan_response"] == "0209" + b"X".hex()
+
 
 class TestCaptureJobs:
 
@@ -301,7 +496,8 @@ class TestCaptureJobs:
         assert info["file"] == str(tmp_path / "j.pcap") and info["duration"] == 60.0
         assert capture_jobs.get_job(job.id) is job
         assert capture_jobs.latest_job(drv.identity) is job
-        assert ble_sniffer_net.request_stop(drv.identity) == tmp_path / "j.pcap"
+        assert info["kind"] == "capture"
+        assert ble_sniffer_net.request_stop(drv.identity) is True
         assert capture_jobs.wait_for(job, 5)
         info = job.to_dict()
         assert info["state"] == "done" and info["error"] is None
@@ -374,6 +570,48 @@ class TestCaptureJobs:
         assert [capture_jobs.get_job(j.id) for j in jobs[:2]] == [None, None]
         assert capture_jobs.get_job(jobs[3].id) is jobs[3]
 
+    def test_rssi_job_reports_progress_and_devices(self, locks):
+        drv = ScanStubDriver(records=4)
+        job = capture_jobs.start_scan_job("sniffer1", drv, ScanOptions(duration=60), kind="rssi")
+        info = job.to_dict()
+        assert info["state"] == "running" and info["kind"] == "rssi"
+        assert info["file"] is None and info["packets"] == 4 and info["duration"] == 60.0
+        assert capture_jobs.latest_job(drv.identity) is job
+        assert ble_sniffer_net.request_stop(drv.identity) is True
+        assert capture_jobs.wait_for(job, 5)
+        info = job.to_dict()
+        assert info["state"] == "done" and info["file_saved"] is False
+        assert info["result"]["stopped"] is True and info["result"]["packets"] == 4
+        assert info["result"]["devices"][0]["rssi_mean"] == -51.5
+
+    def test_scan_job_reports_advertisements(self, locks):
+        drv = ScanStubDriver(records=2)
+        job = capture_jobs.start_scan_job("sniffer1", drv, ScanOptions(duration=60))
+        assert (job.to_dict()["kind"], job.to_dict()["file"]) == ("scan", None)
+        assert ble_sniffer_net.request_stop(drv.identity) is True
+        assert capture_jobs.wait_for(job, 5)
+        device, = job.to_dict()["result"]["devices"]
+        assert device["connectable"] is True and "rssi_min" not in device
+
+    def test_rssi_job_start_failures(self, locks):
+        drv = ScanStubDriver()
+        with ble_sniffer_net.device_lock(drv.identity), pytest.raises(BleSnifferBusyError):
+            capture_jobs.start_scan_job("s", drv, ScanOptions(duration=5), kind="rssi")
+        assert capture_jobs.latest_job(drv.identity) is None
+        with pytest.raises(BleSnifferBackendError, match="cannot scan for devices or measure RSSI"):
+            capture_jobs.start_scan_job("s", StubDriver(), ScanOptions(duration=5))
+        with pytest.raises(ValueError, match="Invalid Bluetooth LE address"):
+            capture_jobs.start_scan_job("s", drv, ScanOptions(address="AA:BB"))
+
+    def test_an_rssi_job_lost_after_the_start_fails_without_a_file(self, locks):
+        job = capture_jobs.start_scan_job("s", ScanStubDriver(records=3, lose=True),
+                                          ScanOptions(duration=5), kind="rssi")
+        assert capture_jobs.wait_for(job, 5)
+        info = job.to_dict()
+        assert info["state"] == "failed" and info["error_kind"] == "backend"
+        assert "during the RSSI measurement" in info["error"]
+        assert info["file_saved"] is False and info["result"] is None
+
 
 class TestCaptureOptions:
 
@@ -401,6 +639,38 @@ class TestCaptureOptions:
     def test_rejects(self, kwargs, match):
         with pytest.raises(ValueError, match=match):
             CaptureOptions(**kwargs).validate()
+
+
+class TestScanOptions:
+
+    def test_defaults_are_valid(self):
+        ScanOptions().validate()
+        ScanOptions(duration=86400, address="aa-bb-cc-dd-ee-ff").validate()
+        assert ScanOptions().hop_sequence == (37, 38, 39)
+
+    @pytest.mark.parametrize("channels", [[38], (39, 37), [37, 38, 39]])
+    def test_channels_are_the_hop_sequence(self, channels):
+        options = ScanOptions(channels=channels)
+        options.validate()
+        assert options.hop_sequence == tuple(channels)
+
+    @pytest.mark.parametrize("kwargs, match", [
+        ({"duration": 0.5}, "between 1 and 86400"),
+        ({"duration": True}, "duration must be a number"),
+        ({"duration": "10"}, "duration must be a number"),
+        ({"address": "AA:BB:CC"}, "Invalid Bluetooth LE address"),
+        ({"address": 12}, "address must be a string"),
+        ({"channels": []}, "one to three of 37, 38 and 39"),
+        ({"channels": [36]}, "one to three of 37, 38 and 39"),
+        ({"channels": [37, 37]}, "each given once"),
+        ({"channels": 38}, "channels must be a list"),
+        ({"channels": "38"}, "channels must be a list"),
+        ({"channels": [True]}, "channels must be a list"),
+        ({"channels": [38.0]}, "channels must be a list"),
+    ])
+    def test_rejects(self, kwargs, match):
+        with pytest.raises(ValueError, match=match):
+            ScanOptions(**kwargs).validate()
 
 
 class TestProtocol:
@@ -459,6 +729,12 @@ class TestProtocol:
         assert nrf.is_advertising(adv)
         assert not nrf.is_advertising(data)
         assert nrf.firmware_timestamp_us(adv) is None
+
+    @pytest.mark.parametrize("channels, payload", [
+        ((37, 38, 39), "03252627"), ((38,), "01262525"), ((39, 37), "02272525"),
+    ])
+    def test_hop_payload_always_has_three_channel_bytes(self, channels, payload):
+        assert nrf.hop_payload(channels) == bytes.fromhex(payload)
 
     def test_follow_payload_keeps_the_written_byte_order(self):
         # Checked on a bench dongle: the reversed order follows nothing.
@@ -683,14 +959,14 @@ class TestCapture:
 
         def stop_on_third(reads):
             if reads == 3:
-                assert ble_sniffer_net.request_stop(_SERIAL) == out
+                assert ble_sniffer_net.request_stop(_SERIAL) is True
 
         firmware(adverts=[_REAL_FRAME], on_scan_read=stop_on_third)
         result = driver.capture(CaptureOptions(duration=60.0), out)
         assert result["stopped"] is True
         assert result["duration"] < 1.0
         assert result["packets"] > 0
-        assert ble_sniffer_net.request_stop(_SERIAL) is None
+        assert ble_sniffer_net.request_stop(_SERIAL) is False
 
     def test_unplug_mid_capture_keeps_what_was_recorded(self, firmware, driver, tmp_path):
         fw = firmware(adverts=[_REAL_FRAME], fail_after=4)
@@ -745,7 +1021,169 @@ class TestCapture:
                                    "present": True, "busy": False}
 
 
+class TestRssi:
+
+    def test_rssi_counts_good_advertising_per_device(self, firmware, driver, tmp_path):
+        fw = firmware(adverts=[
+            _adv_event("11:22:33:44:55:66", rssi=-40, name="DUT", channel=37),
+            _adv_event("66:55:44:33:22:11", rssi=-80, random=False, channel=38),
+            _adv_event("11:22:33:44:55:66", rssi=-44, channel=39),
+            _data_event(rssi=-20),                                  # no sender address
+            _adv_event("99:99:99:99:99:99", rssi=-30, crc_ok=False),  # address not trusted
+        ])
+        result = BleSnifferNet("sniffer1", driver).rssi(duration=1.0)
+        # Scan responses only: no aux packets, no key and no follow request.
+        assert fw.ids() == [0xFE, 0x1B, 0x17, 0x07, 0xFE]
+        assert fw.payloads(0x17) == [bytes((3, 37, 38, 39))]
+        assert fw.payloads(0x07) == [b"\x01"]
+        assert fw.closed
+        near, far = result["devices"]
+        assert (near["address"], near["address_type"], near["name"]) == (
+            "11:22:33:44:55:66", "random", "DUT")
+        assert (near["rssi_min"], near["rssi_mean"], near["rssi_max"]) == (-44, -42.0, -40)
+        assert [c["channel"] for c in near["channels"]] == [37, 39]
+        assert [c["rssi_mean"] for c in near["channels"]] == [-40.0, -44.0]
+        assert (far["address"], far["address_type"], far["name"]) == (
+            "66:55:44:33:22:11", "public", None)
+        assert far["rssi_mean"] == -80.0 and [c["channel"] for c in far["channels"]] == [38]
+        assert result["packets"] == near["packets"] + far["packets"] > 0
+        assert result["port"] == "/dev/ttyACM9" and result["firmware"] == "5.0.0"
+        assert result["stopped"] is False and result["duration"] >= 1.0
+        assert not ble_sniffer_net.is_locked(_SERIAL)
+        assert list(tmp_path.iterdir()) == [tmp_path / f"lager-ble-sniffer-{_SERIAL}.lock"]
+
+    def test_rssi_of_one_address(self, firmware, driver):
+        firmware(adverts=[_adv_event("11:22:33:44:55:66", rssi=-40),
+                          _adv_event("66:55:44:33:22:11", rssi=-80)])
+        result = driver.measure_rssi(ScanOptions(duration=1.0, address="66-55-44-33-22-11"))
+        assert [d["address"] for d in result["devices"]] == ["66:55:44:33:22:11"]
+        assert result["packets"] == result["devices"][0]["packets"]
+
+    def test_rssi_of_an_address_never_heard(self, firmware, driver):
+        firmware(adverts=[_REAL_FRAME])
+        result = driver.measure_rssi(ScanOptions(duration=1.0, address="11:22:33:44:55:66"))
+        assert result["devices"] == [] and result["packets"] == 0
+
+    def test_rssi_of_a_real_frame(self, firmware, driver):
+        firmware(adverts=[_REAL_FRAME])
+        device, = driver.measure_rssi(ScanOptions(duration=1.0))["devices"]
+        # _REAL_FRAME's metadata: channel 0x25, RSSI byte 0x39.
+        assert (device["address"], device["address_type"]) == ("45:83:A7:51:5E:C9", "random")
+        assert device["rssi_min"] == device["rssi_max"] == -57
+        assert [c["channel"] for c in device["channels"]] == [37]
+
+    def test_request_stop_ends_the_measurement(self, firmware, driver):
+        def stop_on_third(reads):
+            if reads == 3:
+                assert ble_sniffer_net.request_stop(_SERIAL) is True
+
+        firmware(adverts=[_REAL_FRAME], on_scan_read=stop_on_third)
+        result = driver.measure_rssi(ScanOptions(duration=60.0))
+        assert result["stopped"] is True and result["duration"] < 1.0
+        assert result["packets"] > 0
+
+    def test_unplug_mid_measurement(self, firmware, driver):
+        fw = firmware(adverts=[_REAL_FRAME], fail_after=4)
+        with pytest.raises(BleSnifferBackendError,
+                           match=r"stopped answering during the RSSI measurement .*read failed"):
+            driver.measure_rssi(ScanOptions(duration=10.0))
+        assert fw.closed
+        assert not ble_sniffer_net.is_locked(_SERIAL)
+
+    def test_unresponsive_sniffer(self, firmware, driver):
+        fw = firmware(silent=True, adverts=[_REAL_FRAME])
+        with pytest.raises(BleSnifferBackendError, match="did not answer.*replug"):
+            driver.measure_rssi(ScanOptions(duration=1.0))
+        assert fw.ids() == [0xFE, 0x1B]
+
+    def test_busy_with_a_capture(self, firmware, driver):
+        fw = firmware()
+        with ble_sniffer_net.device_lock(_SERIAL), \
+                pytest.raises(BleSnifferBusyError, match="capture, scan or RSSI measurement"):
+            driver.measure_rssi(ScanOptions(duration=1.0))
+        assert fw.requests == []
+
+
+class TestScan:
+
+    def test_scan_lists_each_advertiser_with_its_data(self, firmware, driver, tmp_path):
+        services = _ad(0x03, b"\x0f\x18")
+        fw = firmware(adverts=[
+            _adv_event("11:22:33:44:55:66", rssi=-40, ad=bytes.fromhex("020106") + services),
+            _adv_event("11:22:33:44:55:66", rssi=-44, pdu_type=0x4,
+                       ad=_ad(0x09, b"DUT") + _ad(0xFF, b"\x59\x00\xaa")),
+            _adv_event("66:55:44:33:22:11", rssi=-80, random=False, pdu_type=0x2, ad=b""),
+            _adv_event("99:99:99:99:99:99", rssi=-30, crc_ok=False),  # address not trusted
+            _data_event(rssi=-20),                                  # no sender address
+        ])
+        result = BleSnifferNet("sniffer1", driver).scan(duration=1.0)
+        # The same requests as an RSSI measurement: scan responses, no key, no follow.
+        assert fw.ids() == [0xFE, 0x1B, 0x17, 0x07, 0xFE]
+        assert fw.payloads(0x07) == [b"\x01"]
+        assert fw.closed
+        near, far = result["devices"]
+        assert near == {
+            "address": "11:22:33:44:55:66", "address_type": "random", "name": "DUT",
+            "packets": near["packets"], "rssi_mean": near["rssi_mean"],
+            "pdu_types": ["ADV_IND", "SCAN_RSP"], "connectable": True, "scannable": True,
+            "flags": 6, "tx_power": None, "appearance": None, "services": ["180F"],
+            "service_data": [], "manufacturer_data": [{"company_id": 0x0059, "data": "aa"}],
+            "data": "020106" + services.hex(), "scan_response": "0409445554" "04ff5900aa"}
+        assert -44 <= near["rssi_mean"] <= -40
+        assert (far["address"], far["address_type"], far["name"]) == (
+            "66:55:44:33:22:11", "public", None)
+        assert (far["pdu_types"], far["connectable"], far["data"]) == (
+            ["ADV_NONCONN_IND"], False, "")
+        assert result["packets"] == near["packets"] + far["packets"]
+        assert result["port"] == "/dev/ttyACM9" and result["firmware"] == "5.0.0"
+        assert result["stopped"] is False and result["duration"] >= 1.0
+        assert list(tmp_path.iterdir()) == [tmp_path / f"lager-ble-sniffer-{_SERIAL}.lock"]
+
+    def test_scan_of_a_real_frame(self, firmware, driver):
+        firmware(adverts=[_REAL_FRAME])
+        device, = driver.scan(ScanOptions(duration=1.0))["devices"]
+        # _REAL_FRAME: a random-address ADV_NONCONN_IND with flags and Apple data.
+        assert (device["address"], device["address_type"]) == ("45:83:A7:51:5E:C9", "random")
+        assert (device["pdu_types"], device["connectable"], device["scannable"]) == (
+            ["ADV_NONCONN_IND"], False, False)
+        assert device["flags"] == 0x1A and device["rssi_mean"] == -57.0
+        assert device["manufacturer_data"] == [
+            {"company_id": 0x004C, "data": "160800466b0b77cf79a6"}]
+        assert device["data"] == "02011a0dff4c00160800466b0b77cf79a6"
+
+    def test_scan_and_rssi_on_chosen_channels(self, firmware, driver):
+        fw = firmware(adverts=[_REAL_FRAME])
+        driver.scan(ScanOptions(duration=1.0, channels=[38]))
+        assert fw.payloads(0x17) == [bytes((1, 38, 37, 37))]
+        fw = firmware(adverts=[_REAL_FRAME])
+        BleSnifferNet("sniffer1", driver).rssi(duration=1.0, channels=(39, 37))
+        assert fw.payloads(0x17) == [bytes((2, 39, 37, 37))]
+
+    def test_scan_of_one_address_and_one_never_heard(self, firmware, driver):
+        firmware(adverts=[_adv_event("11:22:33:44:55:66"), _adv_event("66:55:44:33:22:11")])
+        result = driver.scan(ScanOptions(duration=1.0, address="66-55-44-33-22-11"))
+        assert [d["address"] for d in result["devices"]] == ["66:55:44:33:22:11"]
+        result = driver.scan(ScanOptions(duration=1.0, address="AA:AA:AA:AA:AA:AA"))
+        assert result["devices"] == [] and result["packets"] == 0
+
+    def test_unplug_mid_scan(self, firmware, driver):
+        fw = firmware(adverts=[_REAL_FRAME], fail_after=4)
+        with pytest.raises(BleSnifferBackendError,
+                           match=r"stopped answering during the scan .*read failed"):
+            driver.scan(ScanOptions(duration=10.0))
+        assert fw.closed and not ble_sniffer_net.is_locked(_SERIAL)
+
+
 class TestNet:
+
+    def test_scan_and_rssi_defaults(self):
+        drv = MagicMock()
+        net = BleSnifferNet("sniffer1", drv)
+        net.scan(channels=[38])
+        net.rssi(address="AA:BB:CC:DD:EE:FF")
+        drv.scan.assert_called_once_with(ScanOptions(duration=5.0, channels=[38]))
+        drv.measure_rssi.assert_called_once_with(
+            ScanOptions(duration=10.0, address="AA:BB:CC:DD:EE:FF"))
 
     def test_role_and_routing(self):
         assert NetType.from_role("ble-sniffer") is NetType.BleSniffer
@@ -821,6 +1259,109 @@ class TestNetCommand:
         done = resp.get_json()["value"]
         assert done["state"] == "done" and done["result"]["stopped"] is True
         assert resp.get_json()["message"].startswith(f"Capture {started['job']} done: 2 packet")
+
+    def test_rssi_then_job_then_stop(self, post, locks):
+        drv = ScanStubDriver(records=2)
+        resp, _ = post("rssi", {"duration": 60, "address": "AA:BB:CC:DD:EE:FF"}, drv)
+        assert resp.status_code == 200, resp.get_json()
+        started = resp.get_json()["value"]
+        assert (started["kind"], started["state"], started["file"]) == ("rssi", "running", None)
+        assert resp.get_json()["message"] == (
+            f"RSSI measurement {started['job']} started for 60 s")
+        resp, _ = post("job", {"job": started["job"]})
+        assert resp.get_json()["message"].startswith(
+            f"RSSI measurement {started['job']} running: 2 packet")
+        status = post("status", drv=drv)[0].get_json()
+        assert status["message"] == "Sniffer on /dev/stub0, busy with an RSSI measurement"
+        resp, _ = post("stop", drv=drv)
+        assert resp.get_json()["message"] == (
+            f"Stopping the RSSI measurement on sniffer {drv.identity}")
+        assert resp.get_json()["value"] == {"stopped": True, "file": None,
+                                            "job": started["job"]}
+        assert capture_jobs.wait_for(capture_jobs.get_job(started["job"]), 5)
+        done = post("job", {"job": started["job"]})[0].get_json()["value"]
+        assert done["state"] == "done" and done["result"]["stopped"] is True
+        assert done["result"]["devices"][0]["address"] == "AA:BB:CC:DD:EE:FF"
+        status = post("status", drv=drv)[0].get_json()
+        assert status["message"] == "Sniffer on /dev/stub0, idle"
+
+    def test_scan_then_status_then_stop(self, post, locks):
+        drv = ScanStubDriver(records=2)
+        resp, _ = post("scan", {}, drv)
+        assert resp.status_code == 200, resp.get_json()
+        started = resp.get_json()["value"]
+        assert (started["kind"], started["state"], started["file"]) == ("scan", "running", None)
+        # A scan defaults to 5 s, an RSSI measurement to 10 s.
+        assert resp.get_json()["message"] == f"Scan {started['job']} started for 5 s"
+        resp, _ = post("job", {"job": started["job"]})
+        assert resp.get_json()["message"].startswith(f"Scan {started['job']} running: 2 packet")
+        status = post("status", drv=drv)[0].get_json()
+        assert status["message"] == "Sniffer on /dev/stub0, busy with a scan"
+        resp, _ = post("stop", drv=drv)
+        assert resp.get_json()["message"] == f"Stopping the scan on sniffer {drv.identity}"
+        assert capture_jobs.wait_for(capture_jobs.get_job(started["job"]), 5)
+        done = post("job", {"job": started["job"]})[0].get_json()["value"]
+        assert done["state"] == "done" and done["result"]["stopped"] is True
+        assert done["result"]["devices"][0]["pdu_types"] == ["ADV_IND"]
+
+    def test_rssi_defaults_to_ten_seconds(self, post, locks):
+        drv = ScanStubDriver(records=0)
+        resp, _ = post("rssi", {}, drv)
+        started = resp.get_json()["value"]
+        assert resp.get_json()["message"] == (
+            f"RSSI measurement {started['job']} started for 10 s")
+        assert drv.options.channels is None
+        ble_sniffer_net.request_stop(drv.identity)
+        assert capture_jobs.wait_for(capture_jobs.get_job(started["job"]), 5)
+
+    def test_channels_reach_the_driver(self, post, locks):
+        drv = ScanStubDriver(records=0)
+        resp, _ = post("scan", {"channels": [39, 37]}, drv)
+        assert resp.status_code == 200, resp.get_json()
+        assert drv.options.hop_sequence == (39, 37)
+        ble_sniffer_net.request_stop(drv.identity)
+        assert capture_jobs.wait_for(capture_jobs.get_job(resp.get_json()["value"]["job"]), 5)
+
+    @pytest.mark.parametrize("channels, message", [
+        ([40], "one to three of 37, 38 and 39"),
+        ("37", "channels must be a list"),
+        ([], "one to three of 37, 38 and 39"),
+    ])
+    def test_bad_channels_are_400(self, post, channels, message):
+        drv = MagicMock(spec=ScanStubDriver)
+        resp, _ = post("rssi", {"channels": channels}, drv)
+        assert resp.status_code == 400, resp.get_json()
+        assert message in resp.get_json()["error"]
+        drv.measure_rssi.assert_not_called()
+
+    def test_scan_bad_address_is_400(self, post):
+        drv = MagicMock(spec=ScanStubDriver)
+        resp, _ = post("scan", {"address": "AA:BB"}, drv)
+        assert resp.status_code == 400
+        assert "Invalid Bluetooth LE address" in resp.get_json()["error"]
+        drv.scan.assert_not_called()
+
+    @pytest.mark.parametrize("params, message", [
+        ({"duration": 0}, "between 1 and 86400"),
+        ({"duration": "5"}, "duration must be a number"),
+        ({"address": "AA:BB"}, "Invalid Bluetooth LE address"),
+        ({"address": 12}, "address must be a string"),
+    ])
+    def test_rssi_bad_options_are_400(self, post, params, message):
+        drv = MagicMock(spec=ScanStubDriver)
+        resp, _ = post("rssi", params, drv)
+        assert resp.status_code == 400, resp.get_json()
+        assert message in resp.get_json()["error"]
+        drv.measure_rssi.assert_not_called()
+
+    def test_rssi_busy_is_409_and_unsupported_is_502(self, post, locks):
+        drv = ScanStubDriver()
+        with ble_sniffer_net.device_lock(drv.identity):
+            resp, _ = post("rssi", {"duration": 2}, drv)
+        assert resp.status_code == 409
+        resp, _ = post("rssi", {"duration": 2}, StubDriver())
+        assert resp.status_code == 502
+        assert "cannot scan for devices" in resp.get_json()["error"]
 
     @pytest.mark.parametrize("params, message", [
         ({}, "job (the ID 'start' returned) is required"),

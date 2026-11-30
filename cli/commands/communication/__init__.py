@@ -7,7 +7,7 @@ Communication Commands Package
 This package groups communication-related CLI commands:
 - uart: UART serial port connection and communication
 - ble: Bluetooth Low Energy scanning and device interaction
-- ble_sniffer: Bluetooth LE over-the-air capture to pcap with a sniffer net
+- ble_sniffer: Bluetooth LE over-the-air capture to pcap, device scan and RSSI measurement with a sniffer net
 - wifi: WiFi network management and configuration
 - usb: USB hub port control (enable/disable/toggle)
 - spi: SPI (Serial Peripheral Interface) communication

@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Background capture jobs for the box HTTP API.
+Background capture, scan and RSSI measurement jobs for the box HTTP API.
 
-``start_job`` runs ``BleSnifferBase.capture`` on a daemon thread and returns
-once the sniffer records, so a busy, missing or silent sniffer still fails
-the start request itself; after that the client polls ``get_job`` and ends a
-capture early with ``request_stop``. A job lives in the box HTTP server's
-process: jobs end with it, and a capture from a ``lager python`` script is
-not a job. The last ``_KEEP_JOBS`` finished jobs stay queryable; their files
-are pruned with the other captures.
+``start_job`` runs ``BleSnifferBase.capture`` on a daemon thread, and
+``start_scan_job`` runs ``scan`` or ``measure_rssi`` the same way. Each returns once the
+sniffer records, so a busy, missing or silent sniffer still fails the start
+request itself; after that the client polls ``get_job`` and ends the job
+early with ``request_stop``. A job lives in the box HTTP server's process:
+jobs end with it, and a capture from a ``lager python`` script is not a job.
+The last ``_KEEP_JOBS`` finished jobs stay queryable; their files are pruned
+with the other captures.
 """
 
 from __future__ import annotations
@@ -27,10 +28,14 @@ from lager.exceptions import BleSnifferBackendError
 from lager.protocols.ble_sniffer.ble_sniffer_net import BleSnifferBusyError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from lager.protocols.ble_sniffer.ble_sniffer_net import (
         BleSnifferBase,
         CaptureContext,
         CaptureOptions,
+        ScanContext,
+        ScanOptions,
     )
 
 logger = logging.getLogger(__name__)
@@ -48,8 +53,9 @@ _jobs_lock = threading.Lock()
 
 @dataclass
 class CaptureJob:
-    """One capture running or finished on a background thread.
+    """One capture, scan or RSSI measurement running or finished on a background thread.
 
+    ``kind`` is ``capture``, ``scan`` or ``rssi``; only a capture has a ``file``.
     ``state`` is ``starting``, ``running``, ``done`` or ``failed``. A failed
     job has ``error`` and ``error_kind`` (``busy``, ``invalid`` or
     ``backend``); ``file_saved`` says whether its file still holds the
@@ -59,13 +65,14 @@ class CaptureJob:
     id: str
     net: str
     identity: str
-    file: Path
+    file: Path | None
     duration: float
+    kind: str = "capture"
     state: str = "starting"
     result: dict | None = None
     error: str | None = None
     error_kind: str | None = None
-    _ctx: CaptureContext | None = field(default=None, repr=False)
+    _ctx: CaptureContext | ScanContext | None = field(default=None, repr=False)
     _final_elapsed: float | None = field(default=None, repr=False)
     _exc: Exception | None = field(default=None, repr=False)
     _ready: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -78,17 +85,20 @@ class CaptureJob:
         if elapsed is None:
             elapsed = ctx.elapsed if ctx is not None else 0.0
         return {
-            "job": self.id, "net": self.net, "state": self.state, "file": str(self.file),
+            "job": self.id, "kind": self.kind, "net": self.net, "state": self.state,
+            "file": None if self.file is None else str(self.file),
             "duration": self.duration,
             "elapsed": round(elapsed, 3),
-            "packets": ctx.writer.packets if ctx is not None else 0,
+            "packets": ctx.packets if ctx is not None else 0,
             "result": self.result, "error": self.error, "error_kind": self.error_kind,
-            "file_saved": self.state == "failed" and self.file.is_file(),
+            "file_saved": (self.state == "failed" and self.file is not None
+                           and self.file.is_file()),
         }
 
-    def _run(self, driver: BleSnifferBase, options: CaptureOptions) -> None:
+    def _run(self, run: Callable[[Callable[..., None]], dict]) -> None:
+        # ``run`` does the capture or scan; it takes the on_start callback.
         try:
-            self.result = driver.capture(options, self.file, on_start=self._started)
+            self.result = run(self._started)
             self.state = "done"
         except BleSnifferBusyError as e:
             self._fail("busy", e)
@@ -97,7 +107,7 @@ class CaptureJob:
         except BleSnifferBackendError as e:
             self._fail("backend", e)
         except Exception as e:
-            logger.exception("ble-sniffer: capture job %s failed", self.id)
+            logger.exception("ble-sniffer: %s job %s failed", self.kind, self.id)
             self._fail("backend", e)
             self._exc = BleSnifferBackendError(str(e))
         finally:
@@ -106,7 +116,7 @@ class CaptureJob:
             self._ready.set()
             self._done.set()
 
-    def _started(self, ctx: CaptureContext) -> None:
+    def _started(self, ctx: CaptureContext | ScanContext) -> None:
         self._ctx = ctx
         self.state = "running"
         self._ready.set()
@@ -129,19 +139,39 @@ def start_job(net: str, driver: BleSnifferBase, options: CaptureOptions,
         BleSnifferBackendError: The sniffer is missing or did not start.
     """
     options.validate()
+    out = Path(out)
     job = CaptureJob(id=uuid.uuid4().hex[:12], net=net, identity=driver.identity,
-                     file=Path(out), duration=float(options.duration))
+                     file=out, duration=float(options.duration))
+    return _start(job, lambda on_start: driver.capture(options, out, on_start=on_start))
+
+
+def start_scan_job(net: str, driver: BleSnifferBase, options: ScanOptions,
+                   kind: str = "scan") -> CaptureJob:
+    """Start a scan on a background thread; return when the sniffer listens.
+
+    ``kind`` is ``scan`` or ``rssi``: the finished job's ``result`` is what
+    ``BleSnifferBase.scan`` or ``measure_rssi`` returns. Fails and raises as
+    ``start_job`` does.
+    """
+    options.validate()
+    job = CaptureJob(id=uuid.uuid4().hex[:12], net=net, identity=driver.identity,
+                     file=None, duration=float(options.duration), kind=kind)
+    report = driver.measure_rssi if kind == "rssi" else driver.scan
+    return _start(job, lambda on_start: report(options, on_start=on_start))
+
+
+def _start(job: CaptureJob, run: Callable[[Callable[..., None]], dict]) -> CaptureJob:
     with _jobs_lock:
         _jobs[job.id] = job
         _trim()
-    threading.Thread(target=job._run, args=(driver, options), daemon=True,
+    threading.Thread(target=job._run, args=(run,), daemon=True,
                      name=f"ble-sniffer-{job.id}").start()
     if not job._ready.wait(_START_TIMEOUT_S):
-        logger.warning("ble-sniffer: capture job %s still starting after %.0f s",
-                       job.id, _START_TIMEOUT_S)
-    # Raise only for a capture that never recorded. One that recorded and then
+        logger.warning("ble-sniffer: %s job %s still starting after %.0f s",
+                       job.kind, job.id, _START_TIMEOUT_S)
+    # Raise only for a job that never recorded. One that recorded and then
     # failed (the sniffer was unplugged, say) is a job like any other: the
-    # capture thread may get there before this check, so the job reports it.
+    # job thread may get there before this check, so the job reports it.
     if job.state == "failed" and job._ctx is None:
         with _jobs_lock:
             _jobs.pop(job.id, None)
