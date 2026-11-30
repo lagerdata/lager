@@ -12,6 +12,87 @@ A change adds its entry as a file under [changelog.d/](changelog.d/README.md), n
      changelog.d/ instead (see changelog.d/README.md); the release moves
      those files into a version section here. -->
 
+## [0.67.0] - 2026-11-30
+
+### Added
+
+- **`lager install --version <branch>` works on a Mac.** A branch or a full
+  commit SHA is downloaded and its Box code runs on the published image of the
+  release it is based on; a release installs as before. A `--version` named on
+  the command line is now installed even when the CLI runs from a checkout.
+
+- **OpenOCD debug probes work on a Mac Box.** `lager install` and `lager update`
+  install OpenOCD with Homebrew (`open-ocd`) and report it as "OpenOCD debugging".
+  A debug net with an OpenOCD probe runs as on a Linux Box. Not yet tested with a
+  probe; FTDI-based probes can be held by macOS's own FTDI serial driver.
+
+- **`/dev/serial/by-id` nets work on a Mac Box.** A net saved on a Linux Box
+  with a `/dev/serial/by-id/...` port opens unchanged on a Mac. The Mac also has
+  `/dev/serial/by-path/platform-macos-...` names of its own. A by-path name
+  saved on a Linux Box names that machine's USB socket, so it is refused on a
+  Mac with an error that says to use the by-id name instead.
+
+- **Serial-port supplies and the DexArm work on a Mac Box.** Rigol DP700 and EA
+  PSB nets (`lager supply`, and the EA as a solar simulator) and DexArm nets
+  (`lager arm`) open their port on a Mac as they do on a Linux Box, including a
+  saved `serial://`, `/dev/ttyUSB0` or `/dev/ttyACM0` address. The host agent
+  opens the Mac port behind each Linux port name.
+
+### Changed
+
+- **On a Mac Box, a debug probe's GDB server accepts connections from that Mac
+  only.** J-Link and OpenOCD GDB servers there listen on 127.0.0.1, as the host
+  agent does, instead of on every interface; run `gdb` on the Mac. A Box installed
+  on another Mac with `lager install --ip` is unchanged, and so is a Linux Box.
+
+- **`POST /nets/power-up` reports how each device holds its levels.** Every
+  device entry, and so `lager nets apply-power-up --json`, now carries
+  `backend` (`labjack`), `storage` (`flash`: the instrument applies the level
+  itself as it boots) and `coverage` (what covers the pin before then). This
+  prepares power-up levels for instruments that keep no boot state.
+
+### Fixed
+
+- An FTDI part (FT232H, FT2232H, FT4232H) that is plugged back in can be opened
+  again at once where libusb follows hotplug itself, as on a macOS Box. The first
+  `lager gpi`, `gpo`, `i2c` or `spi` call used to fail with "No such device",
+  or keep failing if a call ran while the part was unplugged, because pyftdi
+  still listed the old device. A Linux Box is unchanged.
+
+- A LabJack U3 that is unplugged and plugged back in is found again without a manual restart. When the kernel lists the U3 on its port but the Box's hardware service cannot see it, the service now restarts itself and the request answers "restarting"; the next `lager gpi`, `gpo`, `adc` or `dac` call on the net works. A U3 that another process holds, a LabJack T7, and a macOS Box are unchanged.
+
+- On a macOS Box, the host agent's debug flash call now accepts only the firmware and `flash_address`, and refuses an unsupported firmware type before it writes a temporary file. The temporary file's name takes its suffix from the supported types (`.hex`, `.bin`, `.elf`), never from the request. `lager debug <net> flash` and `DebugNet.flash()` are unchanged.
+
+- **On a Mac Box, a `lager python` script reaches every net on a shared
+  instrument.** GPIO, ADC, DAC, SPI and I2C nets saved with the same address
+  (several pins of one FTDI or LabJack) were all driven and read through
+  whichever of those nets the host agent opened first. Each now reaches its
+  own pin, as `lager gpo`, `lager adc` and the other commands already did.
+
+- On a Mac Box, `lager nets state` no longer reports a net with a `/dev/ttyUSB*`
+  or `/dev/ttyACM*` address as "not connected" while its adapter is plugged in.
+
+- **A Mac Box install sets up PicoScope after its app was deleted.** Homebrew
+  can keep its record of the PicoScope cask after the app is gone. `lager
+  install` now reinstalls the cask in that case.
+
+- **A PicoScope scanned right after it is plugged in no longer lists two
+  channels on a four-channel unit.** The scope daemon takes a few seconds to
+  open a unit, and a scan in that gap (`lager instruments`, or the `lager nets`
+  TUI, which scans once at launch) fell back to the two-channel default. The
+  scan now waits up to 8 s for the daemon to finish opening it. A scope the
+  daemon cannot open is waited on once a minute, and a box with no PicoScope
+  or no daemon is not waited on at all.
+
+- **`lager nets tui` can make FTDI GPIO, I2C and SPI nets on channels B-D.** On
+  an FT2232H or FT4232H, the Add list now shows each pin once per FTDI channel.
+  GPIO rows run from `A:0` to `D:7` on an FT4232H. I2C and SPI rows are on A
+  and B only. The TUI saves the channel as `params.interface`, the record
+  `lager nets add --interface` makes. Before, every net the TUI made was on
+  channel A, and a saved net hid its pin on every other channel. The Net
+  Manager now lists these nets with their channel (`C:1`). A net saved without
+  an interface counts as channel A. FT232H nets are unchanged.
+
 ## [0.66.0] - 2026-11-24
 
 ### Added
