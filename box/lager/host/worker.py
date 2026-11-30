@@ -129,7 +129,14 @@ def create_app(endpoint: config.Endpoint) -> Flask:
             darwin_debug.install(bind=endpoint.bind)
         except Exception:
             logger.exception("debug support is unavailable")
-    from . import debug_rpc, invoke_guard, net_rpc, scope_rpc, serial_rpc, usb_rpc
+        # Webcam streams run here, listening where this agent listens.
+        try:
+            from . import darwin_webcam
+
+            darwin_webcam.install(bind=endpoint.bind)
+        except Exception:
+            logger.exception("webcam support is unavailable")
+    from . import debug_rpc, invoke_guard, net_rpc, scope_rpc, serial_rpc, usb_rpc, webcam_rpc
 
     # Here /invoke runs as the Mac's user, not inside a container.
     invoke_guard.install(hardware_service.app)
@@ -139,6 +146,7 @@ def create_app(endpoint: config.Endpoint) -> Flask:
     serial_rpc.install(hardware_service.app, endpoint.bind)
     scope_rpc.install(hardware_service.app, os.environ.get(scope_rpc.HOST_DAEMON_ENV),
                       scope_rpc.private_state_dir)
+    webcam_rpc.install(hardware_service.app)
     return install(hardware_service.app, endpoint)
 
 

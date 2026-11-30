@@ -1,0 +1,1 @@
+- A Mac Box streams webcams: `lager webcam` start, stop, url and snapshot, the web UI and a script's webcam net work, with the stream run by the host agent and listening on the Mac only for a local Box. A net finds its camera by the address a Linux Box saves, and the Mac's built-in camera by `avfoundation:<ID>`. Camera controls are not available on a Mac.

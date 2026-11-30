@@ -143,6 +143,12 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   measurements, triggers and logic channels work. A DS1000Z also streams from its own
   screen. An MSO5000's live view needs its HDMI capture card, which a Mac Box cannot
   read yet. A Rigol on a Mac Box is not yet tested on hardware.
+- **Webcams run on the Mac.** When a webcam net first starts, macOS asks if the Lager
+  host agent can use the camera. Click **Allow**. A net from a Linux Box finds its camera
+  by the same address. The built-in camera's address is `avfoundation:<ID>`, and an error
+  from `lager webcam <net> start` lists each camera's address. Camera controls such as
+  focus and exposure are not available on a Mac.
+- **USB webcams on a Mac are not yet tested on hardware.**
 
 ---
 
@@ -218,7 +224,7 @@ Box on another Mac only on a network that you trust.
 
 These work on a Linux Box but not yet on a Mac Box:
 
-- webcams and HDMI capture, including a Rigol MSO5000's live view;
+- HDMI capture cards, including a Rigol MSO5000's live view;
 - Bluetooth (BLE) and BluFi;
 - `lager diagnose`, DFU, and `lager update --check` for a local Box.
 

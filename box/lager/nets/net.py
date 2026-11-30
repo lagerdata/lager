@@ -607,7 +607,8 @@ class Net:
                 if (os.environ.get("LAGER_HOSTLINK") == "1"
                         and role in (NetType.Thermocouple, NetType.WattMeter,
                                      NetType.EnergyAnalyzer, NetType.Hsm,
-                                     NetType.Rotation, NetType.Actuate, NetType.Arm)):
+                                     NetType.Rotation, NetType.Actuate, NetType.Arm,
+                                     NetType.Webcam)):
                     # Same reason; the whole driver object lives in the agent.
                     from ..hostlink.net_proxy import open_net
                     return open_net(name, item['role'])

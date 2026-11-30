@@ -131,6 +131,11 @@ OPTIONAL_AGENT_REQUIREMENTS = (
     # The same commit the Linux Box image installs.
     ("YKUSH hub", "git+https://github.com/Yepkit/pykush@d83ee856b4d0ea961b63b531fe4f4c533f6962f6"),
     ("MCC USB-202", "uldaq"),
+    # Streams run in the agent: OpenCV opens the camera through AVFoundation,
+    # and PyObjC lists the cameras with their IDs. The same OpenCV as the
+    # Box image.
+    ("Webcams", "opencv-python-headless==4.10.0.84"),
+    ("Webcams", "pyobjc-framework-AVFoundation"),
 )
 MIN_PYTHON = (3, 10)
 # The oscilloscope daemon does not build with an older Rust.

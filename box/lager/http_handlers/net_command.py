@@ -29,6 +29,7 @@ Response:
 import importlib
 import logging
 import math
+import os
 
 from flask import Flask, request, jsonify
 
@@ -922,8 +923,11 @@ def _webcam(netname, role, action, params):
         if not video_device.startswith("/dev/"):
             video_device = "/dev/" + video_device
         try:
+            if os.environ.get("LAGER_HOSTLINK") != "1":
+                video_device = resolve_video_device(rec.get("address"), video_device)
+            # Else the host agent finds the camera from the saved net.
             result = webcam_svc.start_stream(
-                netname, resolve_video_device(rec.get("address"), video_device),
+                netname, video_device,
                 box_ip,
                 # Which surface asked, and who it says asked. The CLI is the
                 # historical caller, so it stays the default when a client
@@ -972,7 +976,7 @@ def _webcam(netname, role, action, params):
                 "No active stream for net '%s' — start it first" % netname)
         try:
             resp = requests.get(
-                "http://127.0.0.1:%s/snapshot/%s" % (info["port"], netname),
+                "http://%s:%s/snapshot/%s" % (webcam_svc.stream_host(), info["port"], netname),
                 timeout=8)
         except requests.RequestException as e:
             raise DeviceError("Snapshot request failed: %s" % e)
