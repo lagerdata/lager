@@ -58,6 +58,14 @@ OPENOCD_SCRIPT_DIRS = [
     '/usr/local/share/openocd/scripts',
 ]
 
+# The address OpenOCD's GDB, telnet and TCL ports listen on (``bindto``). In
+# the box container every interface, so Docker's port forward reaches them:
+# see _build_openocd_command. A host that runs OpenOCD natively sets its own.
+OPENOCD_BIND = '0.0.0.0'
+
+# What to tell the user when no ``openocd`` binary is found.
+OPENOCD_INSTALL_HINT = 'install via `apt install openocd` in the lager container'
+
 
 def get_openocd_exe_path():
     """Locate the ``openocd`` binary in the container, or None."""
@@ -364,7 +372,7 @@ def _build_openocd_command(
     # The TCL/RPC port (used by the box-side service via 127.0.0.1) is
     # unaffected by this change either way; ``bindto`` widens the listen
     # set, it doesn't restrict it.
-    cmd.extend(['-c', 'bindto 0.0.0.0'])
+    cmd.extend(['-c', f'bindto {OPENOCD_BIND}'])
 
     # When the user attaches a custom ``openocd_config``, treat it as the
     # sole source of interface configuration: don't also load the auto-detected
@@ -539,10 +547,7 @@ def start_openocd_gdbserver(
         probe_channel = parsed_channel
     openocd_exe = get_openocd_exe_path()
     if not openocd_exe:
-        raise Exception(
-            'openocd binary not found; install via `apt install openocd` in '
-            'the lager container'
-        )
+        raise Exception(f'openocd binary not found; {OPENOCD_INSTALL_HINT}')
 
     pidfile = openocd_pidfile(serial)
     logfile = openocd_logfile(serial)
