@@ -1,0 +1,1 @@
+- A Mac Box drives Rigol oscilloscopes and logic analyzers on USB: captures, measurements, triggers and logic channels, through the scope daemon the installer builds. An MSO5000's HDMI live view is not available on a Mac yet. Not yet tested on hardware.

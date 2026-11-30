@@ -88,7 +88,7 @@ Useful options:
 | Option | Effect |
 |---|---|
 | `--skip-jlink` | Leave out SEGGER J-Link and the ARM GDB |
-| `--skip-picoscope` | Leave out PicoScope and the scope daemon (needs Rust) |
+| `--skip-picoscope` | Leave out PicoScope and the scope daemon (needs Rust), which Rigol oscilloscopes also use |
 | `--version VERSION` | Install that release, branch or commit instead of this CLI's version |
 | `--yes` | Accept the defaults without asking |
 
@@ -139,6 +139,10 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
 - **OpenOCD probes are not yet tested on hardware.** macOS's own FTDI serial driver can
   hold an FTDI chip. If so, an FTDI-based OpenOCD probe does not open on a Mac.
   CMSIS-DAP and ST-Link probes do not use that driver.
+- **A Rigol oscilloscope on USB has no HDMI live view on a Mac.** Captures,
+  measurements, triggers and logic channels work. A DS1000Z also streams from its own
+  screen. An MSO5000's live view needs its HDMI capture card, which a Mac Box cannot
+  read yet. A Rigol on a Mac Box is not yet tested on hardware.
 
 ---
 
@@ -214,8 +218,7 @@ Box on another Mac only on a network that you trust.
 
 These work on a Linux Box but not yet on a Mac Box:
 
-- Rigol oscilloscopes and logic analyzers (PicoScope works);
-- webcams and HDMI capture;
+- webcams and HDMI capture, including a Rigol MSO5000's live view;
 - Bluetooth (BLE) and BluFi;
 - `lager diagnose`, DFU, and `lager update --check` for a local Box.
 

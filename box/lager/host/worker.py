@@ -129,7 +129,7 @@ def create_app(endpoint: config.Endpoint) -> Flask:
             darwin_debug.install(bind=endpoint.bind)
         except Exception:
             logger.exception("debug support is unavailable")
-    from . import debug_rpc, invoke_guard, net_rpc, serial_rpc, usb_rpc
+    from . import debug_rpc, invoke_guard, net_rpc, scope_rpc, serial_rpc, usb_rpc
 
     # Here /invoke runs as the Mac's user, not inside a container.
     invoke_guard.install(hardware_service.app)
@@ -137,6 +137,8 @@ def create_app(endpoint: config.Endpoint) -> Flask:
     usb_rpc.install(hardware_service.app)
     net_rpc.install(hardware_service.app)
     serial_rpc.install(hardware_service.app, endpoint.bind)
+    scope_rpc.install(hardware_service.app, os.environ.get(scope_rpc.HOST_DAEMON_ENV),
+                      scope_rpc.private_state_dir)
     return install(hardware_service.app, endpoint)
 
 
