@@ -9,6 +9,11 @@ sniffer net hears for a fixed time and saves it here as a pcap file. It starts
 a capture job on the box ("start"), polls it ("job"), sends "stop" on Ctrl+C,
 then downloads the file from /tmp/lager-output through GET /download-file and
 deletes the box copy unless ``--keep`` is given.
+
+``lager ble-sniffer NET scan`` and ``rssi`` run the same kind of job with
+the "scan" and "rssi" actions. That job writes no file: its result holds one
+entry per advertising device, which the command prints as a table. ``scan``
+shows what each device advertised and ``rssi`` its RSSI statistics.
 """
 from __future__ import annotations
 
@@ -16,9 +21,10 @@ import gzip
 import json
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import click
 
@@ -32,6 +38,9 @@ from ...core.net_helpers import (
     resolve_box_locked,
     validate_net_exists,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SNIFFER_ROLE = "ble-sniffer"
 
@@ -56,6 +65,10 @@ _START_HTTP_TIMEOUT_S = 30.0
 # After Ctrl+C during "start": how many times, a second apart, to send "stop"
 # while the box may still be registering the capture.
 _STOP_AFTER_START_TRIES = 3
+# The scan and RSSI tables: one mean column per advertising channel, and the
+# widest name printed in full.
+_ADV_CHANNELS = (37, 38, 39)
+_NAME_WIDTH = 24
 
 
 def _require_netname(ctx: click.Context) -> str | None:
@@ -115,7 +128,8 @@ def _download(box_ip: str, box_path: str) -> bytes:
 
 
 @click.group(name="ble-sniffer", cls=NetGroup, invoke_without_command=True,
-             help="Capture Bluetooth LE radio traffic to pcap with a sniffer net")
+             help="Capture Bluetooth LE radio traffic to pcap, list advertising devices, "
+                  "or measure RSSI, with a sniffer net")
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.argument("netname", required=False, metavar="[NET_NAME]")
 @click.pass_context
@@ -136,23 +150,40 @@ ble_sniffer.net_examples = [
     "lager ble-sniffer sniffer1 capture --duration 10 --box <BOX>",
     "lager ble-sniffer sniffer1 capture -d 30 --follow AA:BB:CC:DD:EE:FF --out dut.pcap --box <BOX>",
     "lager ble-sniffer sniffer1 capture --rssi-cut-off -70 --box <BOX>",
+    "lager ble-sniffer sniffer1 scan --box <BOX>",
+    "lager ble-sniffer sniffer1 rssi --duration 10 --box <BOX>",
+    "lager ble-sniffer sniffer1 rssi --address AA:BB:CC:DD:EE:FF --channel 38 --box <BOX>",
     "lager ble-sniffer sniffer1 status --box <BOX>",
     "lager ble-sniffer sniffer1 stop --box <BOX>",
     "lager ble-sniffer --box <BOX>             (list BLE sniffer nets)",
 ]
 
 
-def _check_options(duration, follow, address_type, follow_by_name, only_advertising, coded,
-                   rssi_cut_off):
-    # The same rules as CaptureOptions.validate() on the box, so a bad
-    # combination fails here before the box is locked.
+def _check_duration(duration: float) -> None:
     if not MIN_DURATION_S <= duration <= MAX_DURATION_S:
         raise click.BadParameter(
             f"must be between {MIN_DURATION_S:g} and {MAX_DURATION_S:g} seconds",
             param_hint="--duration")
-    if follow is not None and not _ADDRESS_RE.match(follow):
-        raise click.BadParameter(f"'{follow}' is not an address like AA:BB:CC:DD:EE:FF",
-                                 param_hint="--follow")
+
+
+def _check_address(address: str | None, option: str) -> None:
+    if address is not None and not _ADDRESS_RE.match(address):
+        raise click.BadParameter(f"'{address}' is not an address like AA:BB:CC:DD:EE:FF",
+                                 param_hint=option)
+
+
+def _check_channels(channels: tuple[int, ...]) -> None:
+    # click checks the range; the box also refuses a channel given twice.
+    if len(set(channels)) != len(channels):
+        raise click.BadParameter("give each channel once", param_hint="--channel")
+
+
+def _check_options(duration, follow, address_type, follow_by_name, only_advertising, coded,
+                   rssi_cut_off):
+    # The same rules as CaptureOptions.validate() on the box, so a bad
+    # combination fails here before the box is locked.
+    _check_duration(duration)
+    _check_address(follow, "--follow")
     if follow is not None and follow_by_name is not None:
         raise click.UsageError("--follow and --follow-by-name cannot be combined")
     if address_type is not None and follow is None:
@@ -174,14 +205,16 @@ def _give_up(netname: str) -> NoReturn:
     raise click.exceptions.Exit(130)
 
 
-def _stop_after_interrupted_start(ctx, box_ip: str, netname: str) -> NoReturn:
-    """Ctrl+C while "start" was in flight: stop whatever capture it began, then exit 130.
+def _stop_after_interrupted_start(ctx, box_ip: str, netname: str,
+                                  what: str = "capture") -> NoReturn:
+    """Ctrl+C while "start" or "rssi" was in flight: stop the job it began, then exit 130.
 
     The box keeps handling a request the client gave up on, so the capture
     can start after the Ctrl+C. Without a stop it would hold the sniffer for
     its whole duration with no client to end it or download the file.
+    ``what`` names the job in the messages: ``capture``, ``scan`` or ``measurement``.
     """
-    click.secho("Stopping the capture on the Lager Box...", fg="yellow", err=True)
+    click.secho(f"Stopping the {what} on the Lager Box...", fg="yellow", err=True)
     stopped = False
     try:
         for attempt in range(_STOP_AFTER_START_TRIES):
@@ -198,18 +231,26 @@ def _stop_after_interrupted_start(ctx, box_ip: str, netname: str) -> NoReturn:
     except KeyboardInterrupt:
         pass
     if not stopped:
-        click.secho(f"If a capture started, 'lager ble-sniffer {netname} stop' ends it.",
+        click.secho(f"If a {what} started, 'lager ble-sniffer {netname} stop' ends it.",
                     fg="yellow", err=True)
     raise click.exceptions.Exit(130)
 
 
-def _poll(ctx, box_ip: str, netname: str, job_id: str, duration: float) -> tuple[dict, bool]:
-    """Poll a capture job until it ends; ``(job, interrupted)``.
+def _poll(ctx, box_ip: str, netname: str, job_id: str, duration: float,
+          what: str = "capture") -> tuple[dict, bool]:
+    """Poll a job until it ends; ``(job, interrupted)``.
 
-    The first Ctrl+C asks the box to stop the capture and keeps polling, so
-    what was recorded is still downloaded; a second one exits with status
-    130 and leaves the file on the box.
+    The first Ctrl+C asks the box to stop the job and keeps polling, so what
+    was recorded is still fetched; a second one exits with status 130, which
+    for a capture leaves the file on the box. ``what`` is as for
+    ``_stop_after_interrupted_start``.
     """
+    def give_up() -> NoReturn:
+        # Only a capture has a file on the box to point to.
+        if what == "capture":
+            _give_up(netname)
+        raise click.exceptions.Exit(130)
+
     interrupted = False
     started = time.monotonic()
     while True:
@@ -220,13 +261,13 @@ def _poll(ctx, box_ip: str, netname: str, job_id: str, duration: float) -> tuple
                                    job=job_id).get("value") or {}
         except KeyboardInterrupt:
             if interrupted:
-                _give_up(netname)
+                give_up()
             interrupted = True
-            click.secho("Stopping the capture on the Lager Box...", fg="yellow", err=True)
+            click.secho(f"Stopping the {what} on the Lager Box...", fg="yellow", err=True)
             try:
                 post_net_command(ctx, box_ip, netname, "stop", role=SNIFFER_ROLE, quiet=True)
             except KeyboardInterrupt:
-                _give_up(netname)
+                give_up()
             continue
         if job.get("state") in ("done", "failed"):
             return job, interrupted
@@ -375,7 +416,202 @@ def _count_records(data: bytes) -> int:
     return count
 
 
-@ble_sniffer.command(name="stop", help="Stop the capture on the sniffer")
+def _printable(text: str) -> str:
+    # A device chooses its own name, so it can hold terminal control characters.
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def _name_cell(device: dict) -> str:
+    name = _printable(device.get("name") or "-")
+    return name if len(name) <= _NAME_WIDTH else name[:_NAME_WIDTH - 3] + "..."
+
+
+def _rssi_rows(devices: list[dict]) -> list[list[str]]:
+    """Table rows for RSSI summaries: one per device, the header first.
+
+    The last three columns are the mean on each advertising channel, ``-``
+    where the device was not heard.
+    """
+    rows = [["Address", "Type", "Name", "Packets", "Mean", "Min", "Max",
+             *(f"Ch{channel}" for channel in _ADV_CHANNELS)]]
+    for device in devices:
+        means = {entry["channel"]: entry["rssi_mean"] for entry in device.get("channels") or []}
+        rows.append([device["address"], device["address_type"], _name_cell(device),
+                     str(device["packets"]), f"{device['rssi_mean']:.1f}",
+                     str(device["rssi_min"]), str(device["rssi_max"]),
+                     *(f"{means[channel]:.1f}" if channel in means else "-"
+                       for channel in _ADV_CHANNELS)])
+    return rows
+
+
+def _advertised(device: dict) -> str:
+    """One line for what a scanned device advertised: its PDU types, then ``key=value`` items.
+
+    Service and manufacturer data are named by UUID and company number only;
+    ``--json`` has their bytes.
+    """
+    items = ["+".join(device.get("pdu_types") or []) or "-"]
+    if device.get("flags") is not None:
+        items.append(f"flags=0x{device['flags']:02X}")
+    if device.get("tx_power") is not None:
+        items.append(f"tx={device['tx_power']}")
+    if device.get("appearance") is not None:
+        items.append(f"appearance=0x{device['appearance']:04X}")
+    if device.get("services"):
+        items.append("services=" + ",".join(device["services"]))
+    if device.get("service_data"):
+        items.append("service-data=" + ",".join(e["uuid"] for e in device["service_data"]))
+    if device.get("manufacturer_data"):
+        items.append("manufacturer=" + ",".join(
+            f"0x{e['company_id']:04X}" for e in device["manufacturer_data"]))
+    return " ".join(items)
+
+
+def _scan_rows(devices: list[dict]) -> list[list[str]]:
+    """Table rows for scanned devices: one per device, the header first."""
+    rows = [["Address", "Type", "Name", "RSSI", "Advertising"]]
+    rows += [[device["address"], device["address_type"], _name_cell(device),
+              f"{device['rssi_mean']:.0f}", _advertised(device)] for device in devices]
+    return rows
+
+
+def _echo_table(rows: list[list[str]], left: tuple[int, ...]) -> None:
+    """Print rows in columns; ``left`` are the left-aligned columns, the rest right-aligned."""
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        cells = [cell.ljust(width) if i in left else cell.rjust(width)
+                 for i, (cell, width) in enumerate(zip(row, widths, strict=True))]
+        click.echo("  ".join(cells).rstrip())
+
+
+@dataclass(frozen=True)
+class _ScanView:
+    """How one of the two scan commands talks and prints."""
+
+    #: The job in messages ("Stopping the ... on the Lager Box").
+    what: str
+    #: Start of the progress line.
+    doing: str
+    #: Table rows for the result's devices, the header first.
+    rows: Callable[[list[dict]], list[list[str]]]
+    #: Left-aligned columns; the others hold numbers and are right-aligned.
+    left: tuple[int, ...]
+    #: Added to the summary line.
+    note: str
+
+
+# Keyed by the box action, which is also the command name.
+_SCAN_VIEWS = {
+    "scan": _ScanView("scan", "Scanning", _scan_rows, (0, 1, 2, 4), "RSSI is the mean in dBm."),
+    "rssi": _ScanView("measurement", "Measuring RSSI", _rssi_rows, (0, 1, 2), "RSSI is in dBm."),
+}
+
+
+def _scan_command(ctx, box: str | None, action: str, duration: float, address: str | None,
+                  channels: tuple[int, ...], as_json: bool) -> None:
+    """Run a "scan" or "rssi" job on the box until it ends and print its devices.
+
+    ``channels`` are the advertising channels to listen on; empty is all three.
+
+    A Ctrl+C stops the job; the devices heard until then are printed and the
+    command exits with status 130.
+
+    Raises:
+        click.ClickException: The job failed.
+    """
+    view = _SCAN_VIEWS[action]
+    _check_duration(duration)
+    _check_address(address, "--address")
+    _check_channels(channels)
+    resolved = _resolve_net(ctx, box, lock=True)
+    if resolved is None:
+        return
+    box_ip, netname = resolved
+
+    try:
+        started = post_net_command(
+            ctx, box_ip, netname, action, role=SNIFFER_ROLE, quiet=True,
+            http_timeout=_START_HTTP_TIMEOUT_S, duration=duration, address=address,
+            channels=list(channels) or None,
+        ).get("value") or {}
+    except KeyboardInterrupt:
+        _stop_after_interrupted_start(ctx, box_ip, netname, what=view.what)
+    job_id = started.get("job")
+    if not job_id:
+        raise click.ClickException(f"The Lager Box returned no {view.what} job")
+    if not as_json:
+        where = (f" on channel{'s' if len(channels) > 1 else ''} "
+                 f"{', '.join(map(str, channels))}") if channels else ""
+        click.secho(f"{view.doing} on '{netname}' for {duration:g} s{where} "
+                    f"(Ctrl+C stops early)...", fg="green")
+    job, interrupted = _poll(ctx, box_ip, netname, job_id, duration, what=view.what)
+    if job.get("state") == "failed":
+        raise click.ClickException(job.get("error") or f"The {view.what} failed")
+
+    value = job.get("result") or {}
+    devices = value.get("devices") or []
+    packets = value.get("packets", 0)
+    took = value.get("duration", job.get("elapsed", 0.0))
+    stopped = interrupted or bool(value.get("stopped"))
+    if as_json:
+        click.echo(json.dumps({
+            "netname": netname,
+            "job": job_id,
+            "devices": devices,
+            "packets": packets,
+            "duration": took,
+            "port": value.get("port"),
+            "firmware": value.get("firmware"),
+            "stopped": stopped,
+        }))
+    else:
+        if devices:
+            _echo_table(view.rows(devices), view.left)
+        how = ", stopped early" if stopped else ""
+        click.secho(f"{len(devices)} device(s), {packets} packets in {took:g} s{how}. "
+                    f"{view.note}", fg="green")
+    if address and not devices:
+        click.secho(f"Warning: nothing from {address} was heard", fg="yellow", err=True)
+    if interrupted:
+        ctx.exit(130)
+
+
+_ADDRESS_HELP = "Report only the device with this address (AA:BB:CC:DD:EE:FF)"
+_CHANNEL_HELP = ("Listen on this advertising channel (37, 38 or 39); repeat the option for "
+                 "two of them (default: all three)")
+_JSON_HELP = "Emit a machine-readable JSON object instead of formatted text"
+
+
+@ble_sniffer.command(name="scan",
+                     help="List the devices that advertise, with what they advertise")
+@click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--duration", "-d", type=float, default=5.0, show_default=True,
+              help=f"Scan time in seconds ({MIN_DURATION_S:g}-{MAX_DURATION_S:g})")
+@click.option("--address", default=None, metavar="ADDRESS", help=_ADDRESS_HELP)
+@click.option("--channel", "channels", type=click.IntRange(37, 39), multiple=True,
+              metavar="CH", help=_CHANNEL_HELP)
+@click.option("--json", "as_json", is_flag=True, default=False, help=_JSON_HELP)
+@click.pass_context
+def scan(ctx, box, duration, address, channels, as_json):
+    _scan_command(ctx, box, "scan", duration, address, channels, as_json)
+
+
+@ble_sniffer.command(name="rssi",
+                     help="Measure the RSSI of each advertising device for a fixed time")
+@click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--duration", "-d", type=float, default=10.0, show_default=True,
+              help=f"Measurement time in seconds ({MIN_DURATION_S:g}-{MAX_DURATION_S:g})")
+@click.option("--address", default=None, metavar="ADDRESS", help=_ADDRESS_HELP)
+@click.option("--channel", "channels", type=click.IntRange(37, 39), multiple=True,
+              metavar="CH", help=_CHANNEL_HELP)
+@click.option("--json", "as_json", is_flag=True, default=False, help=_JSON_HELP)
+@click.pass_context
+def rssi(ctx, box, duration, address, channels, as_json):
+    _scan_command(ctx, box, "rssi", duration, address, channels, as_json)
+
+
+@ble_sniffer.command(name="stop",
+                     help="Stop the capture, scan or RSSI measurement on the sniffer")
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=False,
               help="Emit a machine-readable JSON object instead of formatted text")
@@ -419,5 +655,11 @@ def status(ctx, box, as_json):
         state = job["state"]
         if (job.get("result") or {}).get("stopped"):
             state += " (stopped early)"
-        click.echo(f"Last capture: {state}, {job['packets']} packets in "
-                   f"{job['elapsed']:g} of {job['duration']:g} s, {job['file']}")
+        progress = (f"{state}, {job['packets']} packets in "
+                    f"{job['elapsed']:g} of {job['duration']:g} s")
+        if job.get("kind") == "rssi":
+            click.echo(f"Last RSSI measurement: {progress}")
+        elif job.get("kind") == "scan":
+            click.echo(f"Last scan: {progress}")
+        else:
+            click.echo(f"Last capture: {progress}, {job['file']}")

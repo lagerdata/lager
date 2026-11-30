@@ -1,9 +1,9 @@
 ---
 title: BLE Sniffer
-description: 在 Python 中抓取低功耗蓝牙空口流量，保存为 pcap
+description: 在 Python 中抓取低功耗蓝牙空口流量并保存为 pcap，列出广播设备，或测量 RSSI
 ---
 
-用 BLE 嗅探器 Net 抓取低功耗蓝牙空口流量。嗅探器是一个运行 Nordic nRF Sniffer for Bluetooth LE 固件的 nRF52840 Dongle。抓包在脚本自己的进程中运行，并在整个时长内阻塞。
+用 BLE 嗅探器 Net 抓取低功耗蓝牙空口流量，列出正在广播的设备，或测量它们的 RSSI。嗅探器是一个运行 Nordic nRF Sniffer for Bluetooth LE 固件的 nRF52840 Dongle。抓包、扫描或 RSSI 测量在脚本自己的进程中运行，并在整个时长内阻塞。
 
 ## 导入
 
@@ -16,6 +16,8 @@ from lager import Net, NetType
 | 方法 | 说明 |
 |--------|-------------|
 | `capture(duration=10.0, ...)` | 抓取固定时长，并写入 pcap 文件 |
+| `scan(duration=5.0, address=None, channels=None)` | 列出正在广播的设备及其广播数据 |
+| `rssi(duration=10.0, address=None, channels=None)` | 在固定时长内测量每个广播设备的 RSSI |
 | `status()` | 报告嗅探器的串口和锁状态 |
 
 ### `Net.get(name, type=NetType.BleSniffer)`
@@ -56,10 +58,82 @@ sniffer = Net.get('sniffer1', type=NetType.BleSniffer)
 **异常：**
 
 - `ValueError`：某个选项类型错误或超出范围，或两个选项冲突。此时不会访问嗅探器。
-- `BleSnifferBusyError`（来自 `lager.protocols.ble_sniffer`）：另一次抓包占用着嗅探器。
+- `BleSnifferBusyError`（来自 `lager.protocols.ble_sniffer`）：另一次抓包、一次扫描或一次 RSSI 测量占用着嗅探器。
 - `BleSnifferBackendError`（来自 `lager.exceptions`）：抓包失败。嗅探器不在 USB 上、另一个程序占用了其串口，或在 2 秒内没有应答。没有应答的嗅探器需要拔下并重新插入。抓包中途停止应答时，之前记录的包保留在 `out` 中，消息会给出包数。
 
 在 `lager python` 下，默认文件位于本次运行的输出文件夹中，所以 `--download` 会把它取回你的电脑。
+
+### `scan(duration=5.0, address=None, channels=None)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 扫描时长，单位为秒，范围 1 到 86400 |
+| `address` | `str` | 只报告该地址的设备，地址格式为 `AA:BB:CC:DD:EE:FF`。`None` 表示报告听到的每个设备 |
+| `channels` | `list` | 要监听的广播信道，按跳频顺序排列：37、38 和 39 中的一到三个，例如 `[38]`。`None` 表示监听全部三个 |
+
+嗅探器监听广播信道 37、38 和 39，或 `channels` 中的信道，不写任何文件。它统计通过 CRC 校验的传统广播包和扫描响应。它不统计扩展广播（其中包括 LE Coded PHY 上的所有广播），也不统计连接中的包。扫描是被动的：嗅探器不发送扫描请求，所以只有在另一个扫描者请求时，它才能听到扫描响应。附加运行的 `lager python` 的 300 秒限制与 `capture` 相同。
+
+**返回：** 一个 `dict`，包含 `devices`、`packets`、`duration`、`port`、`firmware` 和 `stopped`，与 `rssi()` 相同。`devices` 中的每一项包含以下键：
+
+| 键 | 说明 |
+|-----|-------------|
+| `address` | 设备地址，格式为 `AA:BB:CC:DD:EE:FF` |
+| `address_type` | `public` 或 `random` |
+| `name` | 设备广播或扫描响应中的本地名称，或 `None` |
+| `packets` | 来自该设备的包数 |
+| `rssi_mean` | 平均 RSSI，单位为 dBm，精确到 0.1 dB |
+| `pdu_types` | 听到的 PDU 类型名称：`ADV_IND`、`ADV_DIRECT_IND`、`ADV_NONCONN_IND`、`ADV_SCAN_IND`、`SCAN_RSP` |
+| `connectable` | 听到的 PDU 类型中是否有接受连接的类型 |
+| `scannable` | 听到的 PDU 类型中是否有接受扫描请求的类型 |
+| `flags` | Flags 字节，或 `None` |
+| `tx_power` | 发射功率，单位为 dBm，或 `None` |
+| `appearance` | Appearance 值，或 `None` |
+| `services` | 字符串形式的服务 UUID：4 位或 8 位十六进制数字，128 位 UUID 则为完整形式 |
+| `service_data` | 由 `{'uuid', 'data'}` 组成的列表，其中 `data` 为十六进制 |
+| `manufacturer_data` | 由 `{'company_id', 'data'}` 组成的列表。`company_id` 是 Bluetooth SIG 公司编号，`data` 为十六进制 |
+| `data` | 最近一次广播载荷的十六进制，只听到扫描响应时为 `None` |
+| `scan_response` | 最近一次扫描响应载荷的十六进制，或 `None` |
+
+解码出的键来自最近一次广播，再加上最近一次扫描响应补充的内容。`scan()` 抛出的异常与 `rssi()` 相同。
+
+### `rssi(duration=10.0, address=None, channels=None)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 测量时长，单位为秒，范围 1 到 86400 |
+| `address` | `str` | 只报告该地址的设备，地址格式为 `AA:BB:CC:DD:EE:FF`。`None` 表示报告听到的每个设备 |
+| `channels` | `list` | 要监听的广播信道，按跳频顺序排列：37、38 和 39 中的一到三个，例如 `[38]`。`None` 表示监听全部三个 |
+
+嗅探器的监听和统计方式与 `scan()` 相同。结果中每个设备给出的是 RSSI 统计，而不是广播数据。
+
+**返回：** 一个 `dict`，包含以下键：
+
+| 键 | 说明 |
+|-----|-------------|
+| `devices` | 听到的每个设备对应一个 `dict`，平均 RSSI 最强的排在最前。什么都没听到时列表为空 |
+| `packets` | 统计的包数 |
+| `duration` | 实测时长，单位为秒 |
+| `port` | 嗅探器的串口 |
+| `firmware` | 嗅探器报告的固件版本 |
+| `stopped` | 测量是否被提前停止。与 `capture` 一样，在脚本中为 `False` |
+
+`devices` 中的每一项包含以下键：
+
+| 键 | 说明 |
+|-----|-------------|
+| `address` | 设备地址，格式为 `AA:BB:CC:DD:EE:FF` |
+| `address_type` | `public` 或 `random` |
+| `name` | 设备广播或扫描响应中的本地名称，或 `None` |
+| `packets` | 来自该设备的包数 |
+| `rssi_min`, `rssi_max` | 最弱和最强的 RSSI，单位为 dBm |
+| `rssi_mean` | 各 dBm 值的平均值，精确到 0.1 dB |
+| `channels` | 一个列表，对听到该设备的每个信道给出 `channel`、`packets`、`rssi_min`、`rssi_mean` 和 `rssi_max` |
+
+**异常：**
+
+- `ValueError`：某个选项类型错误或超出范围。此时不会访问嗅探器。
+- `BleSnifferBusyError`（来自 `lager.protocols.ble_sniffer`）：一次抓包、一次扫描或另一次测量占用着嗅探器。
+- `BleSnifferBackendError`（来自 `lager.exceptions`）：测量失败，原因与抓包相同。嗅探器在测量中途停止应答时，不返回结果。
 
 ### `status()`
 
@@ -80,6 +154,16 @@ print(f"{result['packets']} packets in {result['file']}")
 # Follow the DUT while it connects
 dut = sniffer.capture(duration=30, follow='C0:FF:EE:00:12:34')
 assert dut['follow_seen'], 'Nothing from the DUT was captured'
+
+# Find the DUT by name, then check that it accepts connections
+found = [d for d in sniffer.scan()['devices'] if d['name'] == 'DUT']
+assert found, 'The DUT does not advertise'
+assert found[0]['connectable'], 'The DUT is not connectable'
+
+# RSSI of the DUT's advertising over 5 seconds
+rssi = sniffer.rssi(duration=5, address=found[0]['address'])
+assert rssi['devices'], 'The DUT was not heard'
+assert rssi['devices'][0]['rssi_mean'] > -60, 'The DUT signal is too weak'
 ```
 
 ```bash

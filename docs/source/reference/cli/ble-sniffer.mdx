@@ -1,9 +1,9 @@
 ---
 title: BLE Sniffer
-description: Capture Bluetooth LE radio traffic to a pcap file
+description: Capture Bluetooth LE radio traffic to a pcap file, list advertising devices, or measure their RSSI
 ---
 
-Capture the Bluetooth LE radio traffic that a sniffer net hears, and save it as a pcap file on your computer. The sniffer is an nRF52840 Dongle that runs Nordic's nRF Sniffer for Bluetooth LE firmware. Wireshark and `tshark` open the file.
+Capture the Bluetooth LE radio traffic that a sniffer net hears, and save it as a pcap file on your computer. The sniffer is an nRF52840 Dongle that runs Nordic's nRF Sniffer for Bluetooth LE firmware. Wireshark and `tshark` open the file. The `scan` and `rssi` commands write no file. `scan` lists the devices that advertise, and `rssi` reports the RSSI of each one.
 
 ## Syntax
 
@@ -18,8 +18,10 @@ With no command, `lager ble-sniffer --box <BOX>` lists the BLE sniffer nets.
 | Command | Description |
 |---------|-------------|
 | `capture` | Capture for a fixed time and save a pcap file |
-| `stop` | Stop the capture on the sniffer |
-| `status` | Show the sniffer's serial port and whether a capture holds it |
+| `scan` | List the devices that advertise, with their address and advertising data |
+| `rssi` | Measure the RSSI of each advertising device for a fixed time |
+| `stop` | Stop the capture, scan or RSSI measurement on the sniffer |
+| `status` | Show the sniffer's serial port and whether a capture, scan or RSSI measurement holds it |
 
 ## Command Reference
 
@@ -51,13 +53,68 @@ When a follow was asked for and nothing from that device was captured, the comma
 
 Ctrl+C stops the capture on the box, then downloads what was recorded and exits with status 130. A second Ctrl+C exits at once with status 130 and leaves the file on the box. A capture holds the sniffer for its full duration. A second capture on the same sniffer fails at once with a busy error. `stop` ends the first one from another shell. A sniffer that does not answer within 2 s fails the capture; unplug and replug it. If the sniffer stops answering mid-capture, the CLI saves the packets recorded so far and exits with status 1. The error is printed, and `--json` carries it in `error`.
 
+### `scan`
+
+```bash
+lager ble-sniffer [NETNAME] scan [--duration S] [--address ADDRESS] [--channel CH] [--json] --box BOX
+```
+
+The sniffer listens on the advertising channels 37, 38 and 39 for the given time. The command writes no pcap file. It prints one row for each device that the sniffer heard, with the strongest mean RSSI first.
+
+| Option | Description |
+|--------|-------------|
+| `--duration`, `-d` `S` | Scan time in seconds, 1 to 86400 (default 5) |
+| `--address ADDRESS` | Report only the device with this address, `AA:BB:CC:DD:EE:FF` |
+| `--channel CH` | Listen on this advertising channel only: 37, 38 or 39. Repeat the option for two channels. The default is all three |
+| `--json` | Emit a JSON object instead of formatted text |
+| `--box TEXT` | Lager Box name or IP address |
+
+`Type` is the address type, `public` or `random`. `Name` is the local name from the device's advertising or scan response, or `-`. `RSSI` is the mean in dBm. The `Advertising` column starts with the PDU types that the sniffer heard, joined by `+`. `ADV_IND` and `ADV_DIRECT_IND` mean that the device accepts connections. The items after the PDU types come from the latest advertisement and scan response:
+
+| Item | Description |
+|------|-------------|
+| `flags=0x06` | The Flags byte |
+| `tx=4` | The TX power level in dBm |
+| `appearance=0x03C1` | The Appearance value |
+| `services=180F,180A` | The service UUIDs |
+| `service-data=FE9F` | The UUID of each Service Data entry |
+| `manufacturer=0x004C` | The Bluetooth SIG company number of each Manufacturer Specific Data entry |
+
+`--json` has the same fields for each device in `devices`. It adds `connectable`, `scannable`, and the bytes of the service data and manufacturer data. It also has the raw payloads in hex, as `data` and `scan_response`.
+
+The scan is passive. The sniffer sends no scan requests, so it shows a scan response only when another scanner asks for one. The scan counts the same packets as `rssi`. Ctrl+C, `stop`, `--address` and a busy sniffer work as for `rssi`.
+
+### `rssi`
+
+```bash
+lager ble-sniffer [NETNAME] rssi [--duration S] [--address ADDRESS] [--channel CH] [--json] --box BOX
+```
+
+The sniffer listens as for `scan`. The command prints one row for each device that the sniffer heard, with the strongest mean RSSI first.
+
+| Option | Description |
+|--------|-------------|
+| `--duration`, `-d` `S` | Measurement time in seconds, 1 to 86400 (default 10) |
+| `--address ADDRESS` | Report only the device with this address, `AA:BB:CC:DD:EE:FF` |
+| `--channel CH` | Listen on this advertising channel only: 37, 38 or 39. Repeat the option for two channels. The default is all three |
+| `--json` | Emit a JSON object instead of formatted text |
+| `--box TEXT` | Lager Box name or IP address |
+
+A row counts the legacy advertising packets and scan responses from one device that passed their CRC. `Mean`, `Min` and `Max` are the RSSI at the sniffer in dBm. `Mean` is the mean of the dBm values. `Ch37`, `Ch38` and `Ch39` are the mean on each advertising channel, and `-` shows a channel on which the sniffer did not hear the device. With `--channel`, the sniffer stays on the channels that you give, so it hears more packets on each of them. `Name` is the local name from the device's advertising or scan response, or `-`.
+
+The measurement does not count extended advertising, which includes all advertising on the LE Coded PHY. It does not count the packets of a connection. Use `capture` to record those.
+
+If you give `--address` and the sniffer does not hear that device, the command prints a warning, and `--json` has an empty `devices` list.
+
+Ctrl+C stops the measurement on the box, prints the devices heard until then, and exits with status 130. A measurement holds the sniffer as a capture does. A capture, a scan or a second measurement on the same sniffer fails at once with a busy error. `stop` ends the measurement from another shell. If the sniffer stops answering mid-measurement, the command prints the error and no table, and exits with status 1.
+
 ### `stop`
 
 ```bash
 lager ble-sniffer [NETNAME] stop [--json] --box BOX
 ```
 
-Stops a capture that `capture` started on this sniffer. The capture ends within a second, and its file stays on the box for a day. A capture from a `lager python` script cannot be stopped this way.
+Stops a capture that `capture` started on this sniffer. The capture ends within a second, and its file stays on the box for a day. A capture from a `lager python` script cannot be stopped this way. `stop` also ends a scan or a measurement that `scan` or `rssi` started. That command then prints the devices heard until then.
 
 ### `status`
 
@@ -65,7 +122,7 @@ Stops a capture that `capture` started on this sniffer. The capture ends within 
 lager ble-sniffer [NETNAME] status [--json] --box BOX
 ```
 
-Reports the sniffer's serial port on the Lager Box and whether a capture holds it. It also shows the last capture that `capture` started: its state, packets, elapsed time and file on the box. It does not open the sniffer.
+Reports the sniffer's serial port on the Lager Box and whether a capture, a scan or an RSSI measurement holds it. It also shows the last one that the CLI started: its state, packets and elapsed time. For a capture, it also shows the file on the box. It does not open the sniffer.
 
 ## Output
 
@@ -76,9 +133,28 @@ Saved adv.pcap (48210 bytes, 912 packets, 10 s)
 
 $ lager ble-sniffer sniffer1 capture -d 5 --json --box my-lager-box
 {"netname": "sniffer1", "job": "3f2a9c41d0b7", "file": "sniffer1-20261108T051500Z.pcap", "box_file": null, "bytes": 23814, "packets": 451, "duration": 5.0, "port": "/dev/ttyACM1", "firmware": "5.0.0", "followed": null, "follow_seen": null, "stopped": false, "error": null}
+
+$ lager ble-sniffer sniffer1 scan --box my-lager-box
+Scanning on 'sniffer1' for 5 s (Ctrl+C stops early)...
+Address            Type    Name         RSSI  Advertising
+C0:FF:EE:00:12:34  random  DUT           -48  ADV_IND+SCAN_RSP flags=0x06 tx=4 services=180F,180A manufacturer=0x0059
+00:A0:50:12:34:56  public  Thermometer   -71  ADV_IND flags=0x06 appearance=0x0300 services=1809
+5A:10:22:9C:4E:01  random  -             -74  ADV_NONCONN_IND flags=0x1A manufacturer=0x004C
+3 device(s), 214 packets in 5 s. RSSI is the mean in dBm.
+
+$ lager ble-sniffer sniffer1 rssi -d 10 --box my-lager-box
+Measuring RSSI on 'sniffer1' for 10 s (Ctrl+C stops early)...
+Address            Type    Name        Packets   Mean  Min  Max   Ch37   Ch38   Ch39
+C0:FF:EE:00:12:34  random  DUT             412  -48.2  -55  -44  -47.9  -48.0  -48.6
+00:A0:50:12:34:56  public  Thermometer     157  -71.2  -74  -67  -72.1  -69.3  -73.0
+5A:10:22:9C:4E:01  random  -                 9  -74.0  -77  -71  -73.8  -76.0      -
+3 device(s), 578 packets in 10 s. RSSI is in dBm.
+
+$ lager ble-sniffer sniffer1 rssi -d 5 --address C0:FF:EE:00:12:34 --json --box my-lager-box
+{"netname": "sniffer1", "job": "9b1e04c27a55", "devices": [{"address": "C0:FF:EE:00:12:34", "address_type": "random", "name": "DUT", "packets": 206, "rssi_min": -55, "rssi_mean": -48.2, "rssi_max": -44, "channels": [{"channel": 37, "packets": 70, "rssi_min": -55, "rssi_mean": -47.9, "rssi_max": -44}, {"channel": 38, "packets": 68, "rssi_min": -54, "rssi_mean": -48.0, "rssi_max": -45}, {"channel": 39, "packets": 68, "rssi_min": -55, "rssi_mean": -48.6, "rssi_max": -45}]}], "packets": 206, "duration": 5.0, "port": "/dev/ttyACM1", "firmware": "5.0.0", "stopped": false}
 ```
 
-`duration` is the measured capture time. `followed` is the address a follow request was sent for, and `follow_seen` says whether anything from it was captured (`null` without a follow). The pcap link type is `NORDIC_BLE` (272). Wireshark decodes it with its `nordic_ble` dissector. Packet times come from the sniffer's microsecond clock.
+`duration` is the measured capture, scan or measurement time. `followed` is the address a follow request was sent for, and `follow_seen` says whether anything from it was captured (`null` without a follow). The pcap link type is `NORDIC_BLE` (272). Wireshark decodes it with its `nordic_ble` dissector. Packet times come from the sniffer's microsecond clock.
 
 ## Setting up a sniffer
 
@@ -115,6 +191,21 @@ lager ble-sniffer sniffer1 capture --rssi-cut-off -60 --box my-lager-box
 
 # Read the capture
 tshark -r dut.pcap
+
+# The devices that advertise, and what they advertise
+lager ble-sniffer sniffer1 scan --box my-lager-box
+
+# The full advertising data of one device, as JSON
+lager ble-sniffer sniffer1 scan --address C0:FF:EE:00:12:34 --json --box my-lager-box
+
+# RSSI of every advertising device for 10 seconds
+lager ble-sniffer sniffer1 rssi --box my-lager-box
+
+# RSSI of one device, as JSON
+lager ble-sniffer sniffer1 rssi -d 5 --address C0:FF:EE:00:12:34 --json --box my-lager-box
+
+# RSSI of one device on channel 38 only
+lager ble-sniffer sniffer1 rssi --address C0:FF:EE:00:12:34 --channel 38 --box my-lager-box
 
 # Sniffer state, and stopping a capture from another shell
 lager ble-sniffer sniffer1 status --box my-lager-box

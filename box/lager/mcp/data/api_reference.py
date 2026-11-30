@@ -445,13 +445,36 @@ API_REFERENCE: dict[str, dict] = {
                      "for, or None), follow_seen (whether anything from it was captured; None "
                      "without a follow) and stopped. out defaults to a new file in "
                      "lager.output_dir()"},
+            {"name": "scan", "sig": "scan(duration=5.0, address=None, channels=None) -> dict",
+             "desc": "List the devices heard advertising in duration seconds (1-86400); no "
+                     "file is written. Returns devices (one dict per device, strongest mean "
+                     "RSSI first: address, address_type, name, packets, rssi_mean, pdu_types, "
+                     "connectable, scannable, flags, tx_power, appearance, services, "
+                     "service_data, manufacturer_data, and the payloads in hex as data and "
+                     "scan_response), packets, duration (measured), port, firmware and "
+                     "stopped. address (AA:BB:CC:DD:EE:FF) limits devices to that one; "
+                     "channels (one to three of 37, 38, 39, e.g. [38]) limits the "
+                     "advertising channels listened on"},
+            {"name": "rssi",
+             "sig": "rssi(duration=10.0, address=None, channels=None) -> dict",
+             "desc": "Measure the RSSI of each advertising device for duration seconds "
+                     "(1-86400); no file is written. Returns the same keys as scan(), but "
+                     "each device has address, address_type, name, packets, rssi_min, "
+                     "rssi_mean, rssi_max in dBm, and channels with the same statistics per "
+                     "channel"},
             {"name": "status", "sig": "status() -> dict",
              "desc": "Report serial, port, present and busy without opening the sniffer"},
         ],
         "gotchas": [
             "The sniffer runs Nordic's nRF Sniffer for Bluetooth LE firmware (USB 1915:522a).",
-            ("capture() blocks for its whole duration; a second capture on the same "
-             "sniffer raises BleSnifferBusyError (from lager.protocols.ble_sniffer)."),
+            ("capture(), scan() and rssi() block for their whole duration; a second one on "
+             "the same sniffer raises BleSnifferBusyError (from lager.protocols.ble_sniffer)."),
+            ("scan() and rssi() count legacy advertising and scan responses that passed "
+             "their CRC. They do not count extended or Coded-PHY advertising, or connection "
+             "packets; an address that was not heard gives an empty devices list."),
+            ("scan() is passive: it sends no scan request, so name and scan_response can be "
+             "None for a device that puts its name in the scan response. Use scan() to find "
+             "a device's address for capture(follow=...)."),
             ("An attached lager python run ends at 300 s including start-up: keep attached "
              "captures under about 280 s and run longer ones with --detach."),
             ("Without follow or follow_by_name the sniffer records advertising and connection "

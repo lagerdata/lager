@@ -1,9 +1,9 @@
 ---
 title: BLE Sniffer
-description: Capture Bluetooth LE radio traffic to pcap from Python
+description: Capture Bluetooth LE radio traffic to pcap, list advertising devices, or measure RSSI, from Python
 ---
 
-Capture Bluetooth LE radio traffic with a BLE sniffer net. The sniffer is an nRF52840 Dongle that runs Nordic's nRF Sniffer for Bluetooth LE firmware. A capture runs in the script's own process and blocks for its full duration.
+Capture Bluetooth LE radio traffic with a BLE sniffer net, list the devices that advertise, or measure their RSSI. The sniffer is an nRF52840 Dongle that runs Nordic's nRF Sniffer for Bluetooth LE firmware. A capture, a scan or an RSSI measurement runs in the script's own process and blocks for its full duration.
 
 ## Import
 
@@ -16,6 +16,8 @@ from lager import Net, NetType
 | Method | Description |
 |--------|-------------|
 | `capture(duration=10.0, ...)` | Capture for a fixed time and write a pcap file |
+| `scan(duration=5.0, address=None, channels=None)` | List the devices that advertise, with their advertising data |
+| `rssi(duration=10.0, address=None, channels=None)` | Measure the RSSI of each advertising device for a fixed time |
 | `status()` | Report the sniffer's serial port and lock state |
 
 ### `Net.get(name, type=NetType.BleSniffer)`
@@ -56,10 +58,82 @@ An attached `lager python` run ends at 300 s, start-up included, so keep an atta
 **Raises:**
 
 - `ValueError`: an option has the wrong type or is out of range, or two options conflict. The sniffer is not touched.
-- `BleSnifferBusyError` (from `lager.protocols.ble_sniffer`): another capture holds the sniffer.
+- `BleSnifferBusyError` (from `lager.protocols.ble_sniffer`): another capture, a scan or an RSSI measurement holds the sniffer.
 - `BleSnifferBackendError` (from `lager.exceptions`): the capture failed. The sniffer is not on USB, another program holds its port, or it did not answer within 2 s. Unplug and replug a sniffer that does not answer. When it stops answering mid-capture, the packets recorded before that stay in `out`, and the message gives their number.
 
 Under `lager python`, the default file is in the run's output folder, so `--download` brings it back to your computer.
+
+### `scan(duration=5.0, address=None, channels=None)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Scan time in seconds, 1 to 86400 |
+| `address` | `str` | Report only the device with this address, `AA:BB:CC:DD:EE:FF`. `None` reports every device heard |
+| `channels` | `list` | Advertising channels to listen on, in hop order: one to three of 37, 38 and 39, for example `[38]`. `None` listens on all three |
+
+The sniffer listens on the advertising channels 37, 38 and 39, or on those in `channels`, and writes no file. It counts the legacy advertising packets and scan responses that passed their CRC. It does not count extended advertising, which includes all advertising on the LE Coded PHY, or the packets of a connection. The scan is passive: the sniffer sends no scan requests, so it hears a scan response only when another scanner asks for one. The 300 s limit of an attached `lager python` run applies as for `capture`.
+
+**Returns:** a `dict` with `devices`, `packets`, `duration`, `port`, `firmware` and `stopped`, as for `rssi()`. Each entry of `devices` has these keys:
+
+| Key | Description |
+|-----|-------------|
+| `address` | Device address, `AA:BB:CC:DD:EE:FF` |
+| `address_type` | `public` or `random` |
+| `name` | Local name from the device's advertising or scan response, or `None` |
+| `packets` | Number of packets counted from this device |
+| `rssi_mean` | Mean RSSI in dBm, to 0.1 dB |
+| `pdu_types` | Names of the PDU types heard: `ADV_IND`, `ADV_DIRECT_IND`, `ADV_NONCONN_IND`, `ADV_SCAN_IND`, `SCAN_RSP` |
+| `connectable` | Whether a PDU type heard accepts connections |
+| `scannable` | Whether a PDU type heard accepts scan requests |
+| `flags` | The Flags byte, or `None` |
+| `tx_power` | TX power level in dBm, or `None` |
+| `appearance` | The Appearance value, or `None` |
+| `services` | Service UUIDs as strings: 4 or 8 hex digits, or the full form for a 128-bit UUID |
+| `service_data` | A list of `{'uuid', 'data'}`, where `data` is hex |
+| `manufacturer_data` | A list of `{'company_id', 'data'}`. `company_id` is the Bluetooth SIG company number and `data` is hex |
+| `data` | The latest advertising payload in hex, or `None` when only a scan response was heard |
+| `scan_response` | The latest scan response payload in hex, or `None` |
+
+The decoded keys come from the latest advertisement, with what the latest scan response adds. `scan()` raises the same exceptions as `rssi()`.
+
+### `rssi(duration=10.0, address=None, channels=None)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Measurement time in seconds, 1 to 86400 |
+| `address` | `str` | Report only the device with this address, `AA:BB:CC:DD:EE:FF`. `None` reports every device heard |
+| `channels` | `list` | Advertising channels to listen on, in hop order: one to three of 37, 38 and 39, for example `[38]`. `None` listens on all three |
+
+The sniffer listens and counts packets as for `scan()`. The result has RSSI statistics for each device in place of its advertising data.
+
+**Returns:** a `dict` with these keys:
+
+| Key | Description |
+|-----|-------------|
+| `devices` | One `dict` for each device heard, with the strongest mean RSSI first. The list is empty when nothing was heard |
+| `packets` | Number of packets counted |
+| `duration` | Measured time in seconds |
+| `port` | The sniffer's serial port |
+| `firmware` | Firmware version the sniffer reported |
+| `stopped` | Whether the measurement was stopped early. From a script this is `False`, as for `capture` |
+
+Each entry of `devices` has these keys:
+
+| Key | Description |
+|-----|-------------|
+| `address` | Device address, `AA:BB:CC:DD:EE:FF` |
+| `address_type` | `public` or `random` |
+| `name` | Local name from the device's advertising or scan response, or `None` |
+| `packets` | Number of packets counted from this device |
+| `rssi_min`, `rssi_max` | Weakest and strongest RSSI in dBm |
+| `rssi_mean` | Mean of the dBm values, to 0.1 dB |
+| `channels` | A list with `channel`, `packets`, `rssi_min`, `rssi_mean` and `rssi_max` for each channel on which the device was heard |
+
+**Raises:**
+
+- `ValueError`: an option has the wrong type or is out of range. The sniffer is not touched.
+- `BleSnifferBusyError` (from `lager.protocols.ble_sniffer`): a capture, a scan or another measurement holds the sniffer.
+- `BleSnifferBackendError` (from `lager.exceptions`): the measurement failed, for the same causes as a capture. When the sniffer stops answering mid-measurement, no result is returned.
 
 ### `status()`
 
@@ -80,6 +154,16 @@ print(f"{result['packets']} packets in {result['file']}")
 # Follow the DUT while it connects
 dut = sniffer.capture(duration=30, follow='C0:FF:EE:00:12:34')
 assert dut['follow_seen'], 'Nothing from the DUT was captured'
+
+# Find the DUT by name, then check that it accepts connections
+found = [d for d in sniffer.scan()['devices'] if d['name'] == 'DUT']
+assert found, 'The DUT does not advertise'
+assert found[0]['connectable'], 'The DUT is not connectable'
+
+# RSSI of the DUT's advertising over 5 seconds
+rssi = sniffer.rssi(duration=5, address=found[0]['address'])
+assert rssi['devices'], 'The DUT was not heard'
+assert rssi['devices'][0]['rssi_mean'] > -60, 'The DUT signal is too weak'
 ```
 
 ```bash

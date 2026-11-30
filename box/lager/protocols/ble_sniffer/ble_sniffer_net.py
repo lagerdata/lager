@@ -5,22 +5,27 @@
 Bluetooth LE sniffer net interface.
 
 A ble-sniffer net is one sniffer device, such as an nRF52840 Dongle running
-Nordic's nRF Sniffer for Bluetooth LE firmware. A capture records the radio
-traffic the sniffer hears for a fixed time and writes it to a pcap file.
+Nordic's nRF Sniffer for Bluetooth LE firmware. It runs one of three things
+for a fixed time. A capture records the radio traffic the sniffer hears and
+writes it to a pcap file. A scan writes no file: it reports each device heard
+advertising, with what it advertised (see the ``devices`` module). An RSSI
+measurement is the same scan reported as RSSI statistics per device and
+channel.
 
-A capture holds the device for its whole duration, so it does not run inside
+Each one holds the device for its whole duration, so it does not run inside
 hardware_service, whose calls stop after 30 seconds. It runs in the caller's
 process: a background job of the box HTTP server for the CLI (see
 ``capture_jobs``), or the script under ``lager python``. An exclusive
 ``flock`` on a file in ``/tmp`` (shared by every process in the container)
-keeps two captures off one device; the second one gets
-``BleSnifferBusyError``. A capture registers itself with ``capture_control``
-so ``request_stop`` from another thread of the same process can end it early.
+keeps two of them off one device; the second one gets
+``BleSnifferBusyError``. Each registers itself with ``stoppable`` so
+``request_stop`` from another thread of the same process can end it early.
 
-``BleSnifferBase.capture`` does everything that is the same for every
-sniffer: checking options, the lock, the ``.part`` file, stop registration,
-a device lost mid-capture, and the common result keys. A driver supplies
-``port()``, ``missing_message()``, ``LINKTYPE`` and ``_record()``.
+``BleSnifferBase.capture``, ``scan`` and ``measure_rssi`` do everything that
+is the same for every sniffer: checking options, the lock, the ``.part``
+file, stop registration, a device lost part-way, and the common result keys.
+A driver supplies ``port()``, ``missing_message()``, ``LINKTYPE`` and
+``_record()``, and ``_scan()`` if it can tell the sender of a packet.
 
 Option names are the same in the driver, the box HTTP handler and the CLI.
 A bad option raises ``ValueError`` before the device is touched, so the box
@@ -43,12 +48,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from lager.exceptions import BleSnifferBackendError
+from lager.protocols.ble_sniffer.devices import DeviceTable
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
-#: Capture length limits, in seconds. An attached ``lager python`` run still
-#: ends at 300 s, start-up included.
+#: Capture, scan and RSSI measurement length limits, in seconds. An attached
+#: ``lager python`` run still ends at 300 s, start-up included.
 MIN_DURATION_S = 1.0
 MAX_DURATION_S = 86400.0
 
@@ -62,6 +68,9 @@ KEEP_CAPTURES_S = 86400.0
 #: RSSI cut-off limits in dBm.
 RSSI_MIN_DBM = -255
 RSSI_MAX_DBM = -10
+
+#: The advertising channels, in the order a sniffer hops through them.
+ADV_CHANNELS = (37, 38, 39)
 
 ADDRESS_TYPES = ("public", "random")
 
@@ -78,7 +87,16 @@ _PCAP_MAGIC = {b"\xd4\xc3\xb2\xa1": "<", b"\xa1\xb2\xc3\xd4": ">",
 
 
 class BleSnifferBusyError(BleSnifferBackendError):
-    """Another capture holds the sniffer. The box answers 409."""
+    """A capture, scan or RSSI measurement holds the sniffer. The box answers 409."""
+
+
+def _check_duration(duration: object) -> None:
+    # ValueError for a wrong type too; CaptureOptions.validate says why.
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        raise ValueError("duration must be a number of seconds")  # noqa: TRY004
+    if not MIN_DURATION_S <= duration <= MAX_DURATION_S:
+        raise ValueError(
+            f"duration must be between {MIN_DURATION_S:g} and {MAX_DURATION_S:g} seconds")
 
 
 @dataclass(frozen=True)
@@ -110,11 +128,7 @@ class CaptureOptions:
         """
         # Wrong types raise ValueError like the other checks, so the box HTTP
         # handler answers 400 for all of them.
-        if isinstance(self.duration, bool) or not isinstance(self.duration, (int, float)):
-            raise ValueError("duration must be a number of seconds")  # noqa: TRY004
-        if not MIN_DURATION_S <= self.duration <= MAX_DURATION_S:
-            raise ValueError(
-                f"duration must be between {MIN_DURATION_S:g} and {MAX_DURATION_S:g} seconds")
+        _check_duration(self.duration)
         for name in ("follow", "follow_by_name", "address_type"):
             if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
                 raise ValueError(f"{name} must be a string")
@@ -140,6 +154,49 @@ class CaptureOptions:
         if self.rssi_cut_off is not None and not RSSI_MIN_DBM <= self.rssi_cut_off <= RSSI_MAX_DBM:
             raise ValueError(
                 f"rssi_cut_off must be between {RSSI_MIN_DBM} and {RSSI_MAX_DBM} dBm")
+
+
+@dataclass(frozen=True)
+class ScanOptions:
+    """One scan or RSSI measurement request, checked by ``validate()``.
+
+    ``address`` is a Bluetooth LE device address (``AA:BB:CC:DD:EE:FF``): only
+    that device is reported. None reports every device heard. ``channels``
+    are the advertising channels to listen on, in hop order: one to three of
+    ``ADV_CHANNELS``, each once. None listens on all three.
+    """
+
+    duration: float = 10.0
+    address: str | None = None
+    channels: Sequence[int] | None = None
+
+    @property
+    def hop_sequence(self) -> tuple[int, ...]:
+        """The channels to hop through: ``channels``, or all of ``ADV_CHANNELS``."""
+        return ADV_CHANNELS if self.channels is None else tuple(self.channels)
+
+    def validate(self) -> None:
+        """Check the request without touching the device.
+
+        Raises:
+            ValueError: An option has the wrong type or is out of range.
+        """
+        _check_duration(self.duration)
+        if self.address is not None:
+            if not isinstance(self.address, str):
+                raise ValueError("address must be a string")  # noqa: TRY004
+            if not _ADDRESS_RE.match(self.address):
+                raise ValueError(
+                    f"Invalid Bluetooth LE address '{self.address}'. Use AA:BB:CC:DD:EE:FF")
+        if self.channels is None:
+            return
+        if not isinstance(self.channels, (list, tuple)) or any(
+                isinstance(channel, bool) or not isinstance(channel, int)
+                for channel in self.channels):
+            raise ValueError("channels must be a list of channel numbers")  # noqa: TRY004
+        if (not self.channels or len(set(self.channels)) != len(self.channels)
+                or any(channel not in ADV_CHANNELS for channel in self.channels)):
+            raise ValueError("channels must be one to three of 37, 38 and 39, each given once")
 
 
 def default_capture_path(directory: Path | str, net_name: str) -> Path:
@@ -215,14 +272,14 @@ def prune_captures(max_age_s: float = KEEP_CAPTURES_S) -> list[Path]:
 
 @contextmanager
 def device_lock(identity: str, retry_s: float = _LOCK_RETRY_S) -> Iterator[None]:
-    """Hold the exclusive capture lock for one sniffer, or fail within ``retry_s``.
+    """Hold the exclusive lock for one sniffer, or fail within ``retry_s``.
 
     ``identity`` is the sniffer's USB serial number. ``flock`` locks are per
     open file and drop when the process exits, so a crashed capture never
     leaves the device locked.
 
     Raises:
-        BleSnifferBusyError: Another capture holds the lock.
+        BleSnifferBusyError: A capture, scan or RSSI measurement holds the lock.
     """
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", identity) or "unknown"
     path = _LOCK_DIR / f"lager-ble-sniffer-{safe}.lock"
@@ -243,12 +300,13 @@ def _flock(fd: int, identity: str, retry_s: float) -> None:
         except BlockingIOError as e:
             if attempt == attempts - 1:
                 raise BleSnifferBusyError(
-                    f"Sniffer {identity} is busy with another capture") from e
+                    f"Sniffer {identity} is busy with another capture, scan or RSSI "
+                    f"measurement") from e
         time.sleep(_LOCK_POLL_S)
 
 
 def is_locked(identity: str) -> bool:
-    """Whether a capture holds the lock for ``identity`` right now."""
+    """Whether a capture, scan or RSSI measurement holds the lock for ``identity`` now."""
     try:
         with device_lock(identity, retry_s=0.0):
             return False
@@ -256,19 +314,19 @@ def is_locked(identity: str) -> bool:
         return True
 
 
-# Captures running in this process, by sniffer identity: the stop flag and the
-# output file. Module-level because the box HTTP handler's stop request
-# arrives on another request thread than the capture it ends.
-_running: dict[str, tuple[threading.Event, Path]] = {}
+# Stop flags of the captures, scans and RSSI measurements running in this
+# process, by sniffer identity. Module-level because the box HTTP handler's
+# stop request arrives on another request thread than the run it ends.
+_running: dict[str, threading.Event] = {}
 _running_lock = threading.Lock()
 
 
 @contextmanager
-def capture_control(identity: str, out: Path) -> Iterator[threading.Event]:
-    """Register a capture in this process; yields the event that asks it to stop."""
+def stoppable(identity: str) -> Iterator[threading.Event]:
+    """Register a capture, scan or RSSI measurement; yields the event that stops it."""
     stop = threading.Event()
     with _running_lock:
-        _running[identity] = (stop, out)
+        _running[identity] = stop
     try:
         yield stop
     finally:
@@ -276,14 +334,17 @@ def capture_control(identity: str, out: Path) -> Iterator[threading.Event]:
             _running.pop(identity, None)
 
 
-def request_stop(identity: str) -> Path | None:
-    """Ask this process's capture on ``identity`` to stop; its file, or None if none runs."""
+def request_stop(identity: str) -> bool:
+    """Ask this process's capture, scan or RSSI measurement on ``identity`` to stop.
+
+    Returns False when none runs in this process.
+    """
     with _running_lock:
-        entry = _running.get(identity)
-    if entry is None:
-        return None
-    entry[0].set()
-    return entry[1]
+        stop = _running.get(identity)
+    if stop is None:
+        return False
+    stop.set()
+    return True
 
 
 class DeviceLost(Exception):
@@ -308,8 +369,26 @@ class PcapWriter:
         self.packets += 1
 
 
+class _StartMark:
+    """``started()`` and ``elapsed`` for the two contexts, which declare the fields."""
+
+    on_start: Callable[..., None] | None
+    started_at: float | None
+
+    def started(self) -> None:
+        """Mark the moment the device starts to listen and tell ``on_start``."""
+        self.started_at = time.monotonic()
+        if self.on_start is not None:
+            self.on_start(self)
+
+    @property
+    def elapsed(self) -> float:
+        """Seconds since ``started()``, or 0 before it."""
+        return 0.0 if self.started_at is None else time.monotonic() - self.started_at
+
+
 @dataclass
-class CaptureContext:
+class CaptureContext(_StartMark):
     """What ``BleSnifferBase.capture`` hands a driver's ``_record``.
 
     The driver writes records to ``writer``, calls ``started()`` once the
@@ -322,16 +401,29 @@ class CaptureContext:
     on_start: Callable[[CaptureContext], None] | None = None
     started_at: float | None = None
 
-    def started(self) -> None:
-        """Mark the start of recording and tell ``on_start``."""
-        self.started_at = time.monotonic()
-        if self.on_start is not None:
-            self.on_start(self)
+    @property
+    def packets(self) -> int:
+        """Records written so far."""
+        return self.writer.packets
+
+
+@dataclass
+class ScanContext(_StartMark):
+    """What ``BleSnifferBase.scan`` and ``measure_rssi`` hand a driver's ``_scan``.
+
+    The driver adds each advertising packet whose sender it can tell to
+    ``table``, and uses ``started()`` and ``stop`` as for a capture.
+    """
+
+    table: DeviceTable
+    stop: threading.Event
+    on_start: Callable[[ScanContext], None] | None = None
+    started_at: float | None = None
 
     @property
-    def elapsed(self) -> float:
-        """Seconds since ``started()``, or 0 before it."""
-        return 0.0 if self.started_at is None else time.monotonic() - self.started_at
+    def packets(self) -> int:
+        """Packets counted so far."""
+        return self.table.packets
 
 
 class BleSnifferBase(ABC):
@@ -360,6 +452,15 @@ class BleSnifferBase(ABC):
         device stops answering mid-capture, ``BleSnifferBackendError`` for
         any other device failure.
         """
+
+    def _scan(self, port: str, options: ScanOptions, ctx: ScanContext) -> dict:
+        """Open ``port``, add the advertising packets heard to ``ctx.table`` and close it.
+
+        Called with the lock held; returns and raises as ``_record`` does.
+        A driver that cannot tell the sender of a packet leaves this as it is.
+        """
+        raise BleSnifferBackendError(
+            f"Sniffer {self.identity} cannot scan for devices or measure RSSI")
 
     def capture(self, options: CaptureOptions, out: Path | str,
                 on_start: Callable[[CaptureContext], None] | None = None) -> dict:
@@ -403,7 +504,7 @@ class BleSnifferBase(ABC):
     def _record_to(self, port: str, options: CaptureOptions, part: Path, out: Path,
                    on_start: Callable[[CaptureContext], None] | None,
                    ) -> tuple[CaptureContext, dict]:
-        with open(part, "wb") as f, capture_control(self.identity, out) as stop:
+        with open(part, "wb") as f, stoppable(self.identity) as stop:
             ctx = CaptureContext(PcapWriter(f, self.LINKTYPE), stop, on_start)
             try:
                 return ctx, self._record(port, options, ctx)
@@ -419,6 +520,57 @@ class BleSnifferBase(ABC):
             f"have been unplugged. The {ctx.writer.packets} packets recorded before that are "
             f"in {out}.") from lost
 
+    def scan(self, options: ScanOptions,
+             on_start: Callable[[ScanContext], None] | None = None) -> dict:
+        """Listen for ``options.duration`` seconds; report what each device advertised.
+
+        Nothing is written to disk. ``on_start`` is called with the context
+        once the device listens.
+
+        Returns ``{"devices", "packets", "duration", "port", "stopped"}`` and
+        the driver's own keys. ``devices`` is ``DeviceTable.advertisements()``,
+        ``packets`` the number of packets the table counted, and ``duration``
+        and ``stopped`` are as for ``capture``.
+
+        Raises:
+            ValueError: An option is invalid.
+            BleSnifferBusyError: A capture, scan or RSSI measurement holds the device.
+            BleSnifferBackendError: The device is missing, cannot scan, or
+                stopped answering. Nothing is returned for the time before it
+                stopped.
+        """
+        ctx, result = self._scan_table(options, on_start, "scan")
+        return {**result, "devices": ctx.table.advertisements()}
+
+    def measure_rssi(self, options: ScanOptions,
+                     on_start: Callable[[ScanContext], None] | None = None) -> dict:
+        """Listen for ``options.duration`` seconds; report the RSSI of each device heard.
+
+        The same as ``scan``, but ``devices`` is ``DeviceTable.rssi()``.
+        """
+        ctx, result = self._scan_table(options, on_start, "RSSI measurement")
+        return {**result, "devices": ctx.table.rssi()}
+
+    def _scan_table(self, options: ScanOptions,
+                    on_start: Callable[[ScanContext], None] | None,
+                    what: str) -> tuple[ScanContext, dict]:
+        # Runs the driver's scan; the result is everything but "devices".
+        options.validate()
+        with device_lock(self.identity):
+            port = self.port()
+            if port is None:
+                raise BleSnifferBackendError(self.missing_message())
+            with stoppable(self.identity) as stop:
+                ctx = ScanContext(DeviceTable(options.address), stop, on_start)
+                try:
+                    extra = self._scan(port, options, ctx)
+                except DeviceLost as e:
+                    raise BleSnifferBackendError(
+                        f"Sniffer {self.identity} stopped answering during the {what} "
+                        f"({e}). It may have been unplugged.") from e
+        return ctx, {**extra, "packets": ctx.packets, "port": port,
+                     "duration": round(ctx.elapsed, 3), "stopped": ctx.stop.is_set()}
+
     def status(self) -> dict:
         """Report ``{"serial", "port", "present", "busy"}`` without opening the device.
 
@@ -432,7 +584,8 @@ class BleSnifferBase(ABC):
 class BleSnifferNet:
     """The object ``Net.get(name, NetType.BleSniffer)`` returns.
 
-    Calls the driver in this process. A capture blocks for its duration.
+    Calls the driver in this process. A capture, scan or RSSI measurement
+    blocks for its duration.
     """
 
     def __init__(self, name: str, driver: BleSnifferBase) -> None:
@@ -466,6 +619,24 @@ class BleSnifferNet:
 
             out = default_capture_path(output_dir(), self.name)
         return self._driver.capture(options, out)
+
+    def scan(self, duration: float = 5.0, address: str | None = None,
+             channels: Sequence[int] | None = None) -> dict:
+        """List the devices heard advertising and what they advertised.
+
+        See ``BleSnifferBase.scan``. ``address`` (``AA:BB:CC:DD:EE:FF``)
+        limits the result to one device. ``channels`` limits the advertising
+        channels listened on, for example ``[38]``.
+        """
+        return self._driver.scan(ScanOptions(duration, address, channels))
+
+    def rssi(self, duration: float = 10.0, address: str | None = None,
+             channels: Sequence[int] | None = None) -> dict:
+        """Measure the RSSI of each advertising device; see ``BleSnifferBase.measure_rssi``.
+
+        ``address`` and ``channels`` are as for ``scan``.
+        """
+        return self._driver.measure_rssi(ScanOptions(duration, address, channels))
 
     def status(self) -> dict:
         """Report the device port and lock state."""

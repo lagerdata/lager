@@ -323,13 +323,24 @@ def _dmm(netname, role, action, params):
     return result
 
 
+# How a ble-sniffer job of each kind is named in a message: plain, with its
+# article, and at the start of a sentence.
+_SNIFFER_JOB_NAMES = {
+    "capture": ("capture", "a capture", "Capture"),
+    "scan": ("scan", "a scan", "Scan"),
+    "rssi": ("RSSI measurement", "an RSSI measurement", "RSSI measurement"),
+}
+
+
 def _ble_sniffer(netname, role, action, params):
     # A capture holds the sniffer for its whole duration, past hardware_
     # service's 30 s deadline, so "start" runs it as a background job of this
     # process (see lager.protocols.ble_sniffer.capture_jobs); the client polls
     # "job", may "stop" it, then downloads the file from OUTPUT_ROOT through
     # GET /download-file and deletes it. Files left there (--keep, a client
-    # that went away) are pruned after a day.
+    # that went away) are pruned after a day. "scan" and "rssi" start a scan
+    # or an RSSI measurement as the same kind of job; it has no file, and its
+    # devices are in the finished job's result.
     from lager.exceptions import BleSnifferBackendError
     from lager.protocols.ble_sniffer import capture_jobs
     from lager.protocols.ble_sniffer import dispatcher as sniffers
@@ -337,13 +348,14 @@ def _ble_sniffer(netname, role, action, params):
         OUTPUT_ROOT,
         BleSnifferBusyError,
         CaptureOptions,
+        ScanOptions,
         default_capture_path,
         delete_capture,
         prune_captures,
         request_stop,
     )
 
-    if action not in ("start", "job", "stop", "status", "delete"):
+    if action not in ("start", "scan", "rssi", "job", "stop", "status", "delete"):
         raise UnknownAction(action)
     if action == "delete":
         path = params.get("file")
@@ -362,7 +374,8 @@ def _ble_sniffer(netname, role, action, params):
         if job is None:
             raise ValueError(f"No capture job {job_id} on this box; it may have restarted")
         info = job.to_dict()
-        return _ok(f"Capture {job_id} {info['state']}: {info['packets']} packet(s) in "
+        return _ok(f"{_SNIFFER_JOB_NAMES[job.kind][2]} {job_id} {info['state']}: "
+                   f"{info['packets']} packet(s) in "
                    f"{info['elapsed']:.1f} of {info['duration']:g} s", info)
 
     rec = _find_rec(netname, "ble-sniffer", BleSnifferBackendError)
@@ -374,22 +387,38 @@ def _ble_sniffer(netname, role, action, params):
         if not status["present"]:
             message = f"Sniffer {status['serial']} not found on USB"
         elif status["busy"]:
-            message = f"Sniffer on {status['port']}, busy with a capture"
+            # A capture from a script holds the lock with no job of this process.
+            running = latest is not None and latest.state in ("starting", "running")
+            message = (f"Sniffer on {status['port']}, busy with "
+                       f"{_SNIFFER_JOB_NAMES[latest.kind if running else 'capture'][1]}")
         else:
             message = f"Sniffer on {status['port']}, idle"
         return _ok(message, status)
     if action == "stop":
         serial = driver.status()["serial"]
-        stopping = request_stop(serial)
-        if stopping is None:
-            return _ok(f"Sniffer {serial} has no capture from the box API to stop",
-                       {"stopped": False, "file": None, "job": None})
+        if not request_stop(serial):
+            return _ok(f"Sniffer {serial} has no capture, scan or RSSI measurement from "
+                       f"the box API to stop", {"stopped": False, "file": None, "job": None})
+        # The lock allows one run per sniffer, so the latest job is the one stopped.
         latest = capture_jobs.latest_job(serial)
-        return _ok(f"Stopping the capture on sniffer {serial}",
-                   {"stopped": True, "file": str(stopping),
+        what = _SNIFFER_JOB_NAMES[latest.kind if latest is not None else "capture"][0]
+        return _ok(f"Stopping the {what} on sniffer {serial}",
+                   {"stopped": True,
+                    "file": str(latest.file) if latest is not None and latest.file else None,
                     "job": latest.id if latest is not None else None})
 
     # Types are checked by validate(), so a wrong one is a 400, not a 500.
+    if action in ("scan", "rssi"):
+        scan = ScanOptions(duration=params.get("duration", 5.0 if action == "scan" else 10.0),
+                           address=params.get("address") or None,
+                           channels=params.get("channels"))
+        scan.validate()
+        try:
+            job = capture_jobs.start_scan_job(netname, driver, scan, kind=action)
+        except BleSnifferBusyError as e:
+            raise DriverBusy(str(e)) from e
+        return _ok(f"{_SNIFFER_JOB_NAMES[action][2]} {job.id} started for "
+                   f"{scan.duration:g} s", job.to_dict())
     options = CaptureOptions(
         duration=params.get("duration", 10.0),
         follow=params.get("follow") or None,
