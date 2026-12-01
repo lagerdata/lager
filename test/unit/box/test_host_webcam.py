@@ -70,7 +70,24 @@ def restored():
         yield
 
 
+# A real Logitech BRIO on location 0x01200000: macOS drops the leading zero.
+BRIO = {"unique_id": "0x1200000046d085e", "name": "Logitech BRIO",
+        "model": "UVC Camera VendorID_1133 ProductID_2142"}
+
+
 class TestCameras:
+
+    def test_a_location_written_without_its_leading_zero(self):
+        (brio,) = darwin_webcam.cameras(_list(BRIO))
+        assert (brio["location"], brio["vid"], brio["pid"]) == ("01200000", "046d", "085e")
+        assert brio["port_path"] == "1-2"
+
+    def test_the_brio_is_found_by_port_and_by_serial(self):
+        found = _list(BUILT_IN, BRIO)
+        assert darwin_webcam.resolve("usb-port:1-2", "/dev/video0", found) == "avfoundation:1"
+        assert darwin_webcam.resolve(
+            "USB0::0x046D::0x085E::C25D8A09::INSTR", "/dev/video0", found,
+            usb_location=lambda vid, pid, serial: ["01200000"]) == "avfoundation:1"
 
     def test_a_usb_camera_carries_its_port_and_identity(self):
         builtin, usb = darwin_webcam.cameras(_list(BUILT_IN, LOGITECH))
