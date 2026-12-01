@@ -38,6 +38,8 @@ _VIDEO = re.compile(r"^(usb:[0-9]{1,3}-[0-9]{1,3}(\.[0-9]{1,3}){0,6}|/dev/video[
 NOT_INSTALLED = (
     "the oscilloscope daemon is not installed on this Mac; run `lager install` "
     "again without --skip-picoscope to build it")
+UNEXPECTED = ("the oscilloscope daemon could not be started; the Lager host "
+              "agent's log on this Mac has the reason")
 
 
 def private_state_dir(base: str = "/tmp") -> str:
@@ -99,9 +101,14 @@ def install(app: Flask, daemon_binary=None, state_dir=None) -> Flask:
             return jsonify({"error": NOT_INSTALLED, "type": "RigolDaemonError"}), 500
         try:
             url = rigol_daemons.ensure(address, video)
-        except Exception as exc:  # the container raises it as RigolDaemonError
-            logger.info("scope daemon for %s: %s: %s", address, type(exc).__name__, exc)
-            return jsonify({"error": str(exc), "type": type(exc).__name__}), 500
+        except rigol_daemons.RigolDaemonError as exc:
+            # Messages ensure() writes for the user: which scope, and its log.
+            logger.info("scope daemon for %s: %s", address, exc)
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else UNEXPECTED
+            return jsonify({"error": message, "type": "RigolDaemonError"}), 500
+        except Exception:  # anything else: the detail stays in the agent's log
+            logger.exception("scope daemon for %s", address)
+            return jsonify({"error": UNEXPECTED, "type": "RigolDaemonError"}), 500
         return jsonify({"port": urlparse(url).port})
 
     return app

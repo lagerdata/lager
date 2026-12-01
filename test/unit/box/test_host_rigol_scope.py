@@ -196,6 +196,25 @@ class TestAgentRoute:
         assert "lager install" in resp.get_json()["error"]
         assert _started(daemon[1]) == []
 
+    def test_a_daemon_that_did_not_start_is_reported_as_it_is(self, daemon):
+        client, headers = _agent(daemon[0])
+        failure = rigol_daemons.RigolDaemonError("the scope did not open; see x.log")
+        with mock.patch.object(rigol_daemons, "ensure", side_effect=failure):
+            resp = client.post(scope_rpc.ENSURE_PATH, json={"address": ADDRESS},
+                               headers=headers)
+        assert resp.status_code == 500
+        assert resp.get_json() == {"error": "the scope did not open; see x.log",
+                                   "type": "RigolDaemonError"}
+
+    def test_any_other_failure_keeps_its_detail_in_the_agent_s_log(self, daemon):
+        client, headers = _agent(daemon[0])
+        with mock.patch.object(rigol_daemons, "ensure",
+                               side_effect=OSError("/private/secret/path: denied")):
+            resp = client.post(scope_rpc.ENSURE_PATH, json={"address": ADDRESS},
+                               headers=headers)
+        assert resp.status_code == 500
+        assert resp.get_json() == {"error": scope_rpc.UNEXPECTED, "type": "RigolDaemonError"}
+
     def test_the_daemons_listen_on_this_mac_only(self, daemon):
         os.environ["LAGER_SCOPE_DATA_BIND"] = "0.0.0.0"
         scope_rpc.install(Flask("agent"), str(daemon[0]))
@@ -372,3 +391,14 @@ class TestStateFolder:
         before = rigol_daemons.state_dir
         scope_rpc.install(Flask("agent"))
         assert rigol_daemons.state_dir is before
+
+
+def test_state_files_stay_in_the_state_folder(tmp_path):
+    """The address is slugged before it names a file; the containment check
+    refuses anything that would still leave the folder."""
+    with mock.patch.object(rigol_daemons, "state_dir", return_value=str(tmp_path)):
+        paths = rigol_daemons._paths(ADDRESS)
+        assert {os.path.dirname(p) for p in paths.values()} == {str(tmp_path)}
+        with mock.patch.object(rigol_daemons, "_slug", return_value="../escaped"), \
+                pytest.raises(rigol_daemons.RigolDaemonError):
+            rigol_daemons._paths(ADDRESS)
