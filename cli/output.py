@@ -48,8 +48,53 @@ def set_mode(mode):
 
 def reset_mode():
     """Forget any mode set by :func:`set_mode` (used by tests)."""
-    global _mode_override
+    global _mode_override, _json_flag_given
     _mode_override = None
+    _json_flag_given = False
+
+
+#: True once a command ran with its own ``--json`` flag set (see
+#: :class:`note_json_flag`).
+_json_flag_given = False
+
+
+def errors_as_json():
+    """True when an error should be the JSON envelope, not styled text.
+
+    That is JSON output mode, or a command run with its own ``--json`` flag:
+    ``lager adc adc1 --json`` whose box call fails must not print prose to a
+    caller that is parsing JSON. Unlike JSON mode, a local ``--json`` does not
+    stop prompts (see :func:`prompts_allowed`).
+    """
+    return _json_flag_given or resolve_mode() == 'json'
+
+
+class note_json_flag:
+    """While active, note each command run with its own ``--json`` flag set.
+
+    Wraps :meth:`click.Command.invoke`, which runs after a command's options
+    are parsed and before its body, so an error the body raises is rendered
+    as the envelope. Every ``--json`` option in the CLI is an output flag.
+    """
+
+    def __enter__(self):
+        self._saved = click.Command.invoke
+        real_invoke = self._saved
+
+        def noting_invoke(self, ctx):
+            global _json_flag_given
+            for param in self.params:
+                if (isinstance(param, click.Option) and '--json' in param.opts
+                        and ctx.params.get(param.name) is True):
+                    _json_flag_given = True
+            return real_invoke(self, ctx)
+
+        click.Command.invoke = noting_invoke
+        return self
+
+    def __exit__(self, *exc):
+        click.Command.invoke = self._saved
+        return False
 
 
 def _argv_mode(argv):

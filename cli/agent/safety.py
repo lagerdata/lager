@@ -455,6 +455,14 @@ NOTES = {
     'debug gdbserver': '`--rtt` alone only reads, but starting the server can halt or reset the target',
     'supply voltage': 'reads with no value',
     'supply current': 'reads with no value',
+    'dac': 'reads with no value',
+    'eload cc': 'reads with no value',
+    'eload cv': 'reads with no value',
+    'eload cr': 'reads with no value',
+    'eload cp': 'reads with no value',
+    'scope acquire': 'reads with no mode',
+    'scope roll': 'reads with no mode',
+    'scope trigger holdoff': 'reads with no value',
     'battery mode': 'reads with no value',
     'battery soc': 'reads with no value',
     'battery voc': 'reads with no value',
@@ -464,9 +472,9 @@ NOTES = {
     'battery ovp': 'reads with no value',
     'battery batt-full': 'reads with no value',
     'battery batt-empty': 'reads with no value',
-    'solar irradiance': 'reads with no value',
-    'solar temperature': 'reads with no value',
-    'solar resistance': 'reads with no value',
+    'solar irradiance': 'even a read turns the simulator on (PV mode)',
+    'solar temperature': 'even a read turns the simulator on (PV mode)',
+    'solar resistance': 'even a read turns the simulator on (PV mode)',
     'boxes lock': 'changes who may use a shared box',
     'python': 'runs a script on the box; the script decides what it touches',
     'exec': 'runs a command in the dev environment',
@@ -479,6 +487,30 @@ NOTES = {
 READS_WITHOUT = {
     'supply voltage': ('value', 'ocp', 'ovp'),
     'supply current': ('value', 'ocp', 'ovp'),
+    # No voltage: the box reads the DAC back.
+    'dac': ('voltage',),
+    # No value: the box queries the setting (:BATT:SIM:...?) and writes nothing.
+    'battery batt-empty': ('value',),
+    'battery batt-full': ('value',),
+    'battery capacity': ('value',),
+    'battery current-limit': ('value',),
+    'battery ocp': ('value',),
+    'battery ovp': ('value',),
+    'battery soc': ('value',),
+    'battery voc': ('value',),
+    'battery mode': ('mode_type',),
+    'battery model': ('partnumber',),
+    # No value: read_setpoint queries that mode's level; the mode is not switched.
+    'eload cc': ('value',),
+    'eload cv': ('value',),
+    'eload cr': ('value',),
+    'eload cp': ('value',),
+    # No mode / seconds: the scope daemon's Get* query.
+    'scope acquire': ('mode', 'count'),
+    'scope roll': ('mode',),
+    'scope trigger holdoff': ('seconds',),
+    # Not here on purpose: `solar irradiance` / `resistance` with no value. The
+    # box's solar adapter calls enable() (PV mode on) before every read.
 }
 
 #: Commands classed ``read`` that change something when any of these

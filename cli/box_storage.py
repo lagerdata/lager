@@ -642,11 +642,11 @@ def _exit_locked(display, holder, *, waited=0, quiet=False):
     """
     import click
     from . import exit_codes
-    from .output import resolve_mode, echo_error_envelope
+    from .output import errors_as_json, echo_error_envelope
 
     fix = f"To force unlock: lager boxes unlock --box {display} --force"
     if not quiet:
-        if resolve_mode() == 'json':
+        if errors_as_json():
             echo_error_envelope(
                 f"Box '{display}' is locked by {holder}",
                 exit_code=exit_codes.LOCKED,

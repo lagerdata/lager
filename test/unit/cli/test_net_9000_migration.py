@@ -171,6 +171,127 @@ class TestPostNetCommand:
 
 
 # --------------------------------------------------------------------------- #
+# post_net_command failures: exit code + JSON envelope                        #
+# --------------------------------------------------------------------------- #
+
+class TestPostNetCommandFailures:
+    """Every failure names itself by exit code, and in JSON output mode it is
+    the one-line error envelope on stderr (an agent parses it, not prose)."""
+
+    @pytest.fixture
+    def json_mode(self):
+        from cli import output
+        output.set_mode("json")
+        yield
+        output.reset_mode()
+
+    @staticmethod
+    def _fail(fake_post, capsys):
+        with patch("requests.post", fake_post):
+            with pytest.raises(SystemExit) as exc:
+                net_helpers.post_net_command(None, "1.2.3.4", "adc1", "read", role="adc")
+        out, err = capsys.readouterr()
+        return exc.value.code, out, err
+
+    @staticmethod
+    def _envelope(err):
+        lines = [line for line in err.splitlines() if line.strip()]
+        assert len(lines) == 1, err
+        return json.loads(lines[0])["error"]
+
+    @pytest.mark.parametrize("status, exit_code, code", [
+        (404, 3, "not_found"),
+        (400, 2, "usage"),
+        (501, 9, "not_supported"),
+        (504, 5, "timeout"),
+        (502, 1, "failure"),
+        (500, 1, "failure"),
+        (409, 1, "failure"),
+        (503, 1, "failure"),
+        (200, 1, "failure"),  # success: false on a 200 (a cross-role conflict)
+    ])
+    def test_box_status_maps_to_exit_code_and_envelope(self, json_mode, capsys,
+                                                       status, exit_code, code):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(status, {"success": False, "error": "Hardware error: LabJack T7 not found on USB"})
+
+        got, out, err = self._fail(fake_post, capsys)
+        assert got == exit_code
+        assert out == ""
+        env = self._envelope(err)
+        assert env["code"] == code
+        assert env["exit_code"] == exit_code
+        assert "LabJack T7 not found on USB" in env["problem"]
+
+    def test_501_envelope_says_to_update_the_box(self, json_mode, capsys):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(501, {"success": False, "error": "Role 'x' is not supported"})
+
+        _, _, err = self._fail(fake_post, capsys)
+        env = self._envelope(err)
+        assert "update the box" in env["problem"]
+        assert env["fixes"] == ["lager update --box 1.2.3.4"]
+
+    @pytest.mark.parametrize("exc, exit_code, code", [
+        (requests.ConnectionError(), 4, "unreachable"),
+        (requests.ConnectTimeout(), 4, "unreachable"),
+        (requests.ReadTimeout(), 5, "timeout"),
+        (requests.TooManyRedirects(), 4, "unreachable"),
+    ])
+    def test_request_failure_maps_to_exit_code(self, json_mode, capsys, exc, exit_code, code):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            raise exc
+
+        got, _, err = self._fail(fake_post, capsys)
+        assert got == exit_code
+        assert self._envelope(err)["code"] == code
+
+    def test_non_json_response_is_a_failure_envelope(self, json_mode, capsys):
+        class _NotJson(_Resp):
+            def json(self):
+                raise ValueError("no json")
+
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _NotJson(502)
+
+        got, _, err = self._fail(fake_post, capsys)
+        assert got == 1
+        assert "non-JSON response (HTTP 502)" in self._envelope(err)["problem"]
+
+    def test_non_object_json_is_a_failure_envelope(self, json_mode, capsys):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(502, ["not", "an", "object"])
+
+        got, _, err = self._fail(fake_post, capsys)
+        assert got == 1
+        assert "unexpected response" in self._envelope(err)["problem"]
+
+    def test_text_mode_keeps_the_error_line(self, capsys):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(404, {"success": False, "error": "Net 'adc9' not found"})
+
+        got, out, err = self._fail(fake_post, capsys)
+        assert got == 3
+        assert out == ""
+        assert "Error: Net 'adc9' not found" in err
+        assert not err.lstrip().startswith("{")
+
+    def test_a_broad_except_in_the_caller_does_not_swallow_it(self, json_mode, capsys):
+        # die() raises SystemExit (a BaseException), so a command body that
+        # wraps the call in `except Exception` still exits with the code.
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(404, {"success": False, "error": "Net 'adc9' not found"})
+
+        with patch("requests.post", fake_post):
+            with pytest.raises(SystemExit) as exc:
+                try:
+                    net_helpers.post_net_command(None, "1.2.3.4", "adc9", "read")
+                except Exception:  # noqa: BLE001 -- the point of the test
+                    pytest.fail("the failure was swallowed")
+        assert exc.value.code == 3
+
+
+# --------------------------------------------------------------------------- #
 # fetch_nets                                                                  #
 # --------------------------------------------------------------------------- #
 

@@ -178,7 +178,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## dac
 
-- `lager dac [NET_NAME] [VOLTAGE]` · **actuate** · JSON -- Set or read DAC output voltage. Options: `--box`.
+- `lager dac [NET_NAME] [VOLTAGE]` · **actuate** (reads with no value) · JSON -- Set or read DAC output voltage. Options: `--box`.
 
 ## debug
 
@@ -266,10 +266,10 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## eload
 
 - `lager eload [NET_NAME]` · **read** -- Control electronic load settings and modes. Options: `--box`.
-- `lager eload [NET_NAME] cc [VALUE]` · **actuate** · JSON -- Set (or read) constant current mode in amps (A). Options: `--box`.
-- `lager eload [NET_NAME] cp [VALUE]` · **actuate** · JSON -- Set (or read) constant power mode in watts (W). Options: `--box`.
-- `lager eload [NET_NAME] cr [VALUE]` · **actuate** · JSON -- Set (or read) constant resistance mode in ohms. Options: `--box`.
-- `lager eload [NET_NAME] cv [VALUE]` · **actuate** · JSON -- Set (or read) constant voltage mode in volts (V). Options: `--box`.
+- `lager eload [NET_NAME] cc [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant current mode in amps (A). Options: `--box`.
+- `lager eload [NET_NAME] cp [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant power mode in watts (W). Options: `--box`.
+- `lager eload [NET_NAME] cr [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant resistance mode in ohms. Options: `--box`.
+- `lager eload [NET_NAME] cv [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant voltage mode in volts (V). Options: `--box`.
 - `lager eload [NET_NAME] state` · **read** · JSON -- Display electronic load state. Options: `--box`.
 
 ## energy
@@ -415,7 +415,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## scope
 
 - `lager scope [NET_NAME]` · **read** -- Control oscilloscope settings. Options: `--box`.
-- `lager scope [NET_NAME] acquire [MODE]` · **actuate** -- Set how captures combine (normal, average, peak); show it with none. Options: `--box`, `--count`.
+- `lager scope [NET_NAME] acquire [MODE]` · **actuate** (reads with no mode) -- Set how captures combine (normal, average, peak); show it with none. Options: `--box`, `--count`.
 - `lager scope [NET_NAME] autoscale` · **actuate** -- Automatically adjust vertical scale and timebase (Rigol only). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] coupling MODE` · **actuate** -- Set channel coupling mode (dc, ac, or gnd). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] cursor` · **read** -- Place cursors over the capture and read the deltas. Options: `--box`, `--mcu`.
@@ -449,7 +449,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager scope [NET_NAME] measure vpp` · **read** -- Measure peak-to-peak voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
 - `lager scope [NET_NAME] measure vrms` · **read** -- Measure RMS voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
 - `lager scope [NET_NAME] probe RATIO` · **actuate** -- Set probe attenuation ratio (1x, 10x, 100x, 1000x). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] roll [MODE]` · **actuate** -- Stream slow timebases continuously (auto, on, off); show it with none. Options: `--box`.
+- `lager scope [NET_NAME] roll [MODE]` · **actuate** (reads with no mode) -- Stream slow timebases continuously (auto, on, off); show it with none. Options: `--box`.
 - `lager scope [NET_NAME] scale VOLTS_PER_DIV` · **actuate** -- Set vertical scale (volts per division). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] start` · **actuate** -- Start waveform capture (continuous or single). Options: `--box`, `--mcu`, `--single`.
 - `lager scope [NET_NAME] status` · **read** -- Show every scope setting: channels, timebase, trigger, acquisition. Options: `--box`.
@@ -463,7 +463,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager scope [NET_NAME] timebase SECONDS_PER_DIV` · **actuate** -- Set horizontal timebase (seconds per division). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] trigger` · **read** -- Configure trigger settings, or show them with no subcommand. Options: `--box`.
 - `lager scope [NET_NAME] trigger edge` · **actuate** -- Set edge trigger (works with both PicoScope and Rigol). Options: `--box`, `--coupling`, `--level`, `--mcu`, `--mode`, `--slope`, `--source`.
-- `lager scope [NET_NAME] trigger holdoff [SECONDS]` · **actuate** -- Ignore triggers for SECONDS after each one (0 to 10); show it with none. Options: `--box`.
+- `lager scope [NET_NAME] trigger holdoff [SECONDS]` · **actuate** (reads with no value) -- Ignore triggers for SECONDS after each one (0 to 10); show it with none. Options: `--box`.
 - `lager scope [NET_NAME] trigger i2c` · **actuate** -- Set I2C trigger (Rigol only). Options: `--addr-width`, `--address`, `--box`, `--coupling`, `--data`, `--data-width`, `--direction`, `--level-scl`, `--level-sda`, `--mcu`, `--mode`, `--source-scl`, `--source-sda`, `--trigger-on`.
 - `lager scope [NET_NAME] trigger pulse` · **actuate** -- Set pulse width trigger (Rigol only). Options: `--box`, `--coupling`, `--level`, `--lower`, `--mcu`, `--mode`, `--source`, `--trigger-on`, `--upper`.
 - `lager scope [NET_NAME] trigger spi` · **actuate** -- Set SPI trigger (Rigol only). Options: `--box`, `--clk-slope`, `--coupling`, `--cs-idle`, `--data`, `--data-width`, `--level-cs`, `--level-mosi-miso`, `--level-sck`, `--mcu`, `--mode`, `--source-cs`, `--source-mosi-miso`, `--source-sck`, `--timeout`, `--trigger-on`.
@@ -472,13 +472,13 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## solar
 
 - `lager solar [NET_NAME]` · **read** -- Control solar simulator settings and output. Options: `--box`.
-- `lager solar [NET_NAME] irradiance [VALUE]` · **actuate** (reads with no value) -- Set (or read) irradiance in watts per square meter (W/m²). Options: `--box`.
+- `lager solar [NET_NAME] irradiance [VALUE]` · **actuate** (even a read turns the simulator on (PV mode)) -- Set (or read) irradiance in watts per square meter (W/m²). Options: `--box`.
 - `lager solar [NET_NAME] mpp-current` · **actuate** -- Read maximum power point current in amps (A). Options: `--box`.
 - `lager solar [NET_NAME] mpp-voltage` · **actuate** -- Read maximum power point voltage in volts (V). Options: `--box`.
-- `lager solar [NET_NAME] resistance [VALUE]` · **actuate** (reads with no value) -- Set (or read) dynamic panel resistance in ohms. Options: `--box`.
+- `lager solar [NET_NAME] resistance [VALUE]` · **actuate** (even a read turns the simulator on (PV mode)) -- Set (or read) dynamic panel resistance in ohms. Options: `--box`.
 - `lager solar [NET_NAME] set` · **actuate** -- Initialize and start solar simulation mode. Options: `--box`.
 - `lager solar [NET_NAME] stop` · **actuate** -- Stop solar simulation mode. Options: `--box`.
-- `lager solar [NET_NAME] temperature` · **actuate** (reads with no value) -- Read cell temperature in degrees Celsius. Options: `--box`.
+- `lager solar [NET_NAME] temperature` · **actuate** (even a read turns the simulator on (PV mode)) -- Read cell temperature in degrees Celsius. Options: `--box`.
 - `lager solar [NET_NAME] voc` · **actuate** -- Read open-circuit voltage in volts (V). Options: `--box`.
 
 ## spi
