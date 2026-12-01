@@ -49,6 +49,17 @@ def _list(*devices):
     return lambda: [dict(d) for d in devices]
 
 
+@pytest.fixture(autouse=True)
+def private_state(tmp_path, monkeypatch):
+    """A WebcamService made here keeps its state in a temp folder, never the
+    Box's /etc/lager, which a CI runner cannot create."""
+    state = service.WebcamStreamState
+
+    def in_tmp(state_file=None, settings_file=None):
+        return state(state_file or tmp_path / "webcam_streams.json", settings_file)
+    monkeypatch.setattr(service, "WebcamStreamState", in_tmp)
+
+
 @pytest.fixture
 def restored():
     """Everything darwin_webcam.install changes, put back."""
