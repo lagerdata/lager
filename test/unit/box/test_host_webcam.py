@@ -75,6 +75,44 @@ BRIO = {"unique_id": "0x1200000046d085e", "name": "Logitech BRIO",
         "model": "UVC Camera VendorID_1133 ProductID_2142"}
 
 
+class _NSString(str):
+    def compare_(self, other):  # NSString compare: on ASCII is ordinal
+        return (self > other) - (self < other)
+
+
+class _Device:
+    def __init__(self, unique_id, name):
+        self._id, self._name = _NSString(unique_id), name
+
+    def uniqueID(self):
+        return self._id
+
+    def localizedName(self):
+        return self._name
+
+    def modelID(self):
+        return ""
+
+
+class TestOpenCVOrder:
+
+    def test_cameras_are_numbered_as_opencv_numbers_them(self, monkeypatch):
+        """OpenCV sorts AVFoundation's video, then muxed, devices by uniqueID
+        before it opens index N. The system lists the built-in camera first; a
+        BRIO's 0x... ID sorts before it, so the BRIO is OpenCV's 0."""
+        video = [_Device(BUILT_IN["unique_id"], "FaceTime HD Camera"),
+                 _Device(BRIO["unique_id"], "Logitech BRIO")]
+        muxed = [_Device("0000-MUXED", "Muxed")]
+        fake = mock.MagicMock(AVMediaTypeVideo="vide", AVMediaTypeMuxed="muxx")
+        fake.AVCaptureDevice.devicesWithMediaType_.side_effect = (
+            lambda media: {"vide": video, "muxx": muxed}[media])
+        monkeypatch.setitem(sys.modules, "AVFoundation", fake)
+        listed = darwin_webcam._list_devices()
+        assert [d["name"] for d in listed] == ["Muxed", "Logitech BRIO", "FaceTime HD Camera"]
+        assert darwin_webcam.resolve("usb-port:1-2", "/dev/video0",
+                                     lambda: listed) == "avfoundation:1"
+
+
 class TestCameras:
 
     def test_a_location_written_without_its_leading_zero(self):

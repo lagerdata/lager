@@ -41,17 +41,25 @@ _VISA = re.compile(r"USB0::0x([0-9a-f]{4})::0x([0-9a-f]{4})::([^:]*)::INSTR", re
 
 
 def _list_devices():
-    """AVFoundation's video devices, in the order OpenCV indexes them:
-    video devices, then muxed ones."""
+    """AVFoundation's video devices, in the order OpenCV indexes them.
+
+    OpenCV (``cap_avfoundation_mac.mm``) takes the video devices, then the
+    muxed ones, and sorts them by ``uniqueID`` with ``NSString compare:``
+    before it opens index N. Sorted the same way here, with the same
+    comparison, so ``avfoundation:<N>`` is the camera this module chose.
+    """
+    import functools
+
     import AVFoundation
 
-    found = []
+    devices = []
     for media in (AVFoundation.AVMediaTypeVideo, AVFoundation.AVMediaTypeMuxed):
-        for device in AVFoundation.AVCaptureDevice.devicesWithMediaType_(media) or ():
-            found.append({"unique_id": str(device.uniqueID()),
-                          "name": str(device.localizedName()),
-                          "model": str(device.modelID() or "")})
-    return found
+        devices.extend(AVFoundation.AVCaptureDevice.devicesWithMediaType_(media) or ())
+    devices.sort(key=functools.cmp_to_key(
+        lambda a, b: a.uniqueID().compare_(b.uniqueID())))
+    return [{"unique_id": str(device.uniqueID()),
+             "name": str(device.localizedName()),
+             "model": str(device.modelID() or "")} for device in devices]
 
 
 def describe(devices):
