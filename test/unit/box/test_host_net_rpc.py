@@ -13,6 +13,7 @@ and `Net.get` choosing the stand-in only under LAGER_HOSTLINK.
 """
 import json
 import os
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
@@ -277,6 +278,39 @@ def test_a_stand_in_is_as_true_as_its_driver(agent):
     sized = net_proxy.HostObject({"__handle__": "h2", "methods": ["__len__"]})
     with mock.patch.object(net_proxy, "_post", return_value={"result": 0}):
         assert bool(sized) is False
+
+
+def test_a_webcam_frame_is_an_array_decoded_in_the_container(monkeypatch):
+    """The JPEG crosses as bytes and is decoded here, as on a Linux Box;
+    the frame itself never crosses (it would arrive as nested lists)."""
+    import numpy as np
+
+    with mock.patch.object(net_proxy, "_post",
+                           return_value={"__handle__": "w1", "methods": ["snapshot", "frame"],
+                                         "type": "WebcamNetWrapper"}):
+        cam = net_proxy.open_net("cam1", "webcam")
+    assert isinstance(cam, net_proxy.WebcamNet)
+    decoded = np.zeros((480, 640, 3), dtype=np.uint8)
+    fake_cv2 = SimpleNamespace(IMREAD_COLOR=1, imdecode=mock.Mock(return_value=decoded))
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    sent = []
+
+    def post(url, body, timeout):
+        sent.append(body["attr"])
+        return {"result": wire.encode(b"\xff\xd8jpeg")}
+    monkeypatch.setattr(net_proxy, "_post", post)
+    frame = cam.frame()
+    assert frame is decoded and frame.shape == (480, 640, 3)
+    assert sent == ["snapshot"]
+    assert bytes(fake_cv2.imdecode.call_args.args[0]) == b"\xff\xd8jpeg"
+    fake_cv2.imdecode.return_value = None
+    with pytest.raises(RuntimeError, match="does not decode"):
+        cam.frame()
+
+
+def test_other_roles_get_the_plain_stand_in():
+    with mock.patch.object(net_proxy, "_post", return_value={"__handle__": "t1"}):
+        assert type(net_proxy.open_net("tc", "thermocouple")) is net_proxy.HostObject
 
 
 def test_net_get_never_uses_the_stand_in_without_hostlink(saved_nets):

@@ -198,9 +198,31 @@ class HostObject:
             pass
 
 
+class WebcamNet(HostObject):
+    """A webcam net's stand-in. ``frame()`` is decoded here, from
+    ``snapshot()``'s JPEG: the wire carries a numpy array as nested lists,
+    which would reach the script as a list of several MB, not an array."""
+
+    def frame(self, raw=True):
+        """As ``WebcamNetWrapper.frame``: height x width x 3, BGR."""
+        import cv2
+        import numpy as np
+
+        image = cv2.imdecode(np.frombuffer(self.snapshot(raw=raw), dtype=np.uint8),
+                             cv2.IMREAD_COLOR)
+        if image is None:
+            raise RuntimeError(f"Webcam stream sent a frame that does not decode ({self!r})")
+        return image
+
+
+# Roles whose stand-in does part of the work in the container.
+_STAND_INS = {"webcam": WebcamNet}
+
+
 def open_net(name, role):
     """The stand-in for the saved net ``name`` in ``role`` (its saved name)."""
-    return HostObject(_post(OPEN_URL, {"name": name, "role": role}, _BASE_TIMEOUT_S))
+    description = _post(OPEN_URL, {"name": name, "role": role}, _BASE_TIMEOUT_S)
+    return _STAND_INS.get(role, HostObject)(description)
 
 
 def driver_maker(dispatcher):
