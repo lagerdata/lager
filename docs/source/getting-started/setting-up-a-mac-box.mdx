@@ -149,6 +149,14 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   from `lager webcam <net> start` lists each camera's address. Camera controls such as
   focus and exposure are not available on a Mac.
 - **USB webcams on a Mac are not yet tested on hardware.**
+- **A BLE device has a UUID on a Mac, not a Bluetooth address.** macOS does not show
+  Bluetooth addresses. `lager ble scan` lists each device by a UUID that this Mac gives
+  it, and other `lager ble` commands take that UUID. A `XX:XX:XX:XX:XX:XX` address does
+  not work on a Mac Box. BluFi finds a device by its name, as on Linux.
+- **Bluetooth needs your permission once.** The first time a `lager ble` or
+  `lager blufi` command runs, macOS asks if the Lager host agent can use Bluetooth.
+  Click **Allow**, then run the command again. Pairing on request does not work on a
+  Mac. macOS pairs a device itself when the device asks for encryption.
 
 ---
 
@@ -225,7 +233,6 @@ Box on another Mac only on a network that you trust.
 These work on a Linux Box but not yet on a Mac Box:
 
 - HDMI capture cards, including a Rigol MSO5000's live view;
-- Bluetooth (BLE) and BluFi;
 - `lager diagnose`, DFU, and `lager update --check` for a local Box.
 
 Not planned: WiFi control, and scripts that use raw USB, pyftdi or bleak directly.

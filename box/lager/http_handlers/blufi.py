@@ -23,6 +23,7 @@ widen their HTTP budgets to match.
 
 import atexit
 import logging
+import os
 import time
 
 from flask import Flask, jsonify, request
@@ -359,6 +360,47 @@ _ACTIONS = {
 }
 
 
+def handle_command(data):
+    """One /blufi/command request body: (response body, HTTP status).
+
+    The Box's route answers with this, and so does the macOS host agent's
+    (``lager.host.ble_rpc``) for a container whose Bluetooth is on the host.
+    """
+    try:
+        data = data if isinstance(data, dict) else {}
+        action = data.get("action")
+        params = data.get("params") or {}
+
+        if action not in _VALID_ACTIONS:
+            return {
+                "success": False,
+                "error": "action (scan|connect|provision|wifi_scan|status"
+                "|version|set_mode|custom_data) is required",
+            }, 400
+
+        try:
+            with bt_adapter_lock:
+                require_no_ble_session()
+                result = _ACTIONS[action](params)
+        except BleSessionConflict as e:
+            return {"success": False, "error": str(e)}, 409
+        except ValueError as e:
+            return {"success": False, "error": str(e)}, 400
+        except Exception as e:
+            logger.exception("[HTTP] /blufi/command %s failed", action)
+            return {
+                "success": False,
+                "error": bluez_unavailable_hint(e) or "BluFi error: %s" % e,
+            }, 502
+
+        logger.info("[HTTP] /blufi/command %s ok", action)
+        return {"success": True, "action": action, **result}, 200
+
+    except Exception as e:
+        logger.exception("[HTTP] /blufi/command unexpected error")
+        return {"success": False, "error": str(e)}, 500
+
+
 def register_blufi_routes(app: Flask) -> None:
     """Register the /blufi/command route on the Flask app."""
 
@@ -374,38 +416,13 @@ def register_blufi_routes(app: Flask) -> None:
         """
         try:
             data = request.get_json() or {}
-            action = data.get("action")
-            params = data.get("params") or {}
-
-            if action not in _VALID_ACTIONS:
-                return jsonify(
-                    {
-                        "success": False,
-                        "error": "action (scan|connect|provision|wifi_scan|status"
-                        "|version|set_mode|custom_data) is required",
-                    }
-                ), 400
-
-            try:
-                with bt_adapter_lock:
-                    require_no_ble_session()
-                    result = _ACTIONS[action](params)
-            except BleSessionConflict as e:
-                return jsonify({"success": False, "error": str(e)}), 409
-            except ValueError as e:
-                return jsonify({"success": False, "error": str(e)}), 400
-            except Exception as e:
-                logger.exception("[HTTP] /blufi/command %s failed", action)
-                return jsonify(
-                    {
-                        "success": False,
-                        "error": bluez_unavailable_hint(e) or "BluFi error: %s" % e,
-                    }
-                ), 502
-
-            logger.info("[HTTP] /blufi/command %s ok", action)
-            return jsonify({"success": True, "action": action, **result})
-
         except Exception as e:
             logger.exception("[HTTP] /blufi/command unexpected error")
             return jsonify({"success": False, "error": str(e)}), 500
+        if os.environ.get("LAGER_HOSTLINK") == "1":
+            # No Bluetooth in this container; the host agent has the adapter.
+            from lager.hostlink import ble_proxy
+            body, status = ble_proxy.forward("blufi", data)
+        else:
+            body, status = handle_command(data)
+        return jsonify(body), status

@@ -1,0 +1,1 @@
+- A Mac Box runs `lager ble` and `lager blufi` on the Mac's Bluetooth, through the host agent. macOS shows no Bluetooth addresses, so a device is addressed by the UUID `lager ble scan` lists on that Mac; a `XX:XX:XX:XX:XX:XX` address is refused with that reason. Pairing on request is not available on a Mac: macOS pairs a device itself.
