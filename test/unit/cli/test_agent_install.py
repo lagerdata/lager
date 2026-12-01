@@ -194,7 +194,7 @@ def test_cursor_rule(where):
     root, _ = where
     assert _run('install', '--target', 'cursor').exit_code == 0
     rule = (root / '.cursor' / 'rules' / 'lager.mdc').read_text()
-    assert rule.startswith('---\ndescription: Drive hardware-in-the-loop')
+    assert rule.startswith('---\ndescription: Rules and commands for the `lager` CLI')
     assert 'alwaysApply: false' in rule
     assert '## Safety' in rule
     assert 'name: lager' not in rule          # the skill's own frontmatter is dropped
@@ -260,3 +260,43 @@ def test_guide_skill_drops_the_frontmatter():
 
 def test_guide_list():
     assert _run('guide', '--list').output.split() == sorted(ai.TOPICS)
+
+
+# ---------------------------------------------------------------------------
+# claude: the short rules in CLAUDE.md, read at the start of every session
+# ---------------------------------------------------------------------------
+
+def test_claude_install_puts_the_rules_in_claude_md(where):
+    root, _ = where
+    assert _run('install', '--target', 'claude').exit_code == 0
+    text = (root / '.claude' / 'CLAUDE.md').read_text()
+    assert ai.bundled('templates/agents_block.md') in text
+    assert not (root / 'CLAUDE.md').exists()
+
+
+def test_claude_md_keeps_the_user_text_and_uninstall_takes_only_the_block(where):
+    root, _ = where
+    claude_md = root / '.claude' / 'CLAUDE.md'
+    claude_md.parent.mkdir()
+    claude_md.write_text('# Our project\n\nUse the staging bench.\n')
+    _run('install', '--target', 'claude')
+    assert claude_md.read_text().startswith('# Our project\n\nUse the staging bench.\n')
+    _run('uninstall', '--target', 'claude')
+    assert claude_md.read_text() == '# Our project\n\nUse the staging bench.\n'
+
+
+def test_claude_user_scope_writes_home_claude_md(where):
+    _, home = where
+    assert _run('install', '--target', 'claude', '--scope', 'user').exit_code == 0
+    assert 'Lager hardware benches' in (home / '.claude' / 'CLAUDE.md').read_text()
+
+
+@pytest.mark.parametrize('rule', [
+    'needs its own approval',
+    'ask even when the human',
+    'say so and stop',
+    'its scan can write to',
+    'in their own shell',
+])
+def test_the_always_loaded_block_carries_the_bench_rules(rule):
+    assert rule in ' '.join(ai.bundled('templates/agents_block.md').split())

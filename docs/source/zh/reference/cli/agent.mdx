@@ -29,12 +29,12 @@ lager agent guide [--topic TOPIC]
 
 | 选项 | 说明 |
 |--------|-------------|
-| `--target claude` | 位于 `.claude/skills/lager/` 的技能。这是默认值 |
+| `--target claude` | 位于 `.claude/skills/lager/` 的技能，以及 `.claude/CLAUDE.md` 中的简短规则。这是默认值 |
 | `--target codex` | `AGENTS.md` 中的一段内容。其他读取 `AGENTS.md` 的智能体也会使用它 |
 | `--target cursor` | 位于 `.cursor/rules/lager.mdc` 的规则 |
 | `--target all` | 该范围支持的全部目标 |
 | `--scope project` | 仓库根目录（包含 `.git` 的文件夹），或当前文件夹。这是默认值 |
-| `--scope user` | 您的主目录：`~/.claude/skills/lager/` 或 `~/.codex/AGENTS.md`。Cursor 没有用户范围 |
+| `--scope user` | 您的主目录：`~/.claude/skills/lager/` 和 `~/.claude/CLAUDE.md`，或 `~/.codex/AGENTS.md`。Cursor 没有用户范围 |
 | `--force` | 替换您修改过的文件，或不是由 lager 写入的文件 |
 | `--json` | 把结果作为一个 JSON 对象输出 |
 | `--topic TOPIC` | 用于 `guide`：`skill`、`commands`、`python-api`、`troubleshooting` 或 `agents` |
@@ -75,10 +75,10 @@ lager agent guide --topic commands
 | `admin` | 命令会改变 Box、Net 或配置 | 先询问人 |
 | `interactive` | 命令需要有人在终端前操作 | 不运行 |
 
-指南是供智能体阅读的文字，它不会阻止任何命令。
+每条命令的 `--help` 末尾都会给出其类别。指南是供智能体阅读的文字，它不会阻止任何命令。
 
 ## 您的修改是安全的
 
-`install` 和 `uninstall` 只改变 lager 写入的文件。如果您修改了某个文件，lager 会保留您的版本，并以退出码 1 退出。使用 `--force` 可替换它。在 `AGENTS.md` 中，lager 只改变其 `BEGIN lager-cli agent guide` 与 `END lager-cli agent guide` 标记之间的文字。
+`install` 和 `uninstall` 只改变 lager 写入的文件。如果您修改了某个文件，lager 会保留您的版本，并以退出码 1 退出。使用 `--force` 可替换它。在 `AGENTS.md` 和 `CLAUDE.md` 中，lager 只改变其 `BEGIN lager-cli agent guide` 与 `END lager-cli agent guide` 标记之间的文字。
 
 您可以把项目范围的安装提交到仓库。运行 `lager agent install` 的队友会得到相同的更新规则。

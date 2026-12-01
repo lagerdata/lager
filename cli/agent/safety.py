@@ -451,11 +451,13 @@ SAFETY = _build()
 
 #: Commands whose class depends on their arguments.
 NOTES = {
-    'uart': 'reads; `--send` writes to the device (actuate). With no uart-role net, it scans the box serial ports instead: do not run it to probe',
+    'uart': 'reads; `--send` writes to the device (actuate). With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
+    'instruments': 'the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question',
+    'scope start': '`--single` leaves the trigger in single mode after the capture',
     'gpi': 'on a LabJack, sets the pin to an input, which stops a level `gpo` drives on it',
     'scope stream capture': 'needs a running stream: `scope stream start` is actuate, ask first. `--output` is a path on the box',
-    'usb cycle': "cuts power to the port, and the hub can power the box's own instruments",
-    'usb disable': "cuts power to the port, and the hub can power the box's own instruments",
+    'usb cycle': "cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers",
+    'usb disable': "cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers",
     'debug gdbserver': '`--rtt` alone only reads, but starting the server can halt or reset the target',
     'supply voltage': 'reads with no value',
     'supply current': 'reads with no value',
@@ -547,3 +549,58 @@ def classify_call(path, params):
         if any(_given(params.get(name)) for name in ACTUATES_WITH[path]):
             return ACTUATE
     return cls
+
+
+#: The line ``--help`` adds for each class: what the class means for an agent.
+HELP_LINES = {
+    READ: 'Safety: read. An agent may run it without asking.',
+    ACTUATE: ('Safety: actuate. It can change an instrument or the DUT; an '
+              'agent asks the human first.'),
+    ADMIN: ('Safety: admin. It changes the box or the configuration; an agent '
+            'asks the human first.'),
+    INTERACTIVE: ('Safety: interactive. It needs a human at a terminal; an '
+                  'agent does not run it.'),
+}
+
+
+def help_line(path):
+    """The safety line ``--help`` shows for a command path, or ``None``."""
+    cls = classify(path)
+    if cls not in HELP_LINES:
+        return None
+    line = HELP_LINES[cls]
+    if path in NOTES:
+        line += f' Note: {NOTES[path]}.'
+    return line
+
+
+class safety_in_help:
+    """While active, end each command's ``--help`` with its safety class.
+
+    An agent reads ``--help`` before it runs a command it does not know, so
+    the class (and what it means: ask first) is where the agent looks, not
+    only in the skill it may not have loaded. Wraps
+    :meth:`click.Command.format_help`, after the examples some command
+    classes add; unclassified commands are unchanged.
+    """
+
+    def __enter__(self):
+        import click
+        from .read_only import command_path
+        self._saved = click.Command.format_help
+        real = self._saved
+
+        def format_help(command, ctx, formatter):
+            real(command, ctx, formatter)
+            line = help_line(command_path(ctx))
+            if line:
+                formatter.write_paragraph()
+                formatter.write_text(line)
+
+        click.Command.format_help = format_help
+        return self
+
+    def __exit__(self, *exc):
+        import click
+        click.Command.format_help = self._saved
+        return False

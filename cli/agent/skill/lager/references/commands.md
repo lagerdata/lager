@@ -325,7 +325,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## instruments
 
-- `lager instruments` · **read** · JSON -- List attached instruments. Options: `--box`.
+- `lager instruments` · **read** (the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question) · JSON -- List attached instruments. Options: `--box`.
 
 ## lease
 
@@ -451,7 +451,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager scope [NET_NAME] probe RATIO` · **actuate** -- Set probe attenuation ratio (1x, 10x, 100x, 1000x). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] roll [MODE]` · **actuate** (reads with no mode) -- Stream slow timebases continuously (auto, on, off); show it with none. Options: `--box`.
 - `lager scope [NET_NAME] scale VOLTS_PER_DIV` · **actuate** -- Set vertical scale (volts per division). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] start` · **actuate** -- Start waveform capture (continuous or single). Options: `--box`, `--mcu`, `--single`.
+- `lager scope [NET_NAME] start` · **actuate** (`--single` leaves the trigger in single mode after the capture) -- Start waveform capture (continuous or single). Options: `--box`, `--mcu`, `--single`.
 - `lager scope [NET_NAME] status` · **read** -- Show every scope setting: channels, timebase, trigger, acquisition. Options: `--box`.
 - `lager scope [NET_NAME] stop` · **actuate** -- Stop waveform capture. Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] stream capture` · **read** (needs a running stream: `scope stream start` is actuate, ask first. `--output` is a path on the box) · JSON -- Capture oscilloscope waveform data to CSV file. Options: `--box`, `--duration`, `--output`, `--quiet`, `--samples`, `--verbose`.
@@ -520,7 +520,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## uart
 
-- `lager uart [NET_NAME]` · **read** (reads; `--send` writes to the device (actuate). With no uart-role net, it scans the box serial ports instead: do not run it to probe) -- Connect to UART serial port. Options: `--baudrate`, `--box`, `--bytesize`, `--dsrdtr/--no-dsrdtr`, `--duration`, `--echo/--no-echo`, `--force`, `--interactive`, `--line-ending`, `--max-bytes`, `--opost/--no-opost`, `--parity`, `--rtscts/--no-rtscts`, `--send`, `--sessions`, `--stopbits`, `--until`, `--xonxoff/--no-xonxoff`.
+- `lager uart [NET_NAME]` · **read** (reads; `--send` writes to the device (actuate). With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe) -- Connect to UART serial port. Options: `--baudrate`, `--box`, `--bytesize`, `--dsrdtr/--no-dsrdtr`, `--duration`, `--echo/--no-echo`, `--force`, `--interactive`, `--line-ending`, `--max-bytes`, `--opost/--no-opost`, `--parity`, `--rtscts/--no-rtscts`, `--send`, `--sessions`, `--stopbits`, `--until`, `--xonxoff/--no-xonxoff`.
 
 ## uninstall
 
@@ -533,8 +533,8 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## usb
 
 - `lager usb [NET_NAME]` · **read** -- Control programmable USB hub ports. Options: `--box`.
-- `lager usb [NET_NAME] cycle` · **actuate** (cuts power to the port, and the hub can power the box's own instruments) -- Power-cycle the USB port (off, wait, on) to cold-boot the device. Options: `--box`, `--off-time`.
-- `lager usb [NET_NAME] disable` · **actuate** (cuts power to the port, and the hub can power the box's own instruments) -- Disable USB port (power off). Options: `--box`.
+- `lager usb [NET_NAME] cycle` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) -- Power-cycle the USB port (off, wait, on) to cold-boot the device. Options: `--box`, `--off-time`.
+- `lager usb [NET_NAME] disable` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) -- Disable USB port (power off). Options: `--box`.
 - `lager usb [NET_NAME] enable` · **actuate** -- Enable USB port (power on). Options: `--box`.
 - `lager usb [NET_NAME] recover` · **actuate** -- Restore power after an interrupted command left a port unpowered. Options: `--box`.
 - `lager usb [NET_NAME] state` · **read** -- Show whether the USB port is enabled or disabled (read-only). Options: `--box`.

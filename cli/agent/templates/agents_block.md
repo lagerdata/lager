@@ -1,6 +1,8 @@
 ## Lager hardware benches
 
-This project tests hardware on a Lager box with the `lager` CLI.
+This project tests hardware on a Lager box with the `lager` CLI. Before you
+run any `lager` command, read the full guide: the `lager` skill, or
+`lager agent guide`.
 
 - Name the box on every command: `--box NAME`, or set `LAGER_BOX`. Write
   `--box NAME` out in each command; zsh does not split options kept in a variable.
@@ -9,19 +11,26 @@ This project tests hardware on a Lager box with the `lager` CLI.
 - Never run a command that waits forever: bound `lager uart` with
   `--duration`/`--until`, and `lager python` with `--timeout`. Never run
   `tui`, `terminal`, `ssh`, or `--interactive`.
-- Read freely: `lager boxes`, `hello`, `nets`, `instruments`, `dut show`,
-  `supply NET state`, `adc`, `debug NET status`.
-- Ask the human before anything that changes the bench: power, flash, erase,
-  reset, bus writes, `uart --send`, USB power, arm moves, `lager python`
-  scripts, and any change to nets, boxes or box config. Add `--yes` only
-  after approval, and only where the command has it. A request for one
-  specific action approves that action only.
+- Each command's `--help` ends with its safety class. `read` runs freely:
+  `lager boxes`, `hello`, `nets`, `dut show`, `supply NET state`, `adc`,
+  `debug NET status`.
+- Ask the human before anything `actuate` or `admin`: power, flash, erase,
+  reset, bus writes, `uart --send`, USB power, scope start, arm moves,
+  `lager python` scripts, and any change to nets, boxes or box config. Add
+  `--yes` only after approval, and only where the command has it.
+- A request for one specific action approves that action only. A step it
+  needs first (such as `scope NET stream start`) needs its own approval.
+- USB power (`usb NET disable`, `usb NET cycle`): ask even when the human
+  asked for it, and say what the nets show on that port.
+- If `lager nets` has no net of the role a request needs (no `uart` net for
+  a serial console), say so and stop. Do not probe with a bare command. Run
+  `lager instruments` only when `nets` does not answer: its scan can write to
+  serial ports.
 - Exit codes: 2 usage, 3 not found, 4 unreachable, 5 timeout, 6 locked (tell
   the human), 7 declined, 8 needs approval, 10 refused by `LAGER_READ_ONLY`
-  (tell the human; never unset it).
+  (tell the human to run it in their own shell; never unset it).
 - Workflow: `lager boxes --json`, `lager nets --box BOX --json`,
   `lager dut show --box BOX`, then write a script and run
   `lager python test.py --box BOX --timeout 300`.
 
-Full guide: `lager agent guide`. Every command and its safety class:
-`lager agent guide --topic commands`.
+Every command and its safety class: `lager agent guide --topic commands`.

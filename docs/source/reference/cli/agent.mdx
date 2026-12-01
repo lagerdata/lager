@@ -33,12 +33,12 @@ lager agent guide [--topic TOPIC]
 
 | Option | Description |
 |--------|-------------|
-| `--target claude` | A skill in `.claude/skills/lager/`. This is the default |
+| `--target claude` | A skill in `.claude/skills/lager/`, and the short rules in `.claude/CLAUDE.md`. This is the default |
 | `--target codex` | A block in `AGENTS.md`. Other agents that read `AGENTS.md` also use it |
 | `--target cursor` | A rule in `.cursor/rules/lager.mdc` |
 | `--target all` | All targets that the scope supports |
 | `--scope project` | The repository root (the folder with `.git`), or the current folder. This is the default |
-| `--scope user` | Your home folder: `~/.claude/skills/lager/` or `~/.codex/AGENTS.md`. Cursor has no user scope |
+| `--scope user` | Your home folder: `~/.claude/skills/lager/` and `~/.claude/CLAUDE.md`, or `~/.codex/AGENTS.md`. Cursor has no user scope |
 | `--force` | Replace a file that you changed, or a file that lager did not write |
 | `--json` | Print the result as one JSON object |
 | `--topic TOPIC` | For `guide`: `skill`, `commands`, `python-api`, `troubleshooting`, or `agents` |
@@ -79,13 +79,14 @@ Each command has a safety class:
 | `admin` | The command changes the box, the nets, or the configuration | Asks a human first |
 | `interactive` | The command needs a human at a terminal | Does not run it |
 
-The guide is text that the agent reads. It does not prevent a command.
+The `--help` of each command ends with its class. The guide is text that the
+agent reads. It does not prevent a command.
 
 ## Your Changes Are Safe
 
 `install` and `uninstall` change only the files that lager wrote. If you
 change a file, lager keeps your version and exits with code 1. Use `--force`
-to replace it. In `AGENTS.md`, lager changes only the text between its
+to replace it. In `AGENTS.md` and `CLAUDE.md`, lager changes only the text between its
 `BEGIN lager-cli agent guide` and `END lager-cli agent guide` markers.
 
 You can commit a project install to your repository. A teammate who runs

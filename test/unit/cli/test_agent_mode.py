@@ -701,3 +701,29 @@ class TestVersionSkewInJsonMode:
         assert line['warning']['message'].startswith('[warning] Box bench-a is on lager 0.1.0')
         assert line['warning']['fixes'] == ['lager update --box bench-a']
         vs.reset_cache_for_tests()
+
+
+class TestSafetyInHelp:
+    """`--help` ends with the command's safety class, where an agent that
+    did not load the skill still reads it."""
+
+    @pytest.mark.parametrize('argv,want', [
+        (('usb', 'usb3', 'cycle'), 'Safety: actuate.'),
+        (('scope', 'scope1', 'start'), 'Safety: actuate.'),
+        (('adc',), 'Safety: read.'),
+        (('update',), 'Safety: admin.'),
+        (('terminal',), 'Safety: interactive.'),
+    ])
+    def test_class_line(self, lager, argv, want):
+        result = lager(*argv, '--help')
+        assert result.exit_code == 0
+        assert want in ' '.join(result.stdout.split())
+
+    def test_note_follows_the_class(self, lager):
+        text = ' '.join(lager('usb', 'usb3', 'cycle', '--help').stdout.split())
+        assert 'ask even when the human asked for it' in text
+
+    def test_the_hook_is_removed_afterwards(self, lager):
+        before = click.Command.format_help
+        lager('adc', '--help')
+        assert click.Command.format_help is before

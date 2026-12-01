@@ -207,8 +207,9 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
         # Subcommand parsing and every command body run inside here.
         from .output import guard_prompts, note_json_flag
         from .agent.read_only import enforce_read_only
+        from .agent.safety import safety_in_help
         with _agent_error_translation(), guard_prompts(), note_json_flag(), \
-                enforce_read_only():
+                enforce_read_only(), safety_in_help():
             return super().invoke(ctx)
 
     def resolve_command(self, ctx, args):
