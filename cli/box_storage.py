@@ -983,6 +983,7 @@ def acquire_box_lock(
     poll=2.0,
     quiet=False,
     fail_open=False,
+    unreachable_exits=False,
 ):
     """Acquire the box lock for ``holder``.
 
@@ -1010,6 +1011,15 @@ def acquire_box_lock(
     import click
     import requests
 
+    def _die_unreachable():
+        from .errors import die
+        from . import exit_codes
+        where = ip if (box_name or ip) == ip else f"'{box_name}' at {ip}"
+        die(f"cannot reach box {where}.",
+            cause='The box did not accept a connection.',
+            fixes=[f'lager hello --box {box_name or ip}'],
+            exit_code=exit_codes.UNREACHABLE)
+
     # Every "is this lock ours?" below goes through holder_is_ours, the rule
     # the pre-command check uses too, so the two can no longer disagree.
     user = get_lager_user()
@@ -1035,10 +1045,14 @@ def acquire_box_lock(
             if pre_data.get('locked') and \
                     holder_is_ours(pre_data.get('user', ''), holder, user):
                 return ('already_ours', pre_data)
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as exc:
         # Unreachable for the GET; let the POST loop below produce the
         # canonical 'unreachable' result (or succeed if it was transient).
-        pass
+        # With unreachable_exits, a refused or timed-out connection ends the
+        # command now (see the POST below).
+        if unreachable_exits and isinstance(
+                exc, requests.exceptions.ConnectionError):
+            _die_unreachable()
 
     payload = {'user': holder, 'holder_type': holder_type}
     if ttl_seconds is None:
@@ -1055,11 +1069,16 @@ def acquire_box_lock(
             resp = requests.post(_lock_url(ip), json=payload, timeout=5, **_gateway_kwargs(ip))
             resp = _check_gateway(resp, ip)
         except requests.exceptions.RequestException as exc:
+            # With unreachable_exits, a box that refuses or never accepts the
+            # connection ends the command here with exit 4. Its own request
+            # would fail the same way, after the net list had timed out too.
+            # A slow reply (ReadTimeout) still falls through.
+            if unreachable_exits and isinstance(
+                    exc, requests.exceptions.ConnectionError):
+                _die_unreachable()
             if not quiet:
-                click.secho(
-                    f"Warning: box '{display}' did not answer the lock request: {exc}",
-                    fg='yellow', err=True,
-                )
+                from .output import warn
+                warn(f"Warning: box '{display}' did not answer the lock request: {exc}")
             # Unreachable - fall through with no lock held; the actual command
             # will fail on its own with a clearer error.
             return ('unreachable', None)
@@ -1850,6 +1869,7 @@ def auto_lock_acquire_for_command(
     holder_type=None,
     heartbeat_interval=None,
     release_retry_seconds=0,
+    unreachable_exits=False,
 ):
     """Imperative variant of :func:`auto_lock_around_command` for commands
     whose destructive section sits inside a long, multi-branch function
@@ -1911,6 +1931,7 @@ def auto_lock_acquire_for_command(
         holder_type=resolved_type,
         ttl_seconds=resolved_ttl,
         wait_seconds=resolved_wait,
+        unreachable_exits=unreachable_exits,
     )
 
     should_release = (state == 'acquired')

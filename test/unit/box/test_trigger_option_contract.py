@@ -377,7 +377,7 @@ def test_dac_sends_the_top_of_the_range_to_the_box():
 def test_dac_refuses_a_voltage_no_supported_dac_can_output():
     """The old 0-10 V check matched no instrument, so 6 V failed deeper down."""
     result, sent = _dac(["dac1", "6.0"])
-    assert result.exit_code == 1
+    assert result.exit_code == 2  # usage
     assert "between 0.0 and 5.0 V" in result.output
     assert sent == []
 

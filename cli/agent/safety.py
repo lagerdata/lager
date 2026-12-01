@@ -451,7 +451,11 @@ SAFETY = _build()
 
 #: Commands whose class depends on their arguments.
 NOTES = {
-    'uart': 'reads; `--send` writes to the device (actuate)',
+    'uart': 'reads; `--send` writes to the device (actuate). With no uart-role net, it scans the box serial ports instead: do not run it to probe',
+    'gpi': 'on a LabJack, sets the pin to an input, which stops a level `gpo` drives on it',
+    'scope stream capture': 'needs a running stream: `scope stream start` is actuate, ask first. `--output` is a path on the box',
+    'usb cycle': "cuts power to the port, and the hub can power the box's own instruments",
+    'usb disable': "cuts power to the port, and the hub can power the box's own instruments",
     'debug gdbserver': '`--rtt` alone only reads, but starting the server can halt or reset the target',
     'supply voltage': 'reads with no value',
     'supply current': 'reads with no value',

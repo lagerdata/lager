@@ -188,6 +188,14 @@ envelope:
            "lager_version": "0.64.0"}}
 ```
 
+Some warnings do not stop the command, such as a box that runs an older
+version than the CLI. Each of these is one JSON object on its own stderr line:
+
+```json
+{"warning": {"message": "[warning] Box bench-1 is on lager 0.60.0; CLI is on 0.68.0. ...",
+             "fixes": ["lager update --box bench-1"]}}
+```
+
 Text output does not change. A command that has no JSON form writes text in
 JSON mode.
 

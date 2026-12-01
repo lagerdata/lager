@@ -79,12 +79,11 @@ def check_and_warn(box_ip: str, box_name: str | None = None) -> None:
             # fail silent here (unreachable boxes still skip quietly: the
             # command itself will produce its own error).
             display = box_name or box_ip
-            print(
-                f'\n[warning] Box {display} does not report a version on its '
+            _warn(
+                f'[warning] Box {display} does not report a version on its '
                 f':9000 API — it is likely running an image too old for this '
-                f'CLI.\n          Some commands may fail. To update the box:\n'
-                f'          lager update --box {display}\n',
-                file=sys.stderr,
+                f'CLI.\n          Some commands may fail. To update the box:',
+                display,
             )
             return
         if r.status_code != 200:
@@ -115,12 +114,22 @@ def check_and_warn(box_ip: str, box_name: str | None = None) -> None:
     # Same major, CLI ahead by one or more minor versions → warn.
     if cli_major == box_major and cli_minor > box_minor:
         display = box_name or box_ip
-        msg = (
-            f'\n[warning] Box {display} is on lager {box_version}; CLI is on {cli_version}.\n'
-            f'          Some commands may behave unexpectedly. To update the box:\n'
-            f'          lager update --box {display}\n'
+        _warn(
+            f'[warning] Box {display} is on lager {box_version}; CLI is on {cli_version}.\n'
+            f'          Some commands may behave unexpectedly. To update the box:',
+            display,
         )
-        print(msg, file=sys.stderr)
+
+
+def _warn(message: str, display: str) -> None:
+    """Print the skew warning: a blank-line-framed block on a terminal, or
+    one JSON line in JSON mode, so an agent's stderr stays parseable."""
+    from ..output import errors_as_json, warn
+    fix = f'lager update --box {display}'
+    if errors_as_json():
+        warn(' '.join(message.split()), fixes=[fix])
+    else:
+        print(f'\n{message}\n          {fix}\n', file=sys.stderr)
 
 
 def reset_cache_for_tests() -> None:

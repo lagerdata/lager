@@ -38,7 +38,43 @@ def _is_number(token: str) -> bool:
     return True
 
 
-@click.command(name="dac", cls=NetCommand, help="Set or read DAC output voltage")
+#: No supported DAC goes past 5 V: the LabJack T7 and the MCC USB-202 take
+#: 0-5 V and the LabJack U3 0.04-4.95 V. The box refuses a value inside this
+#: range that the net's own instrument cannot output.
+DAC_MIN_VOLTAGE, DAC_MAX_VOLTAGE = 0.0, 5.0
+
+
+def _parse_voltage(voltage: str) -> float:
+    """VOLTAGE as a float, or exit 2 (usage) with the error envelope."""
+    from ...errors import die
+    from ... import exit_codes
+    usage = "lager dac [NET_NAME] [VOLTAGE] --box <BOX>"
+    if voltage.startswith("--"):
+        die(f"No such option: {voltage}", fixes=["lager dac --help"],
+            exit_code=exit_codes.USAGE)
+    try:
+        value = float(voltage)
+    except ValueError:
+        die(f"'{voltage}' is not a valid voltage value",
+            cause="VOLTAGE must be a number, e.g. 3.3.", fixes=[usage],
+            exit_code=exit_codes.USAGE)
+    if not DAC_MIN_VOLTAGE <= value <= DAC_MAX_VOLTAGE:
+        # A read of an output at 0 V can come back a few microvolts below
+        # zero, so a set back to that reading lands here.
+        near_zero = -0.01 <= value < 0
+        die(f"Voltage must be between {DAC_MIN_VOLTAGE} and {DAC_MAX_VOLTAGE} V, "
+            f"got {value:g} V",
+            cause=("A read at 0 V can show a few microvolts below zero; "
+                   "set 0 instead." if near_zero else None),
+            fixes=["lager dac [NET_NAME] 0 --box <BOX>"] if near_zero else None,
+            exit_code=exit_codes.USAGE)
+    return value
+
+
+# ignore_unknown_options: `lager dac dac1 -0.5` passes -0.5 as the voltage,
+# for the range check to refuse, instead of failing as an unknown option.
+@click.command(name="dac", cls=NetCommand, help="Set or read DAC output voltage",
+               context_settings={"ignore_unknown_options": True})
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
@@ -54,6 +90,11 @@ def dac(ctx, box, netname, voltage, as_json):
     # Use provided netname, or fall back to default if not provided
     if netname is None:
         netname = get_default_net(ctx, 'dac')
+
+    # A bad value is a usage error even when the box is down: check it before
+    # the box is contacted when both arguments are given.
+    if voltage is not None:
+        _parse_voltage(voltage)
 
     box_ip = resolve_box_locked(ctx, box, 'dac')
     # `lager dac 3.3` with a default DAC net: 3.3 is the voltage, not a net.
@@ -71,30 +112,8 @@ def dac(ctx, box, netname, voltage, as_json):
     if validate_net_exists(ctx, box_ip, netname, DAC_ROLE) is None:
         return
 
-    # Validate voltage if provided
     if voltage is not None:
-        if voltage.strip() == "":
-            click.secho("Error: Voltage argument cannot be empty", fg='red', err=True)
-            click.secho("Usage: lager dac [NET_NAME] [VOLTAGE]", err=True)
-            ctx.exit(1)
-
-        # Try to parse as float
-        try:
-            voltage_float = float(voltage)
-        except ValueError:
-            click.secho(f"Error: '{voltage}' is not a valid voltage value", fg='red', err=True)
-            click.secho("Voltage must be a number (e.g., 3.3, 5.0)", err=True)
-            ctx.exit(1)
-
-        # No supported DAC goes past 5 V: the LabJack T7 and the MCC USB-202
-        # take 0-5 V and the LabJack U3 0.04-4.95 V. The box refuses a value
-        # inside this range that the net's own instrument cannot output.
-        DAC_MIN_VOLTAGE, DAC_MAX_VOLTAGE = 0.0, 5.0
-        if voltage_float < DAC_MIN_VOLTAGE or voltage_float > DAC_MAX_VOLTAGE:
-            click.secho(f"Error: Voltage must be between {DAC_MIN_VOLTAGE} and {DAC_MAX_VOLTAGE} V, got {voltage_float} V", fg='red', err=True)
-            ctx.exit(1)
-
-    if voltage is not None:
+        voltage_float = _parse_voltage(voltage)
         result = post_net_command(ctx, box_ip, netname, "set", role="dac",
                                   quiet=True, value=voltage_float)
         value = float(result.get("value"))
