@@ -60,6 +60,8 @@ _READ = _paths('''
     ble scan
     ble-sniffer
     ble-sniffer capture
+    ble-sniffer rssi
+    ble-sniffer scan
     ble-sniffer status
     blufi scan
     blufi status
