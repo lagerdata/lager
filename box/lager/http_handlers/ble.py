@@ -33,6 +33,7 @@ import collections
 import concurrent.futures
 import contextlib
 import logging
+import os
 import re
 import threading
 import time
@@ -997,6 +998,56 @@ _SESSION_OPERATION_ACTIONS = frozenset(
 )
 
 
+def handle_command(data):
+    """One /ble/command request body: (response body, HTTP status).
+
+    The Box's route answers with this, and so does the macOS host agent's
+    (``lager.host.ble_rpc``) for a container whose Bluetooth is on the host.
+    """
+    try:
+        data = data if isinstance(data, dict) else {}
+        action = data.get("action")
+        params = data.get("params") or {}
+
+        if action not in _VALID_ACTIONS:
+            return {
+                "success": False,
+                "error": (
+                    "action (scan|info|connect|disconnect|read|write|"
+                    "notify|pair|session_open|session_pair|session_read|"
+                    "session_write|session_notify_start|session_notify_poll|"
+                    "session_notify_stop|session_close) is required"
+                ),
+            }, 400
+
+        if action in _SESSION_OPERATION_ACTIONS:
+            adapter_guard = contextlib.nullcontext()
+        else:
+            adapter_guard = bt_adapter_lock
+        try:
+            with adapter_guard:
+                result = _ACTIONS[action](params)
+        except BleSessionConflict as e:
+            return {"success": False, "error": str(e)}, 409
+        except ValueError as e:
+            return {"success": False, "error": str(e)}, 400
+        except Exception as e:
+            # bleak errors (adapter off, device unreachable, connect
+            # timeout) are hardware errors, not server bugs.
+            logger.exception("[HTTP] /ble/command %s failed", action)
+            return {
+                "success": False,
+                "error": bluez_unavailable_hint(e) or "BLE error: %s" % e,
+            }, 502
+
+        logger.info("[HTTP] /ble/command %s ok", action)
+        return {"success": True, "action": action, **result}, 200
+
+    except Exception as e:
+        logger.exception("[HTTP] /ble/command unexpected error")
+        return {"success": False, "error": str(e)}, 500
+
+
 def register_ble_routes(app: Flask) -> None:
     """Register the /ble/command route on the Flask app."""
 
@@ -1011,47 +1062,13 @@ def register_ble_routes(app: Flask) -> None:
         """
         try:
             data = request.get_json() or {}
-            action = data.get("action")
-            params = data.get("params") or {}
-
-            if action not in _VALID_ACTIONS:
-                return jsonify(
-                    {
-                        "success": False,
-                        "error": (
-                            "action (scan|info|connect|disconnect|read|write|"
-                            "notify|pair|session_open|session_pair|session_read|"
-                            "session_write|session_notify_start|session_notify_poll|"
-                            "session_notify_stop|session_close) is required"
-                        ),
-                    }
-                ), 400
-
-            if action in _SESSION_OPERATION_ACTIONS:
-                adapter_guard = contextlib.nullcontext()
-            else:
-                adapter_guard = bt_adapter_lock
-            try:
-                with adapter_guard:
-                    result = _ACTIONS[action](params)
-            except BleSessionConflict as e:
-                return jsonify({"success": False, "error": str(e)}), 409
-            except ValueError as e:
-                return jsonify({"success": False, "error": str(e)}), 400
-            except Exception as e:
-                # bleak errors (adapter off, device unreachable, connect
-                # timeout) are hardware errors, not server bugs.
-                logger.exception("[HTTP] /ble/command %s failed", action)
-                return jsonify(
-                    {
-                        "success": False,
-                        "error": bluez_unavailable_hint(e) or "BLE error: %s" % e,
-                    }
-                ), 502
-
-            logger.info("[HTTP] /ble/command %s ok", action)
-            return jsonify({"success": True, "action": action, **result})
-
         except Exception as e:
             logger.exception("[HTTP] /ble/command unexpected error")
             return jsonify({"success": False, "error": str(e)}), 500
+        if os.environ.get("LAGER_HOSTLINK") == "1":
+            # No Bluetooth in this container; the host agent has the adapter.
+            from lager.hostlink import ble_proxy
+            body, status = ble_proxy.forward("ble", data)
+        else:
+            body, status = handle_command(data)
+        return jsonify(body), status

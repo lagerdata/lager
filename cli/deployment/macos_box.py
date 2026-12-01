@@ -143,6 +143,13 @@ OPTIONAL_AGENT_REQUIREMENTS = (
     # in one install; unpinned, AVFoundation pulls a newer core.
     ("Webcams", "opencv-python-headless==4.10.0.84"),
     ("Webcams", " ".join(f"{name}>=10.3,<11" for name in PYOBJC_WEBCAM)),
+    # BLE and BluFi run in the agent: the Box image's bleak, which brings its
+    # own Core Bluetooth packages, the cipher BluFi negotiates with, and the
+    # Box image's Flask-SocketIO, which the handlers' package imports.
+    ("Bluetooth (BLE)", "bleak==0.22.2"),
+    ("Bluetooth (BLE)", "cryptography"),
+    ("Bluetooth (BLE)", "flask-socketio==5.3.5"),
+    ("Bluetooth (BLE)", "python-socketio==5.10.0"),
 )
 MIN_PYTHON = (3, 10)
 # The oscilloscope daemon does not build with an older Rust.

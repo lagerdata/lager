@@ -26,6 +26,10 @@ def ble():
 ADDRESS_NAME_RE = re.compile(r'\A([0-9A-F]{2}-){5}[0-9A-F]{2}\Z')
 # BLE address format: XX:XX:XX:XX:XX:XX (colon-separated) or XX-XX-XX-XX-XX-XX (dash-separated)
 BLE_ADDRESS_RE = re.compile(r'^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$')
+# What a Mac Box names a device by: macOS shows no Bluetooth address, only a
+# UUID of its own, which `lager ble scan` lists. The Box checks which applies.
+MACOS_DEVICE_UUID_RE = re.compile(
+    r'^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
 
 
 def check_name(device):
@@ -43,20 +47,23 @@ def _post_ble(ctx: click.Context, box_ip: str, action: str,
 
 def _validate_ble_address(ctx: click.Context, address: str) -> None:
     """Validate BLE address format."""
-    if not BLE_ADDRESS_RE.match(address):
+    if not (BLE_ADDRESS_RE.match(address) or MACOS_DEVICE_UUID_RE.fullmatch(address)):
         click.secho(f"Error: Invalid BLE address format: {address}", fg='red', err=True)
         click.secho("Expected format: XX:XX:XX:XX:XX:XX (e.g., 00:11:22:33:44:55)", err=True)
+        click.secho("On a Mac Box, use the device's UUID from `lager ble scan`.", err=True)
         ctx.exit(1)
 
 
 def _format_device_table(devices: list[dict], verbose: bool = False) -> str:
     """Format scan results in the same table shape the old impl printed."""
     lines = []
+    # 17 fits XX:XX:XX:XX:XX:XX; a Mac Box lists 36-character UUIDs.
+    width = max([17] + [len(d.get('address') or '') for d in devices])
     if verbose:
-        lines.append(f"{'Name':<20} {'Address':<17} {'RSSI':<6} {'UUIDs'}")
+        lines.append(f"{'Name':<20} {'Address':<{width}} {'RSSI':<6} {'UUIDs'}")
         lines.append("-" * 80)
     else:
-        lines.append(f"{'Name':<20} {'Address':<17} {'RSSI'}")
+        lines.append(f"{'Name':<20} {'Address':<{width}} {'RSSI'}")
         lines.append("-" * 50)
 
     for device in devices:
@@ -68,9 +75,9 @@ def _format_device_table(devices: list[dict], verbose: bool = False) -> str:
             uuids_str = ', '.join(str(u)[:8] + '...' for u in uuids[:3])
             if len(uuids) > 3:
                 uuids_str += f" (+{len(uuids)-3} more)"
-            lines.append(f"{name:<20} {address:<17} {rssi:<6} {uuids_str}")
+            lines.append(f"{name:<20} {address:<{width}} {rssi:<6} {uuids_str}")
         else:
-            lines.append(f"{name:<20} {address:<17} {rssi}")
+            lines.append(f"{name:<20} {address:<{width}} {rssi}")
 
     return '\n'.join(lines)
 
