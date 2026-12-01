@@ -51,7 +51,7 @@ def read_only_error(path, cls):
         f"Not allowed while {ENV} is set: lager {path}",
         cause=f'{ENV} allows only commands that read, and {what}.',
         fixes=[
-            'Ask a human to run this command.',
+            'Ask a human to run this command in their own shell, where LAGER_READ_ONLY is not set.',
             f'Or unset {ENV} for a session where changing the bench is allowed.',
         ],
         exit_code=exit_codes.READ_ONLY,

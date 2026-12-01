@@ -444,7 +444,8 @@ async def _record(duration, max_samples, netname):
             if not (state.get("acquiring") or state.get("rolling")):
                 raise CaptureError(
                     "the scope is stopped, so there is nothing to capture",
-                    hint=f"Start it first: lager scope {netname} stream start")
+                    hint=(f"Start it first: lager scope {netname} stream start. "
+                         "That starts the instrument, so an agent asks the human first."))
             await _ask(ws, {"command": "Subscribe"})
 
             deadline = loop.time() + duration

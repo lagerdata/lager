@@ -53,7 +53,14 @@ waiting.
 
 A request from the human for one specific action ("set VDD to 3.3 V", "run
 this script") is approval for that action only. A different value, another
-net, or an extra step needs its own approval.
+net, or an extra step needs its own approval. A step that another step needs
+first, such as `scope NET stream start` before `scope NET stream capture`, is
+an extra step.
+
+USB power is the exception: ask even when the human asked for it. The hub
+can power the box's own instruments, as well as the DUT. Before `usb NET
+disable` or `usb NET cycle`, check `lager instruments --box BOX --json` and
+say what is on that port and what loses power.
 
 Only some commands take `--yes`. `lager agent guide --topic commands` lists
 the options of each command. `lager python` has no `--yes`.
@@ -64,7 +71,13 @@ prompt.
 
 If `LAGER_READ_ONLY=1` is set, lager itself refuses every command that is
 not a read, including `lager python`, with exit 10. Do not unset it or work
-around it: tell the human which command you need and why.
+around it: tell the human which command you need and why. They must run it
+in their own shell, because a command run from this session (such as
+`! lager ...`) has the variable set too.
+
+If the nets have no net of the role a request needs (no `uart` net for a
+serial console), say so and stop. Do not probe with a bare command: `lager
+uart` with no net scans the box's serial ports.
 
 Respect the limits in the net metadata (`test_hints`, `purpose`). If a hint
 says "never above 3.6 V", do not ask for 5 V.

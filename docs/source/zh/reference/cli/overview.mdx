@@ -182,6 +182,13 @@ lager adc adc1
            "lager_version": "0.64.0"}}
 ```
 
+有些警告不会停止命令，例如 Box 运行的版本比 CLI 旧。每条这样的警告都是 stderr 上单独一行的一个 JSON 对象：
+
+```json
+{"warning": {"message": "[warning] Box bench-1 is on lager 0.60.0; CLI is on 0.68.0. ...",
+             "fixes": ["lager update --box bench-1"]}}
+```
+
 文本输出不变。没有 JSON 形式的命令在 JSON 模式下仍输出文本。
 
 ### 退出码

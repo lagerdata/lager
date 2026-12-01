@@ -108,8 +108,11 @@ def resolve_box_locked(
     ip, box_name = resolve_and_validate_box_with_name(ctx, box)
 
     if not os.getenv('LAGER_AUTO_LOCK_DISABLE'):
+        # A net command needs the box, so a box that will not accept a
+        # connection ends it here (exit 4) instead of after the net list and
+        # the command's own request have each timed out.
         release = auto_lock_acquire_for_command(
-            ip, box_name or ip, command_name,
+            ip, box_name or ip, command_name, unreachable_exits=True,
         )
         # Stash the release callable on the Click context so downstream code
         # (or test fixtures) can access it if needed. The atexit hook inside
@@ -346,11 +349,12 @@ def fetch_nets_checked(box_ip: str) -> tuple[list[dict], bool]:
 
     if connect_failures == 2 and box_ip not in _fetch_nets_unreachable_warned:
         _fetch_nets_unreachable_warned.add(box_ip)
-        click.secho(
+        from ..output import warn
+        warn(
             f"Warning: the box at {box_ip}:{NET_HTTP_PORT} did not answer the "
             f"net list — treating as no nets. Check network/Tailscale and that the "
             f"box is online and updated.",
-            fg="yellow", err=True,
+            fixes=[f"lager hello --box {box_ip}"],
         )
 
     return [], connect_failures < 2
@@ -454,11 +458,21 @@ def post_net_command(
         # output pass quiet=True -- `lager spi`, `lager dac`, `lager gpi` --
         # and those are exactly the commands a clamped clock or a refused
         # setting matters to. A box that sends no warnings adds no output.
+        from ..output import errors_as_json, warn
         for note in result.get("warnings") or []:
-            click.secho(f"[WARNING] {note}", fg="yellow", err=True)
+            warn(f"[WARNING] {note}")
         if not quiet:
             message = result.get("message", "Command executed")
-            click.echo(f"[OK] {message}")
+            if errors_as_json():
+                # JSON mode: the box's whole result, one object on stdout,
+                # for every command that leaves its output to this helper.
+                out = {"netname": netname, "action": action}
+                out.update({k: v for k, v in result.items()
+                            if k not in ("success", "warnings")})
+                out.setdefault("message", message)
+                click.echo(json.dumps(out, default=str))
+            else:
+                click.echo(f"[OK] {message}")
         return result
 
     error = result.get("error") or f"HTTP {resp.status_code}"
@@ -551,11 +565,21 @@ def post_box_command(
         # output pass quiet=True -- `lager spi`, `lager dac`, `lager gpi` --
         # and those are exactly the commands a clamped clock or a refused
         # setting matters to. A box that sends no warnings adds no output.
+        from ..output import errors_as_json, warn
         for note in result.get("warnings") or []:
-            click.secho(f"[WARNING] {note}", fg="yellow", err=True)
+            warn(f"[WARNING] {note}")
         if not quiet:
             message = result.get("message", "Command executed")
-            click.echo(f"[OK] {message}")
+            if errors_as_json():
+                # JSON mode: the box's whole result, one object on stdout,
+                # for every command that leaves its output to this helper.
+                out = {"action": action}
+                out.update({k: v for k, v in result.items()
+                            if k not in ("success", "warnings")})
+                out.setdefault("message", message)
+                click.echo(json.dumps(out, default=str))
+            else:
+                click.echo(f"[OK] {message}")
         return result
 
     error = result.get("error") or f"HTTP {resp.status_code}"
@@ -1086,7 +1110,8 @@ def validate_net_exists(
                        f"'{netname}' is unverified. Check network/Tailscale "
                        f"and that the box is online and updated.")
             if as_json:
-                echo_error_envelope(problem, exit_code=exit_codes.UNREACHABLE)
+                echo_error_envelope(problem, exit_code=exit_codes.UNREACHABLE,
+                                    fixes=[f"lager hello --box {box}"])
             else:
                 click.secho(f"Error: {problem}", fg='red', err=True)
             if exit_on_error:
@@ -1106,7 +1131,8 @@ def validate_net_exists(
                 exit_code=exit_codes.NOT_FOUND,
                 cause=(f"Available {what}: {', '.join(available)}" if available
                        else f"No {roles[0]} nets configured."),
-                fixes=[] if available else [f"Create one: {create}"],
+                fixes=([f"lager nets --box {box} --json"] if available
+                       else [f"Create one: {create}"]),
             )
         else:
             click.secho(f"Error: Net '{netname}' with role {shown} not found", fg='red', err=True)

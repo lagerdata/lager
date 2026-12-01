@@ -229,6 +229,25 @@ def echo_error_envelope(problem, **kwargs):
     click.echo(json.dumps(error_envelope(problem, **kwargs), default=str), err=True)
 
 
+def warn(message, *, fixes=None):
+    """Print a warning on stderr that does not stop the command.
+
+    In JSON mode (or under a command's own ``--json``) it is one JSON line,
+    ``{"warning": {"message": ..., "fixes": [...]}}``, so every line a caller
+    reads from stderr parses as JSON next to the error envelope. Otherwise it
+    is the message in yellow, with each fix on its own line.
+    """
+    message = str(message).strip()
+    if errors_as_json():
+        click.echo(json.dumps({'warning': {'message': message,
+                                           'fixes': list(fixes or [])}},
+                              default=str), err=True)
+        return
+    click.secho(message, fg='yellow', err=True)
+    for fix in fixes or []:
+        click.echo(f'  {fix}', err=True)
+
+
 def input_required_error(prompt=None):
     """The LagerError for a value prompt nobody is there to answer."""
     from .errors import LagerError

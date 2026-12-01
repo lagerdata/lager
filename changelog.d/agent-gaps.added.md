@@ -14,3 +14,12 @@
   acquire|roll|trigger holdoff` now run when no value is given, because they
   only read. `lager solar` stays refused: the box turns the simulator on even
   to read it.
+
+- **Warnings are JSON lines in JSON mode.** A warning that does not stop the
+  command (an older box version, a box that did not answer the lock request
+  or the net list, a note from the instrument) prints as one
+  `{"warning": {"message", "fixes"}}` line on stderr instead of text.
+
+- **A net command result is JSON in JSON mode.** Commands that printed
+  `[OK] <message>`, such as `lager scope <net> acquire` and the other scope
+  settings, print the box's result as one JSON object instead.

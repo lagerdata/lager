@@ -488,3 +488,216 @@ def test_bare_lager_without_a_terminal_prints_help_not_the_repl(lager, monkeypat
     result = lager()
     assert result.exit_code == 0
     assert 'Usage:' in result.output
+
+
+# ---------------------------------------------------------------------------
+# Found on a real bench box: JSON on every line, usage exits, fast failure
+# ---------------------------------------------------------------------------
+
+def _json_lines(text):
+    """Every non-blank line of ``text``, each parsed as JSON."""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+class TestWarn:
+    def test_text_mode_is_a_yellow_line(self):
+        @click.command()
+        def cmd():
+            output.warn('Warning: slow box', fixes=['lager hello --box b'])
+
+        result = CliRunner().invoke(cmd, [])
+        assert 'Warning: slow box' in result.stderr
+        assert 'lager hello --box b' in result.stderr
+
+    def test_json_mode_is_one_json_line(self):
+        output.set_mode('json')
+
+        @click.command()
+        def cmd():
+            output.warn('Warning: slow box', fixes=['lager hello --box b'])
+
+        result = CliRunner().invoke(cmd, [])
+        assert _json_lines(result.stderr) == [
+            {'warning': {'message': 'Warning: slow box',
+                         'fixes': ['lager hello --box b']}}]
+
+
+class TestNetCommandResultInJsonMode:
+    """A command that leaves its output to post_net_command (`scope NET
+    acquire`, scope settings, i2c/spi config) prints the box's result as one
+    JSON object in JSON mode, not "[OK] <message>"."""
+
+    @pytest.fixture
+    def scope_box(self, fake_box):
+        fake_box.net('scope1', 'scope', instrument='picoscope')
+        fake_box.answer = lambda url, body: {
+            'success': True, 'message': 'Acquisition normal', 'value': 'normal',
+            'warnings': ['count ignored in normal mode'],
+        }
+        return fake_box
+
+    @pytest.mark.parametrize('prefix', [('--output', 'json'), ()])
+    def test_json_mode_prints_the_result(self, lager, scope_box, monkeypatch, prefix):
+        if not prefix:
+            monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        result = lager(*prefix, 'scope', 'scope1', 'acquire', '--box', 'bench-a')
+        assert result.exit_code == 0, result.output
+        assert _json_lines(result.stdout) == [{
+            'netname': 'scope1', 'action': 'get_acquire',
+            'message': 'Acquisition normal', 'value': 'normal'}]
+        assert _json_lines(result.stderr) == [{'warning': {
+            'message': '[WARNING] count ignored in normal mode', 'fixes': []}}]
+
+    def test_text_mode_keeps_the_ok_line(self, lager, scope_box):
+        result = lager('scope', 'scope1', 'acquire', '--box', 'bench-a')
+        assert result.exit_code == 0
+        assert result.stdout.strip() == '[OK] Acquisition normal'
+        assert '[WARNING] count ignored in normal mode' in result.stderr
+
+
+class TestDacValue:
+    """A bad dac value is a usage error (exit 2) checked on the CLI, before
+    anything reaches the box, and a negative number is a value, not an
+    option."""
+
+    @pytest.fixture
+    def dac_box(self, fake_box):
+        fake_box.net('dac1', 'dac')
+        return fake_box
+
+    @pytest.mark.parametrize('value,problem', [
+        ('99', 'between 0.0 and 5.0 V, got 99 V'),
+        ('-0.5', 'got -0.5 V'),
+        ('-2.26e-05', 'got -2.26e-05 V'),
+        ('abc', "'abc' is not a valid voltage value"),
+        ('--jsno', 'No such option: --jsno'),
+    ])
+    def test_bad_value_exits_usage(self, lager, dac_box, value, problem):
+        result = lager('--output', 'json', 'dac', 'dac1', value, '--box', 'bench-a')
+        assert result.exit_code == exit_codes.USAGE
+        env = _envelope(result.stderr)
+        assert env['code'] == 'usage'
+        assert problem in env['problem']
+        assert dac_box.posts == []
+
+    def test_a_reading_just_below_zero_suggests_zero(self, lager, dac_box):
+        result = lager('--output', 'json', 'dac', 'dac1', '-2.26e-05', '--box', 'bench-a')
+        env = _envelope(result.stderr)
+        assert 'set 0 instead' in env['cause']
+        assert env['fixes'] == ['lager dac [NET_NAME] 0 --box <BOX>']
+
+    def test_text_mode_error_line(self, lager, dac_box):
+        result = lager('dac', 'dac1', '99', '--box', 'bench-a')
+        assert result.exit_code == exit_codes.USAGE
+        assert 'Error: Voltage must be between 0.0 and 5.0 V, got 99 V' in result.stderr
+
+    def test_negative_value_is_refused_by_read_only(self, lager, dac_box, monkeypatch):
+        monkeypatch.setenv('LAGER_READ_ONLY', '1')
+        result = lager('--output', 'json', 'dac', 'dac1', '-0.5', '--box', 'bench-a')
+        assert result.exit_code == exit_codes.READ_ONLY
+        assert dac_box.posts == []
+
+    def test_in_range_value_is_sent(self, lager, dac_box):
+        dac_box.answer = lambda url, body: {'success': True, 'value': 1.0}
+        result = lager('dac', 'dac1', '1.0', '--box', 'bench-a', '--json')
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)['voltage'] == 1.0
+        assert dac_box.last['params'] == {'value': 1.0}
+
+
+class TestNotFoundFixes:
+    def test_missing_net_with_others_suggests_the_net_list(self, monkeypatch):
+        import cli.core.net_helpers as nh
+        monkeypatch.setattr(nh, 'fetch_nets_checked',
+                            lambda box: ([{'name': 'psu1', 'role': 'power-supply'}], True))
+        output.set_mode('json')
+
+        @click.command()
+        @click.pass_context
+        def cmd(ctx):
+            nh.validate_net_exists(ctx, '10.0.0.1', 'psu9', 'power-supply')
+
+        env = _envelope(CliRunner().invoke(cmd, []).stderr)
+        assert env['fixes'] == ['lager nets --box 10.0.0.1 --json']
+
+    def test_unreachable_suggests_hello(self, monkeypatch):
+        import cli.core.net_helpers as nh
+        monkeypatch.setattr(nh, 'fetch_nets_checked', lambda box: ([], False))
+        output.set_mode('json')
+
+        @click.command()
+        @click.pass_context
+        def cmd(ctx):
+            nh.validate_net_exists(ctx, '10.0.0.1', 'psu9', 'power-supply')
+
+        env = _envelope(CliRunner().invoke(cmd, []).stderr)
+        assert env['fixes'] == ['lager hello --box 10.0.0.1']
+
+
+class TestLockRequestToADeadBox:
+    """With unreachable_exits (net commands), a box that will not accept a
+    connection ends the command at the lock request with exit 4. A slow
+    reply, or a caller without the flag, carries on unlocked as before."""
+
+    def _lock(self, monkeypatch, exc, **kwargs):
+        import requests
+        import cli.box_storage as bs
+
+        def fail(*a, **k):
+            raise exc
+        monkeypatch.setattr(requests, 'get', fail)
+        monkeypatch.setattr(requests, 'post', fail)
+        monkeypatch.setattr(bs, '_gateway_kwargs', lambda ip: {})
+
+        @click.command()
+        def cmd():
+            click.echo(repr(bs.acquire_box_lock('192.0.2.1', 'bench-a', 'me', **kwargs)))
+
+        return CliRunner().invoke(cmd, [])
+
+    def test_connect_failure_exits_unreachable(self, monkeypatch):
+        import requests
+        output.set_mode('json')
+        result = self._lock(monkeypatch, requests.ConnectTimeout('no route'),
+                            unreachable_exits=True)
+        assert result.exit_code == exit_codes.UNREACHABLE
+        env = _envelope(result.stderr)
+        assert env['problem'] == "cannot reach box 'bench-a' at 192.0.2.1."
+        assert env['fixes'] == ['lager hello --box bench-a']
+
+    def test_read_timeout_carries_on(self, monkeypatch):
+        import requests
+        output.set_mode('json')
+        result = self._lock(monkeypatch, requests.ReadTimeout('slow'),
+                            unreachable_exits=True)
+        assert result.exit_code == 0
+        assert "('unreachable', None)" in result.stdout
+        (line,) = _json_lines(result.stderr)
+        assert 'did not answer the lock request' in line['warning']['message']
+
+    def test_without_the_flag_carries_on(self, monkeypatch):
+        import requests
+        result = self._lock(monkeypatch, requests.ConnectionError('refused'))
+        assert result.exit_code == 0
+        assert "('unreachable', None)" in result.stdout
+        assert 'Warning:' in result.stderr
+
+
+class TestVersionSkewInJsonMode:
+    def test_skew_warning_is_one_json_line(self, monkeypatch, capsys):
+        import requests
+        import cli.core.version_skew as vs
+        import cli.box_storage as bs
+        vs.reset_cache_for_tests()
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = b'{"version": "0.1.0"}'
+        monkeypatch.setattr(vs.requests, 'get', lambda *a, **k: resp)
+        monkeypatch.setattr(bs, 'check_gateway_status', lambda r, ip: (r, None))
+        monkeypatch.setattr('cli.__version__', '0.67.0')
+        output.set_mode('json')
+        vs.check_and_warn('192.0.2.1', 'bench-a')
+        (line,) = _json_lines(capsys.readouterr().err)
+        assert line['warning']['message'].startswith('[warning] Box bench-a is on lager 0.1.0')
+        assert line['warning']['fixes'] == ['lager update --box bench-a']
+        vs.reset_cache_for_tests()
