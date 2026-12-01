@@ -73,7 +73,12 @@ def _slug(address: str) -> str:
 
 
 def _paths(address: str) -> dict:
-    base = os.path.join(state_dir(), _slug(address))
+    # _slug already leaves no separator or dot; the containment check stays
+    # in this function so that code scanning sees it (box/lager/util/paths.py).
+    root = os.path.normpath(state_dir())
+    base = os.path.normpath(os.path.join(root, _slug(address)))
+    if not base.startswith(root + os.sep):
+        raise RigolDaemonError("not a usable instrument address: %r" % address)
     return {
         "state": base + ".json",
         "lock": base + ".lock",
