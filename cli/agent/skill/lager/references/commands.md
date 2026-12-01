@@ -89,10 +89,12 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## ble-sniffer
 
-- `lager ble-sniffer [NET_NAME]` · **read** -- Capture Bluetooth LE radio traffic to pcap with a sniffer net. Options: `--box`.
+- `lager ble-sniffer [NET_NAME]` · **read** -- Capture Bluetooth LE radio traffic to pcap, list advertising devices, or measure RSSI, with a sniffer net. Options: `--box`.
 - `lager ble-sniffer [NET_NAME] capture` · **read** · JSON -- Capture Bluetooth LE traffic for a fixed time to a pcap file. Options: `--box`, `--coded`, `--duration`, `--follow`, `--follow-by-name`, `--keep`, `--only-advertising`, `--out`, `--public`, `--random`, `--rssi-cut-off`.
+- `lager ble-sniffer [NET_NAME] rssi` · **read** · JSON -- Measure the RSSI of each advertising device for a fixed time. Options: `--address`, `--box`, `--channel`, `--duration`.
+- `lager ble-sniffer [NET_NAME] scan` · **read** · JSON -- List the devices that advertise, with what they advertise. Options: `--address`, `--box`, `--channel`, `--duration`.
 - `lager ble-sniffer [NET_NAME] status` · **read** · JSON -- Show the sniffer's serial port and whether it is busy. Options: `--box`.
-- `lager ble-sniffer [NET_NAME] stop` · **actuate** · JSON -- Stop the capture on the sniffer. Options: `--box`.
+- `lager ble-sniffer [NET_NAME] stop` · **actuate** · JSON -- Stop the capture, scan or RSSI measurement on the sniffer. Options: `--box`.
 
 ## blufi
 
