@@ -15,7 +15,7 @@ Linux net stores, plus one only a Mac has:
     avfoundation:<unique ID>                 # any camera, the built-in one too
 
 A USB camera's AVFoundation ID starts with its USB location ID (UVC cameras
-report ``0x<location><vid><pid>``), and the location is turned into the same
+report ``0x<location><vid><pid>``, the location without leading zeros), and the location is turned into the same
 port path a Linux Box records (``lager.host.darwin_scan.sysfs_name``).
 
 ``install`` points the Box's webcam service and lookups at this. Only the
@@ -33,7 +33,9 @@ logger = logging.getLogger(__name__)
 
 ADDRESS_PREFIX = "avfoundation:"
 CAPTURE_PREFIX = "avfoundation:"  # the service's device: "avfoundation:<index>"
-_UVC_ID = re.compile(r"0x([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})", re.IGNORECASE)
+# The location is written without its leading zeros (a BRIO on location
+# 0x01200000 is 0x1200000046d085e); the vendor and product are always 4 digits.
+_UVC_ID = re.compile(r"0x([0-9a-f]{1,8})([0-9a-f]{4})([0-9a-f]{4})", re.IGNORECASE)
 _MODEL_ID = re.compile(r"VendorID_(\d+)\s+ProductID_(\d+)")
 _VISA = re.compile(r"USB0::0x([0-9a-f]{4})::0x([0-9a-f]{4})::([^:]*)::INSTR", re.IGNORECASE)
 
@@ -59,7 +61,7 @@ def describe(devices):
         camera = dict(device, index=index, vid=None, pid=None, location=None, port_path=None)
         match = _UVC_ID.fullmatch(device.get("unique_id") or "")
         if match:
-            camera["location"] = match.group(1).lower()
+            camera["location"] = "%08x" % int(match.group(1), 16)
             camera["vid"], camera["pid"] = match.group(2).lower(), match.group(3).lower()
         model = _MODEL_ID.search(device.get("model") or "")
         if model:
