@@ -262,6 +262,79 @@ class TestValidateNetExists:
         assert any('lager nets add' in fix for fix in env['fixes'])
 
 
+class TestNetCommandHardwareFailure:
+    """A net command whose instrument fails on the box (the box answers 502)
+    is still a JSON envelope, not a bare "Error:" line, in JSON mode."""
+
+    @pytest.fixture
+    def broken_adc(self, fake_box):
+        fake_box.net('adc1', 'adc')
+        fake_box.status = 502
+        fake_box.answer = lambda url, body: {
+            'success': False,
+            'error': 'Hardware error: LabJack T7 not found on USB',
+        }
+        return fake_box
+
+    @pytest.mark.parametrize('argv', [
+        ('--output', 'json', 'adc', 'adc1', '--box', 'bench-a'),
+        ('adc', 'adc1', '--box', 'bench-a', '--json'),
+    ])
+    def test_json_mode_gets_the_envelope(self, lager, broken_adc, argv):
+        result = lager(*argv)
+        assert result.exit_code == exit_codes.FAILURE
+        assert result.stdout == ''
+        env = _envelope(result.stderr)
+        assert env['code'] == 'failure'
+        assert 'LabJack T7 not found on USB' in env['problem']
+
+    def test_text_mode_keeps_the_error_line(self, lager, broken_adc):
+        result = lager('adc', 'adc1', '--box', 'bench-a')
+        assert result.exit_code == exit_codes.FAILURE
+        assert 'Error: Hardware error: LabJack T7 not found on USB' in result.stderr
+
+
+class TestLocalJsonFlagErrors:
+    """A command's own `--json` makes its errors envelopes too, without
+    turning prompts off the way JSON output mode does."""
+
+    def test_errors_as_json_follows_the_mode(self):
+        assert not output.errors_as_json()
+        output.set_mode('json')
+        assert output.errors_as_json()
+
+    def test_a_set_json_flag_is_noted_and_prompts_stay_on(self):
+        @click.command()
+        @click.option('--json', 'as_json', is_flag=True)
+        def cmd(as_json):
+            click.echo(f'{output.errors_as_json()} {output.prompts_allowed()}')
+
+        with output.note_json_flag():
+            assert CliRunner().invoke(cmd, ['--json']).output.strip() == 'True True'
+
+    def test_an_unset_json_flag_is_not_noted(self):
+        @click.command()
+        @click.option('--json', 'as_json', is_flag=True)
+        def cmd(as_json):
+            click.echo(str(output.errors_as_json()))
+
+        with output.note_json_flag():
+            assert CliRunner().invoke(cmd, []).output.strip() == 'False'
+
+    def test_the_hook_is_removed_afterwards(self):
+        before = click.Command.invoke
+        with output.note_json_flag():
+            assert click.Command.invoke is not before
+        assert click.Command.invoke is before
+
+    def test_a_lager_error_after_a_local_json_flag_is_an_envelope(self, lager, fake_box):
+        # validate_net_exists runs before the command's own JSON branch.
+        result = lager('adc', 'nosuch', '--box', 'bench-a', '--json')
+        assert result.exit_code == exit_codes.NOT_FOUND
+        assert result.stdout == ''
+        assert _envelope(result.stderr)['code'] == 'not_found'
+
+
 # ---------------------------------------------------------------------------
 # Confirmations
 # ---------------------------------------------------------------------------

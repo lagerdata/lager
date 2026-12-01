@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING
 import click
 from texttable import Texttable
 
+from .. import exit_codes
+
 if TYPE_CHECKING:
     from typing import Any, Callable
 
@@ -253,22 +255,43 @@ def echo_box_request_failure(box_ip: str, exc, timeout=None) -> None:
     (connection refused/reset, connect timeout) is a genuine
     can't-reach-the-box condition.
     """
+    problem, _ = box_request_failure(box_ip, exc, timeout=timeout)
+    click.secho(f"Error: {problem}", fg="red", err=True)
+
+
+def box_request_failure(box_ip: str, exc, timeout=None) -> tuple[str, int]:
+    """The diagnosis :func:`echo_box_request_failure` prints, and its exit code.
+
+    A read timeout exits ``TIMEOUT`` (5); anything else is ``UNREACHABLE`` (4).
+    """
     import requests
 
     if isinstance(exc, requests.ReadTimeout):
         after = f" within {timeout:g}s" if timeout else ""
-        click.secho(
-            f"Error: the box at {box_ip}:{NET_HTTP_PORT} accepted the request "
+        return (
+            f"the box at {box_ip}:{NET_HTTP_PORT} accepted the request "
             f"but did not answer{after}. The operation can be slow and can still "
             f"complete on the box; try again in a moment.",
-            fg="red", err=True,
+            exit_codes.TIMEOUT,
         )
-    else:
-        click.secho(
-            f"Error: cannot reach box at {box_ip}:{NET_HTTP_PORT}. "
-            f"Check network/Tailscale and that the box is online and updated.",
-            fg="red", err=True,
-        )
+    return (
+        f"cannot reach box at {box_ip}:{NET_HTTP_PORT}. "
+        f"Check network/Tailscale and that the box is online and updated.",
+        exit_codes.UNREACHABLE,
+    )
+
+
+#: How a failed ``/net/command`` HTTP status maps to an exit code (see
+#: cli.exit_codes). The box sends 404 for an unknown net, 400 for a bad value
+#: or action, 501 for a role its image does not serve, and 504 when a custom
+#: driver timed out. Anything else (502 hardware error, 500, 409 busy, 503
+#: driver unavailable) is a plain failure.
+_NET_COMMAND_STATUS_EXIT = {
+    404: exit_codes.NOT_FOUND,
+    400: exit_codes.USAGE,
+    501: exit_codes.NOT_SUPPORTED,
+    504: exit_codes.TIMEOUT,
+}
 
 
 # Boxes we've already warned about being unreachable during a net listing;
@@ -402,26 +425,29 @@ def post_net_command(
     from ..gateway_auth import auth_headers_for_box
     from ..box_storage import _check_gateway
 
+    from ..errors import die
+
+    # Every failure below goes through die(): styled "Error: ..." on a
+    # terminal, the one-line JSON envelope in JSON output mode, and an exit
+    # code that names the failure. die() raises SystemExit, which no caller's
+    # broad `except Exception` swallows.
     url = f"http://{box_addr}:{NET_HTTP_PORT}/net/command"
     try:
         resp = requests.post(url, json=payload, timeout=http_timeout,
                              headers=auth_headers_for_box(box_addr))
         resp = _check_gateway(resp, box_addr)
     except (requests.ConnectionError, requests.Timeout) as e:
-        echo_box_request_failure(box_addr, e, timeout=http_timeout)
-        raise SystemExit(1)
+        problem, code = box_request_failure(box_addr, e, timeout=http_timeout)
+        die(problem, exit_code=code)
     except requests.RequestException as e:
-        click.secho(f"Error: request to box failed: {e}", fg="red", err=True)
-        raise SystemExit(1)
+        die(f"request to box failed: {e}", exit_code=exit_codes.UNREACHABLE)
 
     try:
         result = resp.json()
     except ValueError:
-        click.secho(
-            f"Error: box returned a non-JSON response (HTTP {resp.status_code}).",
-            fg="red", err=True,
-        )
-        raise SystemExit(1)
+        die(f"box returned a non-JSON response (HTTP {resp.status_code}).")
+    if not isinstance(result, dict):
+        die(f"box returned an unexpected response (HTTP {resp.status_code}).")
 
     if resp.status_code == 200 and result.get("success"):
         # Outside the `quiet` guard on purpose. Callers that format their own
@@ -436,15 +462,15 @@ def post_net_command(
         return result
 
     error = result.get("error") or f"HTTP {resp.status_code}"
+    code = _NET_COMMAND_STATUS_EXIT.get(resp.status_code, exit_codes.FAILURE)
     if resp.status_code == 501:
-        click.secho(
-            f"Error: {error}. This box image does not support the "
+        die(
+            f"{error}. This box image does not support the "
             f"'/net/command' path for this net; update the box.",
-            fg="red", err=True,
+            exit_code=code,
+            fixes=[f"lager update --box {box_addr}"],
         )
-    else:
-        click.secho(f"Error: {error}", fg="red", err=True)
-    raise SystemExit(1)
+    die(str(error), exit_code=code)
 
 
 # The box host has no BlueZ, so bleak's D-Bus call for org.bluez fails. A box
@@ -1052,8 +1078,8 @@ def validate_net_exists(
         # "net not found" — and then telling the user to create a net that
         # already exists on the box — points the diagnosis at the wrong thing.
         from .. import exit_codes
-        from ..output import resolve_mode, echo_error_envelope
-        as_json = resolve_mode() == 'json'
+        from ..output import errors_as_json, echo_error_envelope
+        as_json = errors_as_json()
 
         if not reachable:
             problem = (f"cannot reach box at {box}:{NET_HTTP_PORT}, so net "

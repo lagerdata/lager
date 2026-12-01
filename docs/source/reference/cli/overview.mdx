@@ -241,9 +241,19 @@ exits with code 10 before it does anything. That includes `lager python`,
 because a script can change the bench. `lager agent guide --topic commands`
 shows which commands read.
 
-Two commands depend on their options. `lager supply <net> voltage` and
-`lager supply <net> current` read when you give no value. `lager uart` reads,
-but with `--send`, `--interactive`, or `--force` it is refused.
+Some commands depend on their arguments. These commands read when you give no
+value:
+
+- `lager supply <net> voltage` and `current`
+- `lager dac <net>`
+- `lager battery <net>` with `soc`, `voc`, `mode`, `model`, `capacity`,
+  `current-limit`, `ocp`, `ovp`, `batt-full`, or `batt-empty`
+- `lager eload <net>` with `cc`, `cv`, `cr`, or `cp`
+- `lager scope <net>` with `acquire`, `roll`, or `trigger holdoff`
+
+`lager solar` is refused even with no value. The box turns the simulator on to
+read it. `lager uart` reads, but with `--send`, `--interactive`, or `--force` it
+is refused.
 
 Use it for an AI agent session that must not change the bench. `--help` and
 `--version` still work.

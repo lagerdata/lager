@@ -226,7 +226,15 @@ AI 智能体必须先获得人的批准，才能添加 `--yes`。
 
 设置 `LAGER_READ_ONLY=1` 后，只运行读取命令。其他任何命令都会在执行任何操作之前以退出码 10 退出，其中包括 `lager python`，因为脚本可能改变测试台。`lager agent guide --topic commands` 会显示哪些命令是读取命令。
 
-有两个命令取决于其选项。`lager supply <net> voltage` 和 `lager supply <net> current` 在不提供值时是读取。`lager uart` 是读取，但带 `--send`、`--interactive` 或 `--force` 时会被拒绝。
+有些命令取决于其参数。以下命令在不提供值时是读取：
+
+- `lager supply <net> voltage` 和 `current`
+- `lager dac <net>`
+- `lager battery <net>` 加上 `soc`、`voc`、`mode`、`model`、`capacity`、`current-limit`、`ocp`、`ovp`、`batt-full` 或 `batt-empty`
+- `lager eload <net>` 加上 `cc`、`cv`、`cr` 或 `cp`
+- `lager scope <net>` 加上 `acquire`、`roll` 或 `trigger holdoff`
+
+`lager solar` 即使不提供值也会被拒绝。盒子在读取时会打开模拟器。`lager uart` 是读取，但带 `--send`、`--interactive` 或 `--force` 时会被拒绝。
 
 在不得改变测试台的 AI 智能体会话中使用它。`--help` 和 `--version` 仍然可用。
 

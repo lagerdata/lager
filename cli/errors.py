@@ -26,6 +26,7 @@
 import errno
 import os
 import sys
+from typing import NoReturn
 
 import click
 
@@ -127,8 +128,8 @@ class LagerError(click.ClickException):
     def show(self, file=None):
         # Click calls this in standalone mode. In JSON output mode write the
         # one-line error envelope instead of the styled block.
-        from .output import resolve_mode, echo_error_envelope
-        if resolve_mode() == 'json':
+        from .output import errors_as_json, echo_error_envelope
+        if errors_as_json():
             echo_error_envelope(
                 self.problem, exit_code=self.exit_code, code=self.code,
                 cause=self.cause, fixes=self.fixes,
@@ -148,7 +149,8 @@ class LagerError(click.ClickException):
         sys.exit(self.exit_code)
 
 
-def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None, code=None):
+def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None,
+        code=None) -> NoReturn:
     """Print an actionable error to stderr and exit the process.
 
     A convenience for the many call sites that today do a red ``secho``

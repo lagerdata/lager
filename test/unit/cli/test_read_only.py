@@ -56,6 +56,47 @@ class TestClassifyCall:
     def test_unknown_is_none(self):
         assert safety.classify_call('no such command', {}) is None
 
+    # Set-or-read commands: the box only queries when the value is left out.
+    SET_OR_READ = [
+        ('dac', 'voltage', '1.2'),
+        ('battery batt-empty', 'value', '3.0'),
+        ('battery batt-full', 'value', '4.2'),
+        ('battery capacity', 'value', '2'),
+        ('battery current-limit', 'value', '1'),
+        ('battery ocp', 'value', '2'),
+        ('battery ovp', 'value', '4.5'),
+        ('battery soc', 'value', '80'),
+        ('battery voc', 'value', '3.7'),
+        ('battery mode', 'mode_type', 'static'),
+        ('battery model', 'partnumber', '18650'),
+        ('eload cc', 'value', 0.5),
+        ('eload cv', 'value', 3.3),
+        ('eload cr', 'value', 10.0),
+        ('eload cp', 'value', 1.0),
+        ('scope acquire', 'mode', 'average'),
+        ('scope roll', 'mode', 'on'),
+        ('scope trigger holdoff', 'seconds', 0.001),
+    ]
+
+    @pytest.mark.parametrize('path, param, value', SET_OR_READ)
+    def test_set_or_read_with_no_value_reads(self, path, param, value):
+        assert safety.classify(path) == safety.ACTUATE
+        assert safety.classify_call(path, {param: None}) == safety.READ
+
+    @pytest.mark.parametrize('path, param, value', SET_OR_READ)
+    def test_set_or_read_with_a_value_actuates(self, path, param, value):
+        assert safety.classify_call(path, {param: value}) == safety.ACTUATE
+
+    def test_scope_acquire_count_alone_is_not_a_read(self):
+        # `acquire --count 64` with no mode errors before acting; still not a read.
+        assert safety.classify_call('scope acquire', {'mode': None, 'count': 64}) == safety.ACTUATE
+
+    @pytest.mark.parametrize('path', ['solar irradiance', 'solar resistance'])
+    def test_solar_with_no_value_still_actuates(self, path):
+        # The box's solar adapter turns PV mode on before every read.
+        assert path not in safety.READS_WITHOUT
+        assert safety.classify_call(path, {'value': None}) == safety.ACTUATE
+
 
 def test_the_argument_rules_name_real_parameters():
     """A renamed option must not silently turn a write into a read."""
@@ -126,6 +167,26 @@ class TestAllowed:
         result = lager('defaults', '--json')
         assert result.exit_code == 0
         assert isinstance(json.loads(result.stdout), dict)
+
+    def test_dac_with_no_value_reads_the_box(self, lager, fake_box, ro):
+        fake_box.net('dac1', 'dac')
+        fake_box.answer = lambda url, body: {'success': True, 'value': 1.25, 'message': '1.25 V'}
+        result = lager('--output', 'json', 'dac', 'dac1', '--box', 'bench-a')
+        assert result.exit_code == 0, result.output
+        assert fake_box.last['action'] == 'read'
+
+    def test_dac_with_a_value_is_still_refused(self, lager, fake_box, ro):
+        fake_box.net('dac1', 'dac')
+        result = lager('--output', 'json', 'dac', 'dac1', '1.25', '--box', 'bench-a')
+        assert result.exit_code == exit_codes.READ_ONLY
+        assert fake_box.posts == []
+
+    def test_eload_mode_with_no_value_reads_the_box(self, lager, fake_box, ro):
+        fake_box.net('eload1', 'eload')
+        fake_box.answer = lambda url, body: {'success': True, 'value': 0.5, 'message': '0.5'}
+        result = lager('--output', 'json', 'eload', 'eload1', 'cc', '--box', 'bench-a')
+        assert result.exit_code == 0, result.output
+        assert fake_box.last['action'] == 'cc' and fake_box.last['params'] == {}
 
     def test_supply_voltage_with_no_value_reaches_the_box(self, lager, fake_box, ro):
         # A missing net is the box's answer: the read got past the check.
