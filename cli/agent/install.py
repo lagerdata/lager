@@ -10,7 +10,8 @@
     installed CLI. Three targets read it:
 
     * ``claude`` -- a skill directory, ``.claude/skills/lager/`` (project) or
-      ``~/.claude/skills/lager/`` (user), the open Agent Skills layout.
+      ``~/.claude/skills/lager/`` (user), the open Agent Skills layout, and
+      the short rules as a managed block in the ``CLAUDE.md`` beside it.
     * ``codex``  -- a managed block in ``AGENTS.md`` (project) or
       ``~/.codex/AGENTS.md`` (user). Other agents that read AGENTS.md see it.
     * ``cursor`` -- a rule, ``.cursor/rules/lager.mdc`` (project only).
@@ -366,8 +367,29 @@ def uninstall_rule(path, report, *, force=False):
     report.add(path, 'removed')
 
 
-_INSTALL = {'claude': install_skill, 'codex': install_block, 'cursor': install_rule}
-_UNINSTALL = {'claude': uninstall_skill, 'codex': uninstall_block, 'cursor': uninstall_rule}
+def claude_md_path(skill_dir):
+    """The CLAUDE.md beside a skill directory: ``<base>/.claude/CLAUDE.md``.
+
+    Claude Code reads it at the start of every session, in a project
+    (``.claude/CLAUDE.md``) and for the user (``~/.claude/CLAUDE.md``). It
+    loads a skill only when the model chooses to, so the short rules go here
+    too, in the same managed block as AGENTS.md.
+    """
+    return Path(skill_dir).parent.parent / 'CLAUDE.md'
+
+
+def install_claude(skill_dir, report, *, force=False):
+    install_skill(skill_dir, report, force=force)
+    install_block(claude_md_path(skill_dir), report, force=force)
+
+
+def uninstall_claude(skill_dir, report, *, force=False):
+    uninstall_skill(skill_dir, report, force=force)
+    uninstall_block(claude_md_path(skill_dir), report, force=force)
+
+
+_INSTALL = {'claude': install_claude, 'codex': install_block, 'cursor': install_rule}
+_UNINSTALL = {'claude': uninstall_claude, 'codex': uninstall_block, 'cursor': uninstall_rule}
 
 
 def install(target, scope, *, force=False, root=None, home=None):

@@ -1,6 +1,6 @@
 ---
 name: lager
-description: Drive hardware-in-the-loop test benches with the `lager` CLI. Use when the task involves a Lager box, a DUT (device under test), flashing or debugging firmware, power supplies, battery simulators, UART/I2C/SPI/GPIO, oscilloscopes, or running a hardware test with `lager python`.
+description: Rules and commands for the `lager` CLI and Lager boxes. Load it before running any `lager` command, including reads. Use when the task involves a Lager box, a bench, a net, a DUT (device under test), flashing or debugging firmware, power supplies, battery simulators, UART/I2C/SPI/GPIO, oscilloscopes, or running a hardware test with `lager python`.
 ---
 
 # Lager
@@ -40,7 +40,7 @@ class of each one.
 
 | Class | What it does | What you do |
 |-------|--------------|-------------|
-| `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments`, `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` | Run it |
+| `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments` (see below), `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` | Run it |
 | `actuate` | Changes an instrument or the DUT: supply/battery/solar/eload settings and enable, `debug flash/erase/reset`, `gpo`, `dac`, I2C/SPI writes, `uart --send`, `usb` power, `arm` moves, `python` scripts | Ask the human first |
 | `admin` | Changes the box or the configuration: `nets add/delete/describe`, `box-config` changes, `update`, `install`, `uninstall`, `boxes add/delete/lock`, `defaults` changes | Ask the human first |
 | `interactive` | Needs a human at a terminal: `tui`, `terminal`, `ssh`, `devenv terminal` | Do not run it |
@@ -59,8 +59,8 @@ an extra step.
 
 USB power is the exception: ask even when the human asked for it. The hub
 can power the box's own instruments, as well as the DUT. Before `usb NET
-disable` or `usb NET cycle`, check `lager instruments --box BOX --json` and
-say what is on that port and what loses power.
+disable` or `usb NET cycle`, say what the nets show on that port (`purpose`,
+`dut_connection`), or that they do not say, and ask.
 
 Only some commands take `--yes`. `lager agent guide --topic commands` lists
 the options of each command. `lager python` has no `--yes`.
@@ -76,8 +76,12 @@ in their own shell, because a command run from this session (such as
 `! lager ...`) has the variable set too.
 
 If the nets have no net of the role a request needs (no `uart` net for a
-serial console), say so and stop. Do not probe with a bare command: `lager
-uart` with no net scans the box's serial ports.
+serial console), say so and stop. Do not probe with a bare command such as
+`lager uart`.
+
+`lager instruments` scans the box's USB devices, and the scan can send a
+handshake to serial ports to find a robot arm. Run it only when `lager nets`
+does not answer the question.
 
 Respect the limits in the net metadata (`test_hints`, `purpose`). If a hint
 says "never above 3.6 V", do not ask for 5 V.
@@ -99,7 +103,7 @@ unlock it.
 
 ```bash
 lager nets --box BOX --json        # every net, with purpose, dut_connection, test_hints
-lager instruments --box BOX --json # instruments plugged into the box
+lager instruments --box BOX --json # only if nets do not answer: the scan can write to serial ports
 lager defaults --json              # default box and nets, and LAGER_BOX
 ```
 

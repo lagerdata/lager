@@ -23,3 +23,16 @@
 - **A net command result is JSON in JSON mode.** Commands that printed
   `[OK] <message>`, such as `lager scope <net> acquire` and the other scope
   settings, print the box's result as one JSON object instead.
+
+- **`--help` shows each command's safety class.** It ends with a line such as
+  "Safety: actuate. It can change an instrument or the DUT; an agent asks the
+  human first.", plus the command's note, so an agent that reads `--help`
+  sees the class without the skill.
+
+- **`lager agent install --target claude` also writes the short rules to
+  `CLAUDE.md`** (`.claude/CLAUDE.md` in a project, `~/.claude/CLAUDE.md` for
+  the user). Claude Code reads that file in every session; it loads a skill
+  only when the model chooses to. The block in `CLAUDE.md` and `AGENTS.md`
+  now says to ask before USB power even when asked, that a step another step
+  needs has its own approval, and to stop when no net has the role a request
+  needs.
