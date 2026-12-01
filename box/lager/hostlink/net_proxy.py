@@ -155,6 +155,14 @@ class HostObject:
             raise TypeError(f"'{self._type}' object does not support {name}")
         return self._send(name, args, kwargs)
 
+    def __bool__(self):
+        # As for the driver itself: true unless it has a length of 0. Without
+        # this, `if net:` (Net.get does it) fell to __len__, which raises for
+        # a driver that has none, and every script's Net.get failed.
+        if "__len__" in self._methods:
+            return bool(self._send("__len__"))
+        return True
+
     def __iter__(self):
         return self
 

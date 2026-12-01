@@ -258,6 +258,27 @@ def test_net_get_returns_the_stand_in_under_hostlink(saved_nets, name, net_type,
     opened.assert_called_once_with(name, role)
 
 
+@pytest.mark.parametrize("name, net_type, role", ROLES)
+def test_net_get_returns_a_real_stand_in(saved_nets, name, net_type, role):
+    """A HostObject, not a placeholder: Net.get tests it with `if`, and a
+    stand-in for a driver with no __len__ must be true without asking it."""
+    stand_in = net_proxy.HostObject({"__handle__": "h1", "methods": ["read"],
+                                     "type": "Driver"})
+    with mock.patch.dict(os.environ, {"LAGER_HOSTLINK": "1"}), \
+            mock.patch.object(net_proxy, "open_net", return_value=stand_in), \
+            mock.patch.object(net_proxy, "_post") as post:
+        assert saved_nets.Net.get(name, type=net_type) is stand_in
+    post.assert_not_called()
+
+
+def test_a_stand_in_is_as_true_as_its_driver(agent):
+    net = net_proxy.open_net("watt1", "watt-meter")
+    assert bool(net) is True
+    sized = net_proxy.HostObject({"__handle__": "h2", "methods": ["__len__"]})
+    with mock.patch.object(net_proxy, "_post", return_value={"result": 0}):
+        assert bool(sized) is False
+
+
 def test_net_get_never_uses_the_stand_in_without_hostlink(saved_nets):
     environ = {k: v for k, v in os.environ.items() if k != "LAGER_HOSTLINK"}
     with mock.patch.dict(os.environ, environ, clear=True), \
