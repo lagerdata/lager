@@ -36,6 +36,14 @@ class _Refused(ValueError):
     pass
 
 
+UNEXPECTED = ("the webcam call failed on this Mac; the Lager host agent's log "
+              "has the reason")
+
+
+def _message(exc):
+    return exc.args[0] if exc.args and isinstance(exc.args[0], str) else UNEXPECTED
+
+
 def _webcam_net(name):
     """The saved webcam net called ``name``; refused if there is none."""
     from lager.nets.net import Net
@@ -125,13 +133,24 @@ def install(app: Flask) -> Flask:
         if not isinstance(kwargs, dict) or not all(isinstance(k, str) for k in kwargs):
             return jsonify(protocol.error_body(
                 protocol.ERR_BAD_REQUEST, "kwargs must be an object.")), 400
+        method = data["method"]
         try:
-            result = _METHODS[data["method"]](**kwargs)
-        except (_Refused, TypeError) as exc:
-            return jsonify(protocol.error_body(protocol.ERR_BAD_REQUEST, str(exc))), 400
-        except Exception as exc:  # the container raises it as RuntimeError
-            logger.info("webcam %s failed: %s: %s", data["method"], type(exc).__name__, exc)
-            return jsonify({"error": str(exc), "type": type(exc).__name__}), 500
+            result = _METHODS[method](**kwargs)
+        except _Refused as exc:
+            return jsonify(protocol.error_body(protocol.ERR_BAD_REQUEST, _message(exc))), 400
+        except TypeError:
+            logger.info("webcam %s: arguments %s refused", method, sorted(kwargs))
+            return jsonify(protocol.error_body(
+                protocol.ERR_BAD_REQUEST, "Wrong arguments for webcam %s." % method)), 400
+        except RuntimeError as exc:
+            # Messages written for the user: the stream service's, and the
+            # camera lookup's (VideoDeviceNotFound), which lists this Mac's
+            # cameras. The container raises them as RuntimeError.
+            logger.info("webcam %s failed: %s: %s", method, type(exc).__name__, exc)
+            return jsonify({"error": _message(exc), "type": type(exc).__name__}), 500
+        except Exception:  # anything else: the detail stays in the agent's log
+            logger.exception("webcam %s failed", method)
+            return jsonify({"error": UNEXPECTED, "type": "RuntimeError"}), 500
         return jsonify({"result": result})
 
     return app

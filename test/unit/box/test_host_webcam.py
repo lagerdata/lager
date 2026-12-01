@@ -268,6 +268,18 @@ class TestRoute:
         assert status == 500
         assert body == {"error": "No camera matches x", "type": "VideoDeviceNotFound"}
 
+    def test_wrong_arguments_are_named_without_the_exception(self, agent):
+        status, body = agent("active", extra=1)
+        assert status == 400
+        assert body["error"] == "Wrong arguments for webcam active."
+
+    def test_any_other_failure_keeps_its_detail_in_the_agent_s_log(self, agent):
+        with mock.patch.object(service, "get_active_streams",
+                               side_effect=OSError("/private/secret/path: denied")):
+            status, body = agent("active")
+        assert status == 500
+        assert body == {"error": webcam_rpc.UNEXPECTED, "type": "RuntimeError"}
+
 
 class _Resp:
     def __init__(self, status, payload):
