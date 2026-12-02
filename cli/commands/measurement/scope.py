@@ -12,7 +12,10 @@ import click
 from ...output import json_flag_default
 from ...context import get_impl_path, get_default_net
 from ..development.python import run_python_internal
-from ..utility.webcam import _gated_link_note, _gated_token, _open_in_browser, _viewer_url
+from ..utility.webcam import (
+    _display_url, _gated_link_note, _gated_token, _open_in_browser,
+    _token_withheld, _viewer_url,
+)
 from ...core.net_group import NetGroup
 from ...core.param_types import HexParamType
 from ...core.utils import StreamDatatypes, normalize_exit_code
@@ -1394,9 +1397,13 @@ def _run_stream_script(ctx, box_ip: str, data: dict):
     return result if isinstance(result, tuple) else (1, "")
 
 
-def _scope_url(box_ip: str, gate, port: int = 9000) -> str:
-    """The web UI's address, with a sign-in token for an access-gated box."""
-    return _viewer_url(f"http://{box_ip}:{port}/scope", gate)
+def _scope_url(box_ip: str, port: int = 9000) -> str:
+    """The web UI's address, without any sign-in token.
+
+    Print it with :func:`_display_url`, which adds the token only when the
+    output goes to a terminal; open it with :func:`_viewer_url`.
+    """
+    return f"http://{box_ip}:{port}/scope"
 
 
 def _scope_label(box, box_ip: str) -> str:
@@ -1406,8 +1413,8 @@ def _scope_label(box, box_ip: str) -> str:
 def _scope_link_note(ctx, gate, box, box_ip: str) -> bool:
     netname = getattr(ctx.obj, "netname", None) or "[NET_NAME]"
     label = _scope_label(box, box_ip)
-    return _gated_link_note(
-        gate, label, refresh=f"lager scope {netname} stream web --box {label}")
+    web = f"lager scope {netname} stream web --box {label}"
+    return _gated_link_note(gate, label, refresh=web, opener=web)
 
 
 @stream.command("start")
@@ -1470,7 +1477,8 @@ def stream_start(ctx, box, channel, volts_per_div, time_per_div, trigger_level, 
         ctx.exit(code)
 
     gate = _gated_token(box_ip)
-    url = _scope_url(box_ip, gate)
+    # JSON output never carries the sign-in token, even with a local --json.
+    url = _scope_url(box_ip) if json_output else _display_url(_scope_url(box_ip), gate)
     if json_output:
         try:
             result = json.loads(output)
@@ -1478,6 +1486,8 @@ def stream_start(ctx, box, channel, volts_per_div, time_per_div, trigger_level, 
             result = None
         if isinstance(result, dict):
             result["visualization_url"] = url
+            if gate[0]:
+                result["sign_in"] = "required"
             output = json.dumps(result) + "\n"
         click.echo(output, nl=False)
         return
@@ -1571,13 +1581,16 @@ def stream_web(ctx, box, port):
     # Port 9000 is the box HTTP server, the same port every other net uses.
     # The UI opens its own capture stream, so there is nothing to start first.
     gate = _gated_token(box_ip)
-    url = _scope_url(box_ip, gate, port)
+    base = _scope_url(box_ip, port)
+    withheld = _token_withheld(gate)
 
     click.secho("Opening the oscilloscope UI in your browser:", fg="green")
-    click.echo(url)
-    _scope_link_note(ctx, gate, box, box_ip)
+    click.echo(_display_url(base, gate))
+    if not withheld:
+        # A withheld token's note would only say to run this command.
+        _scope_link_note(ctx, gate, box, box_ip)
 
-    _open_in_browser(url)
+    _open_in_browser(_viewer_url(base, gate), shown=not withheld)
 
 
 @stream.command("capture")

@@ -553,10 +553,10 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager webcam` · **read** -- Manage webcam streams. Options: `--box`.
 - `lager webcam snapshot` · **read** -- Save one frame from a running webcam stream as a JPEG. Options: `--box`, `--out`.
 - `lager webcam start` · **actuate** -- Start webcam stream. Options: `--box`, `--open`.
-- `lager webcam start-all` · **actuate** -- Start all webcam streams. Options: `--box`.
+- `lager webcam start-all` · **actuate** -- Start all webcam streams. Options: `--box`, `--open`.
 - `lager webcam stop` · **actuate** -- Stop webcam stream. Options: `--box`.
 - `lager webcam stop-all` · **actuate** -- Stop all webcam streams. Options: `--box`.
-- `lager webcam url` · **read** -- Print URLs of all active webcam streams. Options: `--box`.
+- `lager webcam url` · **read** -- Print URLs of all active webcam streams. Options: `--box`, `--open`.
 
 ## whoami
 
