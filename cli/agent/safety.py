@@ -555,7 +555,8 @@ def classify_call(path, params):
 HELP_LINES = {
     READ: 'Safety: read. An agent may run it without asking.',
     ACTUATE: ('Safety: actuate. It can change an instrument or the DUT; an '
-              'agent asks the human first.'),
+              'agent asks the human first, unless the human asked for this '
+              'exact action.'),
     ADMIN: ('Safety: admin. It changes the box or the configuration; an agent '
             'asks the human first.'),
     INTERACTIVE: ('Safety: interactive. It needs a human at a terminal; an '

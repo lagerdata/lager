@@ -727,3 +727,15 @@ class TestSafetyInHelp:
         before = click.Command.format_help
         lager('adc', '--help')
         assert click.Command.format_help is before
+
+
+def test_not_found_fix_names_the_box_as_given(lager, fake_box):
+    fake_box.net('adc1', 'adc')
+    result = lager('--output', 'json', 'adc', 'nosuch', '--box', 'bench-a')
+    assert result.exit_code == exit_codes.NOT_FOUND
+    assert _envelope(result.stderr)['fixes'] == ['lager nets --box bench-a --json']
+
+
+def test_actuate_help_line_allows_the_direct_request(lager):
+    text = ' '.join(lager('dac', '--help').stdout.split())
+    assert 'unless the human asked for this exact action' in text
