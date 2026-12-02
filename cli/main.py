@@ -122,11 +122,14 @@ def _decode_environment():
 
 
 class _agent_error_translation:
-    """Report two Click failure kinds in a form scripts and agents can use.
+    """Report Click failures in a form scripts and agents can use.
 
     * A usage error (bad option, missing argument) in JSON output mode
       becomes the JSON error envelope, still exiting 2. Text mode keeps
       Click's own usage message.
+    * Any other ``click.ClickException`` a command raises becomes the
+      envelope too, in JSON mode or under the command's own ``--json``,
+      with the same exit code.
     * ``click.Abort`` from a prompt that hit end-of-input, with no terminal
       on stdin, exits ``CONFIRMATION_REQUIRED`` (8) with a hint to
       re-run with ``--yes``, instead of a bare "Aborted!" and exit 1 that
@@ -138,7 +141,8 @@ class _agent_error_translation:
 
     def __exit__(self, exc_type, exc, tb):
         from .errors import LagerError
-        from .output import resolve_mode, stdin_is_tty, confirmation_required_error
+        from .output import (resolve_mode, errors_as_json, stdin_is_tty,
+                             confirmation_required_error)
         from . import exit_codes
 
         if exc is None:
@@ -151,6 +155,10 @@ class _agent_error_translation:
                 exc.format_message(), fixes=fixes,
                 exit_code=exc.exit_code, code=exit_codes.name_for(exit_codes.USAGE),
             ) from exc
+        if (isinstance(exc, click.ClickException) and not isinstance(exc, LagerError)
+                and errors_as_json()):
+            # A command's own ClickException: the envelope, not "Error: ...".
+            raise LagerError(exc.format_message(), exit_code=exc.exit_code) from exc
         if isinstance(exc, click.Abort) and _abort_was_end_of_input(exc) \
                 and not stdin_is_tty():
             raise confirmation_required_error() from exc

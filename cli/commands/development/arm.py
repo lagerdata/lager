@@ -8,7 +8,6 @@ This module provides CLI commands for controlling robot arm position and movemen
 All coordinates are in millimeters (mm).
 """
 import click
-from texttable import Texttable
 
 from ...context import get_default_box, get_default_net
 from ...output import confirm
@@ -34,28 +33,10 @@ def _list_arm_nets(ctx, box):
 
 
 def _display_arm_nets(ctx, box):
-    """Display arm nets in a table."""
-    nets = _list_arm_nets(ctx, box)
-    if not nets:
-        click.echo("No arm nets found on this box.")
-        return
-
-    table = Texttable()
-    table.set_deco(Texttable.HEADER)
-    table.set_cols_dtype(["t", "t", "t", "t", "t"])
-    table.set_cols_align(["l", "l", "l", "l", "l"])
-    table.header(["Name", "Net Type", "Instrument", "Channel", "Address"])
-
-    for rec in nets:
-        table.add_row([
-            rec.get("name", ""),
-            rec.get("role", ""),
-            rec.get("instrument", ""),
-            rec.get("pin", ""),
-            rec.get("address", "")
-        ])
-
-    click.echo(table.draw())
+    """Display arm nets in a table, or as JSON in JSON output mode."""
+    from ...core.net_helpers import display_nets_table
+    display_nets_table(_list_arm_nets(ctx, box),
+                       empty_message="No arm nets found on this box.")
 
 
 def _run(ctx, payload: dict, box: str):

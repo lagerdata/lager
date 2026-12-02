@@ -82,7 +82,9 @@ def _resolve_net(ctx: click.Context, box: str | None, lock: bool) -> tuple[str, 
     """Box address and net name for a subcommand, or None after listing nets."""
     if box is None:
         box = getattr(ctx.obj, "ble_sniffer_box", None)
-    box_ip = resolve_box_locked(ctx, box, "ble-sniffer") if lock else resolve_box(
+    # hold: capture, scan and rssi are reads that keep the sniffer busy for
+    # up to a day, so they hold the box lock like a change would.
+    box_ip = resolve_box_locked(ctx, box, "ble-sniffer", hold=True) if lock else resolve_box(
         ctx, box, read_only=True)
     netname = _require_netname(ctx)
     if netname is None:

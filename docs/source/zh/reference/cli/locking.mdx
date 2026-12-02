@@ -28,6 +28,8 @@ Lager 提供两种锁机制：
 | 自定义驱动 | `lager custom` 以及自定义驱动的命令 | 单次命令调用 | 自定义驱动像任何内置命令一样驱动硬件。 |
 | 管理 | `install`、`uninstall`、`update`、`install-wheel` | 仅破坏性的部分 | 测试进行中重启或改动容器会终止测试。 |
 
+在测量、通信、电源和开发命令组中，只有可能改变测试台的命令才会获取锁。只读取的命令不会获取锁。例如 `lager adc NET`、不带值的 `lager supply NET voltage` 和 `lager usb NET state`。这类命令会检查锁，当别人持有 Box 时会停止，退出码为 6。因此，读取不会让其他用户看到 Box 处于使用中。读取类别来自 `lager agent` 的安全表。`ble-sniffer capture`、`scan` 和 `rssi` 是例外：它们会长时间占用嗅探器，所以会获取锁。
+
 只读命令**不会**获取自动锁。例如 `lager hello`、`lager boxes list`、`lager boxes lock` / `unlock`、状态和预演路径，以及诸如 `lager supply --box X` 或 `lager scope --box X` 之类的网络列表。[在锁下运行的只读命令](#在锁下运行的只读命令)中列出的只读命令在别人持有 Box 时也会运行。
 
 v0.12–0.13.3 的设计在每条命令上使用一个共享装饰器，v0.13.4 撤销了它。当前的实现改为使用与 `lager python` 相同的 TTL + 心跳 + atexit 基础设施，从而避开了当初促使撤销的那三个边角情况。完整的历史请参阅下方的*向后兼容*。

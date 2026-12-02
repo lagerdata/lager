@@ -1356,11 +1356,13 @@ TRIGGER_SLOPE_CHOICES = click.Choice(("rising", "falling", "either"))
 CHANNEL_CHOICES = click.Choice(("A", "B", "C", "D", "1", "2", "3", "4"))
 
 
-def _run_stream_script(ctx, box_ip: str, data: dict):
+def _run_stream_script(ctx, box_ip: str, data: dict, stderr: list | None = None,
+                       timeout: int = 0):
     """Run scope_stream.py on the box; return (exit code, its stdout).
 
     Stdout is held back so the caller can add the viewer link after it.
-    Stderr passes straight through.
+    Stderr passes straight through, or is collected into ``stderr`` (a list
+    of text chunks) when one is given.
     """
     def collect(datatype, content, held):
         # Bytes until the end: a chunk can split a character such as the µ
@@ -1371,7 +1373,11 @@ def _run_stream_script(ctx, box_ip: str, data: dict):
         if datatype == StreamDatatypes.STDOUT:
             held += content
         elif datatype == StreamDatatypes.STDERR:
-            click.echo(content.decode("utf-8", errors="ignore"), nl=False, err=True)
+            text = content.decode("utf-8", errors="ignore")
+            if stderr is None:
+                click.echo(text, nl=False, err=True)
+            else:
+                stderr.append(text)
         elif datatype == StreamDatatypes.OUTPUT:
             click.echo(content)
         return False, held
@@ -1386,7 +1392,7 @@ def _run_stream_script(ctx, box_ip: str, data: dict):
         download=(),
         allow_overwrite=False,
         signum="SIGTERM",
-        timeout=0,
+        timeout=timeout,
         detach=False,
         port=(),
         org=None,
@@ -1395,6 +1401,61 @@ def _run_stream_script(ctx, box_ip: str, data: dict):
     )
     # No exit code means the stream ended early, which is no success.
     return result if isinstance(result, tuple) else (1, "")
+
+
+def _run_stream_json(ctx, box_ip: str, data: dict, timeout: int = 0) -> dict:
+    """Run scope_stream.py in JSON mode; return its result, or die.
+
+    The script prints one JSON line on stdout: the result, or
+    ``{"status": "error", "message", "exit_code", "hint"}``. That error
+    becomes the error envelope here, with the hint in ``fixes``. Any other
+    stderr line the script writes becomes a JSON warning.
+    """
+    from ... import exit_codes
+    from ...errors import die
+    from ...output import warn
+
+    data["params"]["json_output"] = True
+    err: list = []
+    code, out = _run_stream_script(ctx, box_ip, data, stderr=err, timeout=timeout)
+    result = None
+    for line in reversed(out.splitlines()):
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            result = parsed
+            break
+    notes = [line.strip() for line in "".join(err).splitlines() if line.strip()]
+
+    if code == 0 and result is not None and result.get("status") != "error":
+        for note in notes:
+            warn(note)
+        return result
+
+    if result is not None and result.get("status") == "error":
+        problem = str(result.get("message") or "the scope stream command failed")
+        hint = result.get("hint")
+        status = result.get("exit_code") or code
+        cause = None
+    else:
+        # No error line: a crash, or a script that predates the protocol.
+        problem = (notes[-1] if notes else "the scope stream command printed no result")
+        if problem.startswith("Error: "):
+            problem = problem[len("Error: "):]
+        hint = None
+        status = code
+        cause = "\n".join(notes[:-1]) or None
+    if status not in exit_codes.NAMES:
+        status = exit_codes.FAILURE
+    die(problem, cause=cause, fixes=[hint] if hint else None, exit_code=status)
+
+
+def _stream_json_mode() -> bool:
+    """JSON output for the stream subcommands that have no --json of their own."""
+    from ...output import errors_as_json
+    return errors_as_json()
 
 
 def _scope_url(box_ip: str, port: int = 9000) -> str:
@@ -1471,26 +1532,23 @@ def stream_start(ctx, box, channel, volts_per_div, time_per_div, trigger_level, 
         }
     }
 
+    if json_output:
+        from ...output import emit
+        result = _run_stream_json(ctx, box_ip, data)
+        # JSON output never carries the sign-in token, even with a local --json.
+        result["visualization_url"] = _scope_url(box_ip)
+        if _gated_token(box_ip)[0]:
+            result["sign_in"] = "required"
+        emit(result, local_json=True)
+        return
+
     code, output = _run_stream_script(ctx, box_ip, data)
     if code != 0:
         click.echo(output, nl=False)
         ctx.exit(code)
 
     gate = _gated_token(box_ip)
-    # JSON output never carries the sign-in token, even with a local --json.
-    url = _scope_url(box_ip) if json_output else _display_url(_scope_url(box_ip), gate)
-    if json_output:
-        try:
-            result = json.loads(output)
-        except ValueError:
-            result = None
-        if isinstance(result, dict):
-            result["visualization_url"] = url
-            if gate[0]:
-                result["sign_in"] = "required"
-            output = json.dumps(result) + "\n"
-        click.echo(output, nl=False)
-        return
+    url = _display_url(_scope_url(box_ip), gate)
     click.echo(output, nl=False)
     if not quiet:
         click.echo("Visualization:")
@@ -1519,6 +1577,11 @@ def stream_stop(ctx, box):
             "netname": netname,
         }
     }
+
+    if _stream_json_mode():
+        from ...output import emit
+        emit({"netname": netname, **_run_stream_json(ctx, box_ip, data)}, local_json=True)
+        return
 
     run_python_internal(
         ctx,
@@ -1551,6 +1614,14 @@ def stream_status(ctx, box):
         "action": "stream_status",
         "params": {"netname": netname} if netname else {}
     }
+
+    if _stream_json_mode():
+        from ...output import emit
+        result = _run_stream_json(ctx, box_ip, data)
+        if netname:
+            result = {"netname": netname, **result}
+        emit(result, local_json=True)
+        return
 
     run_python_internal(
         ctx,
@@ -1634,6 +1705,13 @@ def stream_capture(ctx, box, output, duration, samples, quiet, json_output, verb
         }
     }
 
+    if json_output:
+        from ...output import emit
+        emit({"netname": netname, **_run_stream_json(
+            ctx, box_ip, data, timeout=int(duration * 2 + 30) if duration else 60)},
+            local_json=True)
+        return
+
     # The file stays on the box: DirectHTTPSession has no download.
     run_python_internal(
         ctx,
@@ -1677,9 +1755,10 @@ def stream_config(ctx, box, channel, volts_per_div, time_per_div, trigger_level,
     settings = (volts_per_div, time_per_div, trigger_level, trigger_source,
                 trigger_slope, capture_mode, coupling, enable)
     if all(value is None for value in settings):
-        click.secho("Error: give at least one setting to change, e.g. --volts-per-div 0.5",
-                    fg="red", err=True)
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die("give at least one setting to change, e.g. --volts-per-div 0.5",
+            exit_code=exit_codes.USAGE)
     # The box script refuses a per-channel setting without a channel; the
     # default is the channel `stream start` enables.
     if channel is None and (volts_per_div is not None or coupling is not None
@@ -1711,6 +1790,11 @@ def stream_config(ctx, box, channel, volts_per_div, time_per_div, trigger_level,
         "action": "stream_config",
         "params": config_params,
     }
+
+    if _stream_json_mode():
+        from ...output import emit
+        emit({"netname": netname, **_run_stream_json(ctx, box_ip, data)}, local_json=True)
+        return
 
     run_python_internal(
         ctx,

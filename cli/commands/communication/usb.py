@@ -30,10 +30,12 @@ from ...core.net_helpers import (
     display_nets_table,
     validate_net_exists,
     box_command_error,
-    echo_box_request_failure,
     NET_HTTP_PORT,
 )
 from ...context import get_default_net
+from ...output import json_flag_default
+
+_JSON_HELP = "Emit a machine-readable JSON object instead of formatted text"
 
 
 USB_ROLE = "usb"
@@ -85,6 +87,7 @@ def _invoke_remote(
     target_box: str,
     command: str,
     off_time: float | None = None,
+    as_json: bool = False,
 ) -> None:
     """Send a USB hub command over the box's warm HTTP endpoint (:9000/usb/command).
 
@@ -97,7 +100,13 @@ def _invoke_remote(
     # target_box is already the resolved IP (see usb() below); no re-resolve.
     from ...gateway_auth import auth_headers_for_box
     from ...box_storage import _check_gateway
+    from ...core.net_helpers import _NET_COMMAND_STATUS_EXIT, box_request_failure
+    from ...errors import die
+    from ...output import emit
+    from ... import exit_codes
 
+    # Every failure goes through die(): "Error: ..." on a terminal, the JSON
+    # envelope in JSON mode, and an exit code that names the failure.
     url = f"http://{target_box}:{NET_HTTP_PORT}/usb/command"
     payload = {"netname": net_name, "action": command}
     if off_time is not None:
@@ -111,46 +120,48 @@ def _invoke_remote(
         )
         resp = _check_gateway(resp, target_box)
     except (requests.ConnectionError, requests.Timeout) as e:
-        echo_box_request_failure(target_box, e, timeout=_USB_COMMAND_TIMEOUT_S)
-        ctx.exit(1)
+        problem, code = box_request_failure(
+            target_box, e, timeout=_USB_COMMAND_TIMEOUT_S)
+        die(problem, exit_code=code)
     except requests.RequestException as e:
-        click.secho(f"Error: USB request to box failed: {e}", fg='red', err=True)
-        ctx.exit(1)
+        die(f"USB request to box failed: {e}", exit_code=exit_codes.UNREACHABLE)
 
     try:
         result = resp.json()
     except ValueError:
-        click.secho(
-            f"Error: box returned a non-JSON response (HTTP {resp.status_code}).",
-            fg='red', err=True,
-        )
-        ctx.exit(1)
+        die(f"box returned a non-JSON response (HTTP {resp.status_code}).")
+    if not isinstance(result, dict):
+        die(f"box returned an unexpected response (HTTP {resp.status_code}).")
 
     if resp.status_code == 200 and result.get('success'):
         message = result.get('message') or f"USB port '{net_name}' {command}d"
         if command == 'cycle' and _device_did_not_return(result):
             # The power cycle itself worked; what the caller needed did not.
-            click.secho(f"Error: {message}", fg='red', err=True)
-            ctx.exit(1)
-        click.echo(f"[OK] {message}")
+            die(message, fixes=[f"lager usb {net_name} state --box {target_box}"])
+        out = {"netname": net_name, "action": command}
+        out.update({k: v for k, v in result.items() if k != 'success'})
+        out["message"] = message
+        emit(out, lambda _: click.echo(f"[OK] {message}"), local_json=as_json)
         return
 
     error = box_command_error(
         result, resp.status_code, '/usb/command',
         f'USB command failed (HTTP {resp.status_code})')
-    click.secho(f"Error: {error}", fg='red', err=True)
-
-    detail = result.get('reason_detail')
-    if detail:
-        click.secho(f"       {detail}", fg='yellow', err=True)
-    ctx.exit(1)
+    if resp.status_code == 404 and 'success' not in result:
+        # Flask's own 404: this box image has no /usb/command route.
+        code = exit_codes.NOT_SUPPORTED
+    else:
+        code = _NET_COMMAND_STATUS_EXIT.get(resp.status_code, exit_codes.FAILURE)
+    die(error, cause=result.get('reason_detail') or None, exit_code=code)
 
 
 @click.group(name="usb", cls=NetGroup, invoke_without_command=True)
 @click.argument("NETNAME", required=False, metavar="[NET_NAME]")
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def usb(ctx, netname, box):
+def usb(ctx, netname, box, as_json):
     """Control programmable USB hub ports"""
     # Use provided netname, or fall back to the configured default
     if netname is None:
@@ -163,10 +174,13 @@ def usb(ctx, netname, box):
     if ctx.invoked_subcommand is None:
         # Listing only reads saved nets, so it proceeds under another holder's lock.
         resolved_box = resolve_box(ctx, box, read_only=True)
+        from ...output import wants_json
+        wants_json(as_json)  # a local --json lists the nets as JSON too
         _display_usb_nets(ctx, resolved_box)
 
 
-def _run_usb_action(ctx, box, action: str, off_time: float | None = None) -> None:
+def _run_usb_action(ctx, box, action: str, off_time: float | None = None,
+                    as_json: bool = False) -> None:
     """Shared body for the enable/disable/toggle/state/cycle/recover subcommands."""
     netname = require_netname(ctx, "usb")
     resolved_box = resolve_box_locked(ctx, box, 'usb')
@@ -175,39 +189,47 @@ def _run_usb_action(ctx, box, action: str, off_time: float | None = None) -> Non
     if _validate_usb_net(ctx, resolved_box, netname) is None:
         return  # Error already displayed
 
-    _invoke_remote(ctx, netname, resolved_box, action, off_time)
+    _invoke_remote(ctx, netname, resolved_box, action, off_time, as_json=as_json)
 
 
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def enable(ctx, box):
+def enable(ctx, box, as_json):
     """Enable USB port (power on)"""
-    _run_usb_action(ctx, box, "enable")
+    _run_usb_action(ctx, box, "enable", as_json=as_json)
 
 
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def disable(ctx, box):
+def disable(ctx, box, as_json):
     """Disable USB port (power off)"""
-    _run_usb_action(ctx, box, "disable")
+    _run_usb_action(ctx, box, "disable", as_json=as_json)
 
 
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def toggle(ctx, box):
+def toggle(ctx, box, as_json):
     """Toggle USB port power on/off"""
-    _run_usb_action(ctx, box, "toggle")
+    _run_usb_action(ctx, box, "toggle", as_json=as_json)
 
 
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def state(ctx, box):
+def state(ctx, box, as_json):
     """Show whether the USB port is enabled or disabled (read-only)"""
-    _run_usb_action(ctx, box, "state")
+    _run_usb_action(ctx, box, "state", as_json=as_json)
 
 
 @usb.command()
@@ -217,18 +239,22 @@ def state(ctx, box):
     help="How long to hold the port unpowered (default 1.0, range 0.5-10). "
          "Too short a time lets a DUT warm-start instead of cold-booting.",
 )
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def cycle(ctx, box, off_time):
+def cycle(ctx, box, off_time, as_json):
     """Power-cycle the USB port (off, wait, on) to cold-boot the device"""
-    _run_usb_action(ctx, box, "cycle", off_time)
+    _run_usb_action(ctx, box, "cycle", off_time, as_json=as_json)
 
 
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help=_JSON_HELP)
 @click.pass_context
-def recover(ctx, box):
+def recover(ctx, box, as_json):
     """Restore power after an interrupted command left a port unpowered"""
-    _run_usb_action(ctx, box, "recover")
+    _run_usb_action(ctx, box, "recover", as_json=as_json)
 
 
 usb.net_examples = [

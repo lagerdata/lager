@@ -918,6 +918,8 @@ lager scope [NET_NAME] stream status [--box BOX]
 
 The command exits 1 if the daemon does not answer or cannot reach the scope. So a script can use it to check that a scope is ready to stream.
 
+In JSON output mode (`LAGER_OUTPUT=json` or `lager --output json`), `stream status`, `stream stop` and `stream config` print one JSON object. `stream status` gives `daemon`, `command_port`, `channels` and `ready`. `stream config` gives the list of the settings it changed in `applied`. If the command fails, stdout is empty, and stderr has the error envelope. A hint from the box, such as the command that starts the stream, is in `fixes`. `stream start` and `stream capture` do the same with `--json`.
+
 ### `stream web`
 
 Open the oscilloscope web UI in a browser.
@@ -980,7 +982,7 @@ lager scope NET_NAME stream capture [OPTIONS]
 
 The command writes the CSV file on the box, not on your computer. A relative path is relative to `/tmp` on the box. After the capture, the command prints an `scp` command that copies the file to your computer.
 
-The command either captures data or fails. If the scope is stopped, or no capture arrives during `--duration`, it prints the cause and exits 1. In `normal` and `single` mode, the scope waits for a trigger, so check the trigger level and source.
+The command either captures data or fails. If the scope is stopped, or no capture arrives during `--duration`, it prints the cause and exits 1. With `--json`, the cause is the error envelope on stderr, and stdout is empty. In `normal` and `single` mode, the scope waits for a trigger, so check the trigger level and source.
 
 The CSV columns are `capture`, `channel`, `sample_index`, `time_ns` and `voltage`.
 

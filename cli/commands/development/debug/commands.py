@@ -15,7 +15,6 @@ import re
 import requests
 import signal
 import sys
-from texttable import Texttable
 from ....context import get_default_box, get_default_net
 from ....core.param_types import MemoryAddressType, HexArrayType, BinfileType, ByteSizeType
 from ....box_storage import get_box_ip, get_box_name_by_ip, get_box_user
@@ -505,28 +504,10 @@ def _list_debug_nets(ctx, box):
 
 
 def _display_debug_nets(ctx, box):
-    """Display debug nets in a table."""
-    nets = _list_debug_nets(ctx, box)
-    if not nets:
-        click.echo("No debug nets found on this box.")
-        return
-
-    table = Texttable()
-    table.set_deco(Texttable.HEADER)
-    table.set_cols_dtype(["t", "t", "t", "t", "t"])
-    table.set_cols_align(["l", "l", "l", "l", "l"])
-    table.header(["Name", "Net Type", "Instrument", "Channel", "Address"])
-
-    for rec in nets:
-        table.add_row([
-            rec.get("name", ""),
-            rec.get("role", ""),
-            rec.get("instrument", ""),
-            rec.get("pin", ""),
-            rec.get("address", "")
-        ])
-
-    click.echo(table.draw())
+    """Display debug nets in a table, or as JSON in JSON output mode."""
+    from ....core.net_helpers import display_nets_table
+    display_nets_table(_list_debug_nets(ctx, box),
+                       empty_message="No debug nets found on this box.")
 
 
 class NetDebugGroup(NetGroupHelpMixin, click.MultiCommand):

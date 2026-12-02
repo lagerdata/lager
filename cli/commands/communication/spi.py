@@ -378,6 +378,9 @@ def _lj_pin_name(dio: int) -> str:
 def display_nets(ctx, box, netname: Optional[str] = None):
     """Display SPI nets with their configuration parameters."""
     spi_nets = _list_spi_nets(ctx, box)
+    from ...core.net_helpers import emit_nets_json
+    if emit_nets_json([r for r in spi_nets if netname is None or netname == r.get("name")]):
+        return
 
     if not spi_nets:
         click.echo("No SPI nets found on this box.")

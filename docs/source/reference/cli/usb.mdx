@@ -16,6 +16,7 @@ lager usb [OPTIONS] [NET_NAME] [COMMAND]
 | Option | Description |
 |--------|-------------|
 | `--box TEXT` | Lager Box name or IP address |
+| `--json` | Print one JSON object instead of text. JSON output mode (`LAGER_OUTPUT=json`) does the same. |
 | `--help` | Show help message and exit |
 
 ## Arguments
@@ -122,6 +123,27 @@ An empty port and an unreadable topology confirm nothing about a device. A
 script that needs the device must check the output text for those two results.
 A box too old to report whether the device came back makes `cycle` exit `0` for
 all four results.
+
+### JSON output
+
+With `--json`, or in JSON output mode, each command prints one JSON object. The object
+has `netname`, `action` and `message`, and the fields of the box result, such as
+`enabled` for `state` and `outcome` for `cycle`. The list of USB nets is
+`{"nets": [...]}`. If the command fails, stdout is empty. Stderr has the error
+envelope, and the exit code gives the cause:
+
+| Exit code | Cause |
+|---|---|
+| `1` | The hub refused the command, or the device did not come back after `cycle` |
+| `3` | The box cannot find the hub or the net |
+| `4` | The box does not answer |
+| `5` | The box did not answer in time |
+| `9` | The box image does not have the USB command; update the box |
+
+```bash
+lager usb USB1 state --json --box my-lager-box
+# {"netname": "USB1", "action": "state", "enabled": true, "message": "..."}
+```
 
 How `cycle` decides that the device came back depends on the hub:
 

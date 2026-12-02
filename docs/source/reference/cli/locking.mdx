@@ -39,6 +39,15 @@ turns both signals into a normal exit, so the release runs, and the command exit
 | Custom drivers | `lager custom` and the commands of a custom driver | Single command invocation | A custom driver drives hardware like any built-in command. |
 | Admin | `install`, `uninstall`, `update`, `install-wheel` | Destructive section only | Container restart/mutation mid-test would kill the test. |
 
+In the measurement, communication, power and development groups, only a command that
+can change the bench takes the lock. A command that only reads does not take it.
+Examples are `lager adc NET`, `lager supply NET voltage` with no value, and
+`lager usb NET state`. Such a command examines the lock and stops when another holder
+has the box. It gives exit code 6. So a read does not show the box as in use to other
+users. The read class comes from the safety table of `lager agent`. `ble-sniffer capture`,
+`scan` and `rssi` are an exception: they keep the sniffer in use for a long time, so
+they take the lock.
+
 Read-only commands do **not** acquire the auto-lock. Examples are `lager hello`,
 `lager boxes list`, `lager boxes lock` / `unlock`, status and dry-run paths, and
 net listings such as `lager supply --box X` or `lager scope --box X`. The read-only commands in

@@ -76,10 +76,27 @@ def resolve_box(ctx: click.Context, box: str | None, *, read_only: bool = False)
     return resolve_and_validate_box(ctx, box, read_only=read_only)
 
 
+def is_read_call(ctx: click.Context) -> bool:
+    """Whether the command ``ctx`` runs only reads, by its safety class.
+
+    Uses the parsed parameters, so ``supply voltage NET`` (no value) is a read
+    and ``supply voltage NET 3.3`` is not. A command the table does not know
+    is not a read.
+    """
+    from ..agent.read_only import command_path
+    from ..agent.safety import READ, classify_call
+    path = command_path(ctx)
+    if not path:
+        return False
+    return classify_call(path, ctx.params or {}) == READ
+
+
 def resolve_box_locked(
     ctx: click.Context,
     box: str | None,
     command_name: str,
+    *,
+    hold: bool = False,
 ) -> str:
     """Resolve box IP *and* acquire an ephemeral auto-lock for this command.
 
@@ -90,11 +107,20 @@ def resolve_box_locked(
     If the box is already locked by the same user (e.g. via ``lager boxes
     lock``), the pre-existing lock is preserved and no release is registered.
 
+    A call that only reads (its safety class, see :func:`is_read_call`) takes
+    no lock. It checks the lock instead: another holder's lock refuses it with
+    exit 6, as before, and a box that does not accept the connection ends it
+    with exit 4. So a read never makes the box look busy to someone else.
+    ``hold=True`` takes the lock for a read too: use it for a read that keeps
+    an instrument busy for a long time (a sniffer capture), so that nobody
+    locks the box and starts a run in the middle of it.
+
     Args:
         ctx: Click context object.
         box: Box name or IP, or None for the default box.
         command_name: Human-readable command name for heartbeat warnings
             (e.g. ``'gpi'``, ``'debug flash'``).
+        hold: Take the lock even when the call only reads.
 
     Returns:
         Resolved and validated box IP address.
@@ -105,27 +131,32 @@ def resolve_box_locked(
     )
     import os
 
+    if os.getenv('LAGER_AUTO_LOCK_DISABLE'):
+        return resolve_and_validate_box_with_name(ctx, box)[0]
+    if not hold and is_read_call(ctx):
+        return resolve_and_validate_box_with_name(
+            ctx, box, unreachable_exits=True)[0]
+
     ip, box_name = resolve_and_validate_box_with_name(ctx, box)
 
-    if not os.getenv('LAGER_AUTO_LOCK_DISABLE'):
-        # A net command needs the box, so a box that will not accept a
-        # connection ends it here (exit 4) instead of after the net list and
-        # the command's own request have each timed out.
-        release = auto_lock_acquire_for_command(
-            ip, box_name or ip, command_name, unreachable_exits=True,
-        )
-        # Stash the release callable on the Click context so downstream code
-        # (or test fixtures) can access it if needed. The atexit hook inside
-        # auto_lock_acquire_for_command handles process-death paths.
-        if not hasattr(ctx, 'obj') or ctx.obj is None:
-            ctx.ensure_object(dict)
-        if isinstance(ctx.obj, dict):
-            ctx.obj.setdefault('_lock_releases', []).append(release)
-        else:
-            existing = getattr(ctx.obj, '_lock_releases', None)
-            if existing is None:
-                ctx.obj._lock_releases = []
-            ctx.obj._lock_releases.append(release)
+    # A net command needs the box, so a box that will not accept a
+    # connection ends it here (exit 4) instead of after the net list and
+    # the command's own request have each timed out.
+    release = auto_lock_acquire_for_command(
+        ip, box_name or ip, command_name, unreachable_exits=True,
+    )
+    # Stash the release callable on the Click context so downstream code
+    # (or test fixtures) can access it if needed. The atexit hook inside
+    # auto_lock_acquire_for_command handles process-death paths.
+    if not hasattr(ctx, 'obj') or ctx.obj is None:
+        ctx.ensure_object(dict)
+    if isinstance(ctx.obj, dict):
+        ctx.obj.setdefault('_lock_releases', []).append(release)
+    else:
+        existing = getattr(ctx.obj, '_lock_releases', None)
+        if existing is None:
+            ctx.obj._lock_releases = []
+        ctx.obj._lock_releases.append(release)
 
     return ip
 
@@ -693,6 +724,20 @@ def find_net_by_name(ctx: click.Context, box: str, netname: str) -> dict | None:
 # Display Functions
 # =============================================================================
 
+def emit_nets_json(nets: list[dict]) -> bool:
+    """In JSON output mode, print ``{"nets": [...]}`` and return True.
+
+    A net listing is a table in text mode. A caller that parses JSON gets the
+    records instead, an empty list when there are none. Returns False in text
+    mode, and prints nothing.
+    """
+    from ..output import emit, errors_as_json
+    if not errors_as_json():
+        return False
+    emit({"nets": list(nets or [])}, local_json=True)
+    return True
+
+
 def display_nets(
     ctx: click.Context,
     box: str,
@@ -720,8 +765,14 @@ def display_nets(
 
         # Display a specific net
         display_nets(ctx, box_ip, "supply1", "power-supply", "power supply")
+
+    In JSON output mode it prints ``{"nets": [...]}`` instead: the box's own
+    records, the shape ``lager nets --json`` uses.
     """
     nets = list_nets_by_role(ctx, box, role)
+    if emit_nets_json([rec for rec in nets
+                       if netname is None or netname == rec.get("name")]):
+        return
     if not nets:
         click.echo(f"No {role_label} nets found on this box.")
         return
@@ -764,7 +815,11 @@ def display_nets_table(
     Example:
         nets = list_nets_by_role(ctx, box, "power-supply")
         display_nets_table(nets, empty_message="No power supplies configured")
+
+    In JSON output mode it prints ``{"nets": [...]}`` instead.
     """
+    if emit_nets_json(nets):
+        return
     if not nets:
         click.echo(empty_message)
         return

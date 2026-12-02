@@ -200,6 +200,11 @@ def _release_uart_session(ctx: click.Context, box_ip: str, netname: str) -> bool
 def display_uart_sessions(ctx, box_ip: str) -> None:
     """Print who is holding which UART net."""
     sessions, supported = _fetch_uart_sessions(ctx, box_ip)
+    from ...output import emit, errors_as_json
+    if errors_as_json():
+        emit({"supported": bool(supported), "sessions": list(sessions or [])},
+             local_json=True)
+        return
     if not supported:
         click.echo("This box does not report UART sessions; update it with "
                    "`lager update`.")
@@ -272,6 +277,9 @@ def _find_device_path(usb_serial: str, inst_list: list[dict]) -> str | None:
 def display_nets(ctx, box, netname: str | None):
     """Display UART nets with their configuration parameters."""
     uart_nets = _list_uart_nets(ctx, box)
+    from ...core.net_helpers import emit_nets_json
+    if emit_nets_json([r for r in uart_nets if netname is None or netname == r.get("name")]):
+        return
 
     # Check if there are any UART nets to display
     if not uart_nets:

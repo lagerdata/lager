@@ -917,6 +917,8 @@ lager scope [NET_NAME] stream status [--box BOX]
 
 如果守护进程没有应答或无法连接示波器，命令以 1 退出。因此，脚本可以用它检查示波器是否已准备好串流。
 
+在 JSON 输出模式（`LAGER_OUTPUT=json` 或 `lager --output json`）下，`stream status`、`stream stop` 和 `stream config` 打印一个 JSON 对象。`stream status` 给出 `daemon`、`command_port`、`channels` 和 `ready`。`stream config` 在 `applied` 中给出它更改的设置列表。如果命令失败，stdout 为空，stderr 中是错误信封。来自 Box 的提示（例如启动串流的命令）在 `fixes` 中。`stream start` 和 `stream capture` 使用 `--json` 时也是如此。
+
 ### `stream web`
 
 在浏览器中打开示波器 Web UI。
@@ -979,7 +981,7 @@ lager scope NET_NAME stream capture [OPTIONS]
 
 该命令把 CSV 文件写在 Box 上，而不是您的计算机上。相对路径以 Box 上的 `/tmp` 为基准。采集结束后，命令会打印一条 `scp` 命令，用于把文件复制到您的计算机。
 
-该命令要么采集到数据，要么失败。如果示波器已停止，或者在 `--duration` 内没有采集到达，它会打印原因并以 1 退出。在 `normal` 和 `single` 模式下，示波器会等待触发，因此请检查触发电平和触发源。
+该命令要么采集到数据，要么失败。如果示波器已停止，或者在 `--duration` 内没有采集到达，它会打印原因并以 1 退出。使用 `--json` 时，原因是 stderr 中的错误信封，stdout 为空。在 `normal` 和 `single` 模式下，示波器会等待触发，因此请检查触发电平和触发源。
 
 CSV 的列为 `capture`、`channel`、`sample_index`、`time_ns` 和 `voltage`。
 
