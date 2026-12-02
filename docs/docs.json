@@ -324,6 +324,7 @@
               {
                 "group": "0.40 and later",
                 "pages": [
+                  "source/release-notes/v0.68.0",
                   "source/release-notes/v0.67.0",
                   "source/release-notes/v0.66.0",
                   "source/release-notes/v0.65.0",

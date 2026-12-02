@@ -12,6 +12,154 @@ A change adds its entry as a file under [changelog.d/](changelog.d/README.md), n
      changelog.d/ instead (see changelog.d/README.md); the release moves
      those files into a version section here. -->
 
+## [0.68.0] - 2026-12-02
+
+### Added
+
+- **`lager --output json` and `LAGER_OUTPUT=json` select JSON output.** A
+  command prints its result as one JSON object on stdout. A failure prints one
+  JSON error envelope on stderr, with `code`, `exit_code`, `problem`, `cause`,
+  and `fixes`, so a script or an AI agent can act on it. Text output is
+  unchanged.
+
+- **`LAGER_NONINTERACTIVE=1` stops every confirmation prompt.** A command that
+  needs a confirmation exits with code 8 and tells you to re-run with `--yes`.
+  JSON mode does the same, so a prompt can never corrupt JSON output. A
+  command that asks for a value, not a yes or no, exits 2 and tells you to
+  give the value as an option.
+
+- **More commands print JSON with `--json`.** `lager hello`, `lager boxes`,
+  `lager instruments`, `lager nets`, `lager supply <net> state`,
+  `lager battery <net> state`, `lager debug <net> status`, and
+  `lager defaults` now take `--json`. `lager nets --json` includes the
+  metadata of each net, such as `purpose`, `dut_connection`, and
+  `test_hints`. Every existing `--json` flag also follows `--output json` and
+  `LAGER_OUTPUT`. The global mode never approves `lager debug erase`.
+
+- **A net command that fails on the box is a JSON error envelope too.** With
+  `--output json`, `LAGER_OUTPUT=json`, or the command's own `--json` flag, an
+  instrument the box cannot open, a value it rejects, or a box that does not
+  answer prints the envelope on stderr instead of a plain `Error:` line. The
+  exit code names the failure: 3 for a net the box does not have, 2 for a
+  value or action it rejects, 9 for a role the box image does not support, 4
+  for a box that cannot be reached, and 5 for a timeout. Text output is
+  unchanged.
+
+- **Warnings are JSON lines in JSON mode.** A warning that does not stop the
+  command (an older box version, a box that did not answer the lock request
+  or the net list, a note from the instrument) prints as one
+  `{"warning": {"message", "fixes"}}` line on stderr instead of text.
+
+- **A net command result is JSON in JSON mode.** Commands that printed
+  `[OK] <message>`, such as `lager scope <net> acquire` and the other scope
+  settings, print the box's result as one JSON object instead.
+
+- **`LAGER_READ_ONLY=1` runs only the commands that read.** Any other command,
+  including `lager python`, exits 10 (`read_only`) before it does anything, so
+  an AI agent session cannot change the bench. `lager supply <net> voltage`
+  with no value still reads, and `lager uart` is refused only with `--send`,
+  `--interactive`, or `--force`.
+
+- **More set-or-read commands count as reads under `LAGER_READ_ONLY=1`.**
+  `lager dac <net>`, the `lager battery` settings (`soc`, `voc`, `mode`,
+  `model`, `capacity`, `current-limit`, `ocp`, `ovp`, `batt-full`,
+  `batt-empty`), `lager eload <net> cc|cv|cr|cp`, and `lager scope <net>
+  acquire|roll|trigger holdoff` now run when no value is given, because they
+  only read. `lager solar` stays refused: the box turns the simulator on even
+  to read it.
+
+- **`lager agent` gives an AI coding agent a guide to the CLI.**
+  `lager agent install` writes a skill for Claude Code. `--target codex` writes
+  a block in `AGENTS.md`, and `--target cursor` writes a Cursor rule. The guide
+  tells the agent to name the box, use JSON, and set a time limit on each
+  stream. It also gives the safety class of each command, and tells the agent
+  to ask a human before it changes the bench. `lager agent guide` prints the
+  guide for any agent. The guide is part of the CLI, so it agrees with the
+  installed version. A file that you edited is kept unless you use `--force`.
+
+- **`lager agent install --target claude` also writes the short rules to
+  `CLAUDE.md`** (`.claude/CLAUDE.md` in a project, `~/.claude/CLAUDE.md` for
+  the user). Claude Code reads that file in every session; it loads a skill
+  only when the model chooses to. The block in `CLAUDE.md` and `AGENTS.md`
+  now says to ask before USB power even when asked, that a step another step
+  needs has its own approval, and to stop when no net has the role a request
+  needs.
+
+- **`--help` shows each command's safety class.** It ends with a line such as
+  "Safety: actuate. It can change an instrument or the DUT; an agent asks the
+  human first.", plus the command's note, so an agent that reads `--help`
+  sees the class without the skill.
+
+- **`lager uart` can stop on its own.** `--duration`, `--until REGEX`, and
+  `--max-bytes` end a read, so a script or an AI agent gets its prompt back.
+  `--send TEXT` writes one line before the read. When `--until` finds no match
+  in the `--duration` time, the command exits 5. `lager debug <net> gdbserver
+  --rtt --duration S` stops the RTT stream after S seconds.
+
+- **`lager ble-sniffer <net> scan` lists the devices that advertise.** The sniffer listens for
+  `--duration` seconds (default 5) and writes no pcap. The command prints one row per device:
+  address, address type, name, mean RSSI, the advertising PDU types, and the decoded
+  advertising data (flags, TX power, appearance, service UUIDs, service data and manufacturer
+  IDs). `--json` adds the raw payloads. A script uses
+  `Net.get(name, type=NetType.BleSniffer).scan()`.
+
+- **`lager ble-sniffer <net> rssi` measures the RSSI of each advertising device.** It prints
+  packets, mean, minimum and maximum RSSI in dBm for each device, and the mean on channels 37,
+  38 and 39. `--address` limits either command to one device, and `--channel` to one or two of
+  the advertising channels. A script uses `.rssi()`. The Lager Box must run this version too
+  for both commands.
+
+- **FTDI gpio nets can declare the level they power up at.** `lager nets
+  set-power-up` and `nets add --power-up` now accept FT232H, FT2232H and
+  FT4232H nets on pins AD0-AD7. The part stores nothing, so `lager nets
+  apply-power-up` keeps the levels on the box and drives them now. After a
+  power cycle, the box drives each declared level, not the last `lager gpo`
+  level, as soon as the part is back on USB, and `apply-power-up --check`
+  fails if the box is not watching for it. Until then the pins read HIGH, so
+  fit a pull-down to any line that switches a load.
+
+- A Mac Box drives Rigol oscilloscopes and logic analyzers on USB: captures, measurements, triggers and logic channels, through the scope daemon the installer builds. An MSO5000's HDMI live view is not available on a Mac yet. Not yet tested on hardware.
+
+- A Mac Box streams webcams: `lager webcam` start, stop, url and snapshot, the web UI and a script's webcam net work, with the stream run by the host agent and listening on the Mac only for a local Box. A net finds its camera by the address a Linux Box saves, and the Mac's built-in camera by `avfoundation:<ID>`. Camera controls are not available on a Mac.
+
+- A Mac Box runs `lager ble` and `lager blufi` on the Mac's Bluetooth, through the host agent. macOS shows no Bluetooth addresses, so a device is addressed by the UUID `lager ble scan` lists on that Mac; a `XX:XX:XX:XX:XX:XX` address is refused with that reason. Pairing on request is not available on a Mac: macOS pairs a device itself.
+
+### Changed
+
+- **Exit codes now tell you why a command failed.** A missing box or net exits
+  3, an unreachable box 4, a timeout 5, and a box locked by someone else 6. A
+  usage error or no selected box exits 2. Before, all of these exited 1.
+  Scripts that test for exit code 1 must accept the new codes. The table is in
+  the CLI overview.
+
+- **A declined confirmation now exits 7, not 0.** This applies to `lager
+  supply`, `lager battery`, `lager arm`, and `lager debug erase` and `memrd`.
+  A confirmation that gets no answer because stdin closed now exits 8, not 1.
+
+- **`lager` with no command and no terminal shows help.** Before, it started
+  the interactive terminal, which waits for input that a script never sends.
+
+### Fixed
+
+- **`lager dac` value errors exit 2.** A value out of range or not a number
+  exits 2 (`usage`) with the error envelope in JSON mode, before the box is
+  contacted. A negative value, such as `lager dac dac1 -0.5`, is read as the
+  voltage instead of an unknown option.
+
+- **A net command fails fast when the box does not accept a connection.** It
+  exits 4 at the lock request, with `lager hello` as the fix, instead of
+  also waiting on the net list and its own request. The error envelope for an
+  unreachable box or a missing net now lists a command to run next.
+
+- An FTDI gpio channel whose outputs could not be restored after a power cycle,
+  because another process held it, was marked as set up anyway. Every later
+  command then skipped the restore and left its pins floating HIGH. The open
+  now fails, so the next one restores the outputs.
+
+### Security
+
+- Viewer links for access-gated boxes (`lager webcam start`, `url` and `start-all`, `lager scope NET stream start` and `stream web`) carry the sign-in token only when the output goes to a terminal. Piped output, JSON output and `LAGER_NONINTERACTIVE=1` get the link without the token, so the token stays out of CI logs and AI agent transcripts. `--open`, now also on `webcam url` and `webcam start-all`, opens the browser with the signed-in link.
+
 ## [0.67.0] - 2026-11-30
 
 ### Added
