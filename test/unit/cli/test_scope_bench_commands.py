@@ -126,8 +126,13 @@ def ungated(monkeypatch):
     monkeypatch.setattr("cli.gateway_auth.auth_server_for_box", lambda ip: None)
 
 
-def _gate(monkeypatch, token="tok"):
-    """Make every box look access-gated, with ``token`` as the stored sign-in."""
+def _gate(monkeypatch, token="tok", terminal=True):
+    """Make every box look access-gated, with ``token`` as the stored sign-in.
+
+    ``terminal`` makes stdout look like a terminal, the only place a link
+    with the token in it is printed.
+    """
+    monkeypatch.setattr("cli.output.stdout_is_tty", lambda: terminal)
     monkeypatch.delenv("LAGER_GATEWAY_TOKEN", raising=False)
     monkeypatch.setattr("cli.gateway_auth.auth_server_for_box",
                         lambda ip: "http://plane.example")
@@ -339,7 +344,8 @@ class TestStreamStart:
         assert "no scope connected" in result.output
         assert "Visualization" not in result.output
 
-    def test_json_output_carries_the_link(self, monkeypatch):
+    def test_json_output_carries_the_link_without_the_token(self, monkeypatch):
+        # Even on a terminal: an agent parses JSON, and its transcript keeps it.
         _gate(monkeypatch, token="tok")
         reply = json.dumps({"status": "success", "message": "Streaming started",
                             "command_port": 8085}).encode() + b"\n"
@@ -348,7 +354,9 @@ class TestStreamStart:
         assert result.exit_code == 0, result.output
         payload = json.loads(result.stdout)
         assert payload["status"] == "success"
-        assert payload["visualization_url"] == "http://1.2.3.4:9000/scope?token=tok"
+        assert payload["visualization_url"] == "http://1.2.3.4:9000/scope"
+        assert payload["sign_in"] == "required"
+        assert "tok" not in result.output
 
     def test_quiet_prints_no_link(self, ungated):
         result, _, _ = _run(["pico1", "stream", "start", "-q", "--box", "bench"],

@@ -43,11 +43,15 @@ def _invoke(args):
     return result, output
 
 
-def _gate(monkeypatch, auth_url='http://plane.example', token='tok.en', ttl=900):
+def _gate(monkeypatch, auth_url='http://plane.example', token='tok.en', ttl=900,
+          terminal=True):
     """Make box 10.0.0.5 look access-gated with (or without) a stored token.
 
-    Returns the list of keyword arguments each token lookup was made with.
+    ``terminal`` makes stdout look like a terminal, the only place a link
+    with the token in it is printed. Returns the list of keyword arguments
+    each token lookup was made with.
     """
+    monkeypatch.setattr('cli.output.stdout_is_tty', lambda: terminal)
     lookups = []
 
     def access_token_for(url, **kwargs):

@@ -107,7 +107,8 @@ Each link is on a line of its own, so you can copy it with a triple-click.
 When a box sits behind an access gateway, its stream ports only admit
 requests that carry your sign-in token. A browser cannot attach one from a
 plain link. So `start`, `start-all` and `url` append the token to the
-printed URL (`http://<BOX_IP>:8086/?token=...`), and print a note under it:
+URL (`http://<BOX_IP>:8086/?token=...`). In a terminal, they print that link
+and a note under it:
 
 ```
 Webcam URL:
@@ -117,6 +118,15 @@ If it has expired, or the viewer later asks for sign-in, run: lager webcam url -
 
 To stop the stream: lager webcam CAM1 stop --box my-lager-box
 ```
+
+The CLI prints the token only when the output goes to a terminal. When the
+output is piped, in JSON mode (`LAGER_OUTPUT=json`), or with
+`LAGER_NONINTERACTIVE=1`, the CLI prints the link without the token. The note
+under it tells you how to open the link signed in. Anyone who has a link with
+the token can use the box until the token expires. So the token must not go
+into logs or AI agent transcripts. Add `--open` to `start`, `start-all` or
+`url` to open the streams in your browser. The browser always gets the link
+with the token.
 
 The token only has to be valid when you open the link. The gateway then
 gives the browser a session of its own, and the gateway decides how long

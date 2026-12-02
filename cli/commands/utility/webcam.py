@@ -10,6 +10,7 @@ Migrated from cli/webcam/commands.py to cli/commands/utility/webcam.py.
 """
 
 import base64
+import re
 import time
 from datetime import datetime
 from urllib.parse import quote
@@ -73,23 +74,46 @@ def _gated_token(box_ip):
         url, min_remaining_fraction=LINK_TOKEN_MIN_REMAINING)
 
 
-def _open_in_browser(url):
+def _open_in_browser(url, shown=True):
     """Open ``url`` in the user's browser; say so on stderr if none opened.
 
     ``webbrowser.open`` returns False when it finds no browser (over SSH, or
-    on a headless machine) and can raise when one fails to start. Either way
-    the caller has already printed the link, so this points at it.
+    on a headless machine) and can raise when one fails to start. ``shown``
+    says whether the caller printed this same link: if it printed the link
+    without its sign-in token, opening that one by hand will not work, so
+    the message says what to do instead.
     """
     import webbrowser
     try:
         opened = webbrowser.open(url)
         reason = "no browser was found"
     except Exception as e:  # webbrowser.Error, or OSError from a launcher
-        opened, reason = False, str(e)
+        # A launcher can echo its argv, and the URL may carry a token.
+        opened, reason = False, _redact_token(str(e))
     if not opened:
-        click.secho(f"The browser did not open ({reason}); open the link above "
-                    "yourself.", fg="red", err=True)
+        tail = ("open the link above yourself." if shown else
+                "run this command in a terminal to see a link you can open.")
+        click.secho(f"The browser did not open ({reason}); {tail}",
+                    fg="red", err=True)
     return bool(opened)
+
+
+def _redact_token(text):
+    """``text`` with the value of every ``token=`` query parameter removed."""
+    return re.sub(r"(token=)[^&\s'\"]+", r"\1REDACTED", text)
+
+
+def _token_output_allowed():
+    """True when a link that carries a sign-in token may be printed.
+
+    Only when a person reads the output: stdout is a terminal, the output
+    is not JSON, and LAGER_NONINTERACTIVE is not set. Output that is piped,
+    parsed by an agent or kept in a CI log never gets the token, because a
+    token in a transcript or a log lets anyone who reads it use the box.
+    """
+    from ... import output
+    return (output.stdout_is_tty() and output.prompts_allowed()
+            and not output.errors_as_json())
 
 
 def _viewer_url(url, gate):
@@ -108,7 +132,21 @@ def _viewer_url(url, gate):
     return f"{url}{sep}token={quote(token, safe='')}"
 
 
-def _gated_link_note(gate, box_label, refresh=None, links=1):
+def _display_url(url, gate):
+    """The link to print: :func:`_viewer_url`'s, or the bare URL.
+
+    The token is left out unless :func:`_token_output_allowed`. The browser
+    always gets the full link from :func:`_viewer_url`.
+    """
+    return _viewer_url(url, gate) if _token_output_allowed() else url
+
+
+def _token_withheld(gate):
+    """True when a sign-in token exists but the printed link leaves it out."""
+    return bool(gate[1]) and not _token_output_allowed()
+
+
+def _gated_link_note(gate, box_label, refresh=None, links=1, opener=None):
     """Print what a tokenised link needs, directly under the link(s).
 
     Returns False, printing nothing, for an ungated box, so the caller can
@@ -122,6 +160,8 @@ def _gated_link_note(gate, box_label, refresh=None, links=1):
 
     ``refresh`` is the command that prints a fresh link; the webcam's when
     not given. ``links`` is how many links were printed, for the grammar.
+    ``opener`` is the command that opens the link in a browser, named when
+    the printed link leaves the token out (see :func:`_display_url`).
     """
     auth_url, token = gate
     if not auth_url:
@@ -133,6 +173,16 @@ def _gated_link_note(gate, box_label, refresh=None, links=1):
             f"This box is access-gated and no sign-in is stored for it, so "
             f"{'the link' if one else 'these links'} will not open. "
             f"Run: lager login {auth_url}",
+            fg="yellow",
+        )
+        return True
+    if _token_withheld(gate):
+        opener = opener or f"lager webcam url --open --box {box_label}"
+        click.secho(
+            f"This box needs sign-in. The sign-in token is not printed, "
+            f"because this output does not go to a terminal. "
+            f"To open {'the link' if one else 'the links'} signed in, run: "
+            f"{opener}",
             fg="yellow",
         )
         return True
@@ -419,12 +469,16 @@ def webcam_start(ctx, box, open_browser):
     click.echo()
     click.secho("Webcam URL:", fg="cyan", bold=True)
     # On a line of its own so a triple-click copies the link and nothing else.
-    url = _viewer_url(result['url'], gate)
-    click.secho(url, fg="cyan", bold=True)
-    if not _gated_link_note(gate, label) and not open_browser:
-        click.echo("Open this URL in your browser to view the live feed.")
+    shown = _display_url(result['url'], gate)
+    click.secho(shown, fg="cyan", bold=True)
+    opener = f"lager webcam {net_name} start --open --box {label}"
+    withheld = _token_withheld(gate)
+    # With --open and a withheld token, the note would only say to use --open.
+    if not (open_browser and withheld):
+        if not _gated_link_note(gate, label, opener=opener) and not open_browser:
+            click.echo("Open this URL in your browser to view the live feed.")
     if open_browser:
-        _open_in_browser(url)
+        _open_in_browser(_viewer_url(result['url'], gate), shown=not withheld)
     click.echo()
     # NETNAME comes before the subcommand.
     click.echo(f"To stop the stream: lager webcam {net_name} stop --box {label}")
@@ -432,10 +486,15 @@ def webcam_start(ctx, box, open_browser):
 
 @click.command(name="url")
 @click.option("--box", help="Lager Box name or IP")
+@click.option("--open", "open_browser", is_flag=True,
+              help="Also open each stream in your web browser")
 @click.pass_context
-def webcam_url(ctx, box):
+def webcam_url(ctx, box, open_browser):
     """
     Print URLs of all active webcam streams
+
+    On an access-gated box the printed links carry your sign-in only when
+    the output goes to a terminal. Use --open to open them signed in.
     """
     # Use parent context for get_default_box to access the correct params
     box_ip = _get_box_ip_address(ctx.parent, box)
@@ -458,8 +517,14 @@ def webcam_url(ctx, box):
         if origin:
             click.echo(f"  Origin: {origin}")
         # Last and on a line of its own, so the note can sit right under it.
-        click.secho(f"  {_viewer_url(r['url'], gate)}", fg="cyan")
-    _gated_link_note(gate, box if box is not None else box_ip, links=len(result["results"]))
+        click.secho(f"  {_display_url(r['url'], gate)}", fg="cyan")
+    label = box if box is not None else box_ip
+    withheld = _token_withheld(gate)
+    if not (open_browser and withheld):
+        _gated_link_note(gate, label, links=len(result["results"]))
+    if open_browser:
+        for r in result["results"]:
+            _open_in_browser(_viewer_url(r['url'], gate), shown=not withheld)
 
 
 @click.command(name="snapshot")
@@ -532,8 +597,10 @@ def webcam_stop(ctx, box):
 
 @click.command(name="start-all")
 @click.option("--box", help="Lager Box name or IP")
+@click.option("--open", "open_browser", is_flag=True,
+              help="Also open each started stream in your web browser")
 @click.pass_context
-def webcam_start_all(ctx, box):
+def webcam_start_all(ctx, box, open_browser):
     """
     Start all webcam streams
     """
@@ -561,12 +628,20 @@ def webcam_start_all(ctx, box):
         if r["success"]:
             status = "already running" if r.get("already_running") else "started"
             click.secho(f"  {net_name}: {status}", fg="green")
-            click.secho(f"  {_viewer_url(r['url'], gate)}", fg="cyan")
+            click.secho(f"  {_display_url(r['url'], gate)}", fg="cyan")
         else:
             click.secho(f"  {net_name}: {r.get('error', 'failed')}", fg="red")
 
-    if success_count and not _gated_link_note(gate, label, links=success_count):
-        click.echo("Open the URLs in your browser to view the live feeds.")
+    withheld = _token_withheld(gate)
+    if success_count and not (open_browser and withheld):
+        opener = f"lager webcam start-all --open --box {label}"
+        if (not _gated_link_note(gate, label, links=success_count, opener=opener)
+                and not open_browser):
+            click.echo("Open the URLs in your browser to view the live feeds.")
+    if open_browser:
+        for r in result["results"]:
+            if r["success"]:
+                _open_in_browser(_viewer_url(r['url'], gate), shown=not withheld)
     click.echo()
     click.echo(f"To stop all streams: lager webcam stop-all --box {label}")
 
