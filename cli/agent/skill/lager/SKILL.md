@@ -27,8 +27,9 @@ to check, and `lager agent guide --topic commands` for every command.
    Read `fixes` before you try anything else.
 3. **Never start a command that waits forever.** Bound every stream:
    `lager uart NET --duration 10`, `lager debug NET gdbserver --rtt --duration 10`,
-   `lager python test.py --timeout 300`. Never run TUIs, `lager terminal`,
-   `lager ssh`, or `--interactive`.
+   `lager python test.py --timeout 300`. These options are the bound: do not
+   wrap lager in `timeout`, which macOS does not have. Never run TUIs,
+   `lager terminal`, `lager ssh`, or `--interactive`.
 4. **Ask before you change the bench.** See *Safety* below. Never add `--yes`
    to a command the human has not approved.
 5. **Check the exit code.** See *Exit codes* below.

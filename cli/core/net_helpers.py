@@ -1104,6 +1104,8 @@ def validate_net_exists(
         from .. import exit_codes
         from ..output import errors_as_json, echo_error_envelope
         as_json = errors_as_json()
+        # Fixes name the box as the caller did (`--box bench-1`), not its IP.
+        label = _box_label(ctx, box)
 
         if not reachable:
             problem = (f"cannot reach box at {box}:{NET_HTTP_PORT}, so net "
@@ -1111,7 +1113,7 @@ def validate_net_exists(
                        f"and that the box is online and updated.")
             if as_json:
                 echo_error_envelope(problem, exit_code=exit_codes.UNREACHABLE,
-                                    fixes=[f"lager hello --box {box}"])
+                                    fixes=[f"lager hello --box {label}"])
             else:
                 click.secho(f"Error: {problem}", fg='red', err=True)
             if exit_on_error:
@@ -1131,7 +1133,7 @@ def validate_net_exists(
                 exit_code=exit_codes.NOT_FOUND,
                 cause=(f"Available {what}: {', '.join(available)}" if available
                        else f"No {roles[0]} nets configured."),
-                fixes=([f"lager nets --box {box} --json"] if available
+                fixes=([f"lager nets --box {label} --json"] if available
                        else [f"Create one: {create}"]),
             )
         else:
@@ -1145,6 +1147,17 @@ def validate_net_exists(
             ctx.exit(exit_codes.NOT_FOUND)
         return None
     return matching
+
+
+def _box_label(ctx, box_ip):
+    """The ``--box`` value the caller gave on this command or a parent
+    group, else ``box_ip``."""
+    while ctx is not None:
+        value = (getattr(ctx, 'params', None) or {}).get('box')
+        if isinstance(value, str) and value:
+            return value
+        ctx = ctx.parent
+    return box_ip
 
 
 def missing_net_error(box, netname, role, available, reachable=True):
