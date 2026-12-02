@@ -662,7 +662,18 @@ def _exit_locked(display, holder, *, waited=0, quiet=False):
     raise SystemExit(exit_codes.LOCKED)
 
 
-def _check_box_lock(ip, box_name, read_only=False):
+def _die_box_unreachable(ip, box_name):
+    """End the command with exit 4: the box did not accept a connection."""
+    from .errors import die
+    from . import exit_codes
+    where = ip if (box_name or ip) == ip else f"'{box_name}' at {ip}"
+    die(f"cannot reach box {where}.",
+        cause='The box did not accept a connection.',
+        fixes=[f'lager hello --box {box_name or ip}'],
+        exit_code=exit_codes.UNREACHABLE)
+
+
+def _check_box_lock(ip, box_name, read_only=False, unreachable_exits=False):
     """Check if a box is locked by another user. Exits if locked.
 
     A read-only command (``read_only=True``) is not refused: it prints one note
@@ -675,9 +686,12 @@ def _check_box_lock(ip, box_name, read_only=False):
         ip: Box IP address
         box_name: Box name for display purposes
         read_only: Note a foreign lock instead of refusing
+        unreachable_exits: A box that does not accept the connection ends
+            the command with exit 4. A read skips the lock request, so this
+            keeps the fast failure that the lock request gave it.
     """
-    import click
     import requests
+    from .output import warn
 
     try:
         resp = requests.get(f'http://{ip}:9000/lock', timeout=3, **_gateway_kwargs(ip))
@@ -689,11 +703,10 @@ def _check_box_lock(ip, box_name, read_only=False):
             if ip not in _lock_check_unsupported_warned:
                 _lock_check_unsupported_warned.add(ip)
                 display = box_name or ip
-                click.secho(
+                warn(
                     f"Warning: Box '{display}' runs an old image without "
                     f"lock support on its :9000 API — lock checks are skipped. "
                     f"Run: lager update --box {display}",
-                    fg='yellow', err=True,
                 )
         elif resp.status_code == 200:
             data = resp.json()
@@ -703,17 +716,18 @@ def _check_box_lock(ip, box_name, read_only=False):
                     display = box_name or ip
                     display_user = format_lock_user(locked_by)
                     if read_only:
-                        click.secho(
+                        warn(
                             f"Note: Box '{display}' is locked by {display_user}; "
                             f"running read-only.",
-                            fg='yellow', err=True,
                         )
                         return
                     _exit_locked(display, display_user)
-    except (requests.exceptions.RequestException, SystemExit) as e:
-        if isinstance(e, SystemExit):
-            raise
-        # Box unreachable - silently skip, command will fail on its own
+    except requests.exceptions.RequestException as e:
+        # ConnectTimeout is a ConnectionError too; a slow reply is not.
+        if unreachable_exits and isinstance(
+                e, requests.exceptions.ConnectionError):
+            _die_box_unreachable(ip, box_name)
+        # Otherwise skip: the command fails on its own.
 
 
 def acquire_command_lock_with_cleanup(ctx, ip, box_name, command_name, force=False):
@@ -1012,13 +1026,7 @@ def acquire_box_lock(
     import requests
 
     def _die_unreachable():
-        from .errors import die
-        from . import exit_codes
-        where = ip if (box_name or ip) == ip else f"'{box_name}' at {ip}"
-        die(f"cannot reach box {where}.",
-            cause='The box did not accept a connection.',
-            fixes=[f'lager hello --box {box_name or ip}'],
-            exit_code=exit_codes.UNREACHABLE)
+        _die_box_unreachable(ip, box_name)
 
     # Every "is this lock ours?" below goes through holder_is_ours, the rule
     # the pre-command check uses too, so the two can no longer disagree.
@@ -2112,7 +2120,7 @@ def box_not_found_error(box_name):
 
 
 def resolve_and_validate_box_with_name(ctx, box_name: Optional[str] = None, _skip_lock_check=False, _force=False,
-                                       read_only=False) -> tuple:
+                                       read_only=False, unreachable_exits=False) -> tuple:
     """
     Resolve and validate a box name, returning both IP and name.
 
@@ -2122,6 +2130,8 @@ def resolve_and_validate_box_with_name(ctx, box_name: Optional[str] = None, _ski
         _skip_lock_check: If True, skip user lock check
         _force: Unused, kept for call-site compatibility
         read_only: A foreign lock prints a note instead of refusing
+        unreachable_exits: A box that refuses the lock check's connection
+            ends the command with exit 4
 
     Returns:
         Tuple of (resolved_ip_or_box_id, original_box_name_or_None)
@@ -2138,7 +2148,8 @@ def resolve_and_validate_box_with_name(ctx, box_name: Optional[str] = None, _ski
 
     def _do_lock_check(ip, name):
         if not _skip_lock_check:
-            _check_box_lock(ip, name, read_only=read_only)
+            _check_box_lock(ip, name, read_only=read_only,
+                            unreachable_exits=unreachable_exits)
 
     def _do_version_check(ip, name):
         # 0.20.0+: warn once per process if the CLI is a minor version

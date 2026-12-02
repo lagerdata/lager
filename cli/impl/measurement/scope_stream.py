@@ -155,15 +155,39 @@ def send_command(command: dict) -> dict:
     return asyncio.run(send_command_async(command))
 
 
-def _apply(steps, report=False):
-    """Send each (what, command) in turn, and stop at the first refusal."""
+def _fail(message, *, json_output=False, code=1, hint=None):
+    """Stop with an error.
+
+    With ``json_output`` the error is one JSON line on stdout,
+    ``{"status": "error", "message", "exit_code", "hint"}``, which the CLI
+    turns into its error envelope. Otherwise it is text on stderr.
+    """
+    if json_output:
+        out = {"status": "error", "message": str(message), "exit_code": code}
+        if hint:
+            out["hint"] = hint
+        print(json.dumps(out))
+    else:
+        sys.stderr.write(f"Error: {message}\n")
+        if hint:
+            sys.stderr.write(f"{hint}\n")
+    sys.exit(code)
+
+
+def _apply(steps, report=False, json_output=False):
+    """Send each (what, command) in turn, and stop at the first refusal.
+
+    Returns what was applied. ``report`` prints a line for each, in text mode.
+    """
+    applied = []
     for what, command in steps:
         reply = send_command(command)
         if "error" in reply:
-            sys.stderr.write(f"Error: cannot {what}: {reply['error']}\n")
-            sys.exit(1)
-        if report:
+            _fail(f"cannot {what}: {reply['error']}", json_output=json_output)
+        applied.append(what)
+        if report and not json_output:
             print(f"[OK] {what[0].upper()}{what[1:]}")
+    return applied
 
 
 def map_channel(channel: str) -> dict:
@@ -224,23 +248,20 @@ def stream_start(params: dict):
 
     # Validate parameters
     if volts_per_div <= 0:
-        sys.stderr.write("Error: volts_per_div must be positive\n")
-        sys.exit(2)
+        _fail("volts_per_div must be positive", json_output=json_output, code=2)
 
     if time_per_div <= 0:
-        sys.stderr.write("Error: time_per_div must be positive\n")
-        sys.exit(2)
+        _fail("time_per_div must be positive", json_output=json_output, code=2)
 
     if channel not in ["A", "B", "C", "D", "1", "2", "3", "4"]:
-        sys.stderr.write(f"Error: Invalid channel '{channel}'. Must be A, B, C, or D\n")
-        sys.exit(2)
+        _fail(f"Invalid channel '{channel}'. Must be A, B, C, or D",
+              json_output=json_output, code=2)
 
     # Refused before anything is sent: the start used to print "Streaming
     # started" and exit 0 for a stream that could never show a frame.
     reason = _cannot_stream(params.get("netname"))
     if reason:
-        sys.stderr.write(f"Error: {reason}\n")
-        sys.exit(1)
+        _fail(reason, json_output=json_output)
 
     source = map_channel(channel)
     letter = source["Alphabetic"]
@@ -263,12 +284,12 @@ def stream_start(params: dict):
          {"command": "SetCaptureMode", "capture_mode": map_capture_mode(capture_mode)}),
         ("start acquisition",
          {"command": "StartAcquisition", "trigger_position_percent": 50.0}),
-    ], report=verbose)
+    ], report=verbose, json_output=json_output)
 
     # A Rigol whose capture card shows nothing runs, but streams no picture;
     # the start is still a success, since every other command works.
     problem = _live_view_problem()
-    if problem:
+    if problem and not json_output:
         print(f"Warning: no live view: {problem}", file=sys.stderr)
 
     # The viewer link is the CLI's to print: on an access-gated box it needs
@@ -295,42 +316,74 @@ def _live_view_problem():
 
 def stream_stop(params: dict):
     """Stop oscilloscope streaming acquisition."""
-    _apply([("stop acquisition", {"command": "StopAcquisition"})])
-    print("Streaming stopped")
+    json_output = params.get("json_output", False)
+    _apply([("stop acquisition", {"command": "StopAcquisition"})],
+           json_output=json_output)
+    if json_output:
+        print(json.dumps({"status": "success", "message": "Streaming stopped"}))
+    else:
+        print("Streaming stopped")
 
 
 def stream_status(params: dict):
     """Report whether the daemon answers and what it reports about the scope.
 
     Exits 1 when the daemon does not answer or cannot reach the scope, so a
-    script can test for a scope that is ready to stream.
+    script can test for a scope that is ready to stream. With ``json_output``
+    a scope that is ready is one JSON object, and each failure is the error
+    line of :func:`_fail`.
     """
+    json_output = params.get("json_output", False)
     count = send_command({"command": "GetChannelCount"})
     if count.get("unreachable"):
+        if json_output:
+            _fail(f"the oscilloscope daemon is not running: {count['error']}",
+                  json_output=True,
+                  hint="Restart the box container to start the daemon.")
         print("Oscilloscope daemon: NOT RUNNING")
         print(f"  Error: {count['error']}")
         print("\nRestart the box container to start the daemon.")
         sys.exit(1)
 
-    print("Oscilloscope daemon: RUNNING")
     # The daemon this net answers to: a Rigol has one of its own, on a port
     # of its own, so not always the box's 8085.
-    print(f"  Command port: {_daemon_port()}")
+    port = _daemon_port()
+    if not json_output:
+        print("Oscilloscope daemon: RUNNING")
+        print(f"  Command port: {port}")
     if "error" in count:
+        if json_output:
+            _fail(f"the daemon on port {port} cannot reach the scope: {count['error']}",
+                  json_output=True)
         print(f"  Scope: {count['error']}")
         sys.exit(1)
-    print(f"  Channels: {count.get('channel_count')}")
+    if not json_output:
+        print(f"  Channels: {count.get('channel_count')}")
 
     ready = send_command({"command": "IsReady"})
     if "error" in ready:
+        if json_output:
+            _fail(f"the scope did not say whether it is ready: {ready['error']}",
+                  json_output=True)
         print(f"  Ready: unknown ({ready['error']})")
         sys.exit(1)
-    print(f"  Ready: {bool(ready.get('is_ready'))}")
+    if not json_output:
+        print(f"  Ready: {bool(ready.get('is_ready'))}")
 
     problem = _cannot_stream(params.get("netname")) or _live_view_problem()
     if problem:
+        if json_output:
+            _fail(f"no live view: {problem}", json_output=True)
         print(f"  Live view: none -- {problem}")
         sys.exit(1)
+    if json_output:
+        print(json.dumps({
+            "status": "success",
+            "daemon": "running",
+            "command_port": port,
+            "channels": count.get("channel_count"),
+            "ready": bool(ready.get("is_ready")),
+        }))
 
 
 def stream_config(params: dict):
@@ -339,11 +392,12 @@ def stream_config(params: dict):
     target = map_channel(channel) if channel else None
     letter = target["Alphabetic"] if target else None
 
+    json_output = params.get("json_output", False)
     per_channel = [key for key in ("enable", "volts_per_div", "coupling")
                    if params.get(key) is not None]
     if per_channel and target is None:
-        sys.stderr.write(f"Error: {', '.join(per_channel)} needs a channel\n")
-        sys.exit(2)
+        _fail(f"{', '.join(per_channel)} needs a channel",
+              json_output=json_output, code=2)
 
     steps = []
     if params.get("enable") is True:
@@ -380,9 +434,10 @@ def stream_config(params: dict):
                       {"command": "SetCoupling", "channel": target, "coupling": coupling}))
 
     if not steps:
-        sys.stderr.write("Error: no setting to change\n")
-        sys.exit(2)
-    _apply(steps, report=True)
+        _fail("no setting to change", json_output=json_output, code=2)
+    applied = _apply(steps, report=True, json_output=json_output)
+    if json_output:
+        print(json.dumps({"status": "success", "applied": applied}))
 
 
 def _frame_layout(data):
@@ -506,12 +561,7 @@ def write_csv(path, frames, max_samples=None):
 
 
 def _capture_failed(error, json_output):
-    if json_output:
-        print(json.dumps({"status": "error", "message": str(error)}))
-    sys.stderr.write(f"Error: {error}\n")
-    if error.hint:
-        sys.stderr.write(f"{error.hint}\n")
-    sys.exit(1)
+    _fail(error, json_output=json_output, hint=error.hint)
 
 
 def stream_capture(params: dict):
@@ -532,23 +582,21 @@ def stream_capture(params: dict):
 
     # Validate parameters
     if duration <= 0:
-        sys.stderr.write("Error: duration must be positive\n")
-        sys.exit(2)
+        _fail("duration must be positive", json_output=json_output, code=2)
 
     if max_samples is not None and max_samples <= 0:
-        sys.stderr.write("Error: samples must be positive\n")
-        sys.exit(2)
+        _fail("samples must be positive", json_output=json_output, code=2)
 
     path = os.path.abspath(output)
     output_dir = os.path.dirname(path)
     if not os.path.exists(output_dir):
-        sys.stderr.write(f"Error: Output directory does not exist: {output_dir}\n")
-        sys.exit(2)
+        _fail(f"Output directory does not exist: {output_dir}",
+              json_output=json_output, code=2)
     if not os.access(output_dir, os.W_OK):
-        sys.stderr.write(f"Error: Output directory is not writable: {output_dir}\n")
-        sys.exit(2)
+        _fail(f"Output directory is not writable: {output_dir}",
+              json_output=json_output, code=2)
 
-    if verbose:
+    if verbose and not json_output:
         print("Capturing oscilloscope data...")
         print(f"  Output file: {path}")
         print(f"  Duration: {duration}s")

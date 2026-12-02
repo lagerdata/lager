@@ -445,7 +445,7 @@ class TestStreamConfig:
 
     def test_nothing_to_change_is_refused_before_the_box(self):
         result, _, executed = _run(["pico1", "stream", "config", "--box", "B"], nets=NETS)
-        assert result.exit_code == 1
+        assert result.exit_code == 2  # exit_codes.USAGE: no setting given
         assert "at least one setting" in result.output
         assert executed == []
 

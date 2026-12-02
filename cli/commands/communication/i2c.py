@@ -232,6 +232,9 @@ def _dio_name(dio) -> str:
 def display_nets(ctx, box, netname: Optional[str] = None):
     """Display I2C nets with their configuration parameters."""
     i2c_nets = _list_i2c_nets(ctx, box)
+    from ...core.net_helpers import emit_nets_json
+    if emit_nets_json([r for r in i2c_nets if netname is None or netname == r.get("name")]):
+        return
 
     if not i2c_nets:
         click.echo("No I2C nets found on this box.")

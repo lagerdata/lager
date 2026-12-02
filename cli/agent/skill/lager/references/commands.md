@@ -532,13 +532,13 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## usb
 
-- `lager usb [NET_NAME]` · **read** -- Control programmable USB hub ports. Options: `--box`.
-- `lager usb [NET_NAME] cycle` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) -- Power-cycle the USB port (off, wait, on) to cold-boot the device. Options: `--box`, `--off-time`.
-- `lager usb [NET_NAME] disable` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) -- Disable USB port (power off). Options: `--box`.
-- `lager usb [NET_NAME] enable` · **actuate** -- Enable USB port (power on). Options: `--box`.
-- `lager usb [NET_NAME] recover` · **actuate** -- Restore power after an interrupted command left a port unpowered. Options: `--box`.
-- `lager usb [NET_NAME] state` · **read** -- Show whether the USB port is enabled or disabled (read-only). Options: `--box`.
-- `lager usb [NET_NAME] toggle` · **actuate** -- Toggle USB port power on/off. Options: `--box`.
+- `lager usb [NET_NAME]` · **read** · JSON -- Control programmable USB hub ports. Options: `--box`.
+- `lager usb [NET_NAME] cycle` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) · JSON -- Power-cycle the USB port (off, wait, on) to cold-boot the device. Options: `--box`, `--off-time`.
+- `lager usb [NET_NAME] disable` · **actuate** (cuts power to the port, which can power the DUT or the box's own instruments: ask even when the human asked for it, and say what the port powers) · JSON -- Disable USB port (power off). Options: `--box`.
+- `lager usb [NET_NAME] enable` · **actuate** · JSON -- Enable USB port (power on). Options: `--box`.
+- `lager usb [NET_NAME] recover` · **actuate** · JSON -- Restore power after an interrupted command left a port unpowered. Options: `--box`.
+- `lager usb [NET_NAME] state` · **read** · JSON -- Show whether the USB port is enabled or disabled (read-only). Options: `--box`.
+- `lager usb [NET_NAME] toggle` · **actuate** · JSON -- Toggle USB port power on/off. Options: `--box`.
 
 ## watt
 

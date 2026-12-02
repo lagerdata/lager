@@ -16,6 +16,7 @@ lager usb [OPTIONS] [NET_NAME] [COMMAND]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box TEXT` | Lager Box 名称或 IP 地址 |
+| `--json` | 打印一个 JSON 对象，而不是文本。JSON 输出模式（`LAGER_OUTPUT=json`）的效果相同。 |
 | `--help` | 显示帮助信息并退出 |
 
 ## 参数
@@ -117,6 +118,23 @@ lager usb USB2 cycle --box my-lager-box
 ```
 
 设备没有回来时，`cycle` 以 `1` 退出。其他三种结果以 `0` 退出。端口为空和拓扑不可读这两种结果都无法确认设备的情况，因此依赖该设备存在的脚本必须针对这两种结果检查输出文本。如果 Box 版本太旧、不会报告设备是否回来，那么四种结果 `cycle` 都以 `0` 退出。
+
+### JSON 输出
+
+使用 `--json` 或在 JSON 输出模式下，每条命令打印一个 JSON 对象。该对象包含 `netname`、`action` 和 `message`，以及 Box 结果中的字段，例如 `state` 的 `enabled` 和 `cycle` 的 `outcome`。USB 网络列表为 `{"nets": [...]}`。如果命令失败，stdout 为空。stderr 中是错误信封，退出码给出原因：
+
+| 退出码 | 原因 |
+|---|---|
+| `1` | 集线器拒绝了命令，或者 `cycle` 之后设备没有回来 |
+| `3` | Box 找不到集线器或网络 |
+| `4` | Box 没有应答 |
+| `5` | Box 没有及时应答 |
+| `9` | Box 镜像没有 USB 命令；请更新 Box |
+
+```bash
+lager usb USB1 state --json --box my-lager-box
+# {"netname": "USB1", "action": "state", "enabled": true, "message": "..."}
+```
 
 `cycle` 如何判断设备已经回来，取决于集线器：
 

@@ -16,7 +16,6 @@ from datetime import datetime
 from urllib.parse import quote
 
 import click
-from texttable import Texttable
 from ...context import get_default_box, get_default_net
 from ...core.net_group import NetGroupHelpMixin
 from ...core.net_helpers import list_nets_by_role, post_net_command
@@ -230,28 +229,10 @@ def _list_webcam_nets(ctx, box):
 
 
 def _display_webcam_nets(ctx, box):
-    """Display webcam nets in a table."""
-    nets = _list_webcam_nets(ctx, box)
-    if not nets:
-        click.echo("No webcam nets found on this box.")
-        return
-
-    table = Texttable()
-    table.set_deco(Texttable.HEADER)
-    table.set_cols_dtype(["t", "t", "t", "t", "t"])
-    table.set_cols_align(["l", "l", "l", "l", "l"])
-    table.header(["Name", "Net Type", "Instrument", "Channel", "Address"])
-
-    for rec in nets:
-        table.add_row([
-            rec.get("name", ""),
-            rec.get("role", ""),
-            rec.get("instrument", ""),
-            rec.get("pin", ""),
-            rec.get("address", "")
-        ])
-
-    click.echo(table.draw())
+    """Display webcam nets in a table, or as JSON in JSON output mode."""
+    from ...core.net_helpers import display_nets_table
+    display_nets_table(_list_webcam_nets(ctx, box),
+                       empty_message="No webcam nets found on this box.")
 
 
 def _post_webcam(ctx: click.Context, box_ip: str, net_name: str, action: str,
