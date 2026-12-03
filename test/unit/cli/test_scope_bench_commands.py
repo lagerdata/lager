@@ -33,6 +33,9 @@ from click.testing import CliRunner
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))))
 
 scope_mod = importlib.import_module("cli.commands.measurement.scope")
+# The module, not the `python` command its package also exports: a dotted
+# string resolves to the command on Python 3.10.
+python_mod = importlib.import_module("cli.commands.development.python")
 net_helpers = importlib.import_module("cli.core.net_helpers")
 StreamDatatypes = importlib.import_module("cli.core.utils").StreamDatatypes
 
@@ -84,6 +87,7 @@ def _run(args, instrument="picoscope_2000", nets=None, script=(b"", b"", 0)):
 
     with patch.object(scope_mod, "post_net_command", fake_post), \
          patch.object(scope_mod, "run_python_internal", fake_exec), \
+         patch.object(python_mod, "run_python_internal", fake_exec), \
          patch.object(scope_mod, "resolve_box_locked", lambda *a, **k: "1.2.3.4"), \
          patch.object(scope_mod, "resolve_box", lambda *a, **k: "1.2.3.4"), \
          patch.object(scope_mod, "validate_net_exists", fake_validate), \
@@ -198,7 +202,7 @@ def test_a_count_without_a_mode_is_refused():
 
 def test_a_zoom_that_is_not_a_number_is_refused_without_a_traceback():
     result, calls, _ = _run(["pico1", "display", "zoom", "lots", "--box", "B"])
-    assert result.exit_code == 1
+    assert result.exit_code == 2  # exit_codes.USAGE
     assert "zoom is a factor" in result.output
     assert calls == []
 
@@ -214,7 +218,7 @@ class TestTheEdgeTrigger:
 
     def test_a_picoscope_edge_with_nothing_named_is_refused(self):
         result, calls, executed = _run(["pico1", "trigger", "edge", "--box", "X"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2  # exit_codes.USAGE
         assert "at least one" in result.output
         assert calls == [] and executed == []
 

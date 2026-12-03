@@ -132,7 +132,7 @@ def test_pip_list_reads_the_config():
     shim = Shim(**{verbs.SHOW: {"pip_packages": ["requests==2.31.0"]}})
     result = _run(shim, ["pip", "list", "--json"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == ["requests==2.31.0"]
+    assert json.loads(result.output) == {"pip_packages": ["requests==2.31.0"]}
 
 
 # ---------------------------------------------------------------------------

@@ -160,7 +160,8 @@ def watt(ctx, box, netname):
             # subcommand followed -> read power, matching `lager watt NET`. This
             # covers option-first ordering (`lager watt --box X NET`) and default
             # nets, which don't go through WattGroup's power-subcommand injection.
-            _run_watt(ctx, box, netname, "power", 0.1, False)
+            from ...output import errors_as_json
+            _run_watt(ctx, box, netname, "power", 0.1, errors_as_json())
         else:
             # No net resolved -> list available watt meter nets.
             box_ip = resolve_box(ctx, box, read_only=True)

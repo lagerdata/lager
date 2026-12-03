@@ -510,7 +510,9 @@ lager box-config edit --box my-lager-box        # open in $EDITOR, then apply
 ```
 
 `show`, `status`, `diff` and `audit` take `--json` for machine-readable output. `audit`
-has three filters:
+prints `{"entries": [...]}`. Each `list` command takes `--json` too, and prints one
+object named for its field, for example `{"pip_packages": [...]}`. `audit` has three
+filters:
 
 | Option | Description |
 |--------|-------------|

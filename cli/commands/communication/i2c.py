@@ -300,6 +300,14 @@ def _format_i2c_output(data_bytes: list, fmt: str) -> str:
     return " ".join(f"{b:02x}" for b in data_bytes)
 
 
+def _print_i2c_bytes(netname: str, result: dict, fmt: str) -> None:
+    """The bytes a read or transfer returned: text per --format, or JSON."""
+    from ...output import echo_json, emit
+    data = result.get("value") or []
+    emit({"netname": netname, "data": data},
+         lambda _: click.echo(_format_i2c_output(data, fmt)))
+
+
 def _format_scan_grid(found: list, start_addr: int = 0x08,
                       end_addr: int = 0x77) -> str:
     """Render scan results as an i2cdetect-style grid (client-side)."""
@@ -416,6 +424,11 @@ def scan(ctx, box, start, end):
         start_addr=start_addr, end_addr=end_addr,
     )
     found = result.get("value") or []
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        echo_json({"netname": netname, "action": "scan", "start": start_addr, "end": end_addr,
+              "found": found})
+        return
     click.echo(_format_scan_grid(found, start_addr, end_addr))
     if found:
         addr_list = ", ".join(f"0x{a:02x}" for a in found)
@@ -461,7 +474,7 @@ def read(ctx, num_bytes, box, address, frequency, output_format):
         num_bytes=num_bytes,
         overrides=overrides if overrides else None,
     )
-    click.echo(_format_i2c_output(result.get("value") or [], output_format))
+    _print_i2c_bytes(netname, result, output_format)
 
 
 @i2c.command()
@@ -572,4 +585,4 @@ def transfer(ctx, num_bytes, box, address, data_str, data_file, frequency, outpu
         data=data_bytes,
         overrides=overrides if overrides else None,
     )
-    click.echo(_format_i2c_output(result.get("value") or [], output_format))
+    _print_i2c_bytes(netname, result, output_format)

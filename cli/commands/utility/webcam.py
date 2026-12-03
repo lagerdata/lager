@@ -350,6 +350,25 @@ def _run_webcam_command(ctx: click.Context, box_ip: str, action: str, net_name: 
     raise click.UsageError(f"Unknown webcam action: {action}")
 
 
+def _json_mode() -> bool:
+    from ...output import errors_as_json
+    return errors_as_json()
+
+
+def _emit_json(data: dict, box_ip: str, opener: str | None = None) -> None:
+    """Print a webcam result in JSON mode: bare links, never the sign-in token.
+
+    On an access-gated box ``sign_in`` says the links need a sign-in, and
+    ``open_with`` names the command that opens them signed in.
+    """
+    from ...output import echo_json, emit
+    if _gated_token(box_ip)[0]:
+        data["sign_in"] = "required"
+        if opener:
+            data["open_with"] = opener
+    echo_json(data)
+
+
 class WebcamGroup(NetGroupHelpMixin, click.Group):
     """Custom Group that handles optional NETNAME before subcommand"""
 
@@ -434,6 +453,18 @@ def webcam_start(ctx, box, open_browser):
     # Use parent context for get_default_box to access the correct params
     box_ip = _get_box_ip_address(ctx.parent, box)
 
+    if _json_mode():
+        result = _run_webcam_command(ctx, box_ip, "start", net_name)
+        if open_browser:
+            gate = _gated_token(box_ip)
+            _open_in_browser(_viewer_url(result['url'], gate), shown=False)
+        label = box if box is not None else box_ip
+        _emit_json({"netname": net_name, "url": result.get("url"),
+                    "port": result.get("port"),
+                    "already_running": bool(result.get("already_running"))}, box_ip,
+                   f"lager webcam {net_name} start --open --box {label}")
+        return
+
     click.echo(f"Starting webcam stream for net '{net_name}' on {box_ip}...")
 
     result = _run_webcam_command(ctx, box_ip, "start", net_name)
@@ -481,6 +512,16 @@ def webcam_url(ctx, box, open_browser):
     box_ip = _get_box_ip_address(ctx.parent, box)
 
     result = _run_webcam_command(ctx, box_ip, "url-all", None)
+
+    if _json_mode():
+        streams = result.get("results") or []
+        if open_browser:
+            gate = _gated_token(box_ip)
+            for r in streams:
+                _open_in_browser(_viewer_url(r['url'], gate), shown=False)
+        label = box if box is not None else box_ip
+        _emit_json({"streams": streams}, box_ip, f"lager webcam url --open --box {label}")
+        return
 
     if not result.get("results"):
         click.secho("No active webcam streams found", fg="yellow")
@@ -535,8 +576,9 @@ def webcam_snapshot(ctx, box, out_path):
     value = result.get("value") or {}
     encoded = value.get("jpeg_base64")
     if not encoded:
-        click.secho("Box returned no image data", fg="red", err=True)
-        raise SystemExit(1)
+        from ...errors import die
+        die("the box returned no image data.",
+            fixes=[f"lager webcam {net_name} start --box {box if box is not None else box_ip}"])
     data = base64.b64decode(encoded)
 
     if not out_path:
@@ -544,7 +586,9 @@ def webcam_snapshot(ctx, box, out_path):
         out_path = f"{net_name}-{stamp}.jpg"
     with open(out_path, "wb") as f:
         f.write(data)
-    click.echo(f"Saved {out_path} ({len(data)} bytes)")
+    from ...output import echo_json, emit
+    emit({"netname": net_name, "path": out_path, "bytes": len(data)},
+         lambda _: click.echo(f"Saved {out_path} ({len(data)} bytes)"))
 
 
 @click.command(name="stop")
@@ -565,6 +609,12 @@ def webcam_stop(ctx, box):
 
     # Use parent context for get_default_box to access the correct params
     box_ip = _get_box_ip_address(ctx.parent, box)
+
+    if _json_mode():
+        result = _run_webcam_command(ctx, box_ip, "stop", net_name)
+        _emit_json({"netname": net_name, "stopped": bool(result.get("ok")),
+                    "message": result.get("message")}, box_ip)
+        return
 
     click.echo(f"Stopping webcam stream for net '{net_name}'...")
 
@@ -587,6 +637,19 @@ def webcam_start_all(ctx, box, open_browser):
     """
     # Use parent context for get_default_box to access the correct params
     box_ip = _get_box_ip_address(ctx.parent, box)
+
+    if _json_mode():
+        result = _run_webcam_command(ctx, box_ip, "start-all", None)
+        results = result.get("results") or []
+        if open_browser:
+            gate = _gated_token(box_ip)
+            for r in results:
+                if r.get("success"):
+                    _open_in_browser(_viewer_url(r['url'], gate), shown=False)
+        label = box if box is not None else box_ip
+        _emit_json({"results": results}, box_ip,
+                   f"lager webcam start-all --open --box {label}")
+        return
 
     click.echo(f"Starting all webcam streams on {box_ip}...")
 
@@ -636,6 +699,11 @@ def webcam_stop_all(ctx, box):
     """
     # Use parent context for get_default_box to access the correct params
     box_ip = _get_box_ip_address(ctx.parent, box)
+
+    if _json_mode():
+        result = _run_webcam_command(ctx, box_ip, "stop-all", None)
+        _emit_json({"results": result.get("results") or []}, box_ip)
+        return
 
     click.echo(f"Stopping all webcam streams on {box_ip}...")
 

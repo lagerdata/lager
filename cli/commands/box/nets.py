@@ -1221,7 +1221,7 @@ def _list_nets(ctx: click.Context, box: str, as_json: bool = False) -> None:
     """
     records = _fetch_saved_nets(ctx, box)
     if as_json:
-        from ...output import emit
+        from ...output import echo_json, emit
         from ...box_storage import get_box_name_by_ip
         # `box` is the resolved IP; name the box the way `hello --json` does.
         emit({"box": get_box_name_by_ip(box) or box, "ip": box, "nets": records})
@@ -3008,15 +3008,15 @@ def _load_debug_net(ctx: click.Context, resolved_box: str, name: str) -> dict:
 
     target = next((r for r in recs if r.get("name") == name), None)
     if not target:
-        click.secho(f"Net '{name}' not found on {resolved_box}.", fg="yellow")
-        ctx.exit(1)
+        from ...core.net_helpers import missing_net_error
+        available = [r.get("name") for r in recs if r.get("role") == "debug"]
+        missing_net_error(resolved_box, name, "debug", available).die()
 
     if target.get("role") != "debug":
-        click.secho(
-            f"Net '{name}' is a '{target.get('role')}' net, not a debug net.",
-            fg="red",
-        )
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die(f"Net '{name}' is a '{target.get('role')}' net, not a debug net.",
+            exit_code=exit_codes.USAGE)
 
     return target
 
@@ -3135,29 +3135,34 @@ def _show_debug_script_impl(
     else:
         candidates = [(_BACKEND_JLINK, has_jlink), (_BACKEND_OPENOCD, has_openocd)]
 
+    from ...errors import die
+    from ... import exit_codes
     available = [be for be, present in candidates if present]
     if not available:
         wanted = _BACKEND_LABEL.get(backend, "debug script")
-        click.secho(
-            f"Net '{name}' does not have a {wanted} attached.",
-            fg="yellow", err=True,
-        )
-        ctx.exit(1)
+        die(f"Net '{name}' does not have a {wanted} attached.",
+            exit_code=exit_codes.NOT_FOUND)
 
     if len(available) > 1:
         # Defensive: should never happen after set-script enforces exclusivity,
         # but legacy records may have both fields. Ask the user to disambiguate
         # rather than silently picking one.
-        click.secho(
-            f"Net '{name}' has both jlink_script and openocd_config set "
+        die(f"Net '{name}' has both jlink_script and openocd_config set "
             "(legacy record). Pass --backend jlink|openocd to choose.",
-            fg="red", err=True,
-        )
-        ctx.exit(1)
+            exit_code=exit_codes.USAGE)
 
     chosen = available[0]
     field = _FIELD_FOR_BACKEND[chosen]
     raw = base64.b64decode(target[field])
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        try:
+            emit({"name": name, "backend": chosen, "bytes": len(raw),
+                  "script": raw.decode("utf-8")})
+        except UnicodeDecodeError:
+            emit({"name": name, "backend": chosen, "bytes": len(raw),
+                  "script_base64": target[field]})
+        return
     click.echo(
         f"# {_BACKEND_LABEL[chosen]}, {len(raw)} bytes", err=True,
     )
@@ -3390,11 +3395,9 @@ def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
     code_map: dict[str, str] = {}
     state_list = _fetch_net_state(resolved_box)
     if state_list is None:
-        click.secho(
-            "Note: this box does not support 'lager nets state' "
-            "(requires box version 0.34.0 or later). Update with: lager update",
-            fg="yellow", err=True,
-        )
+        from ...output import warn
+        warn("Note: this box does not support 'lager nets state' "
+             "(requires box version 0.34.0 or later). Update with: lager update")
     elif isinstance(state_list, list):
         for entry in state_list:
             name = entry.get("name", "")
@@ -3416,7 +3419,8 @@ def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
             if name in code_map:
                 item["live_state_reason_code"] = code_map[name]
             merged.append(item)
-        click.echo(json.dumps(merged, indent=2))
+        from ...output import echo_json, emit
+        echo_json({"nets": merged})
         return
 
     _display_table(records, state_map=state_map, reason_map=reason_map,

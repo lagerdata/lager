@@ -21,12 +21,13 @@ def install_wheel(ctx, box, wheel_path):
     from ...box_storage import auto_lock_around_command, resolve_and_validate_box
     from ..development.python import run_python_internal, MAX_ZIP_SIZE
 
+    from ...errors import die
+    from ... import exit_codes
     if not os.path.isfile(wheel_path):
-        click.secho(f'Error: Wheel file not found: {wheel_path}', fg='red', err=True)
-        sys.exit(1)
+        die(f'Wheel file not found: {wheel_path}', exit_code=exit_codes.NOT_FOUND)
     if not wheel_path.endswith('.whl'):
-        click.secho(f'Error: File does not appear to be a wheel (.whl): {wheel_path}', fg='red', err=True)
-        sys.exit(1)
+        die(f'File does not appear to be a wheel (.whl): {wheel_path}',
+            exit_code=exit_codes.USAGE)
     if not os.access(wheel_path, os.R_OK):
         click.secho(f'Error: Permission denied reading wheel file: {wheel_path}', fg='red', err=True)
         sys.exit(1)

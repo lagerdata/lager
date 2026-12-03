@@ -167,6 +167,152 @@ def emit(data, human=None, *, local_json=False):
         click.echo(json.dumps(data, indent=2, default=str))
 
 
+#: Plain stderr lines the JSON-mode backstop turned into JSON in this
+#: process (see :class:`json_stderr_backstop`). The sweep test reads it, so a
+#: command that keeps the contract only through the backstop stays visible.
+backstop_lines = []
+
+
+class _StderrBackstop:
+    """A stand-in for ``sys.stderr`` that holds plain-text lines in JSON mode.
+
+    JSON lines (an error envelope or a warning) pass through as they come.
+    Any other line is held, and :class:`json_stderr_backstop` decides at the
+    end what it becomes. Outside JSON mode every write passes through.
+    """
+
+    def __init__(self, real):
+        self._real = real
+        self._partial = ''
+        self.held = []
+        self.envelope_seen = False
+
+    def write(self, text):
+        if not errors_as_json():
+            return self._real.write(text)
+        self._partial += text
+        while '\n' in self._partial:
+            line, self._partial = self._partial.split('\n', 1)
+            self._line(line)
+        return len(text)
+
+    def _line(self, line):
+        import re
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and (obj.keys() & {'error', 'warning'}):
+            if 'error' in obj:
+                self.envelope_seen = True
+            self._real.write(line + '\n')
+            self._real.flush()
+            return
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+        if plain:
+            self.held.append(plain)
+
+    def flush(self):
+        self._real.flush()
+
+    @property
+    def buffer(self):
+        backstop = self
+
+        class _Buffer:
+            def write(self, data):
+                return backstop.write(bytes(data).decode('utf-8', errors='replace'))
+
+            def flush(self):
+                backstop.flush()
+        return _Buffer()
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+class json_stderr_backstop:
+    """In JSON mode, keep stderr to JSON lines for any command.
+
+    Commands should print errors with ``die()`` and notes with :func:`warn`.
+    For one that still writes plain text to stderr, this is the backstop:
+    when the command fails and printed no error envelope, its plain lines
+    become one envelope (the last line is the problem, the others the
+    cause). Otherwise each plain line becomes a ``{"warning": ...}`` line.
+    """
+
+    def __enter__(self):
+        import sys
+        self._saved = sys.stderr
+        self._proxy = _StderrBackstop(sys.stderr)
+        sys.stderr = self._proxy
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        import sys
+        proxy = self._proxy
+        sys.stderr = self._saved
+        if proxy._partial:
+            proxy._line(proxy._partial)
+            proxy._partial = ''
+        if not proxy.held:
+            return False
+        backstop_lines.extend(proxy.held)
+        failed = False
+        if isinstance(exc, SystemExit):
+            failed = exc.code not in (0, None)
+        elif isinstance(exc, click.exceptions.Exit):
+            failed = exc.exit_code != 0
+        elif isinstance(exc, click.ClickException):
+            # Rendered as the envelope by Click after this; the held lines
+            # are what led up to it.
+            proxy.envelope_seen = True
+            failed = True
+        if failed and not proxy.envelope_seen:
+            code = exc.code if isinstance(exc, SystemExit) else getattr(exc, 'exit_code', 1)
+            code = code if isinstance(code, int) and code in exit_codes.NAMES \
+                else exit_codes.FAILURE
+            problem = proxy.held[-1]
+            if problem.startswith('Error: '):
+                problem = problem[len('Error: '):]
+            body = error_envelope(problem, exit_code=code,
+                                  cause='\n'.join(proxy.held[:-1]) or None)
+            self._saved.write(json.dumps(body, default=str) + '\n')
+        else:
+            for line in proxy.held:
+                self._saved.write(json.dumps({'warning': {'message': line, 'fixes': []}})
+                                  + '\n')
+        self._saved.flush()
+        return False
+
+
+def echo_group_help(ctx):
+    """What a group run without a subcommand prints: its help.
+
+    In JSON mode that is ``{"command": ..., "subcommands": [...]}``, the names
+    a caller can run next.
+    """
+    if wants_json():
+        names = [name for name in ctx.command.list_commands(ctx)
+                 if not getattr(ctx.command.get_command(ctx, name), 'hidden', False)]
+        emit({'command': ctx.command_path.split(' ', 1)[-1], 'subcommands': names})
+        return
+    click.echo(ctx.get_help())
+
+
+def echo_json(data):
+    """Print ``data`` (a dict) as one compact JSON line on stdout.
+
+    For a branch that already knows JSON is wanted: JSON mode, or the
+    command's own ``--json``. Unlike ``emit(..., local_json=True)`` it does not
+    switch the process to JSON mode, so a later command in the same process
+    (the `lager terminal` REPL, a test) still prints text.
+    """
+    if not isinstance(data, dict):
+        raise TypeError('JSON output must be a top-level object')
+    click.echo(json.dumps(data, default=str))
+
+
 def _truthy(value):
     return (value or '').strip().lower() not in ('', '0', 'false', 'no', 'off')
 

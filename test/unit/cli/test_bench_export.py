@@ -74,7 +74,7 @@ class TestExport:
 
     def test_404_is_an_update_prompt(self):
         result, _ = _invoke(["export"], _Response(404, {"error": "not found"}))
-        assert result.exit_code == 1
+        assert result.exit_code == 9  # exit_codes.NOT_SUPPORTED
         assert "0.50.0 or later" in result.output
         assert "lager update --box 10.0.0.5" in result.output
 

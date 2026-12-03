@@ -162,6 +162,9 @@ class _agent_error_translation:
         if isinstance(exc, click.Abort) and _abort_was_end_of_input(exc) \
                 and not stdin_is_tty():
             raise confirmation_required_error() from exc
+        if isinstance(exc, click.Abort) and errors_as_json():
+            # Click would print a bare "Aborted!" line.
+            raise LagerError('Aborted.') from exc
         return False
 
 
@@ -213,11 +216,11 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
 
     def invoke(self, ctx):
         # Subcommand parsing and every command body run inside here.
-        from .output import guard_prompts, note_json_flag
+        from .output import guard_prompts, json_stderr_backstop, note_json_flag
         from .agent.read_only import enforce_read_only
         from .agent.safety import safety_in_help
-        with _agent_error_translation(), guard_prompts(), note_json_flag(), \
-                enforce_read_only(), safety_in_help():
+        with json_stderr_backstop(), _agent_error_translation(), guard_prompts(), \
+                note_json_flag(), enforce_read_only(), safety_in_help():
             return super().invoke(ctx)
 
     def resolve_command(self, ctx, args):

@@ -12,7 +12,6 @@ from texttable import Texttable
 from ...config import read_config_file, write_config_file
 from ...core.group_usage import LagerGroup
 from ...box_storage import load_boxes
-from ...sort_utils import natural_sort_key
 
 
 def _display_name(key):
@@ -147,18 +146,8 @@ def add(box, serial_port, user, **nets):
         # Validate that the box exists in saved boxes
         boxes = load_boxes()
         if box not in boxes:
-            click.secho(f"Error: Box '{box}' not found in saved boxes.", fg='red', err=True)
-            if boxes:
-                click.echo("\nAvailable boxes:", err=True)
-                for name, ip in sorted(boxes.items(), key=lambda x: natural_sort_key(x[0])):
-                    click.echo(f"  {name}: {ip}", err=True)
-                click.echo(f"\nDid you mean one of these? Or add a new box with:", err=True)
-            else:
-                click.echo("\nNo boxes are currently saved.", err=True)
-                click.echo("To add a new box:", err=True)
-            click.echo(f"  lager boxes add --name {box} --ip [TAILSCALE_IP] --user [USERNAME]", err=True)
-            click.echo("\nTo find your Tailscale IP, run: tailscale status", err=True)
-            raise click.Abort()
+            from ...box_storage import box_not_found_error
+            box_not_found_error(box).die()
 
         config.set('LAGER', 'gateway_id', box)
         changes.append(f"box: {box}")

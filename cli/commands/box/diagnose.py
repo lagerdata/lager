@@ -27,6 +27,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import click
+
+from ... import exit_codes
+from ...errors import die
 import requests
 
 from ...box_storage import resolve_and_validate_box_with_name
@@ -64,32 +67,27 @@ def _fetch_net_info(
         if isinstance(nets, dict):
             nets = nets.get('nets', [])
     except requests.exceptions.ConnectionError:
-        click.echo(click.style(
-            f'Box {display_name!r} unreachable at {box_ip}:9000 (connection refused). '
-            f'The lager container may be stopped. Check with:\n'
-            f'  lager ssh --box {display_name} -- "sudo docker ps"',
-            fg='red'), err=True)
-        return None, None
+        die(f'Box {display_name!r} unreachable at {box_ip}:9000 (connection refused).',
+            cause='The lager container can be stopped.',
+            fixes=[f'lager ssh --box {display_name} -- "sudo docker ps"'],
+            exit_code=exit_codes.UNREACHABLE)
     except requests.exceptions.Timeout:
-        click.echo(click.style(
-            f'Box {display_name!r} did not respond within 5s at {box_ip}:9000. '
-            f'Check network/Tailscale connectivity, then `lager hello --box {display_name}`.',
-            fg='red'), err=True)
-        return None, None
+        die(f'Box {display_name!r} did not respond within 5s at {box_ip}:9000.',
+            cause='Check network/Tailscale connectivity.',
+            fixes=[f'lager hello --box {display_name}'], exit_code=exit_codes.TIMEOUT)
     except LagerError:
         # A gateway denial from _check_gateway is already actionable — let it
         # render as-is rather than collapsing into the generic message below.
         raise
-    except Exception as e:
-        click.echo(click.style(f'Could not fetch net list from box: {e}', fg='red'), err=True)
-        return None, None
+    except Exception as e:  # pylint: disable=broad-except
+        die(f'Could not fetch net list from box: {e}')
 
     candidates = [n for n in nets if n.get('name') == net]
     if not candidates:
-        click.echo(click.style(f'Net {net!r} not found on box. Available: '
-                               f'{", ".join(n.get("name", "") for n in nets[:10])}{"..." if len(nets) > 10 else ""}',
-                               fg='red'), err=True)
-        return None, None
+        names = [n.get("name", "") for n in nets]
+        die(f'Net {net!r} not found on box.',
+            cause=f'Available: {", ".join(names[:10])}{"..." if len(names) > 10 else ""}',
+            fixes=[f'lager nets --box {display_name}'], exit_code=exit_codes.NOT_FOUND)
 
     if requested_type != 'auto':
         match = [n for n in candidates if n.get('role') == requested_type]

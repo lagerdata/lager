@@ -133,6 +133,16 @@ class UARTWebSocketClient:
         self.stop_event = threading.Event()
         self.old_tty_settings = None
         self.line_buffer = bytearray()  # Buffer for backspace support
+        # JSON output mode, read-only: collect what arrives and print one
+        # object at the end (see connect_uart_readonly), not a live stream.
+        from ...output import errors_as_json
+        self.capture = (not interactive) and errors_as_json()
+        self.captured = bytearray()
+        self.session_info = {}
+        # The box's `error` event, or another failure, in capture mode.
+        self.failure = None
+        # True once a failure was printed (an envelope from connection_error).
+        self.failure_shown = False
         self.output_lock = threading.Lock()  # Lock for stdout access
         self.expect_echo = expect_echo
         self.suppress_next_line = False  # Suppress device echo of command
@@ -206,6 +216,9 @@ class UARTWebSocketClient:
         # Print connection message
         device_path = data.get('device_path', 'unknown')
         baudrate = data.get('baudrate', 'unknown')
+        self.session_info = {'device_path': device_path, 'baudrate': baudrate}
+        if self.capture:
+            return
         mode = 'interactive' if self.interactive else 'read-only'
         msg = f"\033[32mConnected to {device_path} at {baudrate} baud [{mode}]\033[0m\r\n"
         sys.stderr.buffer.write(msg.encode())
@@ -237,7 +250,10 @@ class UARTWebSocketClient:
                         bytes_data = self._filter_echo(bytes_data)
                     if self.max_bytes is not None:
                         bytes_data = bytes_data[:max(0, self.max_bytes - self.bytes_seen)]
-                    if bytes_data:
+                    if bytes_data and self.capture:
+                        self.captured.extend(bytes_data)
+                        self.bytes_seen += len(bytes_data)
+                    elif bytes_data:
                         sys.stdout.buffer.write(bytes_data)
                         sys.stdout.buffer.flush()
                         self.bytes_seen += len(bytes_data)
@@ -343,6 +359,11 @@ class UARTWebSocketClient:
             msg = f"\033[32m[reconnected to {device_path}]\033[0m\r\n"
         else:
             return
+        if self.capture:
+            from ...output import warn
+            import re as _re
+            warn(_re.sub(r"\033\[[0-9;]*m|[\r\n\[\]]", "", msg).strip())
+            return
         sys.stderr.buffer.write(msg.encode())
         sys.stderr.buffer.flush()
 
@@ -354,6 +375,15 @@ class UARTWebSocketClient:
     def _on_error(self, data):
         """Handle error messages."""
         message = data.get('message', 'Unknown error')
+        if self.capture:
+            fixes = []
+            if data.get('code') == 'net_in_use':
+                holder = data.get('held_by') or data.get('netname') or self.netname
+                fix = f"lager uart {holder} --force"
+                fixes.append(fix + (f" --box {self.box_label}" if self.box_label else ""))
+            self.failure = (message, fixes)
+            self.stop_event.set()
+            return
         click.secho(f"\n\033[31mError: {message}\033[0m", err=True)
         # A held net is recoverable, so say how. The box sends 'code' so the
         # hint can carry the --box the user typed, which the box cannot know;
@@ -495,6 +525,7 @@ class UARTWebSocketClient:
                     retry_headers, denial = ws_handshake_recovery(self.box_url, headers)
                     if denial is not None:
                         denial.show()
+                        self.failure_shown = True
                         return 1
                     if attempt == 0 and retry_headers:
                         headers = retry_headers
@@ -503,6 +534,7 @@ class UARTWebSocketClient:
                     from urllib.parse import urlparse
                     host = urlparse(self.box_url).hostname or self.box_url
                     connection_error(e, host=host).show()
+                    self.failure_shown = True
                     return 1
 
             # Start UART session
@@ -526,9 +558,13 @@ class UARTWebSocketClient:
                 if not self.stop_event.is_set():
                     # stop_event set means an `error` event already said why,
                     # and that message is the useful one.
-                    click.secho(
-                        f"Error: the box did not start the UART session within "
-                        f"{int(START_TIMEOUT)}s", fg='red', err=True)
+                    if self.capture:
+                        self.failure = (f"the box did not start the UART session within "
+                                        f"{int(START_TIMEOUT)}s", [])
+                    else:
+                        click.secho(
+                            f"Error: the box did not start the UART session within "
+                            f"{int(START_TIMEOUT)}s", fg='red', err=True)
                 return 1
 
             # Start stdin reading thread only for interactive mode
@@ -560,7 +596,10 @@ class UARTWebSocketClient:
             click.secho('\n\033[31mDisconnected\033[0m', err=True)
             return 0
         except Exception as e:
-            click.secho(f"\nError: {str(e)}", fg='red', err=True)
+            if self.capture:
+                self.failure = (str(e), [])
+            else:
+                click.secho(f"\nError: {str(e)}", fg='red', err=True)
             return 1
         finally:
             # Order matters. Releasing the box-side session used to live on the
@@ -641,4 +680,34 @@ def connect_uart_readonly(box_url: str, netname: str, overrides: dict,
     client = UARTWebSocketClient(box_url, netname, overrides, interactive=False,
                                  box_label=box_label, duration=duration, until=until,
                                  max_bytes=max_bytes, send=send)
-    return client.connect_and_run()
+    code = client.connect_and_run()
+    if client.capture:
+        _finish_capture(client, code)
+    return code
+
+
+def _finish_capture(client, code: int) -> None:
+    """JSON mode: print what the read collected as one object, or the envelope."""
+    from ... import exit_codes
+    from ...errors import die
+    from ...output import emit
+    text = client.captured.decode('utf-8', errors='replace')
+    if client.failure_shown:
+        return
+    if client.failure is not None:
+        message, fixes = client.failure
+        die(message, fixes=fixes, exit_code=code if code in exit_codes.NAMES and code
+            else exit_codes.FAILURE)
+    if code == exit_codes.TIMEOUT:
+        tail = text[-2000:]
+        die("the --until pattern did not appear before --duration ended.",
+            cause=f"Read {client.bytes_seen} bytes. The last of them: {tail!r}",
+            exit_code=exit_codes.TIMEOUT)
+    if code != 0:
+        die("the box ended the UART session before the read finished.",
+            cause=f"Read {client.bytes_seen} bytes." if client.bytes_seen else None)
+    out = {"netname": client.netname, **client.session_info, "output": text,
+           "bytes": client.bytes_seen, "stopped_by": client.stop_reason}
+    if client.until is not None:
+        out["matched"] = bool(client.matched)
+    emit(out)

@@ -22,18 +22,27 @@ def blufi():
     pass
 
 
+def _say(*args, **kwargs):
+    """Print a line of the text output; JSON mode prints the box result instead."""
+    from ...output import errors_as_json
+    if not errors_as_json():
+        click.secho(*args, **kwargs)
+
+
 def _post_blufi(ctx: click.Context, box_ip: str, action: str,
                 http_timeout: float, **params) -> dict:
     """POST one action to :9000/blufi/command and return the response."""
+    from ...output import errors_as_json
+    # In JSON mode the box result, printed by post_box_command, is the output.
     return post_box_command(
         ctx, box_ip, "/blufi/command", action,
-        quiet=True, http_timeout=http_timeout, **params,
+        quiet=not errors_as_json(), http_timeout=http_timeout, **params,
     )
 
 
 def _print_json(value: dict) -> None:
-    click.echo("\nJSON Output:")
-    click.echo(json.dumps(value, indent=2))
+    _say("\nJSON Output:")
+    _say(json.dumps(value, indent=2))
 
 
 @blufi.command('scan')
@@ -45,7 +54,7 @@ def scan(ctx, box, timeout, name_contains):
     """Scan for BluFi-capable BLE devices"""
     box_ip = resolve_box_locked(ctx, box, 'blufi')
 
-    click.secho(f"Scanning for BluFi devices for {timeout} seconds...", fg='green')
+    _say(f"Scanning for BluFi devices for {timeout} seconds...", fg='green')
     result = _post_blufi(
         ctx, box_ip, 'scan',
         http_timeout=timeout + 30.0,
@@ -54,16 +63,16 @@ def scan(ctx, box, timeout, name_contains):
     )
     devices = (result.get('value') or {}).get('devices', [])
 
-    click.secho(f"Found {len(devices)} BluFi device(s)", fg='green')
+    _say(f"Found {len(devices)} BluFi device(s)", fg='green')
     if not devices:
-        click.secho("No BluFi devices found!", fg='red')
+        _say("No BluFi devices found!", fg='red')
         return
 
-    click.secho(f"\n{'Name':<30} {'Address':<17} {'RSSI'}", fg='green')
-    click.secho('-' * 55, fg='green')
+    _say(f"\n{'Name':<30} {'Address':<17} {'RSSI'}", fg='green')
+    _say('-' * 55, fg='green')
     for d in devices:
         name = d.get('name') or d.get('address', '')
-        click.secho(f"{name:<30} {d.get('address', ''):<17} {d.get('rssi', -100)}", fg='green')
+        _say(f"{name:<30} {d.get('address', ''):<17} {d.get('rssi', -100)}", fg='green')
 
     device_data = [
         {'name': d.get('name'), 'address': d.get('address'), 'rssi': d.get('rssi', -100)}
@@ -81,7 +90,7 @@ def connect(ctx, box, timeout, device_name):
     """Connect to a BluFi device and retrieve version and status"""
     box_ip = resolve_box_locked(ctx, box, 'blufi')
 
-    click.secho(f"Connecting to BluFi device: {device_name}", fg='green')
+    _say(f"Connecting to BluFi device: {device_name}", fg='green')
     result = _post_blufi(
         ctx, box_ip, 'connect',
         http_timeout=timeout + 40.0,
@@ -90,12 +99,12 @@ def connect(ctx, box, timeout, device_name):
     )
     value = result.get('value') or {}
 
-    click.secho(f"[OK] Connected to {device_name}", fg='green')
-    click.secho("\nDevice Info:", fg='green')
-    click.secho(f"  Version:    {value.get('version') or 'N/A'}", fg='green')
-    click.secho(f"  Op Mode:    {value.get('opModeName')}", fg='green')
-    click.secho(f"  STA Conn:   {value.get('staConnName')}", fg='green')
-    click.secho(f"  SoftAP:     {value.get('softAPConn')}", fg='green')
+    _say(f"[OK] Connected to {device_name}", fg='green')
+    _say("\nDevice Info:", fg='green')
+    _say(f"  Version:    {value.get('version') or 'N/A'}", fg='green')
+    _say(f"  Op Mode:    {value.get('opModeName')}", fg='green')
+    _say(f"  STA Conn:   {value.get('staConnName')}", fg='green')
+    _say(f"  SoftAP:     {value.get('softAPConn')}", fg='green')
     _print_json(value)
 
 
@@ -110,7 +119,7 @@ def provision(ctx, box, timeout, ssid, password, device_name):
     """Provision WiFi credentials to a BluFi device"""
     box_ip = resolve_box_locked(ctx, box, 'blufi')
 
-    click.secho(f"Provisioning '{ssid}' to BluFi device: {device_name}", fg='green')
+    _say(f"Provisioning '{ssid}' to BluFi device: {device_name}", fg='green')
     # Provisioning blocks box-side through connect + security negotiation +
     # credential push + the target joining WiFi — budget well past all of it.
     result = _post_blufi(
@@ -123,7 +132,7 @@ def provision(ctx, box, timeout, ssid, password, device_name):
     )
     value = result.get('value') or {}
 
-    click.secho(f"\n[OK] Device connected to '{ssid}' successfully!", fg='green')
+    _say(f"\n[OK] Device connected to '{ssid}' successfully!", fg='green')
     _print_json(value)
 
 
@@ -137,7 +146,7 @@ def wifi_scan(ctx, box, timeout, scan_timeout, device_name):
     """Scan for WiFi networks via a BluFi device"""
     box_ip = resolve_box_locked(ctx, box, 'blufi')
 
-    click.secho(f"Requesting WiFi scan via {device_name} (timeout={scan_timeout}s)...", fg='green')
+    _say(f"Requesting WiFi scan via {device_name} (timeout={scan_timeout}s)...", fg='green')
     result = _post_blufi(
         ctx, box_ip, 'wifi_scan',
         http_timeout=timeout + scan_timeout + 60.0,
@@ -148,16 +157,16 @@ def wifi_scan(ctx, box, timeout, scan_timeout, device_name):
     value = result.get('value') or {}
     networks = value.get('networks', [])
 
-    click.secho(f"Found {len(networks)} network(s)", fg='green')
+    _say(f"Found {len(networks)} network(s)", fg='green')
     if not networks:
-        click.secho("No WiFi networks found!", fg='red')
+        _say("No WiFi networks found!", fg='red')
         _print_json(value)
         return
 
-    click.secho(f"\n{'SSID':<32} {'RSSI'}", fg='green')
-    click.secho('-' * 40, fg='green')
+    _say(f"\n{'SSID':<32} {'RSSI'}", fg='green')
+    _say('-' * 40, fg='green')
     for net in networks:
-        click.secho(f"{net.get('ssid', '???'):<32} {net.get('rssi', -100)}", fg='green')
+        _say(f"{net.get('ssid', '???'):<32} {net.get('rssi', -100)}", fg='green')
 
     _print_json(value)
 
@@ -179,10 +188,10 @@ def status(ctx, box, timeout, device_name):
     )
     value = result.get('value') or {}
 
-    click.secho("\nWiFi Status:", fg='green')
-    click.secho(f"  Op Mode:    {value.get('opModeName')}", fg='green')
-    click.secho(f"  STA Conn:   {value.get('staConnName')}", fg='green')
-    click.secho(f"  SoftAP:     {value.get('softAPConn')}", fg='green')
+    _say("\nWiFi Status:", fg='green')
+    _say(f"  Op Mode:    {value.get('opModeName')}", fg='green')
+    _say(f"  STA Conn:   {value.get('staConnName')}", fg='green')
+    _say(f"  SoftAP:     {value.get('softAPConn')}", fg='green')
     _print_json(value)
 
 
@@ -203,5 +212,5 @@ def version(ctx, box, timeout, device_name):
     )
     value = result.get('value') or {}
 
-    click.secho(f"\nFirmware Version: {value.get('version') or 'N/A'}", fg='green')
+    _say(f"\nFirmware Version: {value.get('version') or 'N/A'}", fg='green')
     _print_json(value)

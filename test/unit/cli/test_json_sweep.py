@@ -54,139 +54,58 @@ INSTRUMENTS = {
 }
 NET_ARGS = {'net_name', 'netname', 'net', 'name'}
 
-#: Extra arguments for a command whose required arguments the type fill
-#: below gets wrong.
+#: The whole argv (without --box) for a command whose arguments the type
+#: fill below gets wrong. A read or actuate command must reach its own work:
+#: a usage error from one fails the sweep, so a new command whose arguments
+#: the fill cannot guess shows up here.
 OVERRIDES = {
-    'ble connect': ['AA:BB:CC:DD:EE:FF'],
-    'ble disconnect': ['AA:BB:CC:DD:EE:FF'],
-    'ble info': ['AA:BB:CC:DD:EE:FF'],
-    'debug memrd': ['0x0', '4'],
+    'arm move': ['arm', 'arm1', 'move', '--x', '0', '--y', '200', '--z', '0', '--yes'],
+    'ble connect': ['ble', 'connect', 'AA:BB:CC:DD:EE:FF'],
+    'ble disconnect': ['ble', 'disconnect', 'AA:BB:CC:DD:EE:FF'],
+    'ble info': ['ble', 'info', 'AA:BB:CC:DD:EE:FF'],
+    'debug flash': ['debug', 'debug1', 'flash', '--hex', 'f.bin'],
+    'debug memrd': ['debug', 'debug1', 'memrd', '0x0', '4'],
+    'gpo': ['gpo', 'gpo1', 'high'],
+    'hsm blink': ['hsm', 'hsm1', 'blink', '--password-stdin'],
+    'hsm objects': ['hsm', 'hsm1', 'objects', '--password-stdin'],
+    'hsm pubkey': ['hsm', 'hsm1', 'pubkey', '--id', '5', '--password-stdin'],
+    'hsm sign': ['hsm', 'hsm1', 'sign', '--id', '5', '--mechanism', 'ecdsa-sha256',
+                 '--data-hex', '00', '--password-stdin'],
+    'i2c read': ['i2c', 'i2c1', 'read', '2', '--address', '0x48'],
+    'i2c transfer': ['i2c', 'i2c1', 'transfer', '2', '--address', '0x48', '--data', '0a'],
+    'i2c write': ['i2c', 'i2c1', 'write', '0a', '--address', '0x48'],
+    'lease': ['lease', '--pool', 'bench', '--', 'true'],
+    'python': ['python', 'script.py'],
+    'scope display zoom': ['scope', 'scope1', 'display', 'zoom', '2'],
+    'scope trigger edge': ['scope', 'scope1', 'trigger', 'edge', '--level', '0.5'],
+    'scope stream config': ['scope', 'scope1', 'stream', 'config', '--volts-per-div', '0.5'],
+    'spi write': ['spi', 'spi1', 'write', '9f'],
+    'webcam snapshot': ['webcam', 'webcam1', 'snapshot', '--out', 'snap.jpg'],
+    'webcam start': ['webcam', 'webcam1', 'start'],
+    'webcam stop': ['webcam', 'webcam1', 'stop'],
 }
+
+#: What a command reads on stdin (the HSM password).
+STDIN = {path: 'password\n' for path in OVERRIDES if path.startswith('hsm ')}
 
 #: Reads that hold the box lock on purpose: they keep an instrument busy for
 #: a long time (see ``resolve_box_locked(hold=True)``).
 HOLDS_LOCK = {'ble-sniffer capture', 'ble-sniffer rssi', 'ble-sniffer scan'}
 
+#: Commands that pass through the program they run: its stdout, stderr and
+#: exit code are the command's (see the exit codes in overview.mdx). Only a
+#: crash of lager itself is checked.
+PASS_THROUGH = {'python', 'exec', 'lease'}
+
+#: Command -> the plain stderr text it still writes. The JSON-mode backstop
+#: (cli.output.json_stderr_backstop) turns that text into JSON, so the
+#: command keeps the contract, but only through the backstop. Listed so that
+#: a command does not come to rely on it unseen; this list can only shrink.
+RELIES_ON_BACKSTOP: dict[str, str] = {}
+
 #: Command (or ``<group> (list)``) -> why it does not keep the contract yet.
 #: Remove an entry once the command passes; the test fails until you do.
-KNOWN_FAILURES: dict[str, str] = {
-    'arm enable-motor': 'text on stdout',
-    'arm get-acceleration': 'text on stdout',
-    'arm move': 'text on stderr: These coordinates are out of bounds:',
-    'arm position': 'text on stdout',
-    'arm set-acceleration': 'text on stdout',
-    'bench export': 'text on stderr: Box <box> does not serve a bench manifest. It needs la',
-    'binaries list': 'text on stderr: Error listing binaries: {}',
-    'ble connect': 'text on stdout',
-    'ble disconnect': 'text on stdout',
-    'ble info': 'text on stdout',
-    'ble scan': 'text on stdout',
-    'ble-sniffer capture': 'text on stdout',
-    'ble-sniffer rssi': 'text on stdout',
-    'ble-sniffer scan': 'text on stdout',
-    'ble-sniffer status': 'text on stdout',
-    'ble-sniffer stop': 'text on stdout',
-    'blufi connect': 'text on stdout',
-    'blufi provision': 'text on stdout',
-    'blufi scan': 'text on stdout',
-    'blufi status': 'text on stdout',
-    'blufi version': 'text on stdout',
-    'blufi wifi-scan': 'text on stdout',
-    'box-config': 'text on stdout',
-    'box-config apt list': 'JSON on stdout, but not one object',
-    'box-config audit': 'JSON on stdout, but not one object',
-    'box-config cargo list': 'JSON on stdout, but not one object',
-    'box-config env list': 'JSON on stdout, but not one object',
-    'box-config export': 'text on stdout',
-    'box-config mount list': 'JSON on stdout, but not one object',
-    'box-config npm list': 'JSON on stdout, but not one object',
-    'box-config pip list': 'JSON on stdout, but not one object',
-    'box-config udev list': 'JSON on stdout, but not one object',
-    'box-config validate': 'text on stdout',
-    'box-config volume list': 'JSON on stdout, but not one object',
-    'custom': 'text on stderr: Error: this box does not support custom drivers. Updat',
-    'debug disconnect': 'a traceback when the debug service refuses the connection',
-    'debug flash': 'text on stderr: Error: Provide --hex, --elf, or --bin.',
-    'debug gdbserver': "text on stderr: Error: HTTPConnectionPool(host='<box>', port=8765): Ma",
-    'debug health': "text on stderr: Error getting health: HTTPConnectionPool(host='<box>',",
-    'debug memrd': 'text on stderr: Auto-connecting to debugger...',
-    'debug reset': 'text on stderr: Auto-connecting to debugger...',
-    'debug status': 'a traceback when the debug service refuses the connection',
-    'defaults add': "text on stderr: Error: Box 'no-such-box' not found in saved boxes.",
-    'diagnose': "text on stderr: Net 'x' not found on box. Available: adc1, dac1, gpi1,",
-    'drivers list': 'text on stderr: Error: this box does not support custom drivers. Updat',
-    'drivers show': 'text on stderr: Error: this box does not support custom drivers. Updat',
-    'dut add-doc': 'text on stderr: You must supply at least one of --url, --repo-path, --',
-    'gpo': 'text on stderr: Error: LEVEL argument required',
-    'i2c scan': 'text on stdout',
-    'install': "text on stderr: Error: Box 'no-such-box' not found in configuration",
-    'install-wheel': 'text on stderr: Error: Wheel file not found: x',
-    'logic cursor hide': 'text on stdout',
-    'logic cursor move-a': 'text on stdout',
-    'logic cursor move-b': 'text on stdout',
-    'logic cursor set-a': 'text on stdout',
-    'logic cursor set-b': 'text on stdout',
-    'logic disable': 'text on stdout',
-    'logic enable': 'text on stdout',
-    'logic measure dc-neg': 'text on stdout',
-    'logic measure dc-pos': 'text on stdout',
-    'logic measure freq': 'text on stdout',
-    'logic measure period': 'text on stdout',
-    'logic measure pw-neg': 'text on stdout',
-    'logic measure pw-pos': 'text on stdout',
-    'logic start': 'text on stdout',
-    'logic start-single': 'text on stdout',
-    'logic stop': 'text on stdout',
-    'logic trigger edge': 'text on stdout',
-    'logic trigger i2c': 'text on stdout',
-    'logic trigger pulse': 'text on stdout',
-    'logic trigger spi': 'text on stdout',
-    'logic trigger uart': 'text on stdout',
-    'logs clean': "text on stderr: Error: Box 'no-such-box' not found",
-    'logs docker': 'output on stdout when it fails',
-    'logs size': 'text on stdout',
-    'nets show-script': 'output on stdout when it fails',
-    'nets state': 'JSON on stdout, but not one object',
-    'router block-internet': 'JSON on stdout, but not one object',
-    'router connect': 'JSON on stdout, but not one object',
-    'router dhcp-leases': 'JSON on stdout, but not one object',
-    'router disable-interface': 'JSON on stdout, but not one object',
-    'router enable-interface': 'JSON on stdout, but not one object',
-    'router interfaces': 'JSON on stdout, but not one object',
-    'router run': 'JSON on stdout, but not one object',
-    'router system-info': 'JSON on stdout, but not one object',
-    'router wireless-clients': 'JSON on stdout, but not one object',
-    'router wireless-interfaces': 'JSON on stdout, but not one object',
-    'scope autoscale': 'text on stdout',
-    'scope cursor hide': 'text on stdout',
-    'scope cursor move-a': 'text on stdout',
-    'scope cursor move-b': 'text on stdout',
-    'scope cursor set-a': 'text on stdout',
-    'scope cursor set-b': 'text on stdout',
-    'scope cursor time': 'text on stdout',
-    'scope cursor volts': 'text on stdout',
-    'scope display zoom': "text on stderr: Error: zoom is a factor from 1 to 1000, or off; got 'x",
-    'scope trigger edge': 'text on stderr: Error: give at least one of --mode, --source, --slope,',
-    'scope trigger i2c': 'text on stdout',
-    'scope trigger pulse': 'text on stdout',
-    'scope trigger spi': 'text on stdout',
-    'scope trigger uart': 'text on stdout',
-    'solar irradiance': 'text on stdout',
-    'solar mpp-current': 'text on stdout',
-    'solar mpp-voltage': 'text on stdout',
-    'solar resistance': 'text on stdout',
-    'solar set': 'text on stdout',
-    'solar stop': 'text on stdout',
-    'solar temperature': 'text on stdout',
-    'solar voc': 'text on stdout',
-    'spi read': 'text on stdout',
-    'spi transfer': 'text on stdout',
-    'uart': 'text on stderr: Connecting to uart1: FTDI (1)',
-    'uninstall': "text on stderr: Error: Box 'no-such-box' not found in configuration",
-    'webcam start-all': 'text on stdout',
-    'webcam stop-all': 'text on stdout',
-    'webcam url': 'text on stdout',
-}
+KNOWN_FAILURES: dict[str, str] = {}
 
 
 def _gen():
@@ -249,12 +168,18 @@ def _cases():
     cases = []
     for path, argv, cmd in _commands():
         cls = classify(path)
-        if path in OVERRIDES:
-            argv = argv[:len(path.split())] + OVERRIDES[path]
+        argv = list(OVERRIDES.get(path, argv))
+        has_box = any(p.name == 'box' for p in cmd.params)
+        if has_box:
+            if hasattr(cmd, 'list_commands') and len(path.split()) == 1:
+                # A net group: its options go before the net name.
+                argv[1:1] = ['--box', BOX]
+            else:
+                argv += ['--box', BOX]
         cases.append(pytest.param(path, argv, cls, id=path))
         if (len(path.split()) == 1 and path in ROLES
                 and getattr(cmd, 'invoke_without_command', False)):
-            cases.append(pytest.param(f'{path} (list)', [path], 'read',
+            cases.append(pytest.param(f'{path} (list)', [path, '--box', BOX], 'read',
                                       id=f'{path} (list)'))
     return cases
 
@@ -270,6 +195,7 @@ def test_the_sweep_covers_every_command_in_the_reference():
 def test_known_failures_name_real_commands():
     ids = {c.values[0] for c in CASES}
     assert not set(KNOWN_FAILURES) - ids
+    assert not set(RELIES_ON_BACKSTOP) - ids
 
 
 class FakeBox:
@@ -309,6 +235,13 @@ class FakeBox:
         return self._resp(self.answer(url, json))
 
     def get(self, url, **kw):
+        if url.endswith('/binaries/list'):
+            return self._resp({'binaries': [], 'host_path': '/opt/bin', 'mounted': True})
+        if url.rstrip('/').endswith('/drivers'):
+            return self._resp({'drivers': []})
+        if '/drivers/' in url:
+            return self._resp({'status': 'ok', 'type': 'x', 'nets': [],
+                               'manifest': {'type': 'x', 'version': '1', 'actions': {}}})
         if url.endswith('/download-file'):
             resp = self._resp({})
             resp._content = b'\xd4\xc3\xb2\xa1' + b'\0' * 20  # a pcap header
@@ -381,6 +314,11 @@ ANSWERS: dict = {
     ('energy-analyzer', 'read_stats'): {'current': {}, 'voltage': {}, 'power': {}},
     ('hsm', 'info'): {'serial': '1', 'version': '2.4.0'},
     ('i2c', 'scan'): [],
+    ('i2c', 'read'): [1, 2],
+    ('i2c', 'transfer'): [1, 2],
+    ('spi', 'write'): [0],
+    ('hsm', 'sign'): {'signature': 'AAAA'},
+    ('webcam', 'snapshot'): {'jpeg_base64': '/9j/'},
     ('spi', 'read'): [0],
     ('spi', 'transfer'): [0],
     ('watt-meter', 'all'): {'current': 1.0, 'voltage': 1.0, 'power': 1.0},
@@ -405,6 +343,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.delenv('LAGER_READ_ONLY', raising=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'f.bin').write_bytes(b'\0' * 16)
+    (tmp_path / 'script.py').write_text('print(1)\n')
     (tmp_path / '.lager').write_text(json.dumps({'BOXES': {BOX: IP}}))
     cfg._config_cache.clear()
     cfg._config_cache_mtime.clear()
@@ -482,21 +421,30 @@ class _Hang(Exception):
 def _contract(path, argv, cls, box_name):
     """Run one command; return the list of ways it breaks the contract."""
     from cli.main import cli as root
-    from cli.exit_codes import NAMES
+    from cli.exit_codes import NAMES, USAGE
+    from cli import output
+    output.backstop_lines.clear()
 
     def alarm(*_):
         raise _Hang()
     old = signal.signal(signal.SIGALRM, alarm)
     signal.alarm(10)
     try:
-        result = CliRunner().invoke(root, argv + ['--box', box_name],
-                                    env={'LAGER_OUTPUT': 'json'}, input='')
+        if box_name != BOX:
+            # The error path: the same command line on a box nobody saved.
+            argv = [box_name if a == BOX else a for a in argv]
+            if '--box' not in argv:
+                argv = argv + ['--box', box_name]
+        result = CliRunner().invoke(root, argv, env={'LAGER_OUTPUT': 'json'},
+                                    input=STDIN.get(path, ''))
     except _Hang:
         return ['hang']
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
     problems = []
+    if output.backstop_lines:
+        problems.append('backstop: ' + output.backstop_lines[0][:70])
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         exc = result.exception
         if isinstance(exc, _Hang):
@@ -505,7 +453,12 @@ def _contract(path, argv, cls, box_name):
         frame = traceback.extract_tb(result.exc_info[2])[-1]
         where = f'{Path(frame.filename).name}:{frame.lineno}'
         problems.append(f'crash at {where}: {type(exc).__name__}: {exc}'[:160])
+    if path in PASS_THROUGH:
+        return problems
     code = result.exit_code
+    if code == USAGE and cls in ('read', 'actuate') and box_name == BOX:
+        problems.append('a usage error: the sweep did not reach the command '
+                        '(give its arguments in OVERRIDES)')
     if code != 0 and code not in NAMES:
         problems.append(f'exit {code} is not a lager exit code')
     out = result.stdout.strip()
@@ -545,6 +498,14 @@ def test_json_contract(box, path, argv, cls):
         # Admin and interactive: the error path only, on a box that is not
         # configured. The command must fail with the envelope.
         problems = _contract(path, argv, cls, 'no-such-box')
+    backstop = [p for p in problems if p.startswith('backstop: ')]
+    problems = [p for p in problems if not p.startswith('backstop: ')]
+    if backstop and path not in RELIES_ON_BACKSTOP:
+        problems += [f'relies on the stderr backstop ({backstop[0]}): add a die() or warn() '
+                     'at the site, or list it in RELIES_ON_BACKSTOP']
+    if not backstop and path in RELIES_ON_BACKSTOP:
+        pytest.fail(f'lager {path} no longer relies on the stderr backstop: '
+                    f'remove it from RELIES_ON_BACKSTOP')
     known = KNOWN_FAILURES.get(path)
     if problems and known is None:
         pytest.fail(f'lager {path} breaks the JSON contract: {problems}')

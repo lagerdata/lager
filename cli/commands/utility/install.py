@@ -415,9 +415,8 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
         # Look up IP from box storage
         stored_ip = get_box_ip(box)
         if not stored_ip:
-            click.secho(f"Error: Box '{box}' not found in configuration", fg='red', err=True)
-            click.secho("Use 'lager boxes' to see available boxes, or use --ip to specify directly.", fg='yellow', err=True)
-            ctx.exit(1)
+            from ...box_storage import box_not_found_error
+            box_not_found_error(box).die()
         ip = stored_ip
 
         # Look up username from box storage (if not explicitly provided)

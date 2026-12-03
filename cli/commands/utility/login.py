@@ -107,6 +107,15 @@ def whoami():
     first thing to check when a box reports an authorization problem.
     """
     status = gateway_auth.auth_status()
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        # Never a token: auth_status holds none.
+        pinned = gateway_auth.pinned_token()
+        servers = [{'url': s['url'], 'email': s['email'], 'boxes': s['boxes'],
+                    'session': 'pinned' if pinned else gateway_auth.check_session(s['url'])}
+                   for s in status]
+        echo_json({'signed_in': bool(status), 'servers': servers})
+        return
     if not status:
         click.echo('Not signed in to any access gateway.')
         click.echo('Plain Lager boxes need no sign-in. If a box asks for it, run:')

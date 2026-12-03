@@ -69,7 +69,8 @@ def drivers(ctx):
         its nets with `lager <type> <NET> <action>`.
     """
     if ctx.invoked_subcommand is None:
-        click.echo(ctx.get_help())
+        from ...output import echo_group_help
+        echo_group_help(ctx)
 
 
 @drivers.command('list')
@@ -83,7 +84,8 @@ def list_cmd(ctx, box, as_json):
     box_ip = _resolve(ctx, box, read_only=True)
     entries = _list_entries(ctx, box_ip)
     if as_json:
-        click.echo(json.dumps(entries, indent=2, sort_keys=True))
+        from ...output import echo_json, emit
+        echo_json({"drivers": entries})
         return
     if not entries:
         click.echo("No custom drivers are installed on this box.")
@@ -113,9 +115,12 @@ def show(ctx, driver_type, box):
     box_ip = _resolve(ctx, box, read_only=True)
     entry = driver_request(ctx, box_ip, 'GET', f'/drivers/{driver_type}')
     if entry.get('status') != 'ok':
-        click.secho(f"Driver '{driver_type}' failed to load: {entry.get('error')}",
-                    fg='red', err=True)
-        ctx.exit(1)
+        from ...errors import die
+        die(f"Driver '{driver_type}' failed to load: {entry.get('error')}")
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        emit(entry)
+        return
     manifest = entry['manifest']
     click.echo(f"{manifest['type']} {manifest['version']}"
                f"  (sha256 {(entry.get('sha256') or '')[:12]})")

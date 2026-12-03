@@ -36,7 +36,10 @@ def _run_router(ctx: click.Context, box_ip: str, args_dict: dict) -> None:
         role=ROUTER_ROLE, quiet=True, http_timeout=_ROUTER_HTTP_TIMEOUT,
         **args_dict,
     )
-    click.echo(json.dumps(result.get("value"), indent=2))
+    from ...output import emit
+    value = result.get("value")
+    emit({"netname": netname, "action": action, "value": value},
+         lambda _: click.echo(json.dumps(value, indent=2)))
 
 
 @click.group(name="router", cls=LagerGroup)
@@ -214,9 +217,8 @@ def reboot(ctx, netname, yes, box):
 
         lager router reboot router1 --box mybox
     """
-    if not yes and not click.confirm(f"Reboot router '{netname}'?", default=False):
-        click.secho("Aborted.", fg="yellow")
-        return
+    from ...output import confirm
+    confirm(f"Reboot router '{netname}'?", yes=yes, declined_message="Aborted.")
 
     box_ip = resolve_box_locked(ctx, box, 'router')
     _run_router(ctx, box_ip, {"action": "reboot", "netname": netname})
@@ -296,9 +298,8 @@ def reset(ctx, netname, ssid, password, yes, box):
         lager router reset router1 --box mybox
         lager router reset router1 --ssid HomeNet --password secret123 --box mybox
     """
-    if not yes and not click.confirm(f"Reset router '{netname}' to baseline?", default=False):
-        click.secho("Aborted.", fg="yellow")
-        return
+    from ...output import confirm, errors_as_json
+    confirm(f"Reset router '{netname}' to baseline?", yes=yes, declined_message="Aborted.")
 
     box_ip = resolve_box_locked(ctx, box, 'router')
     _run_router(ctx, box_ip, {
@@ -307,7 +308,8 @@ def reset(ctx, netname, ssid, password, yes, box):
         "baseline_ssid": ssid,
         "baseline_pass": password,
     })
-    click.secho(f"Router '{netname}' reset to baseline.", fg="green")
+    if not errors_as_json():
+        click.secho(f"Router '{netname}' reset to baseline.", fg="green")
 
 
 @router.command("run")

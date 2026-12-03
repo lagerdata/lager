@@ -243,31 +243,8 @@ def _run_measurement(ctx, box, action: str, mcu, display: bool, cursor: bool):
         post_net_command(ctx, box_ip, netname, action, role=SCOPE_ROLE)
         return
 
-    data = {
-        "action": action,
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "display": display,
-            "cursor": cursor,
-        },
-    }
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    run_backend(ctx, box_ip, "scope.py", action, mcu=mcu, netname=netname,
+                display=display, cursor=cursor)
 
 
 def _run_backend(ctx, dut, action: str, **params):
@@ -278,8 +255,9 @@ def _run_backend(ctx, dut, action: str, **params):
         # net itself, so drop them rather than sending unknown parameters.
         params.pop("mcu", None)
         params.pop("role", None)
+        quiet = params.pop("quiet", False)
         return post_net_command(
-            ctx, dut, netname, action, role=SCOPE_ROLE, **params)
+            ctx, dut, netname, action, role=SCOPE_ROLE, quiet=quiet, **params)
 
     return run_backend(ctx, dut, "scope.py", action, role=SCOPE_ROLE, **params)
 
@@ -492,7 +470,9 @@ def autoscale(ctx, box, mcu):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    click.echo("Running autoscale (this can take 10-15 seconds)...")
+    from ...output import errors_as_json
+    if not errors_as_json():
+        click.echo("Running autoscale (this can take 10-15 seconds)...")
     _run_backend(ctx, box_ip, "autoscale", netname=netname, mcu=mcu)
 
 
@@ -698,43 +678,18 @@ def edge(ctx, mcu, box, mode, coupling, source, slope, level):
             ("mode", mode), ("coupling", coupling), ("source", source),
             ("slope", slope), ("level", level)) if value is not None}
         if not params:
-            click.secho("Error: give at least one of --mode, --source, --slope, --level",
-                        fg="red", err=True)
-            ctx.exit(1)
+            from ...errors import die
+            from ... import exit_codes
+            die("give at least one of --mode, --source, --slope, --level",
+                exit_code=exit_codes.USAGE)
         if "source" in params:
             params["source"] = _trigger_source(ctx, box_ip, net, source)
         post_net_command(ctx, box_ip, netname, "trigger_edge", role=SCOPE_ROLE, **params)
         return
 
-    data = {
-        "action": "trigger_edge",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "mode": mode,
-            "coupling": coupling,
-            "source": source,
-            "slope": slope,
-            "level": level,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "trigger_edge", mcu=mcu,
+                netname=netname, mode=mode, coupling=coupling, source=source, slope=slope, level=level)
 
 
 @trigger.command()
@@ -1019,9 +974,10 @@ def display_zoom(ctx, factor, center, box):
         try:
             zoom = {"factor": float(factor), "center": center}
         except ValueError:
-            click.secho("Error: zoom is a factor from 1 to 1000, or off; got %r" % factor,
-                        fg="red", err=True)
-            ctx.exit(1)
+            from ...errors import die
+            from ... import exit_codes
+            die("zoom is a factor from 1 to 1000, or off; got %r" % factor,
+                exit_code=exit_codes.USAGE)
     _set_display(ctx, box, zoom=zoom)
 
 
@@ -1097,8 +1053,10 @@ def cursor_time(ctx, t1, t2, box, mcu):
     netname = _require_netname(ctx)
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
+    from ...output import errors_as_json
+    # In JSON mode only the reading below is printed: one object.
     _run_backend(ctx, box_ip, "set_cursor", netname=netname, mcu=mcu,
-                 time={"1": t1, "2": t2})
+                 time={"1": t1, "2": t2}, quiet=errors_as_json())
     # Placing and reading are one command, because a cursor you cannot read
     # is only half of what was asked for.
     _run_backend(ctx, box_ip, "measure_cursor", netname=netname, mcu=mcu)
@@ -1116,8 +1074,9 @@ def cursor_volts(ctx, v1, v2, box, mcu):
     netname = _require_netname(ctx)
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
+    from ...output import errors_as_json
     _run_backend(ctx, box_ip, "set_cursor", netname=netname, mcu=mcu,
-                 volts={"1": v1, "2": v2})
+                 volts={"1": v1, "2": v2}, quiet=errors_as_json())
     _run_backend(ctx, box_ip, "measure_cursor", netname=netname, mcu=mcu)
 
 
@@ -1148,32 +1107,8 @@ def set_a(ctx, box, mcu, x, y):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    data = {
-        "action": "set_a",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "x": x,
-            "y": y,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "set_a", mcu=mcu, netname=netname, x=x, y=y)
 
 
 @cursor.command()
@@ -1190,32 +1125,8 @@ def set_b(ctx, box, mcu, x, y):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    data = {
-        "action": "set_b",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "x": x,
-            "y": y,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "set_b", mcu=mcu, netname=netname, x=x, y=y)
 
 
 @cursor.command()
@@ -1232,32 +1143,8 @@ def move_a(ctx, box, mcu, x, y):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    data = {
-        "action": "move_a",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "del_x": x,
-            "del_y": y,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "move_a", mcu=mcu, netname=netname, del_x=x, del_y=y)
 
 
 @cursor.command()
@@ -1274,32 +1161,8 @@ def move_b(ctx, box, mcu, x, y):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    data = {
-        "action": "move_b",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-            "del_x": x,
-            "del_y": y,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "move_b", mcu=mcu, netname=netname, del_x=x, del_y=y)
 
 
 @cursor.command()
@@ -1314,30 +1177,8 @@ def hide(ctx, box, mcu):
     if _validate_scope_net(ctx, box_ip, netname) is None:
         return  # Error already displayed with available nets
 
-    data = {
-        "action": "hide_cursor",
-        "mcu": mcu,
-        "params": {
-            "netname": netname,
-        }
-    }
-
-    run_python_internal(
-        ctx,
-        get_impl_path("scope.py"),
-        box_ip,
-        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
-        passenv=(),
-        kill=False,
-        download=(),
-        allow_overwrite=False,
-        signum="SIGTERM",
-        timeout=0,
-        detach=False,
-        port=(),
-        org=None,
-        args=(),
-    )
+    # run_backend: one JSON object in JSON mode, the script's text otherwise.
+    run_backend(ctx, box_ip, "scope.py", "hide_cursor", mcu=mcu, netname=netname)
 
 
 # ---------- STREAMING COMMANDS ----------
@@ -1533,13 +1374,13 @@ def stream_start(ctx, box, channel, volts_per_div, time_per_div, trigger_level, 
     }
 
     if json_output:
-        from ...output import emit
+        from ...output import echo_json, emit
         result = _run_stream_json(ctx, box_ip, data)
         # JSON output never carries the sign-in token, even with a local --json.
         result["visualization_url"] = _scope_url(box_ip)
         if _gated_token(box_ip)[0]:
             result["sign_in"] = "required"
-        emit(result, local_json=True)
+        echo_json(result)
         return
 
     code, output = _run_stream_script(ctx, box_ip, data)
@@ -1579,8 +1420,8 @@ def stream_stop(ctx, box):
     }
 
     if _stream_json_mode():
-        from ...output import emit
-        emit({"netname": netname, **_run_stream_json(ctx, box_ip, data)}, local_json=True)
+        from ...output import echo_json, emit
+        echo_json({"netname": netname, **_run_stream_json(ctx, box_ip, data)})
         return
 
     run_python_internal(
@@ -1616,11 +1457,11 @@ def stream_status(ctx, box):
     }
 
     if _stream_json_mode():
-        from ...output import emit
+        from ...output import echo_json, emit
         result = _run_stream_json(ctx, box_ip, data)
         if netname:
             result = {"netname": netname, **result}
-        emit(result, local_json=True)
+        echo_json(result)
         return
 
     run_python_internal(
@@ -1706,10 +1547,9 @@ def stream_capture(ctx, box, output, duration, samples, quiet, json_output, verb
     }
 
     if json_output:
-        from ...output import emit
-        emit({"netname": netname, **_run_stream_json(
-            ctx, box_ip, data, timeout=int(duration * 2 + 30) if duration else 60)},
-            local_json=True)
+        from ...output import echo_json, emit
+        echo_json({"netname": netname, **_run_stream_json(
+            ctx, box_ip, data, timeout=int(duration * 2 + 30) if duration else 60)})
         return
 
     # The file stays on the box: DirectHTTPSession has no download.
@@ -1792,8 +1632,8 @@ def stream_config(ctx, box, channel, volts_per_div, time_per_div, trigger_level,
     }
 
     if _stream_json_mode():
-        from ...output import emit
-        emit({"netname": netname, **_run_stream_json(ctx, box_ip, data)}, local_json=True)
+        from ...output import echo_json, emit
+        echo_json({"netname": netname, **_run_stream_json(ctx, box_ip, data)})
         return
 
     run_python_internal(

@@ -147,7 +147,11 @@ class TestTheCliDoesNotForceSettingsNobodyAskedFor:
                 if entry.startswith("LAGER_COMMAND_DATA="):
                     sent.update(json.loads(entry.split("=", 1)[1]))
 
+        # The script path runs through net_helpers.run_backend, which imports
+        # run_python_internal from the python command module.
+        python_mod = importlib.import_module("cli.commands.development.python")
         with mock.patch.object(scope_cli, "run_python_internal", capture), \
+                mock.patch.object(python_mod, "run_python_internal", capture), \
                 mock.patch.object(scope_cli, "_resolve_box",
                                   lambda *a, **k: "1.2.3.4"), \
                 mock.patch.object(scope_cli, "_validate_scope_net",

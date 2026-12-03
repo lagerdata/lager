@@ -102,7 +102,7 @@ def _invoke_remote(
     from ...box_storage import _check_gateway
     from ...core.net_helpers import _NET_COMMAND_STATUS_EXIT, box_request_failure
     from ...errors import die
-    from ...output import emit
+    from ...output import echo_json, emit
     from ... import exit_codes
 
     # Every failure goes through die(): "Error: ..." on a terminal, the JSON
@@ -141,7 +141,10 @@ def _invoke_remote(
         out = {"netname": net_name, "action": command}
         out.update({k: v for k, v in result.items() if k != 'success'})
         out["message"] = message
-        emit(out, lambda _: click.echo(f"[OK] {message}"), local_json=as_json)
+        if as_json:
+            echo_json(out)
+        else:
+            emit(out, lambda _: click.echo(f"[OK] {message}"))
         return
 
     error = box_command_error(
@@ -174,8 +177,6 @@ def usb(ctx, netname, box, as_json):
     if ctx.invoked_subcommand is None:
         # Listing only reads saved nets, so it proceeds under another holder's lock.
         resolved_box = resolve_box(ctx, box, read_only=True)
-        from ...output import wants_json
-        wants_json(as_json)  # a local --json lists the nets as JSON too
         _display_usb_nets(ctx, resolved_box)
 
 

@@ -42,11 +42,8 @@ def _saved_box_ip(ctx, box):
         raise empty_box_name_error()
     saved_boxes = list_boxes()
     if box not in saved_boxes:
-        click.secho(f"Error: Box '{box}' not found", fg='red', err=True)
-        click.echo("Available boxes:", err=True)
-        for name in sorted(saved_boxes.keys(), key=natural_sort_key):
-            click.echo(f"  - {name}", err=True)
-        ctx.exit(1)
+        from ...box_storage import box_not_found_error
+        box_not_found_error(box).die()
     box_info = saved_boxes[box]
     return box_info.get('ip', 'unknown') if isinstance(box_info, dict) else box_info
 
@@ -110,14 +107,22 @@ def size(ctx, box, verbose):
         if not box.strip():
             raise empty_box_name_error()
         if box not in saved_boxes:
-            click.secho(f"Error: Box '{box}' not found", fg='red', err=True)
-            click.echo("Available boxes:", err=True)
-            for name in sorted(saved_boxes.keys(), key=natural_sort_key):
-                click.echo(f"  - {name}", err=True)
-            ctx.exit(1)
+            from ...box_storage import box_not_found_error
+            box_not_found_error(box).die()
         boxes_to_check = {box: saved_boxes[box]}
     else:
         boxes_to_check = saved_boxes
+
+    from ...output import errors_as_json, emit
+    as_json = errors_as_json()
+    rows = []
+
+    def say(*args, **kwargs):
+        if not as_json:
+            if 'fg' in kwargs:
+                click.secho(*args, **kwargs)
+            else:
+                click.echo(*args, **kwargs)
 
     # Check each box
     for name, box_info in sorted(boxes_to_check.items(), key=lambda x: natural_sort_key(x[0])):
@@ -125,14 +130,17 @@ def size(ctx, box, verbose):
             ip = box_info.get('ip', 'unknown')
         else:
             ip = box_info
+        row = {'box': name, 'ip': ip}
+        rows.append(row)
 
-        click.echo(f'\n{name} ({ip}):')
+        say(f'\n{name} ({ip}):')
 
         # Get total size
         size_cmd = 'du -sh ~/box/logs/ 2>/dev/null || echo "0\t(not found)"'
         rc, stdout, stderr = _run_on_box(ip, size_cmd, timeout=10)
         if _timed_out(rc, stderr):
-            click.secho('  Connection timed out', fg='red', err=True)
+            row['error'] = 'connection timed out'
+            say('  Connection timed out', fg='red', err=True)
             continue
 
         if rc == 0:
@@ -142,7 +150,8 @@ def size(ctx, box, verbose):
                     size, path = size_output.split('\t', 1)
                 except ValueError:
                     size = size_output
-                click.echo(f'  Total logs: {size}')
+                row['total'] = size.strip()
+                say(f'  Total logs: {size}')
 
                 # Parse size and warn if too large
                 size_str = size.strip()
@@ -150,30 +159,39 @@ def size(ctx, box, verbose):
                     try:
                         size_mb = float(size_str[:-1])
                         if size_mb > 500:
-                            click.secho('  Warning: Logs are large, consider cleaning', fg='yellow')
+                            row['advice'] = 'large: consider cleaning'
+                            say('  Warning: Logs are large, consider cleaning', fg='yellow')
                     except ValueError:
                         pass  # Ignore parsing errors
                 elif size_str.endswith('G'):
-                    click.secho('  ERROR: Logs are very large! Clean immediately:', fg='red')
-                    click.echo(f'    lager logs clean --box {name} --yes')
+                    row['advice'] = f'very large: lager logs clean --box {name} --yes'
+                    say('  ERROR: Logs are very large! Clean immediately:', fg='red')
+                    say(f'    lager logs clean --box {name} --yes')
             else:
-                click.echo('  Total logs: 0')
+                row['total'] = '0'
+                say('  Total logs: 0')
 
             # Show individual files if verbose
             if verbose:
                 files_cmd = 'find ~/box/logs -name "*.log" -type f -exec ls -lh {} \\; 2>/dev/null | awk \'{print "    " $9 ": " $5}\''
                 rc, stdout, stderr = _run_on_box(ip, files_cmd, timeout=15)
                 if rc == 0 and stdout.strip():
-                    click.echo('  Individual files:')
-                    click.echo(stdout.strip())
+                    row['files'] = [line.strip() for line in stdout.strip().splitlines()]
+                    say('  Individual files:')
+                    say(stdout.strip())
                 elif _timed_out(rc, stderr):
-                    click.secho('  Warning: the box did not return the file list (timed out)', fg='yellow', err=True)
+                    say('  Warning: the box did not return the file list (timed out)',
+                        fg='yellow', err=True)
         else:
             # In a per-box loop: show the actionable message but keep going
             # to the next box rather than exiting. Indent to fit the listing.
             from ...errors import ssh_error
             message = ssh_error(stderr, ip, user=resolve_box_user(ip)).format_message()
-            click.echo('\n'.join('  ' + line for line in message.splitlines()), err=True)
+            row['error'] = message.splitlines()[0].removeprefix('Error: ') if message else 'SSH failed'
+            say('\n'.join('  ' + line for line in message.splitlines()), err=True)
+
+    if as_json:
+        emit({'boxes': rows})
 
 
 _NO_SUDO_MARK = 'unknown (reading the log needs sudo, which asked for a password)'
@@ -198,8 +216,11 @@ _DOCKER_LOG_SIZES_SCRIPT = (
 def docker_logs(ctx, box, container):
     """Check Docker container log sizes"""
     ip = _saved_box_ip(ctx, box)
+    from ...output import errors_as_json, emit
+    as_json = errors_as_json()
 
-    click.echo(f'Docker logs on {box} ({ip}):\n')
+    if not as_json:
+        click.echo(f'Docker logs on {box} ({ip}):\n')
 
     # Docker's json log files are root-only, so reading their size needs
     # sudo. It runs with -n: over BatchMode SSH a password prompt cannot be
@@ -214,10 +235,15 @@ def docker_logs(ctx, box, container):
         cmd = 'docker ps -q >/dev/null || exit 3; ' + cmd
 
     rc, stdout, stderr = _run_on_box(ip, cmd, timeout=30)
+    from ...errors import die
+    from ... import exit_codes
     if _timed_out(rc, stderr):
-        click.secho('Error: SSH command timed out', fg='red', err=True)
-        ctx.exit(1)
+        die('the SSH command timed out.', exit_code=exit_codes.TIMEOUT)
 
+    if rc == 0 and as_json:
+        emit({'box': box, 'ip': ip, 'output': stdout.strip(),
+              'needs_sudo': _NO_SUDO_MARK in stdout})
+        return
     if rc == 0:
         if stdout.strip():
             click.echo(stdout.strip())
@@ -231,7 +257,4 @@ def docker_logs(ctx, box, container):
         else:
             click.echo('No containers found or no logs')
     else:
-        click.secho('Failed to check Docker logs', fg='red', err=True)
-        if stderr:
-            click.echo(stderr, err=True)
-        ctx.exit(1)
+        die('Failed to check Docker logs.', cause=stderr.strip() or None)

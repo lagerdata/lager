@@ -447,7 +447,7 @@ lager scope NET_NAME trigger edge [OPTIONS]
 | `--slope` | Trigger slope: `rising`, `falling`, `both` |
 | `--level VOLTS` | Trigger level in volts |
 
-Every option is optional, and an option that you do not give keeps its value. On a PicoScope, give at least one option. With none, the command prints an error and exits 1.
+Every option is optional, and an option that you do not give keeps its value. On a PicoScope, give at least one option. With none, the command prints an error and exits 2 (`usage`).
 
 `--source` takes a channel letter (`A` to `D`), a channel number (`1` to `4`), or the name of a `scope-channel` net.
 

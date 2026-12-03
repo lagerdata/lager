@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, NoReturn
 import click
 
 from ...context import get_default_net
+from ...output import json_flag_default
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     NET_HTTP_PORT,
@@ -298,7 +299,7 @@ def _poll(ctx, box_ip: str, netname: str, job_id: str, duration: float,
                    f"({RSSI_MIN_DBM} to {RSSI_MAX_DBM} dBm)")
 @click.option("--keep", is_flag=True, default=False,
               help="Keep the capture file on the Lager Box (for a day) after the download")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def capture(ctx, box, duration, out_path, follow, address_type, follow_by_name,
@@ -592,7 +593,7 @@ _JSON_HELP = "Emit a machine-readable JSON object instead of formatted text"
 @click.option("--address", default=None, metavar="ADDRESS", help=_ADDRESS_HELP)
 @click.option("--channel", "channels", type=click.IntRange(37, 39), multiple=True,
               metavar="CH", help=_CHANNEL_HELP)
-@click.option("--json", "as_json", is_flag=True, default=False, help=_JSON_HELP)
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help=_JSON_HELP)
 @click.pass_context
 def scan(ctx, box, duration, address, channels, as_json):
     _scan_command(ctx, box, "scan", duration, address, channels, as_json)
@@ -606,7 +607,7 @@ def scan(ctx, box, duration, address, channels, as_json):
 @click.option("--address", default=None, metavar="ADDRESS", help=_ADDRESS_HELP)
 @click.option("--channel", "channels", type=click.IntRange(37, 39), multiple=True,
               metavar="CH", help=_CHANNEL_HELP)
-@click.option("--json", "as_json", is_flag=True, default=False, help=_JSON_HELP)
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default, help=_JSON_HELP)
 @click.pass_context
 def rssi(ctx, box, duration, address, channels, as_json):
     _scan_command(ctx, box, "rssi", duration, address, channels, as_json)
@@ -615,7 +616,7 @@ def rssi(ctx, box, duration, address, channels, as_json):
 @ble_sniffer.command(name="stop",
                      help="Stop the capture, scan or RSSI measurement on the sniffer")
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def stop(ctx, box, as_json):
@@ -638,7 +639,7 @@ def stop(ctx, box, as_json):
 
 @ble_sniffer.command(name="status", help="Show the sniffer's serial port and whether it is busy")
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--json", "as_json", is_flag=True, default=False,
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.pass_context
 def status(ctx, box, as_json):

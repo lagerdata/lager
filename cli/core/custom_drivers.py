@@ -140,7 +140,9 @@ def driver_request(ctx: click.Context, box_ip: str, method: str, path: str,
     import requests
     from ..gateway_auth import auth_headers_for_box
     from ..box_storage import _check_gateway
-    from .net_helpers import echo_box_request_failure
+    from .net_helpers import box_request_failure
+    from .. import exit_codes
+    from ..errors import die
 
     url = f"http://{box_ip}:{NET_HTTP_PORT}{path}"
     try:
@@ -148,11 +150,10 @@ def driver_request(ctx: click.Context, box_ip: str, method: str, path: str,
                                 headers=auth_headers_for_box(box_ip), timeout=timeout)
         resp = _check_gateway(resp, box_ip)
     except (requests.ConnectionError, requests.Timeout) as e:
-        echo_box_request_failure(box_ip, e, timeout=timeout)
-        ctx.exit(1)
+        problem, code = box_request_failure(box_ip, e, timeout=timeout)
+        die(problem, exit_code=code)
     except requests.RequestException as e:
-        click.secho(f"Error: request to box failed: {e}", fg='red', err=True)
-        ctx.exit(1)
+        die(f"request to box failed: {e}", exit_code=exit_codes.UNREACHABLE)
 
     try:
         body = resp.json()
@@ -166,13 +167,12 @@ def driver_request(ctx: click.Context, box_ip: str, method: str, path: str,
     # found"}); the drivers routes' own 404s name the driver instead.
     generic = not isinstance(body, dict) or body.get('error') in (None, 'Not found')
     if resp.status_code in (404, 405) and generic:
-        click.secho("Error: this box does not support custom drivers. Update it with "
-                    "`lager update --box <BOX>`.", fg='red', err=True)
-        ctx.exit(1)
+        die("this box does not support custom drivers.",
+            fixes=[f"lager update --box {box_ip}"], exit_code=exit_codes.NOT_SUPPORTED)
     error = (body.get('error') if isinstance(body, dict) else None) \
         or f"HTTP {resp.status_code}"
-    click.secho(f"Error: {error}", fg='red', err=True)
-    ctx.exit(1)
+    die(str(error), exit_code=exit_codes.NOT_FOUND if resp.status_code == 404
+        else exit_codes.FAILURE)
 
 
 def fetch_drivers(box_ip: str, timeout: float = DISCOVERY_TIMEOUT,

@@ -356,6 +356,50 @@ def _resolve_debug_scripts(ctx, net_name, debug_net):
     return (j, o)
 
 
+def _note(message, **style):
+    """A progress line on stderr; JSON mode prints none, only the result."""
+    from ....output import errors_as_json
+    if not errors_as_json():
+        click.secho(message, err=True, **style)
+
+
+def _connect_failed(exc, client=None, what="auto-connecting to the debugger"):
+    """End the command after a failed debug service call, with a code for the cause.
+
+    ``what`` names the call in the message: "connection failed while <what>".
+    """
+    from .... import exit_codes
+    from ....errors import die
+    if client is not None:
+        try:
+            client.close()
+        except Exception:  # pylint: disable=broad-except
+            pass
+    if isinstance(exc, requests.exceptions.Timeout):
+        die(f"connection timed out while {what}.",
+            cause="The debug service can be unresponsive.",
+            fixes=["Try again, or check the box with: lager hello"],
+            exit_code=exit_codes.TIMEOUT)
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        text = str(exc).lower()
+        if "name or service not known" in text:
+            cause = "The box hostname did not resolve."
+        else:
+            cause = "The debug service on the box (port 8765) can be down."
+        die(f"connection failed while {what}.",
+            cause=cause, fixes=["lager hello"], exit_code=exit_codes.UNREACHABLE)
+    detail = str(exc)
+    if isinstance(exc, requests.exceptions.HTTPError):
+        try:
+            body = exc.response.json() if exc.response is not None else None
+            if isinstance(body, dict) and body.get('error'):
+                detail = body['error']
+        except Exception:  # pylint: disable=broad-except
+            pass
+    die(f"the debugger did not connect: {detail}",
+        cause="Check the debug cable, that the target has power, and the probe LED.")
+
+
 def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
                             jlink_script=None, openocd_config=None):
     """
@@ -411,7 +455,7 @@ def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
                 jlink_script=jlink_script, openocd_config=openocd_config,
             )
             if not quiet:
-                click.secho("Reconnected!", fg='cyan', dim=True, err=True)
+                _note("Reconnected!", fg='cyan', dim=True)
             return True
         except Exception as exc:
             click.secho(f"Error: the CLI did not reconnect to the target: {exc}", fg='red', err=True)
@@ -419,7 +463,7 @@ def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
 
     # Not connected, auto-connect
     if not quiet:
-        click.secho("Auto-connecting to debugger...", fg='cyan', dim=True, err=True)
+        _note("Auto-connecting to debugger...", fg='cyan', dim=True)
 
     try:
         client.connect(
@@ -427,46 +471,11 @@ def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
             jlink_script=jlink_script, openocd_config=openocd_config,
         )
         if not quiet:
-            click.secho("Auto-connected!", fg='cyan', dim=True, err=True)
+            _note("Auto-connected!", fg='cyan', dim=True)
         return True
-    except requests.exceptions.Timeout:
-        click.secho("Error: Connection timed out while auto-connecting to debugger", fg='red', err=True)
-        click.secho("The debug service can be unresponsive. Try again, or check the box.", err=True)
-        return False
-    except requests.exceptions.ConnectionError as e:
-        click.secho("Error: Connection failed while auto-connecting to debugger", fg='red', err=True)
-        error_str = str(e).lower()
-        if "connection refused" in error_str:
-            click.secho("The debug service can be down.", err=True)
-        elif "name or service not known" in error_str:
-            click.secho("The box hostname did not resolve.", err=True)
-        else:
-            click.secho(f"Details: {e}", err=True)
-        return False
-    except requests.exceptions.HTTPError as e:
-        err_detail = str(e)
-        try:
-            if e.response is not None:
-                body = e.response.json()
-                if isinstance(body, dict) and body.get('error'):
-                    err_detail = body['error']
-        except Exception:
-            pass
-        click.secho("Error: Failed to auto-connect to debugger", fg='red', err=True)
-        click.secho(f"Details: {err_detail}", fg='red', err=True)
-        click.secho("\nTroubleshooting steps:", fg='cyan', err=True)
-        click.secho("  1. Check physical debug cable connection", fg='cyan', err=True)
-        click.secho("  2. Verify target device is powered on", fg='cyan', err=True)
-        click.secho("  3. Check debug probe LED status", fg='cyan', err=True)
-        return False
-    except Exception as e:
-        click.secho("Error: Failed to auto-connect to debugger", fg='red', err=True)
-        click.secho(f"Details: {e}", fg='red', err=True)
-        click.secho("\nTroubleshooting steps:", fg='cyan', err=True)
-        click.secho("  1. Check physical debug cable connection", fg='cyan', err=True)
-        click.secho("  2. Verify target device is powered on", fg='cyan', err=True)
-        click.secho("  3. Check debug probe LED status", fg='cyan', err=True)
-        return False
+    except Exception as exc:  # pylint: disable=broad-except
+        _connect_failed(exc, client)
+
 
 def _auto_disconnect(client, debug_net, no_disconnect=False, quiet=False):
     """
@@ -738,31 +747,14 @@ def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, 
             error_detail = None
 
         if error_detail:
-            click.secho(f"Error: {error_detail}", fg='red', err=True)
-        else:
-            click.secho("Error: Failed to connect to debugger", fg='red', err=True)
-
-        # Keep the canned troubleshooting hints on 500s but only when we
-        # had no specific server error to show — otherwise they bury the
-        # real cause under boilerplate.
-        if not error_detail and ("500" in str(e) or "Internal Server Error" in str(e)):
-            click.secho("\nPossible causes:", fg='yellow', err=True)
-            click.secho("  • Debug probe not connected to target device", fg='yellow', err=True)
-            click.secho("  • Target device not powered", fg='yellow', err=True)
-            click.secho("  • Incorrect device type in net configuration", fg='yellow', err=True)
-            click.secho("  • Debug interface disabled on target", fg='yellow', err=True)
-            click.secho("\nTroubleshooting steps:", fg='cyan', err=True)
-            click.secho("  1. Check physical debug cable connection", fg='cyan', err=True)
-            click.secho("  2. Verify target device is powered on", fg='cyan', err=True)
-            click.secho("  3. Check debug probe LED status", fg='cyan', err=True)
-            click.secho(f"  4. Review net configuration: lager nets --box {target_box}", fg='cyan', err=True)
-
-        client.close()
-        ctx.exit(1)
-    except Exception as e:
-        click.secho(f"Error: {e}", fg='red', err=True)
-        client.close()
-        ctx.exit(1)
+            # The box's own error is the cause; the canned checklist would
+            # bury it.
+            client.close()
+            from ....errors import die
+            die(str(error_detail), fixes=[f"lager nets --box {target_box}"])
+        _connect_failed(e, client, what="starting the GDB server")
+    except Exception as e:  # pylint: disable=broad-except
+        _connect_failed(e, client, what="starting the GDB server")
 
     # Effective port may differ from --gdb-port when the box assigns a per-probe slot.
     effective_gdb_port = result.get('gdb_server', {}).get('gdb_port', gdb_port) if isinstance(result, dict) else gdb_port
@@ -1089,7 +1081,10 @@ def disconnect(ctx, box, keep_server):
         ctx.exit(1)
 
     # Stop the GDB server (JLinkGDBServer or OpenOCD, per the net's backend)
-    disc_result = client.disconnect(debug_net, keep_jlink_running=keep_server)
+    try:
+        disc_result = client.disconnect(debug_net, keep_jlink_running=keep_server)
+    except requests.exceptions.RequestException as e:
+        _connect_failed(e, client, what="stopping the GDB server")
     server_label = _backend_server_label(disc_result)
 
     if keep_server:
@@ -1614,12 +1609,14 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # programmed.
     file_types_specified = sum([bool(hex), bool(elf), bool(bin)])
     if file_types_specified > 1:
-        click.secho('Error: Cannot specify multiple file types (--hex, --elf, --bin)', fg='red', err=True)
-        click.secho('Please specify only one file type option.', fg='red', err=True)
-        ctx.exit(1)
+        from ....errors import die
+        from .... import exit_codes
+        die('Cannot specify multiple file types (--hex, --elf, --bin).',
+            cause='Specify only one file type option.', exit_code=exit_codes.USAGE)
     if file_types_specified == 0:
-        click.secho('Error: Provide --hex, --elf, or --bin.', fg='red', err=True)
-        ctx.exit(1)
+        from ....errors import die
+        from .... import exit_codes
+        die('Provide --hex, --elf, or --bin.', exit_code=exit_codes.USAGE)
 
     client = _get_service_client(target_box)
     if not client:
@@ -1802,6 +1799,8 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
               help='Skip confirmation prompt')
 @click.option('--quiet', is_flag=True, default=False,
               help='Suppress warning messages')
+# default=False on purpose: here --json also skips the confirmation, and the
+# global JSON mode must never approve an erase (see the confirm block below).
 @click.option('--json', 'json_output', is_flag=True, default=False,
               help='Output results in JSON format')
 @click.option('--erase-start', type=MemoryAddressType(), default=None, metavar='ADDR',
@@ -1947,7 +1946,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
                 click.secho("Reconnected and halted!", fg='cyan', dim=True)
         else:
             if not quiet:
-                click.secho("Reconnected!", fg='cyan', dim=True, err=True)
+                _note("Reconnected!", fg='cyan', dim=True)
     except Exception as e:
         click.secho(f"Warning: Failed to reconnect after erase: {e}", fg='yellow', err=True)
 
@@ -2111,9 +2110,9 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
     )
     if _memrd_needs_connect:
         if effective_halt:
-            click.secho("Auto-connecting to debugger (with halt for memory read)...", fg='cyan', dim=True, err=True)
+            _note("Auto-connecting to debugger (with halt for memory read)...", fg='cyan', dim=True)
         else:
-            click.secho("Auto-connecting to debugger...", fg='cyan', dim=True, err=True)
+            _note("Auto-connecting to debugger...", fg='cyan', dim=True)
         try:
             client.connect(
                 debug_net, speed=None, force=(_memrd_attached is False),
@@ -2121,14 +2120,11 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
                 jlink_script=jlink_script, openocd_config=openocd_config,
             )
             if effective_halt:
-                click.secho("Auto-connected and halted!", fg='cyan', dim=True, err=True)
+                _note("Auto-connected and halted!", fg='cyan', dim=True)
             else:
-                click.secho("Auto-connected!", fg='cyan', dim=True, err=True)
-        except Exception as e:
-            click.secho(f"Error: Failed to auto-connect to debugger", fg='red', err=True)
-            click.secho(f"Details: {e}", fg='red', err=True)
-            client.close()
-            ctx.exit(1)
+                _note("Auto-connected!", fg='cyan', dim=True)
+        except Exception as e:  # pylint: disable=broad-except
+            _connect_failed(e, client)
 
     # Validate memory address range (32-bit systems)
     max_address = 0xFFFFFFFF
@@ -2215,7 +2211,10 @@ def status(ctx, box, as_json):
         ctx.exit(1)
 
     # Get info from service
-    info_data = client.get_info(debug_net, probe=True)
+    try:
+        info_data = client.get_info(debug_net, probe=True)
+    except requests.exceptions.RequestException as e:
+        _connect_failed(e, client, what="reading the debug net status")
 
     running = info_data.get('gdbserver_running', info_data.get('connected'))
     attached = info_data.get('target_attached')
@@ -2326,8 +2325,10 @@ def health(ctx, box, verbose):
             else:
                 click.echo(f"  Uptime: {uptime_hours / 24:.1f} days")
 
-    except Exception as e:
-        click.secho(f"Error getting health: {e}", fg='red', err=True)
-        ctx.exit(1)
+    except requests.exceptions.RequestException as e:
+        _connect_failed(e, client, what="reading the debug service health")
+    except Exception as e:  # pylint: disable=broad-except
+        from ....errors import die
+        die(f"getting health failed: {e}")
     finally:
         client.close()
