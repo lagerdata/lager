@@ -132,8 +132,10 @@ def guide_cmd(topic, list_topics):
     troubleshooting: what to do for each failure. agents: the short block
     `install --target codex` puts in AGENTS.md.
     """
+    from ...output import emit
     if list_topics:
-        for name in sorted(agent_install.TOPICS):
-            click.echo(name)
+        topics = sorted(agent_install.TOPICS)
+        emit({"topics": topics}, lambda _: [click.echo(name) for name in topics])
         return
-    click.echo(agent_install.guide_text(topic), nl=False)
+    text = agent_install.guide_text(topic)
+    emit({"topic": topic, "text": text}, lambda _: click.echo(text, nl=False))

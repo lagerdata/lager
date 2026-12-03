@@ -74,8 +74,8 @@ def test_add_keeps_the_saved_boxes(lager, lager_file):
 
 def test_a_default_box_must_be_a_saved_box(lager, lager_file):
     result = lager("defaults", "add", "--box", "bench-z")
-    assert result.exit_code != 0
-    assert "Box 'bench-z' not found in saved boxes" in result.output
+    assert result.exit_code == 3  # exit_codes.NOT_FOUND
+    assert "No box named 'bench-z'" in result.output
     assert "bench-a" in result.output
     assert "LAGER" not in _saved(lager_file) and "DEFAULTS" not in _saved(lager_file)
 

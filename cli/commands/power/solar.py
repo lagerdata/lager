@@ -62,6 +62,12 @@ def _run_backend(ctx: click.Context, box: str | None, action: str, **params) -> 
     result = post_net_command(ctx, resolved_box, netname, action, role=SOLAR_ROLE,
                               quiet=True, http_timeout=http_timeout, **params)
     message = result.get("message")
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        out = {"netname": netname, "action": action}
+        out.update({k: v for k, v in result.items() if k not in ("success", "warnings")})
+        echo_json(out)
+        return
     if message:
         click.secho(message, fg="green")
 

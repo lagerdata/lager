@@ -499,8 +499,8 @@ session. Such a command stops immediately after a collision. A maintenance
 script on the box thus fails each time that CI operates.
 </Warning>
 
-**A lock collision gives exit code 1.** All other errors also give exit code 1.
-To find a lock collision, look for the text `is locked by` in the error output.
+**A lock collision gives exit code 6.** No other error gives exit code 6. With
+`LAGER_OUTPUT=json`, the error envelope on stderr has the code `locked`.
 
 The lock has a maximum life. The default value is 1800 seconds. The CLI sends a
 heartbeat each 60 seconds. The heartbeat makes the maximum life start again.

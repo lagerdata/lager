@@ -482,7 +482,9 @@ def _run_spi_backend(ctx, box_ip, action: str, netname: str,
                               quiet=True, **params)
     words = result.get("value") or []
     word_size = int(result.get("word_size", 8))
-    click.echo(_format_spi_output(words, output_format, word_size))
+    from ...output import emit
+    emit({"netname": netname, "action": action, "data": words, "word_size": word_size},
+         lambda _: click.echo(_format_spi_output(words, output_format, word_size)))
 
 
 # ---------- CLI ----------

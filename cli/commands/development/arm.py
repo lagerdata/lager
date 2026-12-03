@@ -56,6 +56,12 @@ def _run(ctx, payload: dict, box: str):
         role=ARM_ROLE, quiet=True, http_timeout=http_timeout, **payload,
     )
     message = result.get("message")
+    from ...output import echo_json, errors_as_json, emit
+    if errors_as_json():
+        out = {"netname": netname, "action": action}
+        out.update({k: v for k, v in result.items() if k not in ("success", "warnings")})
+        echo_json(out)
+        return
     if message:
         click.secho(message, fg="green")
 
@@ -175,15 +181,12 @@ def move(ctx, timeout, x, y, z, yes, box):
         out_of_bounds.append(f"  - Z={z} is outside range [{ARM_MIN_Z}, {ARM_MAX_Z}]")
 
     if out_of_bounds:
-        click.secho("These coordinates are out of bounds:", fg='red', err=True)
-        for msg in out_of_bounds:
-            click.secho(msg, fg='red', err=True)
-        click.secho(
-            f"Approximate Dexarm bounds: X: [{ARM_MIN_X}, {ARM_MAX_X}], "
-            f"Y: [{ARM_MIN_Y}, {ARM_MAX_Y}], Z: [{ARM_MIN_Z}, {ARM_MAX_Z}]",
-            fg='yellow', err=True
-        )
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die("These coordinates are out of bounds:\n" + "\n".join(out_of_bounds),
+            cause=(f"Approximate Dexarm bounds: X: [{ARM_MIN_X}, {ARM_MAX_X}], "
+                   f"Y: [{ARM_MIN_Y}, {ARM_MAX_Y}], Z: [{ARM_MIN_Z}, {ARM_MAX_Z}]"),
+            exit_code=exit_codes.USAGE)
 
     net = _require_netname(ctx)
     resolved = _resolve_box_for_command(ctx, box)

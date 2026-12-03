@@ -1396,7 +1396,7 @@ class AuditCommand(unittest.TestCase):
         # The shim got "audit-tail" + "5"
         self.assertEqual(backend.calls, [("audit-tail", ("5",))])
 
-    def test_json_flag_emits_array(self):
+    def test_json_flag_emits_an_object(self):
         entries = [{"ts": "2026-05-11T12:00:00Z", "verb": "init", "args": {}}]
         backend = FakeBoxBackend({"audit-tail": [{"entries": entries}]})
         with _patch_resolve(), \
@@ -1407,7 +1407,7 @@ class AuditCommand(unittest.TestCase):
             )
         self.assertEqual(result.exit_code, 0, msg=result.output)
         payload = json.loads(result.output)
-        self.assertEqual(payload, entries)
+        self.assertEqual(payload, {"entries": entries})
 
 
 class StatusCommand(unittest.TestCase):

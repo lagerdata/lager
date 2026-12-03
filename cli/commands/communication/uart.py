@@ -200,10 +200,9 @@ def _release_uart_session(ctx: click.Context, box_ip: str, netname: str) -> bool
 def display_uart_sessions(ctx, box_ip: str) -> None:
     """Print who is holding which UART net."""
     sessions, supported = _fetch_uart_sessions(ctx, box_ip)
-    from ...output import emit, errors_as_json
+    from ...output import echo_json, emit, errors_as_json
     if errors_as_json():
-        emit({"supported": bool(supported), "sessions": list(sessions or [])},
-             local_json=True)
+        echo_json({"supported": bool(supported), "sessions": list(sessions or [])})
         return
     if not supported:
         click.echo("This box does not report UART sessions; update it with "
@@ -602,17 +601,18 @@ def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxof
     bridge_type = net_config.get("instrument", "unknown")
     identity = net_config.get("pin", "unknown")
 
-    click.echo(
-        f"Connecting to {netname}: {bridge_type} ({_shorten_identity(identity)})",
-        err=True,
-    )
+    from ...output import errors_as_json, warn
+    if not errors_as_json():
+        click.echo(
+            f"Connecting to {netname}: {bridge_type} ({_shorten_identity(identity)})",
+            err=True,
+        )
 
     # Take the net over before connecting, so start_uart does not race the
     # holder's teardown. Silent when nothing held it -- --force is routinely
     # used pre-emptively, and "nothing to release" is not worth a line.
     if force and _release_uart_session(ctx, target_box, netname):
-        click.secho(f"Released the session that held '{netname}'",
-                    fg='yellow', err=True)
+        warn(f"Released the session that held '{netname}'")
 
     # Connect to UART over the box's WebSocket API on :9000 (see
     # _connect_uart_http); serial-port discovery/listing also goes through

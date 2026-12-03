@@ -420,7 +420,7 @@ lager box-config audit --box my-lager-box       # recent changes (supports --ver
 lager box-config edit --box my-lager-box        # open in $EDITOR, then apply
 ```
 
-`show`、`status`、`diff` 和 `audit` 接受 `--json`，输出机器可读的结果。`audit` 有三个筛选选项：
+`show`、`status`、`diff` 和 `audit` 接受 `--json`，输出机器可读的结果。`audit` 输出 `{"entries": [...]}`。每个 `list` 命令也接受 `--json`，输出一个以其字段命名的对象，例如 `{"pip_packages": [...]}`。`audit` 有三个筛选选项：
 
 | 选项 | 说明 |
 |--------|-------------|

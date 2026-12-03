@@ -23,6 +23,13 @@ def ble():
     pass
 
 
+def _say(*args, **kwargs):
+    """Print a line of the text output; JSON mode prints the box result instead."""
+    from ...output import errors_as_json
+    if not errors_as_json():
+        click.secho(*args, **kwargs)
+
+
 ADDRESS_NAME_RE = re.compile(r'\A([0-9A-F]{2}-){5}[0-9A-F]{2}\Z')
 # BLE address format: XX:XX:XX:XX:XX:XX (colon-separated) or XX-XX-XX-XX-XX-XX (dash-separated)
 BLE_ADDRESS_RE = re.compile(r'^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$')
@@ -39,19 +46,23 @@ def check_name(device):
 def _post_ble(ctx: click.Context, box_ip: str, action: str,
               http_timeout: float, **params) -> dict:
     """POST one action to :9000/ble/command and return the response."""
+    from ...output import errors_as_json
+    # In JSON mode the box result, printed by post_box_command, is the output.
     return post_box_command(
         ctx, box_ip, "/ble/command", action,
-        quiet=True, http_timeout=http_timeout, **params,
+        quiet=not errors_as_json(), http_timeout=http_timeout, **params,
     )
 
 
 def _validate_ble_address(ctx: click.Context, address: str) -> None:
     """Validate BLE address format."""
     if not (BLE_ADDRESS_RE.match(address) or MACOS_DEVICE_UUID_RE.fullmatch(address)):
-        click.secho(f"Error: Invalid BLE address format: {address}", fg='red', err=True)
-        click.secho("Expected format: XX:XX:XX:XX:XX:XX (e.g., 00:11:22:33:44:55)", err=True)
-        click.secho("On a Mac Box, use the device's UUID from `lager ble scan`.", err=True)
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die(f"Invalid BLE address format: {address}",
+            cause="Expected format: XX:XX:XX:XX:XX:XX (e.g., 00:11:22:33:44:55). "
+                  "On a Mac Box, use the device's UUID from `lager ble scan`.",
+            exit_code=exit_codes.USAGE)
 
 
 def _format_device_table(devices: list[dict], verbose: bool = False) -> str:
@@ -86,15 +97,15 @@ def _print_services(services: list[dict]) -> None:
     """Print a service/characteristic summary for info/connect output."""
     for i, service in enumerate(services):
         desc = service.get('description') or 'Unknown Service'
-        click.secho(f"  {i+1}. {service['uuid']}", fg='green')
-        click.secho(f"     Description: {desc}", fg='green')
+        _say(f"  {i+1}. {service['uuid']}", fg='green')
+        _say(f"     Description: {desc}", fg='green')
         chars = service.get('characteristics', [])
-        click.secho(f"     Characteristics: {len(chars)}", fg='green')
+        _say(f"     Characteristics: {len(chars)}", fg='green')
         for char in chars[:3]:
             props = ', '.join(char.get('properties', []))
-            click.secho(f"       - {char['uuid'][:8]}... [{props}]", fg='green')
+            _say(f"       - {char['uuid'][:8]}... [{props}]", fg='green')
         if len(chars) > 3:
-            click.secho(f"       ... and {len(chars)-3} more", fg='green')
+            _say(f"       ... and {len(chars)-3} more", fg='green')
 
 
 @ble.command('scan')
@@ -111,12 +122,14 @@ def scan(ctx, box, timeout, name_contains, name_exact, verbose):
     # Validate timeout range
     MIN_TIMEOUT, MAX_TIMEOUT = 0.1, 300.0
     if timeout < MIN_TIMEOUT or timeout > MAX_TIMEOUT:
-        click.secho(f"Error: Timeout must be between {MIN_TIMEOUT} and {MAX_TIMEOUT} seconds, got {timeout}", fg='red', err=True)
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die(f"Timeout must be between {MIN_TIMEOUT} and {MAX_TIMEOUT} seconds, got {timeout}",
+            exit_code=exit_codes.USAGE)
 
     box_ip = resolve_box_locked(ctx, box, 'ble')
 
-    click.secho(f"Scanning for BLE devices for {timeout} seconds...", fg='green')
+    _say(f"Scanning for BLE devices for {timeout} seconds...", fg='green')
     result = _post_ble(
         ctx, box_ip, 'scan',
         http_timeout=timeout + 30.0,
@@ -126,16 +139,16 @@ def scan(ctx, box, timeout, name_contains, name_exact, verbose):
     )
 
     devices = (result.get('value') or {}).get('devices', [])
-    click.secho(f"Found {len(devices)} device(s)", fg='green')
+    _say(f"Found {len(devices)} device(s)", fg='green')
 
     if not devices:
         if name_exact or name_contains:
-            click.secho("No devices found matching filter criteria!", fg='red')
+            _say("No devices found matching filter criteria!", fg='red')
         else:
-            click.secho("No BLE devices found!", fg='red')
+            _say("No BLE devices found!", fg='red')
         return
 
-    click.secho("\n" + _format_device_table(devices, verbose), fg='green')
+    _say("\n" + _format_device_table(devices, verbose), fg='green')
 
     # Structured data for programmatic use, matching the old script's output.
     device_data = []
@@ -149,8 +162,8 @@ def scan(ctx, box, timeout, name_contains, name_exact, verbose):
             item['uuids'] = device.get('uuids', [])
         device_data.append(item)
 
-    click.echo("\nJSON Output:")
-    click.echo(json.dumps(device_data, indent=2))
+    _say("\nJSON Output:")
+    _say(json.dumps(device_data, indent=2))
 
 
 def _info_or_connect(ctx, box, address, connect_style: bool):
@@ -159,7 +172,7 @@ def _info_or_connect(ctx, box, address, connect_style: bool):
     box_ip = resolve_box_locked(ctx, box, 'ble')
 
     verb = "Connecting to" if connect_style else "Getting info for"
-    click.secho(f"{verb} BLE device: {address}", fg='green')
+    _say(f"{verb} BLE device: {address}", fg='green')
 
     result = _post_ble(ctx, box_ip, 'connect' if connect_style else 'info',
                        http_timeout=45.0, address=address)
@@ -167,27 +180,27 @@ def _info_or_connect(ctx, box, address, connect_style: bool):
     services = value.get('services', [])
 
     if connect_style:
-        click.secho(f"[OK] Connected to {address}", fg='green')
-        click.secho("\nConnection successful!", fg='green')
-        click.secho(f"Device: {address}", fg='green')
-        click.secho(f"Services: {len(services)}", fg='green')
+        _say(f"[OK] Connected to {address}", fg='green')
+        _say("\nConnection successful!", fg='green')
+        _say(f"Device: {address}", fg='green')
+        _say(f"Services: {len(services)}", fg='green')
         if services:
-            click.secho("\nServices found:", fg='green')
+            _say("\nServices found:", fg='green')
             for i, service in enumerate(services[:3]):
                 chars = service.get('characteristics', [])
-                click.secho(f"  {i+1}. {service['uuid'][:8]}... ({len(chars)} characteristics)", fg='green')
+                _say(f"  {i+1}. {service['uuid'][:8]}... ({len(chars)} characteristics)", fg='green')
             if len(services) > 3:
-                click.secho(f"  ... and {len(services)-3} more services", fg='green')
+                _say(f"  ... and {len(services)-3} more services", fg='green')
     else:
-        click.secho("\nDevice Information:", fg='green')
-        click.secho(f"Address: {address}", fg='green')
-        click.secho(f"Services: {len(services)}", fg='green')
+        _say("\nDevice Information:", fg='green')
+        _say(f"Address: {address}", fg='green')
+        _say(f"Services: {len(services)}", fg='green')
         if services:
-            click.secho("\nServices:", fg='green')
+            _say("\nServices:", fg='green')
             _print_services(services)
 
-    click.echo("\nJSON Output:")
-    click.echo(json.dumps(value, indent=2))
+    _say("\nJSON Output:")
+    _say(json.dumps(value, indent=2))
 
 
 @ble.command('info')
@@ -223,13 +236,13 @@ def disconnect(ctx, box, address):
     _validate_ble_address(ctx, address)
     box_ip = resolve_box_locked(ctx, box, 'ble')
 
-    click.secho(f"Disconnecting from BLE device: {address}", fg='green')
+    _say(f"Disconnecting from BLE device: {address}", fg='green')
     result = _post_ble(ctx, box_ip, 'disconnect', http_timeout=45.0, address=address)
     value = result.get('value') or {}
 
-    click.secho(f"[OK] Disconnected from {address}", fg='green')
+    _say(f"[OK] Disconnected from {address}", fg='green')
     if value.get('note'):
-        click.secho(f"  Note: {_box_error_text(value['note'])}", fg='green')
+        _say(f"  Note: {_box_error_text(value['note'])}", fg='green')
 
-    click.echo("\nJSON Output:")
-    click.echo(json.dumps(value, indent=2))
+    _say("\nJSON Output:")
+    _say(json.dumps(value, indent=2))

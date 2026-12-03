@@ -104,13 +104,13 @@ def custom(ctx, netname, action, action_args, box, as_json):
         box_ip = resolve_box(ctx, box, read_only=True)
         entry = _driver_for_net(_drivers(ctx, box_ip), netname)
         if entry is None:
-            click.secho(f"Error: '{netname}' is not a custom net on this box. "
-                        f"List them with `lager custom --box <BOX>`.", fg='red', err=True)
-            ctx.exit(1)
+            from ..errors import die
+            from .. import exit_codes
+            die(f"'{netname}' is not a custom net on this box.",
+                fixes=[f"lager custom --box {box or box_ip}"], exit_code=exit_codes.NOT_FOUND)
         if entry.get('status') != 'ok':
-            click.secho(f"Error: driver '{entry.get('type')}' failed to load: "
-                        f"{entry.get('error')}", fg='red', err=True)
-            ctx.exit(1)
+            from ..errors import die
+            die(f"driver '{entry.get('type')}' failed to load: {entry.get('error')}")
         click.echo(f"{netname}: {entry['type']} {entry.get('version') or ''}")
         click.echo("Actions:")
         for line in describe_actions(entry['manifest']):

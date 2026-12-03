@@ -18,7 +18,7 @@ import os
 import sys
 
 import click
-from ...output import json_flag_default
+from ...output import echo_json, emit, json_flag_default
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     resolve_box,
@@ -193,7 +193,8 @@ def blink(ctx, box, seconds, auth_key_id, password_stdin):
     box_ip, netname = target
     _send(ctx, box_ip, netname, "blink", http_timeout=seconds + 30.0,
           seconds=seconds, **_login(password_stdin, auth_key_id))
-    click.secho(f"Blinking '{netname}' for {seconds} s", fg="green")
+    emit({"netname": netname, "action": "blink", "seconds": seconds},
+         lambda _: click.secho(f"Blinking '{netname}' for {seconds} s", fg="green"))
 
 
 @hsm.command(name="objects", help="List the objects stored on the HSM")
@@ -215,7 +216,7 @@ def objects(ctx, box, object_type, label, as_json, auth_key_id, password_stdin):
                  **{k: v for k, v in params.items() if v is not None},
                  **_login(password_stdin, auth_key_id)).get("value") or []
     if as_json:
-        click.echo(json.dumps(rows))
+        echo_json({"netname": netname, "objects": rows})
         return
     if not rows:
         click.echo("No objects.")
@@ -287,7 +288,8 @@ def pubkey(ctx, box, object_id, auth_key_id, password_stdin):
     box_ip, netname = target
     pem = _send(ctx, box_ip, netname, "pubkey", object_id=object_id,
                 **_login(password_stdin, auth_key_id)).get("value")
-    click.echo(pem, nl=False)
+    emit({"netname": netname, "id": object_id, "public_key_pem": pem},
+         lambda _: click.echo(pem, nl=False))
 
 
 @hsm.command(name="sign", help="Sign data with an asymmetric key")
@@ -323,14 +325,18 @@ def sign(ctx, box, object_id, mechanism, data_file, data_hex, out, auth_key_id, 
     try:
         signature = base64.b64decode(value["signature"], validate=True)
     except (KeyError, binascii.Error):
-        click.secho("Error: the box returned no valid signature.", fg="red", err=True)
-        raise SystemExit(1)
+        from ...errors import die
+        die("the box returned no valid signature.")
+    result = {"netname": netname, "id": object_id, "mechanism": mechanism}
     if out:
         with open(out, "wb") as fh:
             fh.write(signature)
-        click.secho(f"Wrote {len(signature)}-byte signature to {out}", fg="green", err=True)
+        result.update(path=out, bytes=len(signature))
+        emit(result, lambda _: click.secho(
+            f"Wrote {len(signature)}-byte signature to {out}", fg="green", err=True))
     else:
-        click.echo(signature.hex())
+        result["signature_hex"] = signature.hex()
+        emit(result, lambda _: click.echo(signature.hex()))
 
 
 @hsm.command(name="delete", help="Delete an object from the HSM")
@@ -350,7 +356,8 @@ def delete(ctx, box, object_id, object_type, yes, auth_key_id, password_stdin):
              f"Delete {object_type} 0x{object_id:04X} from '{netname}'? You cannot undo this.")
     _send(ctx, box_ip, netname, "delete", object_id=object_id, object_type=object_type,
           **_login(password_stdin, auth_key_id))
-    click.secho(f"Deleted {object_type} 0x{object_id:04X}", fg="green")
+    emit({"netname": netname, "deleted": object_id, "type": object_type},
+         lambda _: click.secho(f"Deleted {object_type} 0x{object_id:04X}", fg="green"))
 
 
 @hsm.command(name="reset", help="Erase the HSM and restore the factory login")
@@ -368,4 +375,5 @@ def reset(ctx, box, yes, auth_key_id, password_stdin):
              f"and restores the factory login. You cannot undo this.")
     _send(ctx, box_ip, netname, "reset", http_timeout=90.0,
           **_login(password_stdin, auth_key_id))
-    click.secho(f"Reset '{netname}'. The HSM has the factory login again.", fg="green")
+    emit({"netname": netname, "reset": True}, lambda _: click.secho(
+        f"Reset '{netname}'. The HSM has the factory login again.", fg="green"))

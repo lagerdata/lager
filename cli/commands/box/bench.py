@@ -71,13 +71,11 @@ def export_cmd(ctx: click.Context, box: Optional[str], out_path: Optional[str], 
         return
 
     if resp.status_code == 404:
-        click.secho(
-            f"Box {box_ip} does not serve a bench manifest. It needs lager "
-            f"{_FIRST_MANIFEST_VERSION} or later; run 'lager update --box {box_ip}'.",
-            fg="red", err=True,
-        )
-        ctx.exit(1)
-        return
+        from ...errors import die
+        from ... import exit_codes
+        die(f"Box {box_ip} does not serve a bench manifest. It needs lager "
+            f"{_FIRST_MANIFEST_VERSION} or later.",
+            fixes=[f"lager update --box {box_ip}"], exit_code=exit_codes.NOT_SUPPORTED)
     if resp.status_code != 200:
         click.secho(
             f"Box {box_ip} answered HTTP {resp.status_code} for the bench manifest.",

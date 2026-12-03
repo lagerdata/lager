@@ -569,6 +569,9 @@ def post_box_command(
     from ..gateway_auth import auth_headers_for_box
     from ..box_storage import _check_gateway
 
+    from ..errors import die
+
+    # Every failure goes through die(), as in post_net_command.
     payload: dict[str, Any] = {"action": action, "params": params}
     url = f"http://{box_ip}:{NET_HTTP_PORT}{endpoint}"
     try:
@@ -576,20 +579,17 @@ def post_box_command(
                              headers=auth_headers_for_box(box_ip))
         resp = _check_gateway(resp, box_ip)
     except (requests.ConnectionError, requests.Timeout) as e:
-        echo_box_request_failure(box_ip, e, timeout=http_timeout)
-        raise SystemExit(1)
+        problem, code = box_request_failure(box_ip, e, timeout=http_timeout)
+        die(problem, exit_code=code)
     except requests.RequestException as e:
-        click.secho(f"Error: request to box failed: {e}", fg="red", err=True)
-        raise SystemExit(1)
+        die(f"request to box failed: {e}", exit_code=exit_codes.UNREACHABLE)
 
     try:
         result = resp.json()
     except ValueError:
-        click.secho(
-            f"Error: box returned a non-JSON response (HTTP {resp.status_code}).",
-            fg="red", err=True,
-        )
-        raise SystemExit(1)
+        die(f"box returned a non-JSON response (HTTP {resp.status_code}).")
+    if not isinstance(result, dict):
+        die(f"box returned an unexpected response (HTTP {resp.status_code}).")
 
     if resp.status_code == 200 and result.get("success"):
         # Outside the `quiet` guard on purpose. Callers that format their own
@@ -615,13 +615,11 @@ def post_box_command(
 
     error = result.get("error") or f"HTTP {resp.status_code}"
     if resp.status_code == 404 and "does not exist" in str(error):
-        click.secho(
-            f"Error: this box image does not serve {endpoint}; update the box.",
-            fg="red", err=True,
-        )
-    else:
-        click.secho(f"Error: {_box_error_text(error)}", fg="red", err=True)
-    raise SystemExit(1)
+        die(f"this box image does not serve {endpoint}; update the box.",
+            exit_code=exit_codes.NOT_SUPPORTED,
+            fixes=[f"lager update --box {box_ip}"])
+    die(_box_error_text(error),
+        exit_code=_NET_COMMAND_STATUS_EXIT.get(resp.status_code, exit_codes.FAILURE))
 
 
 def run_net_py(ctx: click.Context, box: str, *args: str) -> list[dict]:
@@ -731,10 +729,10 @@ def emit_nets_json(nets: list[dict]) -> bool:
     records instead, an empty list when there are none. Returns False in text
     mode, and prints nothing.
     """
-    from ..output import emit, errors_as_json
+    from ..output import echo_json, emit, errors_as_json
     if not errors_as_json():
         return False
-    emit({"nets": list(nets or [])}, local_json=True)
+    echo_json({"nets": list(nets or [])})
     return True
 
 
@@ -885,6 +883,15 @@ def run_backend(
         "params": params,
     }
 
+    from ..output import errors_as_json
+    if errors_as_json():
+        from ..output import echo_json, emit
+        result = run_script_json(ctx, box, impl_script, data)
+        out = {"netname": params.get("netname"), "action": action}
+        out.update(result)
+        echo_json(out)
+        return
+
     run_python_internal(
         ctx,
         get_impl_path(impl_script),
@@ -901,6 +908,85 @@ def run_backend(
         org=None,
         args=(),
     )
+
+
+_ANSI = None
+
+
+def _plain_lines(text: str) -> list[str]:
+    """The non-empty lines of a box script's output, without ANSI colours."""
+    import re
+    global _ANSI
+    if _ANSI is None:
+        _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+    return [line.strip() for line in _ANSI.sub("", text).splitlines() if line.strip()]
+
+
+def run_script_json(ctx: click.Context, box: str, impl_script: str, data: dict,
+                    timeout: int = 0) -> dict:
+    """Run a box script and return its result as a dict, or die.
+
+    For JSON output mode. The script's stdout and stderr are collected
+    instead of printed. On exit 0 the result is the last stdout line that is
+    a JSON object, else ``{"output": "..."}`` with the text, plus ``value``
+    when the text is one number (a measurement). On another exit code the
+    error envelope is printed: the last line of the script as the problem,
+    the lines before it as the cause. Exit 2 stays a usage error.
+    """
+    from ..context import get_impl_path
+    from ..commands.development.python import run_python_internal
+    from ..core.utils import StreamDatatypes, normalize_exit_code
+    from ..errors import die
+
+    held = {"out": bytearray(), "err": bytearray()}
+
+    def collect(datatype, content, state):
+        if datatype == StreamDatatypes.EXIT:
+            return True, normalize_exit_code(content)
+        if datatype == StreamDatatypes.STDOUT:
+            held["out"] += content
+        elif datatype == StreamDatatypes.STDERR:
+            held["err"] += content
+        elif datatype == StreamDatatypes.OUTPUT:
+            held["out"] += content if isinstance(content, bytes) else str(content).encode()
+        return False, state
+
+    code = run_python_internal(
+        ctx, get_impl_path(impl_script), box,
+        env=(f"LAGER_COMMAND_DATA={json.dumps(data)}",),
+        passenv=(), kill=False, download=(), allow_overwrite=False,
+        signum="SIGTERM", timeout=timeout, detach=False, port=(), org=None,
+        args=(), callback=collect,
+    )
+    # No exit code means the stream ended early, which is no success.
+    code = code if isinstance(code, int) else 1
+    out = _plain_lines(held["out"].decode("utf-8", errors="replace"))
+    err = _plain_lines(held["err"].decode("utf-8", errors="replace"))
+
+    if code == 0:
+        for line in reversed(out):
+            try:
+                parsed = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+        result: dict = {"output": "\n".join(out)}
+        if len(out) == 1:
+            try:
+                result["value"] = float(out[0])
+            except ValueError:
+                pass
+        if err:
+            result["notes"] = err
+        return result
+
+    lines = err or out
+    problem = lines[-1] if lines else f"the box script {impl_script} failed"
+    if problem.startswith("Error: "):
+        problem = problem[len("Error: "):]
+    status = code if code in exit_codes.NAMES else exit_codes.FAILURE
+    die(problem, cause="\n".join(lines[:-1]) or None, exit_code=status)
 
 
 # =============================================================================

@@ -1140,14 +1140,14 @@ class TestEraseRangeFlags:
         # only after erasing, which left the chip blank.
         client = FakeClient()
         result = run_flash(client, ["--box", "mybox"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 2, result.output  # exit_codes.USAGE
         assert "Provide --hex, --elf, or --bin" in result.output
         assert client.calls == []
 
     def test_two_images_are_refused_before_the_erase(self, hexfile):
         client = FakeClient()
         result = run_flash(client, ["--hex", hexfile, "--elf", hexfile, "--box", "mybox"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 2, result.output  # exit_codes.USAGE
         assert "Cannot specify multiple file types" in result.output
         assert client.calls == []
 

@@ -79,7 +79,7 @@ class TestDriversList:
 
     def test_json(self, box):
         _, out = _run(drivers_mod.drivers, ["list", "--box", "B", "--json"])
-        assert json.loads(out)[0]["type"] == "stepper"
+        assert json.loads(out)["drivers"][0]["type"] == "stepper"
 
     @pytest.mark.parametrize("body", [
         None,
@@ -89,7 +89,7 @@ class TestDriversList:
     def test_old_box_says_update(self, box, body):
         with patch("requests.request", lambda *a, **k: FakeResponse(404, body)):
             result = CliRunner().invoke(drivers_mod.drivers, ["list", "--box", "B"])
-        assert result.exit_code == 1
+        assert result.exit_code == 9  # exit_codes.NOT_SUPPORTED
         assert "does not support custom drivers" in result.output
 
 
@@ -103,7 +103,7 @@ class TestDriversShow:
 
     def test_missing_driver(self, box):
         result = CliRunner().invoke(drivers_mod.drivers, ["show", "nope", "--box", "B"])
-        assert result.exit_code == 1
+        assert result.exit_code == 3  # exit_codes.NOT_FOUND
         assert "No custom driver 'nope'" in result.output
 
 
@@ -199,7 +199,7 @@ class TestDriversDeps:
         assert box.timeouts[-1] == drivers_mod.DEPS_HTTP_TIMEOUT
         result = CliRunner().invoke(drivers_mod.drivers,
                                     ["reinstall-deps", "nope", "--box", "B"])
-        assert result.exit_code == 1 and "No custom driver 'nope'" in result.output
+        assert result.exit_code == 3 and "No custom driver 'nope'" in result.output
 
 
 class TestDriversRemove:
@@ -258,5 +258,5 @@ class TestNetsAddCustom:
     def test_unknown_driver(self, box):
         result = CliRunner().invoke(nets_mod.nets, ["add-custom", "RIG_1", "nope",
                                                     "--param", "uart_net=UART_1"])
-        assert result.exit_code == 1
+        assert result.exit_code == 3  # exit_codes.NOT_FOUND
         assert "No custom driver 'nope'" in result.output

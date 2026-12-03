@@ -147,7 +147,7 @@ class AddDocCmd(unittest.TestCase):
                 box_dut_cli.box_dut,
                 ["add-doc", "--box", "b", "--title", "Main"],
             )
-        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(result.exit_code, 2)  # exit_codes.USAGE
         self.assertIsNone(fake.written, "should not write when args invalid")
         for flag in ("--url", "--repo-path", "--external-id", "--external-url"):
             self.assertIn(flag, result.output)

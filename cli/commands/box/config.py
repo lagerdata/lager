@@ -221,7 +221,8 @@ def _list_field(
     if items is None:
         items = {} if key == "sysctl" else []
     if as_json:
-        click.echo(json.dumps(items, indent=2))
+        from ...output import echo_json
+        echo_json({key: items})
         return
     if not items:
         click.echo(empty_msg)
@@ -239,7 +240,8 @@ def _list_field(
 @click.pass_context
 def box_config(ctx: click.Context, box: Optional[str]) -> None:
     if ctx.invoked_subcommand is None:
-        ctx.invoke(show_cmd, box=box, as_json=False)
+        from ...output import errors_as_json
+        ctx.invoke(show_cmd, box=box, as_json=errors_as_json())
 
 
 @box_config.command("show", help="Print the current box_config.json.")
@@ -264,6 +266,11 @@ def show_cmd(
     for i, resolved in enumerate(targets):
         raw = _run_box_config_py(ctx, resolved, verbs.SHOW)
         payload = _parse_response(raw, ctx)
+        if payload is None and as_json:
+            from ...output import echo_json
+            echo_json({"box": resolved, "config": None,
+                  "message": "No box_config.json. Run `lager box-config init`."})
+            continue
         if payload is None:
             if i > 0:
                 click.echo()
@@ -642,14 +649,21 @@ def validate_cmd(ctx: click.Context, box: Optional[str]) -> None:
     resolved = _resolve_box(ctx, box)
     raw = _run_box_config_py(ctx, resolved, verbs.VALIDATE)
     payload = _parse_response(raw, ctx)
+    from ...output import errors_as_json, emit
     if not payload.get("exists", True):
-        click.secho(f"No box_config.json on {resolved}; nothing to validate.", fg="yellow")
+        emit({"exists": False, "valid": None}, lambda _: click.secho(
+            f"No box_config.json on {resolved}; nothing to validate.", fg="yellow"))
         return
     if payload.get("ok"):
-        click.secho("Config is valid.", fg="green")
+        emit({"exists": True, "valid": True},
+             lambda _: click.secho("Config is valid.", fg="green"))
         return
+    errors = payload.get("errors") or []
+    if errors_as_json():
+        from ...errors import die
+        die("Config has errors.", cause="\n".join(str(e) for e in errors))
     click.secho("Config has errors:", fg="red", err=True)
-    _print_errors(payload.get("errors") or [])
+    _print_errors(errors)
     ctx.exit(1)
 
 
@@ -731,7 +745,8 @@ def audit_cmd(
     if verb_filter:
         entries = [e for e in entries if e.get("verb") == verb_filter]
     if as_json:
-        click.echo(json.dumps(entries, indent=2))
+        from ...output import echo_json
+        echo_json({"entries": entries})
         return
     if not entries:
         click.echo("No audit entries." if not (since or verb_filter)
@@ -845,12 +860,16 @@ def export_cmd(ctx: click.Context, path: str, box: Optional[str]) -> None:
     resolved = _resolve_box(ctx, box)
     payload = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW), ctx)
     if payload is None:
-        click.secho(f"No box_config.json on {resolved}.", fg="yellow", err=True)
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die(f"No box_config.json on {resolved}.", exit_code=exit_codes.NOT_FOUND,
+            fixes=[f"lager box-config init --box {box or resolved}"])
     body = json.dumps(payload, indent=2) + "\n"
     with open(path, "w", encoding="utf-8") as f:
         f.write(body)
-    click.secho(f"Wrote {path} ({len(body)} bytes from {resolved}).", fg="green")
+    from ...output import emit
+    emit({"path": path, "bytes": len(body), "box": resolved}, lambda _: click.secho(
+        f"Wrote {path} ({len(body)} bytes from {resolved}).", fg="green"))
 
 
 @box_config.command("import", help="Replace the box's config with a local JSON file.")

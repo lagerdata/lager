@@ -78,14 +78,14 @@ def gpo(ctx, box, netname, level, hold, as_json):
 
     # If we have a net but no level, show error with detailed explanation
     if level is None:
-        click.secho("Error: LEVEL argument required", fg='red', err=True)
-        click.echo("\nUsage: lager gpo [NET_NAME] [LEVEL] --box [BOX_NAME]", err=True)
-        click.echo("\nAvailable levels:", err=True)
-        click.echo("  high, on, 1   - Set output HIGH (typically 3.3V or 5V)", err=True)
-        click.echo("  low, off, 0   - Set output LOW (0V / ground)", err=True)
-        click.echo("  toggle        - Invert current state (HIGH->LOW or LOW->HIGH)", err=True)
-        click.echo(f"\nExample: lager gpo {netname} high --box {box or '[BOX_NAME]'}", err=True)
-        ctx.exit(1)
+        from ...errors import die
+        from ... import exit_codes
+        die("LEVEL argument required.",
+            cause=("Usage: lager gpo [NET_NAME] [LEVEL] --box [BOX_NAME]. Levels: "
+                   "high, on or 1 sets the output HIGH (typically 3.3 V or 5 V); "
+                   "low, off or 0 sets it LOW (0 V); toggle inverts it."),
+            fixes=[f"lager gpo {netname} high --box {box or '[BOX_NAME]'}"],
+            exit_code=exit_codes.USAGE)
 
     result = post_net_command(ctx, box_ip, netname, "output", role="gpio",
                               quiet=True, level=level)

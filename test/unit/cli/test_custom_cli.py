@@ -114,7 +114,7 @@ class TestCustomCommand:
 
     def test_unknown_net(self, box, posted):
         result = CliRunner().invoke(custom_mod.custom, ["NOPE", "--box", "B"])
-        assert result.exit_code == 1
+        assert result.exit_code == 3  # exit_codes.NOT_FOUND
         assert "not a custom net" in result.output
 
     def test_runs_action_with_string_args(self, box, posted):

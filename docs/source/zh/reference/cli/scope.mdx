@@ -447,7 +447,7 @@ lager scope NET_NAME trigger edge [OPTIONS]
 | `--slope` | 触发边沿：`rising`、`falling`、`both` |
 | `--level VOLTS` | 触发电平，单位伏特 |
 
-每个选项都是可选的，未给出的选项保持原值。在 PicoScope 上，请至少给出一个选项。一个都不给时，命令会打印错误并以 1 退出。
+每个选项都是可选的，未给出的选项保持原值。在 PicoScope 上，请至少给出一个选项。一个都不给时，命令会打印错误并以 2（`usage`）退出。
 
 `--source` 接受通道字母（`A` 到 `D`）、通道编号（`1` 到 `4`）或 `scope-channel` Net 的名称。
 

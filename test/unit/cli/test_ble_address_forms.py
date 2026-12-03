@@ -34,8 +34,9 @@ def test_both_forms_are_passed_on(address):
 @pytest.mark.parametrize("address", ["", "nope", DEVICE + "0", DEVICE + "\n",
                                      DEVICE.replace("-", ""), "00:11:22:33:44"])
 def test_anything_else_is_refused_naming_both_forms(address, capsys):
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(SystemExit) as exc:
         _validate(address)
+    assert exc.value.code == 2  # exit_codes.USAGE
     err = capsys.readouterr().err
     assert "XX:XX:XX:XX:XX:XX" in err and "On a Mac Box" in err
 

@@ -7,6 +7,9 @@
     Commands for managing custom binaries on boxes
 """
 import click
+
+from ... import exit_codes
+from ...errors import die
 from click.exceptions import Abort, Exit
 import requests
 from pathlib import Path
@@ -38,7 +41,8 @@ def binaries(ctx):
         into the lager container at /home/www-data/customer-binaries/
     """
     if ctx.invoked_subcommand is None:
-        click.echo(ctx.get_help())
+        from ...output import echo_group_help
+        echo_group_help(ctx)
 
 
 @binaries.command('add')
@@ -181,6 +185,13 @@ def list_binaries(ctx, box):
         if response.status_code == 200:
             result = response.json()
             binaries_list = result.get('binaries', [])
+            from ...output import errors_as_json, emit
+            if errors_as_json():
+                emit({'box': box, 'host_path': result.get('host_path'),
+                      'container_path': CONTAINER_BINARIES_PATH,
+                      'mounted': result.get('mounted', True),
+                      'binaries': binaries_list})
+                return
 
             click.echo(f"\nCustom binaries on {box} ({resolved_ip}):")
             click.echo(f"  Host directory: {result.get('host_path', 'N/A')}")
@@ -211,26 +222,26 @@ def list_binaries(ctx, box):
                 click.echo("Run: lager update --box " + box)
 
         else:
-            error_msg = response.json().get('error', response.text)
-            click.secho(f"Error listing binaries: {error_msg}", fg='red', err=True)
-            ctx.exit(1)
+            try:
+                error_msg = response.json().get('error', response.text)
+            except ValueError:
+                error_msg = response.text
+            if response.status_code == 404 and not error_msg.strip('{} '):
+                die("this box image does not serve the binaries list; update the box.",
+                    exit_code=exit_codes.NOT_SUPPORTED, fixes=[f"lager update --box {box}"])
+            die(f"listing binaries failed: {error_msg}")
 
     except requests.exceptions.ConnectionError:
-        click.secho(f"Error: The box at {resolved_ip} did not answer", fg='red', err=True)
-        click.secho("Possible causes:", err=True)
-        click.secho("  - Box is offline or unreachable", err=True)
-        click.secho("  - Box HTTP service not running (port 9000)", err=True)
-        click.secho("  - Firewall blocking connection", err=True)
-        click.secho(f"Try: lager hello --box {box}", err=True)
-        ctx.exit(1)
+        die(f"the box at {resolved_ip} did not answer.",
+            cause="The box is offline, its HTTP service (port 9000) does not run, "
+                  "or a firewall blocks the connection.",
+            fixes=[f"lager hello --box {box}"], exit_code=exit_codes.UNREACHABLE)
     except requests.exceptions.Timeout:
-        click.secho("Error: Request timed out", fg='red', err=True)
-        ctx.exit(1)
+        die("the request to the box timed out.", exit_code=exit_codes.TIMEOUT)
     except (Exit, Abort):
         raise
     except Exception as e:
-        click.secho(f"Error: {e}", fg='red', err=True)
-        ctx.exit(1)
+        die(str(e))
 
 
 @binaries.command('remove')

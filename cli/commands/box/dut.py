@@ -343,13 +343,11 @@ def add_doc_cmd(
     notes: Optional[str],
 ) -> None:
     if not (url or repo_path or external_id or external_url):
-        click.secho(
-            "You must supply at least one of --url, --repo-path, "
+        from ...errors import die
+        from ... import exit_codes
+        die("You must supply at least one of --url, --repo-path, "
             "--external-id or --external-url, so the agent has somewhere "
-            "to fetch the document from.",
-            fg="red", err=True,
-        )
-        ctx.exit(1)
+            "to fetch the document from.", exit_code=exit_codes.USAGE)
 
     resolved = _resolve_box(ctx, box)
     payload = _read_bench_json(resolved)
