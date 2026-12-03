@@ -250,7 +250,7 @@ lager debug [NET_NAME] erase [OPTIONS]
 - `--speed KHZ` - SWD/JTAG 速度，单位 kHz（默认 4000）
 - `--yes` - 跳过确认提示
 - `--quiet` - 抑制警告信息。它同时也会跳过确认提示。
-- `--json` - 以 JSON 格式输出结果。它同时也会跳过确认提示。
+- `--json` - 以 JSON 格式输出结果。它不会跳过确认：请加上 `--yes`。
 - `--erase-start ADDR` - 擦除的起始地址，十六进制（`0x16000000`）或十进制。必须与 `--erase-size` 一起给出。
 - `--erase-size BYTES` - 从 `--erase-start` 起擦除的字节数：十进制、`0x` 十六进制，或带 `K`/`M` 后缀（例如 `2M`）。
 - `--halt / --no-halt` - 擦除后让设备停住（默认 no-halt）

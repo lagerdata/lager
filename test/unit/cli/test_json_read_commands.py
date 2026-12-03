@@ -296,13 +296,14 @@ class _Client:
         pass
 
 
-def _debug(command, args, client, env=None):
+def _debug(command, args, client, env=None, input=None):
     with patch.object(debug_mod, '_resolve_box_with_username',
                       lambda ctx, box: ('192.0.2.10', 'lagerdata')), \
          patch.object(debug_mod, '_get_debug_net', lambda ctx, box, net_name=None: DEBUG_NET), \
          patch.object(debug_mod, '_resolve_debug_scripts', lambda ctx, name, net: (None, None)), \
          patch.object(debug_mod, '_get_service_client', lambda box: client):
-        return CliRunner().invoke(command, args, obj=_Obj(), env=env, catch_exceptions=False)
+        return CliRunner().invoke(command, args, obj=_Obj(), env=env, input=input,
+                                  catch_exceptions=False)
 
 
 def test_debug_status_json():
@@ -321,6 +322,37 @@ def test_global_json_mode_never_approves_an_erase():
     # Nothing on stdout: not the warning, not a prompt.
     assert result.stdout == ''
     assert json.loads(result.stderr)['error']['code'] == 'confirmation_required'
+
+
+def test_a_local_json_flag_never_approves_an_erase():
+    """--json selects the output format. It used to skip the confirmation too,
+    so an agent that asked for JSON erased the chip without asking."""
+    client = _Client()
+    result = _debug(debug_mod.erase, ['--box', 'bench-a', '--json'], client,
+                    env={'LAGER_NONINTERACTIVE': '1'})
+    assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+    assert 'erase' not in client.calls
+    assert result.stdout == ''
+    assert 'Confirmation required' in result.stderr
+
+
+def test_json_with_yes_erases_and_prints_one_object():
+    client = _Client()
+    result = _debug(debug_mod.erase, ['--box', 'bench-a', '--json', '--yes'], client)
+    assert result.exit_code == 0, result.output
+    assert 'erase' in client.calls
+    assert isinstance(json.loads(result.stdout), dict)
+
+
+def test_json_at_a_terminal_still_asks_and_keeps_stdout_for_json(monkeypatch):
+    from cli import output as output_mod
+    monkeypatch.setattr(output_mod, 'stdin_is_tty', lambda: True)
+    client = _Client()
+    result = _debug(debug_mod.erase, ['--box', 'bench-a', '--json'], client, input='n\n')
+    assert result.exit_code == exit_codes.DECLINED
+    assert 'erase' not in client.calls
+    assert 'WARNING: This will erase' in result.stderr
+    assert 'WARNING' not in result.stdout
 
 
 # ---------------------------------------------------------------------------

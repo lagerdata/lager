@@ -63,6 +63,7 @@ OVERRIDES = {
     'ble connect': ['ble', 'connect', 'AA:BB:CC:DD:EE:FF'],
     'ble disconnect': ['ble', 'disconnect', 'AA:BB:CC:DD:EE:FF'],
     'ble info': ['ble', 'info', 'AA:BB:CC:DD:EE:FF'],
+    'debug erase': ['debug', 'debug1', 'erase', '--yes'],
     'debug flash': ['debug', 'debug1', 'flash', '--hex', 'f.bin'],
     'debug memrd': ['debug', 'debug1', 'memrd', '0x0', '4'],
     'gpo': ['gpo', 'gpo1', 'high'],

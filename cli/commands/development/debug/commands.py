@@ -1799,9 +1799,7 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
               help='Skip confirmation prompt')
 @click.option('--quiet', is_flag=True, default=False,
               help='Suppress warning messages')
-# default=False on purpose: here --json also skips the confirmation, and the
-# global JSON mode must never approve an erase (see the confirm block below).
-@click.option('--json', 'json_output', is_flag=True, default=False,
+@click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
               help='Output results in JSON format')
 @click.option('--erase-start', type=MemoryAddressType(), default=None, metavar='ADDR',
               help='First address to erase, hex (0x16000000) or decimal. '
@@ -1837,26 +1835,29 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         ctx.exit(1)
     erase_range_requested = erase_start is not None
 
-    # Confirm the erase operation (skip if quiet or json mode). Only the
-    # command's own --json skips it: the global JSON mode (--output json,
-    # LAGER_OUTPUT) selects the output format and never approves an erase.
-    if not yes and not quiet and not json_output:
+    # Confirm the erase operation. Only --yes approves it (and --quiet, which
+    # predates it). --json selects the output format and approves nothing:
+    # it used to skip this, so an agent that asked for JSON erased the chip
+    # without asking. With --json the warning goes to stderr, keeping stdout
+    # for the one JSON object.
+    if not yes and not quiet:
         from ....output import prompts_allowed, confirmation_required_error
         if not prompts_allowed():
             raise confirmation_required_error(f"Erase flash on {device_type}?")
         if erase_range_requested:
             click.echo(
                 f"WARNING: This will erase {_format_erase_range(erase_start, erase_size)} "
-                f"on {device_type}"
+                f"on {device_type}", err=json_output,
             )
         elif 'DA1469' in str(device_type).upper():
             click.echo(
                 f"WARNING: On {device_type} this erases the external QSPI XIP range "
-                f"(J-Link address-range erase), not internal flash."
+                f"(J-Link address-range erase), not internal flash.", err=json_output,
             )
         else:
-            click.echo(f"WARNING: This will erase ALL flash memory on {device_type}")
-        click.echo("This operation cannot be undone!")
+            click.echo(f"WARNING: This will erase ALL flash memory on {device_type}",
+                       err=json_output)
+        click.echo("This operation cannot be undone!", err=json_output)
         confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
     json_output = json_output or json_flag_default()
 
@@ -1877,7 +1878,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         ctx.exit(1)
 
     # Execute erase
-    if not quiet:
+    if not quiet and not json_output:
         if erase_range_requested:
             click.echo(
                 f"Erasing flash memory ({_format_erase_range(erase_start, erase_size)})..."
@@ -1888,16 +1889,10 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     try:
         result = client.erase(debug_net, speed=speed, transport='SWD',
                               erase_start=erase_start, erase_size=erase_size)
-    except requests.exceptions.HTTPError as e:
-        error_detail = _http_error_detail(e, 'Erase failed:')
-
-        click.secho(f"Erase failed: {error_detail}", fg='red', err=True)
+    except Exception as e:  # pylint: disable=broad-except
+        from ....errors import die
         client.close()
-        ctx.exit(1)
-    except Exception as e:
-        click.secho(f"Erase failed: {_http_error_detail(e, 'Erase failed:')}", fg='red', err=True)
-        client.close()
-        ctx.exit(1)
+        die(f"Erase failed: {_http_error_detail(e, 'Erase failed:')}")
 
     # /debug/erase answers 200 on the J-Link path whether or not the probe ever
     # attached -- the box's chip_erase() is a generator that yields JLinkExe's
@@ -1906,21 +1901,27 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     erase_output = _joined_output(result.get('output', ''))
     failure = _erase_failure_line(erase_output)
     if failure:
+        client.close()
         if json_output:
-            click.echo(json.dumps(result, indent=2))
-        elif erase_output:
+            from ....errors import die
+            # The programmer's own output goes in the cause: it is the only
+            # record of what happened.
+            die(f"Erase failed: {failure}",
+                cause=("The target was NOT erased. Check that it is connected and powered.\n"
+                       + erase_output[-2000:]).rstrip())
+        if erase_output:
             click.echo(erase_output)
         click.secho(f"\nErase failed: {failure}", fg='red', err=True)
         click.secho(
             "The target was NOT erased. Check that it is connected and powered.",
             fg='red', err=True,
         )
-        client.close()
         ctx.exit(1)
 
     # Output results
     if json_output:
-        click.echo(json.dumps(result, indent=2))
+        from ....output import echo_json
+        echo_json(result)
     elif not quiet:
         click.secho(_erase_complete_line(result), fg='green')
 
@@ -1929,7 +1930,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     # re-init cleanly; avoids stale session after JLinkExe on DA1469x).
     import time
     time.sleep(0.5)  # Give hardware time to be released
-    if not quiet:
+    if not quiet and not json_output:
         click.secho("Reconnecting debugger after erase...", fg='cyan', dim=True)
     try:
         try:
@@ -1942,13 +1943,14 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
             jlink_script=jlink_script, openocd_config=openocd_config,
         )
         if halt:
-            if not quiet:
+            if not quiet and not json_output:
                 click.secho("Reconnected and halted!", fg='cyan', dim=True)
         else:
             if not quiet:
                 _note("Reconnected!", fg='cyan', dim=True)
-    except Exception as e:
-        click.secho(f"Warning: Failed to reconnect after erase: {e}", fg='yellow', err=True)
+    except Exception as e:  # pylint: disable=broad-except
+        from ....output import warn
+        warn(f"Warning: Failed to reconnect after erase: {e}")
 
     # Keep debugger connected (no auto-disconnect)
     client.close()
