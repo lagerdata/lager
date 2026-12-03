@@ -999,11 +999,15 @@ class TestEraseVerdictFollowsTheProgrammer:
         result = run_erase(client, ["--box", "mybox", "--yes"])
         assert result.exit_code == 1, result.output
 
-    def test_json_mode_still_prints_the_payload_on_failure(self):
+    def test_json_mode_puts_the_programmer_output_in_the_envelope(self):
+        # Nothing on stdout on failure; the programmer's text, the only record
+        # of what happened, is the cause of the error.
         client = FakeClient(erase_output=JLINK_ERASE_CONNECT_FAILED)
         result = run_erase(client, ["--box", "mybox", "--yes", "--json"])
         assert result.exit_code == 1, result.output
-        assert '"status": "erase_complete"' in result.output
+        assert result.stdout == ''
+        assert "Could not connect to the target device" in result.stderr
+        assert "The target was NOT erased" in result.stderr
 
     def test_the_verdict_applies_to_the_flash_pre_erase_too(self, hexfile):
         # flash() erases by default and discarded the result entirely, so it
@@ -1254,11 +1258,11 @@ class TestEraseRangeFlags:
 
     def test_json_output_carries_the_range(self):
         client = FakeClient(erase_range=ERASED_2M)
-        result = run_erase(client, ["--box", "mybox", "--json", *RANGE_2M], net=DA1469X_NET)
+        result = run_erase(client, ["--box", "mybox", "--json", "--yes", *RANGE_2M],
+                           net=DA1469X_NET)
         assert result.exit_code == 0, result.output
-        # The payload follows the progress line; it is the box dict, verbatim.
-        start = result.output.index("{")
-        payload = json.loads(result.output[start:result.output.index("\n}", start) + 2])
+        # Stdout is the box dict, verbatim, as one JSON object.
+        payload = json.loads(result.stdout)
         assert payload["erase_range"] == ERASED_2M
 
     def test_the_prompt_names_the_range(self):

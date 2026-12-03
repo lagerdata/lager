@@ -13,3 +13,9 @@
   `uninstall`, `logs` and `defaults add`, with the same message as other
   commands. A custom net or driver that is not on the box exits 3. A box image
   without `/drivers` or the bench manifest exits 9. These exited 1 before.
+
+- **`lager debug NET erase --json` asks for confirmation.** `--json` used to
+  skip it, so an agent that asked for JSON output erased the chip without
+  asking. Add `--yes` once a human approves the erase. With `--json`, the
+  output is one JSON object, and a failed erase puts the programmer's output in
+  the error envelope.
