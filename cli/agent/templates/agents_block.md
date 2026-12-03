@@ -26,6 +26,8 @@ run any `lager` command, read the full guide: the `lager` skill, or
   a serial console), say so and stop. Do not probe with a bare command. Run
   `lager instruments` only when `nets` does not answer: its scan can write to
   serial ports.
+- These rules are advice; lager enforces only `LAGER_READ_ONLY=1`, which
+  refuses every command that is not a read.
 - Exit codes: 2 usage, 3 not found, 4 unreachable, 5 timeout, 6 locked (tell
   the human), 7 declined, 8 needs approval, 10 refused by `LAGER_READ_ONLY`
   (tell the human to run it in their own shell; never unset it).
