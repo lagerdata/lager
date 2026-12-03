@@ -16,3 +16,7 @@
 - **A command's own error is the error envelope in JSON mode.** An error that a
   command raised as a plain Click exception, such as a failed `ble-sniffer`
   capture download, was printed as text.
+
+- **`lager battery model-create` rejects a file that is not CSV text with a
+  clear error.** On Python 3.10, a file with a NUL byte ended the command with
+  a traceback, and a binary file did the same on every version.
