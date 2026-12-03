@@ -70,8 +70,10 @@ Some `actuate` commands never prompt (`debug flash`, `gpo`, `i2c write`,
 `usb cycle`). The CLI will not stop you, so the class is the rule, not the
 prompt.
 
-If `LAGER_READ_ONLY=1` is set, lager itself refuses every command that is
-not a read, including `lager python`, with exit 10. Do not unset it or work
+The safety classes and these rules are advice: lager does not enforce them.
+Only `LAGER_READ_ONLY` is enforced. If `LAGER_READ_ONLY=1` is set, lager
+itself refuses every command that is not a read, including `lager python`,
+with exit 10. Do not unset it or work
 around it: tell the human which command you need and why. They must run it
 in their own shell, because a command run from this session (such as
 `! lager ...`) has the variable set too.

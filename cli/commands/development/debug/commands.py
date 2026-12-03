@@ -1835,30 +1835,34 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         ctx.exit(1)
     erase_range_requested = erase_start is not None
 
-    # Confirm the erase operation. Only --yes approves it (and --quiet, which
-    # predates it). --json selects the output format and approves nothing:
-    # it used to skip this, so an agent that asked for JSON erased the chip
-    # without asking. With --json the warning goes to stderr, keeping stdout
-    # for the one JSON object.
-    if not yes and not quiet:
+    # Confirm the erase operation. Only --yes approves it. --json selects the
+    # output format and --quiet drops the warning lines; neither approves
+    # anything. Both used to skip this, so an agent that asked for JSON or
+    # quiet output erased the chip without asking. With --json the warning
+    # goes to stderr, keeping stdout for the one JSON object.
+    if not yes:
         from ....output import prompts_allowed, confirmation_required_error
         if not prompts_allowed():
             raise confirmation_required_error(f"Erase flash on {device_type}?")
-        if erase_range_requested:
-            click.echo(
-                f"WARNING: This will erase {_format_erase_range(erase_start, erase_size)} "
-                f"on {device_type}", err=json_output,
-            )
-        elif 'DA1469' in str(device_type).upper():
-            click.echo(
-                f"WARNING: On {device_type} this erases the external QSPI XIP range "
-                f"(J-Link address-range erase), not internal flash.", err=json_output,
-            )
+        if quiet:
+            confirm(f"Erase flash on {device_type}? This cannot be undone.",
+                    declined_message="Chip erase cancelled.")
         else:
-            click.echo(f"WARNING: This will erase ALL flash memory on {device_type}",
-                       err=json_output)
-        click.echo("This operation cannot be undone!", err=json_output)
-        confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
+            if erase_range_requested:
+                click.echo(
+                    f"WARNING: This will erase {_format_erase_range(erase_start, erase_size)} "
+                    f"on {device_type}", err=json_output,
+                )
+            elif 'DA1469' in str(device_type).upper():
+                click.echo(
+                    f"WARNING: On {device_type} this erases the external QSPI XIP range "
+                    f"(J-Link address-range erase), not internal flash.", err=json_output,
+                )
+            else:
+                click.echo(f"WARNING: This will erase ALL flash memory on {device_type}",
+                           err=json_output)
+            click.echo("This operation cannot be undone!", err=json_output)
+            confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
     json_output = json_output or json_flag_default()
 
     client = _get_service_client(target_box)

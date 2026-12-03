@@ -82,6 +82,28 @@ Each command has a safety class:
 The `--help` of each command ends with its class. The guide is text that the
 agent reads. It does not prevent a command.
 
+## What Is Enforced
+
+Only `LAGER_READ_ONLY=1` stops a command. The safety classes, the skill, the
+block in `CLAUDE.md` and `AGENTS.md`, and the class at the end of `--help` are
+text. The agent reads them. They do not stop a command.
+
+If an agent runs without a human, set `LAGER_READ_ONLY=1`. It is the only
+guarantee. Lager then refuses each command that is not a read, with exit
+code 10. See [Read-only mode](/source/reference/cli/overview#read-only-mode).
+
+Lager also does these things for every caller:
+
+- A command that asks for confirmation runs only with `--yes`. Where no
+  human can answer, it exits with code 8. `--json` and `--quiet` do not
+  approve a command.
+- Some `actuate` commands do not ask, for example `debug flash`, `gpo` and
+  `usb cycle`. Only the class tells the agent to ask the human first.
+- A command that only reads does not take the box lock. Another user's lock
+  still stops it, with exit code 6.
+- The sign-in token of a box behind an access gateway is printed only to a
+  terminal. Piped output and JSON output do not contain it.
+
 ## Your Changes Are Safe
 
 `install` and `uninstall` change only the files that lager wrote. If you

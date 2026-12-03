@@ -77,6 +77,19 @@ lager agent guide --topic commands
 
 每条命令的 `--help` 末尾都会给出其类别。指南是供智能体阅读的文字，它不会阻止任何命令。
 
+## 实际强制执行的内容
+
+只有 `LAGER_READ_ONLY=1` 会阻止命令。安全类别、技能、`CLAUDE.md` 和 `AGENTS.md` 中的内容块，以及 `--help` 末尾的类别都是文字。智能体会阅读它们，但它们不会阻止任何命令。
+
+如果智能体在没有人值守的情况下运行，请设置 `LAGER_READ_ONLY=1`。这是唯一的保证。Lager 会拒绝每一条不是读取的命令，退出码为 10。请参阅[只读模式](/source/zh/reference/cli/overview#只读模式)。
+
+对于每个调用者，Lager 还会做到以下几点：
+
+- 会请求确认的命令只有在加上 `--yes` 时才会运行。在没有人能回答的地方，它以退出码 8 退出。`--json` 和 `--quiet` 都不会批准命令。
+- 有些 `actuate` 命令不会询问，例如 `debug flash`、`gpo` 和 `usb cycle`。只有类别会告诉智能体先询问人。
+- 只读取的命令不会获取 Box 锁。其他用户的锁仍然会阻止它，退出码为 6。
+- 访问网关后面的 Box 的登录令牌只会打印到终端。管道输出和 JSON 输出中不包含它。
+
 ## 您的修改是安全的
 
 `install` 和 `uninstall` 只改变 lager 写入的文件。如果您修改了某个文件，lager 会保留您的版本，并以退出码 1 退出。使用 `--force` 可替换它。在 `AGENTS.md` 和 `CLAUDE.md` 中，lager 只改变其 `BEGIN lager-cli agent guide` 与 `END lager-cli agent guide` 标记之间的文字。

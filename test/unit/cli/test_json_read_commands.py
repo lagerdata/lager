@@ -336,6 +336,26 @@ def test_a_local_json_flag_never_approves_an_erase():
     assert 'Confirmation required' in result.stderr
 
 
+def test_quiet_never_approves_an_erase():
+    """--quiet drops the warning lines. It used to skip the confirmation too."""
+    client = _Client()
+    result = _debug(debug_mod.erase, ['--box', 'bench-a', '--quiet'], client,
+                    env={'LAGER_NONINTERACTIVE': '1'})
+    assert result.exit_code == exit_codes.CONFIRMATION_REQUIRED
+    assert 'erase' not in client.calls
+
+
+def test_quiet_at_a_terminal_asks_without_the_warning(monkeypatch):
+    from cli import output as output_mod
+    monkeypatch.setattr(output_mod, 'stdin_is_tty', lambda: True)
+    client = _Client()
+    result = _debug(debug_mod.erase, ['--box', 'bench-a', '--quiet'], client, input='n\n')
+    assert result.exit_code == exit_codes.DECLINED
+    assert 'erase' not in client.calls
+    assert 'Erase flash on NRF52840_XXAA? This cannot be undone.' in result.output
+    assert 'WARNING' not in result.output
+
+
 def test_json_with_yes_erases_and_prints_one_object():
     client = _Client()
     result = _debug(debug_mod.erase, ['--box', 'bench-a', '--json', '--yes'], client)

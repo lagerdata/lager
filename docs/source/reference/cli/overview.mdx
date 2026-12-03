@@ -266,6 +266,10 @@ is refused.
 Use it for an AI agent session that must not change the bench. `--help` and
 `--version` still work.
 
+`LAGER_READ_ONLY` is the only setting that stops a command. The safety classes
+and the agent guide are text that an agent reads. If an agent runs without a
+human, set `LAGER_READ_ONLY=1`.
+
 ## Tips
 
 - Use `lager <command> --help` to see all options for any command

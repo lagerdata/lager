@@ -249,7 +249,7 @@ lager debug [NET_NAME] erase [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 - `--speed KHZ` - SWD/JTAG speed in kHz (default: 4000)
 - `--yes` - Skip confirmation prompt
-- `--quiet` - Suppress warning messages. This also skips the confirmation prompt.
+- `--quiet` - Suppress warning messages. It does not skip the confirmation: add `--yes`.
 - `--json` - Output results in JSON format. It does not skip the confirmation: add `--yes`.
 - `--erase-start ADDR` - First address to erase, hex (`0x16000000`) or decimal. Given together with `--erase-size`.
 - `--erase-size BYTES` - Bytes to erase from `--erase-start`: decimal, `0x` hex, or a `K`/`M` suffix such as `2M`.
