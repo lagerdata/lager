@@ -616,6 +616,25 @@ class TestParseModelCsv:
         with pytest.raises(ValueError, match="line 12.*out of range"):
             csv_mod.parse_model_csv(path)
 
+    def test_a_file_the_csv_module_refuses_is_a_value_error(self, csv_mod, tmp_path,
+                                                             monkeypatch):
+        # Python 3.10's csv module raises csv.Error for a NUL byte (3.11 reads
+        # it); that ended `battery model-create` with a traceback.
+        import csv
+
+        def refuse(f):
+            raise csv.Error("line contains NUL")
+        monkeypatch.setattr(csv_mod.csv, "reader", refuse)
+        path = _write_csv(tmp_path, "m.csv", _curve_lines(11))
+        with pytest.raises(ValueError, match="not a CSV file .line contains NUL"):
+            csv_mod.parse_model_csv(path)
+
+    def test_a_binary_file_is_a_value_error(self, csv_mod, tmp_path):
+        path = tmp_path / "m.bin"
+        path.write_bytes(b"\xff\xfe\x00\x80" * 8)
+        with pytest.raises(ValueError):
+            csv_mod.parse_model_csv(str(path))
+
     def test_export_roundtrip(self, csv_mod, tmp_path):
         # write_model_csv output must parse straight back (export -> edit ->
         # create loop).

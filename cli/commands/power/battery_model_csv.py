@@ -26,6 +26,21 @@ VOC_MAX = 60.0        # V, matches the driver's set_voc bound
 RESISTANCE_MAX = 100.0  # Ω, matches the driver's ESR-offset scale
 
 
+def _csv_rows(path: str):
+    """The rows of ``path``; a file that is not CSV text is a ValueError.
+
+    Python 3.10's csv module refuses a NUL byte, and a binary file fails to
+    decode, so either used to end the command with a traceback.
+    """
+    try:
+        with open(path, newline="") as f:
+            yield from csv.reader(f)
+    except csv.Error as e:
+        raise ValueError(f"{path}: this is not a CSV file ({e}).") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{path}: this is not a text file.") from None
+
+
 def parse_model_csv(path: str) -> tuple[list[float], list[float]]:
     """Parse and validate a battery model CSV.
 
@@ -38,49 +53,48 @@ def parse_model_csv(path: str) -> tuple[list[float], list[float]]:
     """
     rows = []  # (line_number, voc, resistance)
     header_skipped = False
-    with open(path, newline="") as f:
-        for line_number, row in enumerate(csv.reader(f), start=1):
-            cells = [cell.strip() for cell in row]
-            if not any(cells):
-                continue  # blank line
-            if len(cells) != 2:
+    for line_number, row in enumerate(_csv_rows(path), start=1):
+        cells = [cell.strip() for cell in row]
+        if not any(cells):
+            continue  # blank line
+        if len(cells) != 2:
+            raise ValueError(
+                f"{path}, line {line_number}: expected 2 columns "
+                f"(voc,resistance), got {len(cells)}.")
+        try:
+            voc, res = float(cells[0]), float(cells[1])
+        except ValueError:
+            if not rows and not header_skipped:
+                header_skipped = True
+                continue  # optional header row
+            raise ValueError(
+                f"{path}, line {line_number}: could not parse "
+                f"'{cells[0]},{cells[1]}' as two numbers.") from None
+        for name, value, limit, unit in (
+                ("voc", voc, VOC_MAX, "V"),
+                ("resistance", res, RESISTANCE_MAX, "Ω")):
+            if not math.isfinite(value):
                 raise ValueError(
-                    f"{path}, line {line_number}: expected 2 columns "
-                    f"(voc,resistance), got {len(cells)}.")
-            try:
-                voc, res = float(cells[0]), float(cells[1])
-            except ValueError:
-                if not rows and not header_skipped:
-                    header_skipped = True
-                    continue  # optional header row
+                    f"{path}, line {line_number}: {name} is not a finite "
+                    f"number.")
+            if value <= 0 or value > limit:
                 raise ValueError(
-                    f"{path}, line {line_number}: could not parse "
-                    f"'{cells[0]},{cells[1]}' as two numbers.") from None
-            for name, value, limit, unit in (
-                    ("voc", voc, VOC_MAX, "V"),
-                    ("resistance", res, RESISTANCE_MAX, "Ω")):
-                if not math.isfinite(value):
-                    raise ValueError(
-                        f"{path}, line {line_number}: {name} is not a finite "
-                        f"number.")
-                if value <= 0 or value > limit:
-                    raise ValueError(
-                        f"{path}, line {line_number}: {name} {value:g} {unit} "
-                        f"is out of range (must be > 0 and <= {limit:g} {unit}).")
-            if rows:
-                _, prev_voc, prev_res = rows[-1]
-                prev_line = rows[-1][0]
-                if voc < prev_voc:
-                    raise ValueError(
-                        f"{path}, line {line_number}: voc {voc:g} V is below "
-                        f"line {prev_line}'s {prev_voc:g} V — voc must be "
-                        f"non-decreasing (row 1 is the empty battery).")
-                if res > prev_res:
-                    raise ValueError(
-                        f"{path}, line {line_number}: resistance {res:g} Ω is "
-                        f"above line {prev_line}'s {prev_res:g} Ω — resistance "
-                        f"must be non-increasing.")
-            rows.append((line_number, voc, res))
+                    f"{path}, line {line_number}: {name} {value:g} {unit} "
+                    f"is out of range (must be > 0 and <= {limit:g} {unit}).")
+        if rows:
+            _, prev_voc, prev_res = rows[-1]
+            prev_line = rows[-1][0]
+            if voc < prev_voc:
+                raise ValueError(
+                    f"{path}, line {line_number}: voc {voc:g} V is below "
+                    f"line {prev_line}'s {prev_voc:g} V — voc must be "
+                    f"non-decreasing (row 1 is the empty battery).")
+            if res > prev_res:
+                raise ValueError(
+                    f"{path}, line {line_number}: resistance {res:g} Ω is "
+                    f"above line {prev_line}'s {prev_res:g} Ω — resistance "
+                    f"must be non-increasing.")
+        rows.append((line_number, voc, res))
 
     if len(rows) not in MODEL_ROWS:
         raise ValueError(
