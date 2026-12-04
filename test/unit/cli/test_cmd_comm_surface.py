@@ -326,6 +326,24 @@ def test_wifi_delete_connection_is_not_sent_without_confirmation(lager, fake_box
     assert fake_box.posts == []
 
 
+def test_wifi_delete_connection_declined_exits_declined(lager, fake_box):
+    # A "no" at the prompt exits 7 like every other confirmation, so a
+    # script does not read the skipped delete as a success.
+    result = lager("wifi", "delete-connection", "benchnet", input="n\n")
+    assert result.exit_code == 7, result.output  # exit_codes.DECLINED
+    assert fake_box.posts == []
+
+
+def test_wifi_connect_refuses_an_ssid_over_32_bytes(lager, fake_box):
+    # 802.11 caps an SSID at 32 bytes, not 32 characters: 20 two-byte
+    # characters are 40 bytes on the air.
+    result = lager("wifi", "connect", "--ssid", "é" * 20,
+                   "--password", "longenough")
+    assert result.exit_code != 0
+    assert "SSID too long" in result.output
+    assert fake_box.posts == []
+
+
 def test_wifi_delete_connection_with_yes(lager, fake_box):
     result = lager("wifi", "delete-connection", "benchnet", "--yes")
     assert result.exit_code == 0, result.output

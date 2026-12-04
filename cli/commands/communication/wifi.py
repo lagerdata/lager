@@ -18,6 +18,7 @@ import click
 from ...core.group_usage import LagerGroup
 from ...core.net_helpers import resolve_box, resolve_box_locked, post_box_command
 from ...errors import LagerError, ssh_error
+from ...output import confirm
 from ..box._ssh import default_ssh_runner, resolve_box_user, strip_ssh_banner
 
 # WiFi constraints
@@ -35,9 +36,11 @@ def _validate_ssid(ctx: click.Context, ssid: str) -> None:
         click.secho("Error: SSID cannot be empty", fg='red', err=True)
         ctx.exit(1)
 
-    if len(ssid) > MAX_SSID_LENGTH:
-        click.secho(f"Error: SSID too long ({len(ssid)} characters)", fg='red', err=True)
-        click.secho(f"Maximum SSID length is {MAX_SSID_LENGTH} characters.", err=True)
+    # 802.11 limits the SSID in bytes, so a non-ASCII name counts its UTF-8 bytes.
+    ssid_bytes = len(ssid.encode('utf-8', errors='surrogateescape'))
+    if ssid_bytes > MAX_SSID_LENGTH:
+        click.secho(f"Error: SSID too long ({ssid_bytes} bytes)", fg='red', err=True)
+        click.secho(f"Maximum SSID length is {MAX_SSID_LENGTH} bytes.", err=True)
         ctx.exit(1)
 
     # Check for non-printable characters
@@ -391,9 +394,8 @@ def delete_connection(ctx, box, yes, ssid):
     # Validate SSID format
     _validate_ssid(ctx, ssid)
 
-    if not yes and not click.confirm('An ethernet connection will be required to bring the box back online. Proceed?', default=False):
-        click.echo("Aborting")
-        return
+    confirm('An ethernet connection will be required to bring the box back online. Proceed?',
+            yes=yes)
 
     box_ip = resolve_box_locked(ctx, box, 'wifi')
 

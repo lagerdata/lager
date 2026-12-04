@@ -87,6 +87,19 @@ class JsonToConfigParserTests(ConfigTestCase):
         self.assertEqual(c.get('LAGER', 'port'), '9000')
         self.assertEqual(c.get('LAGER', 'on'), 'True')
 
+    def test_percent_signs_are_taken_literally(self):
+        """A devenv command such as ``date +%s`` lives in the same file;
+        ConfigParser interpolation must not reject or rewrite it."""
+        c = cfg._json_to_configparser({
+            'DEFAULTS': {'note': '100%'},
+            'DEVENV': {'cmd.stamp': 'date +%s', 'cmd.fmt': 'echo %(x)s %%'},
+        })
+        self.assertEqual(c.get('LAGER', 'note'), '100%')
+        self.assertEqual(c.get('DEVENV', 'cmd.stamp'), 'date +%s')
+        self.assertEqual(c.get('DEVENV', 'cmd.fmt'), 'echo %(x)s %%')
+        self.assertEqual(
+            cfg._configparser_to_json(c)['DEVENV']['cmd.fmt'], 'echo %(x)s %%')
+
     def test_non_dict_defaults_is_ignored_not_fatal(self):
         c = cfg._json_to_configparser({'DEFAULTS': 'not-a-dict'})
         self.assertEqual(dict(c.items('LAGER')), {})
@@ -351,6 +364,12 @@ class GetDebugScriptForNetTests(ConfigTestCase):
     def test_no_config_file_returns_none(self):
         with mock.patch.object(cfg, 'find_devenv_config_path', return_value=None):
             self.assertIsNone(cfg.get_debug_script_for_net('swd'))
+
+    def test_devenv_command_with_percent_does_not_break_lookup(self):
+        p = self.write_json({'DEBUG': {'swd': self.script},
+                             'DEVENV': {'cmd.stamp': 'date +%s'}})
+        with mock.patch.object(cfg, 'find_devenv_config_path', return_value=p):
+            self.assertEqual(cfg.get_debug_script_for_net('swd'), self.script)
 
     def test_net_name_lookup_is_case_insensitive(self):
         """ConfigParser lowercases option names, so a net saved as 'SWD'

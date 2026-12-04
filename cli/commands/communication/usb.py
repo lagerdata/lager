@@ -33,7 +33,7 @@ from ...core.net_helpers import (
     NET_HTTP_PORT,
 )
 from ...context import get_default_net
-from ...output import json_flag_default
+from ...output import json_flag_default, wants_json
 
 _JSON_HELP = "Emit a machine-readable JSON object instead of formatted text"
 
@@ -158,7 +158,23 @@ def _invoke_remote(
     die(error, cause=result.get('reason_detail') or None, exit_code=code)
 
 
-@click.group(name="usb", cls=NetGroup, invoke_without_command=True)
+class _UsbGroup(NetGroup):
+    """``NetGroup`` that also takes the group's ``--json`` after the net name.
+
+    A Click group stops reading its own options at its first positional, so
+    ``lager usb usb3 --json state`` handed ``--json`` to the group as a
+    command name ("No such command '--json'"). Moving the flag ahead of the
+    net name makes it the group's flag, as in ``lager usb --json usb3 state``.
+    """
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        i = self._first_positional(args)
+        if i is not None and i + 1 < len(args) and args[i + 1] == "--json":
+            args = [*args[:i], "--json", args[i], *args[i + 2:]]
+        return super().parse_args(ctx, args)
+
+
+@click.group(name="usb", cls=_UsbGroup, invoke_without_command=True)
 @click.argument("NETNAME", required=False, metavar="[NET_NAME]")
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
@@ -166,6 +182,9 @@ def _invoke_remote(
 @click.pass_context
 def usb(ctx, netname, box, as_json):
     """Control programmable USB hub ports"""
+    # The group's --json switches the process to JSON mode, so the
+    # subcommand's own --json default (evaluated after this callback) is on.
+    wants_json(as_json)
     # Use provided netname, or fall back to the configured default
     if netname is None:
         netname = get_default_net(ctx, 'usb')

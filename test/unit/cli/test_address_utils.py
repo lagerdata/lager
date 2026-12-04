@@ -165,3 +165,11 @@ def test_single_colon_host_port_still_reports_port():
         validate_ip_or_hostname("box.example.com:5000")
     with pytest.raises(ValueError, match="contains a port"):
         validate_ip_or_hostname("box-1:9000")
+
+
+def test_rejects_a_newline_inside_the_name():
+    # `$` also matches just before a trailing newline, so the label "box\n"
+    # passed the label check. Surrounding whitespace is stripped first, so only
+    # a newline inside the name reached it.
+    with pytest.raises(ValueError, match="invalid hostname label"):
+        validate_ip_or_hostname("box\n.example.com")
