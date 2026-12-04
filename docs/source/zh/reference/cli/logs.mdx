@@ -58,6 +58,10 @@ my-lager-box (100.64.1.42):
   Warning: Logs are large, consider cleaning
 ```
 
+加上 `--verbose` 时，总大小之后会有一个 `Individual files:` 列表，每个 `*.log` 文件一行，格式为 `path: size`。
+
+当某台 Box 没有响应时，`size` 会打印该 Box 的错误并继续检查下一台。它不会停止，也不会因这台 Box 而以错误码退出。
+
 ### `clean`
 
 删除 `~/box/logs` 中超过指定天数的 `*.log` 文件。
@@ -68,8 +72,8 @@ lager logs clean --box BOX [--older-than DAYS] [--yes]
 
 **选项：**
 - `--box BOX`（必填）- 要清理的 Lager Box
-- `--older-than DAYS` - 删除最后修改时间早于 N x 24 小时之前的日志（默认 1）。`--older-than 1` 删除超过 24 小时的文件
-- `--yes` - 跳过确认提示
+- `--older-than DAYS` - 删除最后修改时间早于 N x 24 小时之前的日志（默认 1）。`--older-than 1` 删除超过 24 小时的文件。负值会被拒绝，退出码为 `1`。`0` 会删除所有 `*.log` 文件
+- `--yes` - 跳过确认提示。不加时，命令会询问 `Clean logs older than N day(s) on BOX (IP)?`，如果您拒绝则停止
 
 **示例：**
 ```bash
@@ -122,6 +126,12 @@ Total maximum per container: ~30MB
 ```
 
 该命令通过非交互式 SSH 会话，用 `sudo -n` 读取日志文件。如果 Box 上的 `sudo` 要求输入密码，大小那一行会显示 `unknown`，命令还会提示您为该 Box 的登录用户允许 `sudo -n ls`。
+
+---
+
+## JSON 输出
+
+在 JSON 输出模式下（`lager --output json logs ...` 或 `LAGER_OUTPUT=json`），`size` 打印一个 JSON 对象 `{"boxes": [...]}`，每台 Box 对应一项。每项包含 `box` 和 `ip`，并在适用时包含 `total`、`files`（使用 `--verbose` 时）、`advice` 或 `error`。`docker` 打印一个对象，包含 `box`、`ip`、`output`（Box 返回的文本）和 `needs_sudo`（读取大小需要 sudo 时为 `true`）。
 
 ---
 

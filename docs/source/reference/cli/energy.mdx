@@ -157,14 +157,14 @@ echo "PASS: Sleep current ${CURRENT_UA} uA"
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| Timeout (120s) | Device disconnected or measurement too long | Check USB connection; reduce `--duration` |
+| Timeout | Device disconnected, or the box did not answer within the `--duration` plus 30 seconds | Check USB connection; reduce `--duration` |
 | Connection refused | Box service not running | Check box: `lager hello --box <box>` |
 | Device not found | Energy analyzer not detected | Verify device is connected: `lager instruments --box <box>` |
 | Net not found | Net not configured as `energy-analyzer` | Check net type: `lager nets --box <box>` |
 
 ## Notes
 
-- The default command timeout is 120 seconds to accommodate long integrations
+- The CLI waits for the box for the `--duration` plus 30 seconds, and at least 30 seconds. A long integration gets a longer wait
 - Joulescope JS220 samples continuously; accuracy improves with longer durations
 - Nordic PPK2 operates in source mode (supplies a configurable voltage 0.8–5V and measures current); voltage readings reflect the configured value
 - Use `lager instruments --box <box>` to verify the device is detected

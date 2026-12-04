@@ -131,6 +131,7 @@ assert!(!link.overload, "the link is open");
 
 - One reading can take several seconds on the top capacitance ranges, or when the
   meter auto-ranges. The crate allows 75 seconds for it.
-- A box older than 0.62.0 has no `dmm` role. It answers HTTP 501, and the call fails
-  with `Error::UnsupportedByBox`. A box that serves the role lists `dmm` in
+- A box older than 0.62.0 has no `dmm` role, so it normally has no `dmm` net. The call
+  fails with `Error::Box` (HTTP 404, a message like `Net 'dmm1 (role dmm)' not found`),
+  not `Error::UnsupportedByBox`. To check support up front, look for `dmm` in
   `status().capabilities.net_command_roles`.

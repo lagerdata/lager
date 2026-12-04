@@ -26,6 +26,8 @@ lager i2c [NETNAME] [OPTIONS] [SUBCOMMAND]
 
 不带子命令调用时，列出 Box 上的 I2C Net（或显示指定 Net 的配置）。
 
+列表包含 `Name`、`Instrument`、`Pins (SDA/SCL)`、`Frequency` 和 `Pull-ups` 列。LabJack Net 的 `Pull-ups` 列显示 `n/a`。如果 Box 上没有 I2C Net，命令会打印 `No I2C nets found on this box.`
+
 ---
 
 ## 子命令
@@ -71,6 +73,8 @@ lager i2c NETNAME scan [OPTIONS]
 | `--end ADDR` | 结束地址（见下文“地址格式”） | `0x77` |
 
 默认范围 `0x08`-`0x77` 排除了 I2C 的保留地址。
+
+命令会打印 `i2cdetect` 风格的网格。有响应的地址显示为两位十六进制数字，没有响应的地址显示为 `--`。网格之后，命令会打印 `Found N device(s):` 和地址列表。如果没有设备响应，则打印 `No devices found in range` 和该范围。
 
 **示例：**
 
@@ -202,9 +206,13 @@ lager i2c MY_I2C transfer 4 --address 0x48 --data 0x0A --format json
 | 不带前缀连写 | `0a03` | `[0x0a, 0x03]` |
 | 空格分隔 | `0a 03` | `[0x0a, 0x03]` |
 | 逗号分隔 | `0a,03` | `[0x0a, 0x03]` |
+| 冒号分隔 | `0a:03` | `[0x0a, 0x03]` |
+| 连字符分隔 | `0a-03` | `[0x0a, 0x03]` |
 | 单字节 | `0x0a` | `[0x0a]` |
 
 所有数值都必须在字节范围内（`0x00`-`0xFF`）。
+
+如果 `write` 既没有 `DATA` 也没有 `--data-file`，它会打印 `No data provided. Provide DATA argument or --data-file.` 并以退出码 1 退出。
 
 ---
 
@@ -232,6 +240,9 @@ I2C 地址是 7 位值（`0x00`-`0x7F`）。带 `0x` 前缀表示十六进制，
 | kHz 后缀 | `100k` | 100 kHz |
 | MHz 后缀 | `1M` | 1 MHz |
 | Hz 后缀 | `400000hz` | 400 kHz |
+| 带后缀的小数 | `0.4M` | 400 kHz |
+
+后缀不区分大小写。数值必须大于 0。
 
 ---
 

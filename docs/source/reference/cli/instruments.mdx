@@ -16,7 +16,7 @@ lager instruments [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `--json` | Print the instruments as one JSON object |
+| `--json` | Print one JSON object, `{"instruments": [...]}`. Each entry has the fields the box reports, plus `ambiguous`, which is `true` when more than one device reports the address |
 
 ---
 

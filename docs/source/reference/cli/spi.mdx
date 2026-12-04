@@ -25,6 +25,8 @@ lager spi [NETNAME] [OPTIONS] [SUBCOMMAND]
 
 When invoked without a subcommand, lists SPI nets on the box (or shows configuration for the specified net).
 
+The listing has the columns `Name`, `Instrument`, `Pins`, `Mode`, `Frequency`, `Word Size` and `Bit Order`. A net with no stored frequency shows `default` in the `Frequency` column. If the box has no SPI nets, the command prints `No SPI nets found on this box.`
+
 ---
 
 ## Subcommands
@@ -87,7 +89,7 @@ lager spi NETNAME transfer NUM_WORDS [OPTIONS]
 |--------|-------------|---------|
 | `--box BOX` | Lager Box name or IP address | |
 | `--data DATA` | Hex data to transmit (e.g., `"9f 01"`) | |
-| `--data-file PATH` | File containing data to transmit. Giving both `--data` and `--data-file` is a usage error | |
+| `--data-file PATH` | File containing data to transmit. The file must exist, and the CLI reads it as raw bytes. Giving both `--data` and `--data-file` is a usage error | |
 | `--fill VALUE` | Fill value for padding | `0xFF` |
 | `--mode 0\|1\|2\|3` | SPI mode override | |
 | `--frequency FREQ` | Clock frequency override | |
@@ -202,6 +204,8 @@ Data arguments accept multiple hex formats. Parsing behavior depends on word siz
 |--------|---------|-----------|
 | Space-separated | `9f 01 02` | `[0x9f, 0x01, 0x02]` |
 | Comma-separated | `9f,01,02` | `[0x9f, 0x01, 0x02]` |
+| Colon-separated | `9f:01:02` | `[0x9f, 0x01, 0x02]` |
+| Hyphen-separated | `9f-01-02` | `[0x9f, 0x01, 0x02]` |
 
 **Continuous hex on an 8-bit net:**
 
@@ -249,6 +253,9 @@ Clock frequencies accept numeric values with optional suffixes:
 | kHz suffix | `500k` | 500 kHz |
 | MHz suffix | `5M` | 5 MHz |
 | Hz suffix | `1000000hz` | 1 MHz |
+| Decimal with suffix | `1.5M` | 1.5 MHz |
+
+The suffixes are not case-sensitive. The value must be more than 0.
 
 ---
 
@@ -348,7 +355,7 @@ For Aardvark adapters:
 
 | Format | Description |
 |--------|-------------|
-| `hex` | Space-separated hex values (e.g., `9f 01 02`) |
+| `hex` | Space-separated hex values with no `0x` prefix. Each value has 2, 4, or 8 digits for a word size of 8, 16, or 32 bits (e.g., `9f 01 02`) |
 | `bytes` | Decimal values separated by spaces (e.g., `159 1 2`) |
 | `json` | JSON object with the data array only (e.g., `{"data": [159, 1, 2]}`) |
 

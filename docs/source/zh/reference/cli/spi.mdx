@@ -27,6 +27,8 @@ lager spi [NETNAME] [OPTIONS] [SUBCOMMAND]
 
 不带子命令调用时，列出 Box 上的 SPI Net（或显示指定 Net 的配置）。
 
+列表包含 `Name`、`Instrument`、`Pins`、`Mode`、`Frequency`、`Word Size` 和 `Bit Order` 列。没有保存频率的 Net 在 `Frequency` 列显示 `default`。如果 Box 上没有 SPI Net，命令会打印 `No SPI nets found on this box.`
+
 ---
 
 ## 子命令
@@ -89,7 +91,7 @@ lager spi NETNAME transfer NUM_WORDS [OPTIONS]
 |--------|-------------|---------|
 | `--box BOX` | Lager Box 名称或 IP 地址 | |
 | `--data DATA` | 要发送的十六进制数据（例如 `"9f 01"`） | |
-| `--data-file PATH` | 含有要发送数据的文件。同时给出 `--data` 和 `--data-file` 会报用法错误 | |
+| `--data-file PATH` | 含有要发送数据的文件。该文件必须存在，CLI 按原始字节读取它。同时给出 `--data` 和 `--data-file` 会报用法错误 | |
 | `--fill VALUE` | 补齐用的填充值 | `0xFF` |
 | `--mode 0\|1\|2\|3` | 覆盖 SPI 模式 | |
 | `--frequency FREQ` | 覆盖时钟频率 | |
@@ -204,6 +206,8 @@ lager spi MY_SPI write "03 00 00 00" --keep-cs
 |--------|---------|-----------|
 | 空格分隔 | `9f 01 02` | `[0x9f, 0x01, 0x02]` |
 | 逗号分隔 | `9f,01,02` | `[0x9f, 0x01, 0x02]` |
+| 冒号分隔 | `9f:01:02` | `[0x9f, 0x01, 0x02]` |
+| 连字符分隔 | `9f-01-02` | `[0x9f, 0x01, 0x02]` |
 
 **8 位 Net 上的连写十六进制：**
 
@@ -249,6 +253,9 @@ lager spi MY_SPI write "03 00 00 00" --keep-cs
 | kHz 后缀 | `500k` | 500 kHz |
 | MHz 后缀 | `5M` | 5 MHz |
 | Hz 后缀 | `1000000hz` | 1 MHz |
+| 带后缀的小数 | `1.5M` | 1.5 MHz |
+
+后缀不区分大小写。数值必须大于 0。
 
 ---
 
@@ -351,7 +358,7 @@ Aardvark 适配器：
 
 | 格式 | 说明 |
 |--------|-------------|
-| `hex` | 以空格分隔的十六进制值（例如 `9f 01 02`） |
+| `hex` | 以空格分隔的十六进制值，不带 `0x` 前缀。字长为 8、16 或 32 位时，每个值分别有 2、4 或 8 位数字（例如 `9f 01 02`） |
 | `bytes` | 以空格分隔的十进制值（例如 `159 1 2`） |
 | `json` | 只含数据数组的 JSON 对象（例如 `{"data": [159, 1, 2]}`） |
 

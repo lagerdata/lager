@@ -20,7 +20,7 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `--mcu MCU` | Accepted by the capture and measure subcommands for older scripts. The box ignores it |
+| `--mcu MCU` | Accepted by every subcommand for older scripts. The box ignores it |
 | `--help` | Show help message and exit |
 
 ## Commands
@@ -38,7 +38,17 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 
 ## Exit Codes
 
-A command that fails prints the error and exits 1. This includes a net name that is not a logic net, and an error from the box. A command that succeeds exits 0.
+A command that fails prints the error and exits 1. This includes a net name that is not a logic net, and an error from the box. For a net that is not a logic net, the command prints `Error: 'NET_NAME' is not a logic net`. A value outside its range, such as a UART baud rate outside 110 to 20000000, also prints an error and exits 1. A command that succeeds exits 0.
+
+## Listing Logic Nets
+
+When invoked with only `--box` and no subcommand, the command lists the logic nets on the box:
+
+```bash
+lager logic --box my-lager-box
+```
+
+The listing has the columns `Name`, `Net Type`, `Instrument`, `Channel` and `Address`. If the box has no logic nets, the command prints `No logic nets found on this box.`
 
 ## Command Reference
 
@@ -89,6 +99,8 @@ lager logic NET_NAME stop [--box BOX] [--mcu MCU]
 ---
 
 ## Measure Subcommands
+
+Each measure subcommand takes `--box`, `--mcu`, `--display BOOL` and `--cursor BOOL`. Both `--display` and `--cursor` default to `false`.
 
 ### `measure period`
 
@@ -152,8 +164,8 @@ lager logic NET_NAME trigger pulse [OPTIONS]
 ```
 
 **Options:**
-- `--mode` - Trigger mode
-- `--coupling` - Coupling mode
+- `--mode` - Trigger mode: `normal`, `auto`, `single` (default: normal)
+- `--coupling` - Coupling mode: `dc`, `ac`, `low_freq_rej`, `high_freq_rej` (default: dc)
 - `--source NET` - Trigger source
 - `--level FLOAT` - Trigger level
 - `--trigger-on` - Trigger on: `gt` (a pulse wider than `--upper`), `lt` (a pulse narrower than `--lower`), or `gtlt` (a pulse between `--lower` and `--upper`). The condition does not select a polarity. Without the width it needs, the command changes no width condition and prints a note.
@@ -169,8 +181,8 @@ lager logic NET_NAME trigger i2c [OPTIONS]
 ```
 
 **Options:**
-- `--mode` - Trigger mode
-- `--coupling` - Coupling mode
+- `--mode` - Trigger mode: `normal`, `auto`, `single` (default: normal)
+- `--coupling` - Coupling mode: `dc`, `ac`, `low_freq_rej`, `high_freq_rej` (default: dc)
 - `--source-scl NET` - SCL trigger source
 - `--source-sda NET` - SDA trigger source
 - `--level-scl FLOAT` - SCL trigger level
@@ -191,8 +203,8 @@ lager logic NET_NAME trigger uart [OPTIONS]
 ```
 
 **Options:**
-- `--mode` - Trigger mode
-- `--coupling` - Coupling mode
+- `--mode` - Trigger mode: `normal`, `auto`, `single` (default: normal)
+- `--coupling` - Coupling mode: `dc`, `ac`, `low_freq_rej`, `high_freq_rej` (default: dc)
 - `--source NET` - Trigger source
 - `--level FLOAT` - Trigger level
 - `--trigger-on` - Trigger on: `start`, `error` (a framing error), `cerror` (a parity error), `data`
@@ -211,8 +223,8 @@ lager logic NET_NAME trigger spi [OPTIONS]
 ```
 
 **Options:**
-- `--mode` - Trigger mode
-- `--coupling` - Coupling mode
+- `--mode` - Trigger mode: `normal`, `auto`, `single` (default: normal)
+- `--coupling` - Coupling mode: `dc`, `ac`, `low_freq_rej`, `high_freq_rej` (default: dc)
 - `--source-mosi-miso NET` - MOSI/MISO source
 - `--source-sck NET` - SCK source
 - `--source-cs NET` - CS source
@@ -224,7 +236,7 @@ lager logic NET_NAME trigger spi [OPTIONS]
 - `--clk-slope` - Clock slope: `positive`, `negative`
 - `--trigger-on` - Trigger on: `timeout`, `cs`
 - `--cs-idle` - CS idle state: `high`, `low`. With `--trigger-on cs`, `high` triggers while CS is low, and `low` triggers while CS is high.
-- `--timeout FLOAT` - Timeout length. `--trigger-on timeout` changes nothing unless you also give `--timeout`.
+- `--timeout FLOAT` - Timeout length. The value must be more than 0. `--trigger-on timeout` changes nothing unless you also give `--timeout`.
 
 ---
 

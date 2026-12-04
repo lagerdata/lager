@@ -30,14 +30,14 @@ lager uart [NETNAME] [OPTIONS]
 | `--rtscts` / `--no-rtscts` | 硬件流控（RTS/CTS） |
 | `--dsrdtr` / `--no-dsrdtr` | 硬件流控（DSR/DTR） |
 | `-i` / `--interactive` | 启用输入模式以便键入 |
-| `--opost` / `--no-opost` | 输出时把 \\n 转换为 \\r\\n |
+| `--opost` / `--no-opost` | 输出时把 \\n 转换为 \\r\\n（默认 `--no-opost`） |
 | `--line-ending MODE` | 行结束符：lf、crlf、cr（默认 lf） |
 | `--echo` / `--no-echo` | 交互模式：设备是否回显每条命令（默认 `--echo`） |
 | `--sessions` | 列出持有该 Net 的 UART 会话，然后退出 |
 | `--force` | 如果另一个会话持有该 Net，则接管它 |
-| `--duration SECONDS` | 读取这段时间，然后退出 |
+| `--duration SECONDS` | 读取这段时间，然后退出。最小值为 0.1 |
 | `--until REGEX` | 读取，直到收到的文本匹配该正则表达式，然后退出 |
-| `--max-bytes N` | 命令输出这么多字节后退出 |
+| `--max-bytes N` | 命令输出这么多字节后退出。最小值为 1 |
 | `--send TEXT` | 把 `TEXT` 和行结束符写入串口，然后读取 |
 
 ---
@@ -86,6 +86,20 @@ lager uart SERIAL1 -i --baudrate 9600 --parity none
 # Show device path for a UART net
 lager uart SERIAL1 serial-port
 ```
+
+命令会打印设备的 `/dev` 路径。如果适配器未连接，命令会打印 `Serial port for net 'SERIAL1' (IDENTITY) is not connected.` 并以退出码 1 退出。
+
+### 列出 UART Net
+
+不带 Net 名称时，命令会列出 Box 上的 UART Net：
+
+```bash
+lager uart --box my-lager-box
+```
+
+列表包含 `Name`、`Bridge Type`、`Device Path`、`Port`、`Baudrate`、`Format` 和 `Flow Control` 列。`Format` 列显示数据位、校验位字母和停止位，例如 `8N1`。适配器未连接的 Net 会在 `Device Path` 列的标识之后显示 `(disconnected)`。如果 Box 上没有 UART Net，命令会打印 `No UART nets found on this box.`
+
+Box 上不存在的 Net 名称会以退出码 3 退出。
 
 ### Net 已被另一个会话持有
 
@@ -315,7 +329,8 @@ lager update --box my-lager-box --yes
 ## 说明
 
 - 交互模式需要 TTY 终端
-- USB 序列号在显示时会被截断
+- 连接之前，命令会在 stderr 打印 `Connecting to NET: BRIDGE_TYPE (IDENTITY)`。超过 56 个字符的标识会在中间被缩短
+- 波特率超出 300 到 3,000,000 的范围时，命令会打印错误并以退出码 1 退出
 - 默认 Net 可以用 `lager defaults add --uart-net` 设置
 - 适配器重新枚举时，Box 会在最长 60 秒内重新打开它
 

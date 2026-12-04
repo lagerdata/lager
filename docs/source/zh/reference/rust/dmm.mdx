@@ -122,4 +122,4 @@ assert!(!link.overload, "the link is open");
 ## 说明
 
 - 在最高的电容量程上，或万用表自动量程时，一次读数可能需要几秒。crate 为它预留 75 秒。
-- 0.62.0 之前的 Box 没有 `dmm` 角色。它会以 HTTP 501 回应，调用会以 `Error::UnsupportedByBox` 失败。提供该角色的 Box 会在 `status().capabilities.net_command_roles` 中列出 `dmm`。
+- 0.62.0 之前的 Box 没有 `dmm` 角色，因此通常没有 `dmm` 网络。调用会以 `Error::Box`（HTTP 404，消息形如 `Net 'dmm1 (role dmm)' not found`）失败，而不是 `Error::UnsupportedByBox`。如需提前确认是否支持，请查看 `status().capabilities.net_command_roles` 中是否列出 `dmm`。

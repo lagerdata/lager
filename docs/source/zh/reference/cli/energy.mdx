@@ -157,14 +157,14 @@ echo "PASS: Sleep current ${CURRENT_UA} uA"
 
 | 错误 | 原因 | 解决方法 |
 |-------|-------|-----|
-| 超时（120 秒） | 设备断开，或测量时间过长 | 检查 USB 连接；减小 `--duration` |
+| 超时 | 设备断开，或箱子在 `--duration` 加 30 秒内没有应答 | 检查 USB 连接；减小 `--duration` |
 | Connection refused | Box 服务没有运行 | 检查 Box：`lager hello --box <box>` |
 | Device not found | 未检测到能量分析仪 | 确认设备已连接：`lager instruments --box <box>` |
 | Net not found | 该 Net 没有配置为 `energy-analyzer` | 检查 Net 类型：`lager nets --box <box>` |
 
 ## 说明
 
-- 默认命令超时为 120 秒，以容纳较长的积分时间
+- CLI 等待箱子的时间为 `--duration` 加 30 秒，且至少 30 秒。积分时间越长，等待越久
 - Joulescope JS220 连续采样；时长越长，精度越高
 - Nordic PPK2 工作在源模式（提供 0.8–5V 的可配置电压并测量电流）；电压读数反映的是配置值
 - 用 `lager instruments --box <box>` 确认设备已被检测到

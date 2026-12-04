@@ -47,6 +47,8 @@ The Lager Box records in a background job and writes the capture under `/tmp/lag
 | `--json` | Emit a JSON object instead of formatted text |
 | `--box TEXT` | Lager Box name or IP address |
 
+`--follow` and `--follow-by-name` cannot be used together. `--public` and `--random` work only with `--follow`. `--only-advertising` needs `--follow` or `--follow-by-name`. Each of these gives a usage error.
+
 The sniffer always follows scan responses and auxiliary advertising packets, as the Wireshark plugin does. Without `--follow` or `--follow-by-name`, it stays on the advertising channels: it records advertising and connection requests, but not the traffic of the connections. To capture a connection, follow one of its devices before it connects.
 
 When a follow was asked for and nothing from that device was captured, the command prints a warning, and `--json` has `"follow_seen": false`. A wrong `--public`/`--random` makes the sniffer follow nothing.

@@ -20,7 +20,7 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `--mcu MCU` | 采集和测量子命令为兼容旧脚本而接受它。Box 会忽略它 |
+| `--mcu MCU` | 每个子命令都为兼容旧脚本而接受它。Box 会忽略它 |
 | `--help` | 显示帮助信息并退出 |
 
 ## 命令
@@ -38,7 +38,17 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 
 ## 退出码
 
-失败的命令会打印错误并以 1 退出。这包括 Net 名称不是逻辑 Net，以及来自 Box 的错误。成功的命令以 0 退出。
+失败的命令会打印错误并以 1 退出。这包括 Net 名称不是逻辑 Net，以及来自 Box 的错误。对于不是逻辑 Net 的 Net，命令会打印 `Error: 'NET_NAME' is not a logic net`。超出范围的值，例如超出 110 到 20000000 的 UART 波特率，同样会打印错误并以 1 退出。成功的命令以 0 退出。
+
+## 列出逻辑 Net
+
+只带 `--box`、不带子命令调用时，命令会列出 Box 上的逻辑 Net：
+
+```bash
+lager logic --box my-lager-box
+```
+
+列表包含 `Name`、`Net Type`、`Instrument`、`Channel` 和 `Address` 列。如果 Box 上没有逻辑 Net，命令会打印 `No logic nets found on this box.`
 
 ## 命令参考
 
@@ -90,6 +100,8 @@ lager logic NET_NAME stop [--box BOX] [--mcu MCU]
 ---
 
 ## measure 子命令
+
+每个 measure 子命令都接受 `--box`、`--mcu`、`--display BOOL` 和 `--cursor BOOL`。`--display` 和 `--cursor` 的默认值都是 `false`。
 
 ### `measure period`
 
@@ -153,8 +165,8 @@ lager logic NET_NAME trigger pulse [OPTIONS]
 ```
 
 **选项：**
-- `--mode` - 触发模式
-- `--coupling` - 耦合方式
+- `--mode` - 触发模式：`normal`、`auto`、`single`（默认 normal）
+- `--coupling` - 耦合方式：`dc`、`ac`、`low_freq_rej`、`high_freq_rej`（默认 dc）
 - `--source NET` - 触发源
 - `--level FLOAT` - 触发电平
 - `--trigger-on` - 触发条件：`gt`（宽于 `--upper` 的脉冲）、`lt`（窄于 `--lower` 的脉冲）或 `gtlt`（宽度介于 `--lower` 和 `--upper` 之间的脉冲）。该条件不选择极性。缺少所需的宽度时，命令不会更改任何宽度条件，并打印一条提示。
@@ -170,8 +182,8 @@ lager logic NET_NAME trigger i2c [OPTIONS]
 ```
 
 **选项：**
-- `--mode` - 触发模式
-- `--coupling` - 耦合方式
+- `--mode` - 触发模式：`normal`、`auto`、`single`（默认 normal）
+- `--coupling` - 耦合方式：`dc`、`ac`、`low_freq_rej`、`high_freq_rej`（默认 dc）
 - `--source-scl NET` - SCL 触发源
 - `--source-sda NET` - SDA 触发源
 - `--level-scl FLOAT` - SCL 触发电平
@@ -192,8 +204,8 @@ lager logic NET_NAME trigger uart [OPTIONS]
 ```
 
 **选项：**
-- `--mode` - 触发模式
-- `--coupling` - 耦合方式
+- `--mode` - 触发模式：`normal`、`auto`、`single`（默认 normal）
+- `--coupling` - 耦合方式：`dc`、`ac`、`low_freq_rej`、`high_freq_rej`（默认 dc）
 - `--source NET` - 触发源
 - `--level FLOAT` - 触发电平
 - `--trigger-on` - 触发条件：`start`、`error`（帧错误）、`cerror`（奇偶校验错误）、`data`
@@ -212,8 +224,8 @@ lager logic NET_NAME trigger spi [OPTIONS]
 ```
 
 **选项：**
-- `--mode` - 触发模式
-- `--coupling` - 耦合方式
+- `--mode` - 触发模式：`normal`、`auto`、`single`（默认 normal）
+- `--coupling` - 耦合方式：`dc`、`ac`、`low_freq_rej`、`high_freq_rej`（默认 dc）
 - `--source-mosi-miso NET` - MOSI/MISO 信号源
 - `--source-sck NET` - SCK 信号源
 - `--source-cs NET` - CS 信号源
@@ -225,7 +237,7 @@ lager logic NET_NAME trigger spi [OPTIONS]
 - `--clk-slope` - 时钟边沿：`positive`、`negative`
 - `--trigger-on` - 触发条件：`timeout`、`cs`
 - `--cs-idle` - CS 空闲状态：`high`、`low`。配合 `--trigger-on cs` 时，`high` 表示在 CS 为低时触发，`low` 表示在 CS 为高时触发。
-- `--timeout FLOAT` - 超时长度。除非同时给出 `--timeout`，否则 `--trigger-on timeout` 不会改变任何设置。
+- `--timeout FLOAT` - 超时长度。该值必须大于 0。除非同时给出 `--timeout`，否则 `--trigger-on timeout` 不会改变任何设置。
 
 ---
 

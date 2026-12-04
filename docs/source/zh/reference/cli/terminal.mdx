@@ -11,7 +11,7 @@ description: 用于运行 Lager 命令的交互式 REPL
 lager terminal
 ```
 
-当您运行 `lager` 而不带任何子命令时，这个终端也会自动启动。
+当您运行 `lager` 而不带任何子命令时，这个终端也会自动启动，但仅限 stdin 和 stdout 都是终端的情况。在脚本或管道中，不带子命令的 `lager` 会显示帮助信息。
 
 ## 功能
 
@@ -75,7 +75,7 @@ lager terminal
 
 ## 依赖
 
-该终端需要 `prompt_toolkit` 和 `rich`。如果没有安装，CLI 会退回到显示普通的帮助输出：
+该终端需要 `prompt_toolkit` 和 `rich`。如果没有安装，`lager terminal` 会打印安装命令并以状态 1 退出。不带子命令运行 `lager` 则会显示普通的帮助输出。安装方法：
 
 ```bash
 pip install prompt_toolkit rich
@@ -83,7 +83,7 @@ pip install prompt_toolkit rich
 
 ## 说明
 
-- 不带任何参数运行 `lager` 会自动启动该终端
+- 当 stdin 和 stdout 都是终端时，不带任何参数运行 `lager` 会自动启动该终端
 - 命令历史跨会话持久保存在 `~/.lager_terminal_history` 中
 - 每条命令的退出码会用对勾或叉号标示
 - 欢迎界面会根据您的终端宽度自适应

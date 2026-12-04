@@ -8,8 +8,10 @@ Control electronic load Nets through the Lager CLI. Electronic loads are used to
 ## Syntax
 
 ```bash
-lager eload [OPTIONS] NET_NAME COMMAND [ARGS]...
+lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 ```
+
+With no net name and no default net, `lager eload` lists the electronic load nets on the box. Set a default net with `lager defaults add --eload-net NAME`.
 
 ## Global Options
 
@@ -45,6 +47,8 @@ lager eload NET_NAME cc [VALUE] [--box BOX]
 - `VALUE` - Current value in amps (0–40 A). If omitted, reads current setting. Values outside the range are rejected.
 
 In CC mode, the electronic load maintains a constant current draw regardless of voltage changes.
+
+A set or a read prints the mode and the value, for example `Mode: CC, Current: 2.5 A`. The `cv`, `cr` and `cp` commands print the same line with `Voltage` in V, `Resistance` in Ω and `Power` in W. A value outside the range exits with code 1 and prints the limit.
 
 **Examples:**
 ```bash
@@ -103,6 +107,18 @@ lager eload NET_NAME state [--box BOX]
 ```
 
 Returns information about the current operating mode, settings, and measurements.
+
+```text
+Electronic Load State:
+  Mode: CC
+  Input: Enabled
+  Measured Voltage: 5.012 V
+  Measured Current: 0.500 A
+  Measured Power: 2.506 W
+  Current Setting: 0.500 A
+```
+
+The last line shows the setting of the active mode. With `--json`, the command prints one JSON object with the `netname` field and the state fields.
 
 ---
 

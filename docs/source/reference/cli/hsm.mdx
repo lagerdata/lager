@@ -53,6 +53,8 @@ There is no `--password` option. A value on the command line stays in the shell 
 If the network between your computer and the box is not trusted, use the box only through Tailscale or an SSH tunnel. The CLI sends the password to the box API over plain HTTP, the same as all other box API traffic. Lager does not store the password, and the box removes it from its logs.
 </Warning>
 
+Only `info`, `objects` and `generate` have a `--json` option. For JSON output from `blink`, `pubkey`, `sign`, `delete` and `reset`, use the root option: `lager --output json hsm NET_NAME COMMAND`.
+
 The factory login is authentication key `1` with the password `password`. Replace that key before you put keys on the HSM that matter.
 
 ---
@@ -124,9 +126,9 @@ Generate an asymmetric key on the HSM. The private key does not leave the HSM. T
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
 | `--algorithm ALGORITHM` | Required. One of `ec-p256`, `ec-p384`, `ec-p521`, `ec-k256`, `ed25519` |
-| `--id ID` | Object ID for the key, in decimal or hex (default: `0`, which lets the HSM choose) |
+| `--id ID` | Object ID for the key, in decimal or hex, `0`–`65535` (default: `0`, which lets the HSM choose) |
 | `--label TEXT` | Label to store with the key |
-| `--domains TEXT` | Domains that the key belongs to, separated by commas (default: `1`) |
+| `--domains TEXT` | Domains that the key belongs to, separated by commas. Each domain is a number from `1` to `16` (default: `1`) |
 | `--capability TEXT` | Capability to give the key. You can give it more than once. The default is the signing capability for the algorithm |
 | `--json` | Emit a JSON object with `id` and `public_key_pem` instead of the PEM |
 | `--auth-key-id`, `--password-stdin` | See [Login](#login) |

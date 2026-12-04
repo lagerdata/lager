@@ -218,6 +218,19 @@ lager battery NETNAME ocp [VALUE] [OPTIONS]
 **选项：**
 - `--box TEXT` - Lager Box 名称或 IP
 
+### 数值检查
+
+CLI 在联系 Box 之前检查每个值。未通过检查的值会在 stderr 打印一行 `Error:`，命令以退出码 1 退出。
+
+| 命令 | 接受的值 |
+|------|----------|
+| `soc` | 0 到 100 |
+| `voc`、`batt-full`、`batt-empty` | 0 或更大 |
+| `capacity`、`ovp`、`ocp` | 大于 0 |
+| `current-limit` | 0.001 到 6.0 |
+
+不是数字的值同样以退出码 1 退出。`mode` 的值如果不是 `static` 或 `dynamic`，则以退出码 2 退出。
+
 ### `model`
 
 设置或读取电池模型预设。
@@ -307,7 +320,7 @@ lager battery NETNAME model-export SLOT --csv FILE [OPTIONS]
 - `--box TEXT` - Lager Box 名称或 IP
 
 它按 `model-create` 接受的格式写出该槽位的 101 个 `voc,resistance` 点。因此您可以导出一个已保存的模型、编辑它，再把它写回某个槽位（`model-export` → 编辑 → `model-create`）。该命令是只读的：导出不会调用或改变当前活动的模型。导出空槽位会报错 ——
-请用 `models` 查看哪些槽位存有模型。
+请用 `models` 查看哪些槽位存有模型。成功时，命令会打印 Box 返回的消息，然后打印 `Wrote N points to FILE`。
 
 ### `state`
 
@@ -404,11 +417,39 @@ lager battery NETNAME tui [OPTIONS]
 - `--box TEXT` - Lager Box 名称或 IP
 
 **TUI 功能：**
-- 实时显示电压/电流
-- SOC 调节滑块
-- 打开/关闭控制
-- 保护状态指示
-- 键盘导航
+- 实时显示测量值、电池设置，以及保护限值和跳闸状态。显示每秒更新一次。
+- 命令提示符。您输入与 CLI 相同的命令，例如 `soc 80` 或 `enable`。
+- 可滚动的命令日志
+
+**TUI 命令**（在提示符处输入）：
+
+| 命令 | 说明 |
+|------|------|
+| `soc`、`voc`、`batt-full`、`batt-empty`、`capacity`、`current-limit`、`ocp`、`ovp [VALUE]` | 设置或读取该值 |
+| `mode [static\|dynamic]` | 设置或读取仿真模式 |
+| `model [NAME]` | 设置或读取电池模型 |
+| `models` | 列出仪器上已保存的模型 |
+| `enable`、`disable` | 打开或关闭输出 |
+| `state` | 显示当前状态 |
+| `set` | 初始化电池模拟器模式 |
+| `clear-ocp`、`clear-ovp` | 清除单个保护跳闸 |
+| `clear-protection` | 清除所有保护跳闸 |
+| `help` | 显示可用命令 |
+| `clear` | 清空命令日志 |
+| `q` / `quit` / `exit` | 退出 TUI |
+
+按键 `q` 退出，`r` 刷新。`Ctrl+C` 复制选中的文本；如果没有选中文本，则退出。
+
+## 输出与退出码
+
+命令成功时会以绿色打印 Box 返回的消息。使用 `--json` 时，`state` 会打印一个 JSON 对象，包含 `net`、`action`、`message` 和 `state` 键。
+
+| 退出码 | 原因 |
+|--------|------|
+| `1` | 某个值未通过检查，Box 拒绝了该命令，或者 `model-create` 发现槽位已有模型且未设置 `--force` |
+| `2` | 用法错误，例如 `mode` 的值不是 `static` 或 `dynamic`，或者 `SLOT` 不在 1 到 9 之间 |
+| `7` | 您在 `enable` 或 `disable` 的提示处回答了 `n` |
+| `8` | 提示无法得到回答：JSON 模式、`LAGER_NONINTERACTIVE`，或没有输入。请加上 `--yes` 后重新运行命令 |
 
 ## 示例
 

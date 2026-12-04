@@ -285,12 +285,25 @@ TUI 使用 `textual` Python 包，它会随 `lager-cli` 一起安装。
 | 按键 | 操作 |
 |-----|--------|
 | `q` | 退出 |
-| `Ctrl+C` | 退出 |
+| `Ctrl+C` | 复制选中的文本。如果没有选中文本，则退出 |
 | `r` | 刷新显示 |
 | 上/下方向键 | 浏览命令历史 |
 
 **并发访问：** TUI 运行期间，其他 `lager supply` CLI 命令（例如 `lager supply PSU voltage 3.3 --yes`）会通过 TUI 在端口 9000 上的
 WebSocket 连接转发，它们共用与仪器之间的同一条 USB 连接。如果 TUI 没有打开，命令则直接使用 USB 访问。
+
+## 输出与退出码
+
+命令成功时会打印 `[OK]` 和 Box 返回的消息。使用 `--json` 时，`state` 会打印一个 JSON 对象，包含 `net`、`action`、`message` 和 `state` 键。
+
+当 Box 上没有电源 Net 时，列表会打印 `No power supply nets found on this box.`
+
+| 退出码 | 原因 |
+|--------|------|
+| `1` | 某个值超过 CLI 上限，或 Box 拒绝了该命令 |
+| `2` | 某个值为负数，或 OVP 低于电压设定值，或 OCP 低于电流设定值 |
+| `7` | 您在确认提示处回答了 `n`。命令会打印 `Aborting` |
+| `8` | 需要确认，但没有人可以回答：JSON 模式、`LAGER_NONINTERACTIVE`，或没有输入。请加上 `--yes` 后重新运行命令 |
 
 ## OVP / OCP 保护
 

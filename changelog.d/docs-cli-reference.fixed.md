@@ -1,0 +1,4 @@
+- The CLI reference pages for `lager supply`, `battery`, `spi`, `i2c`, `uart`, `logic`, `dac`, `adc`, `eload`, `defaults`, `energy`, `solar`, `gpo`, `gpi`, `webcam`, `ble`, `ble-sniffer`, `dmm`, `arm`, `binaries`, `boxes`, `terminal`, `hsm`, `hello`, `logs`, `nets` and `instruments` now match the commands: exit codes, value ranges, defaults, output text and `--json` shapes.
+- `lager nets state --json` is documented as the object `{"nets": [...]}`, not an array.
+- The `lager energy` page gives the real command timeout: `--duration` plus 30 seconds, at least 30 seconds, not 120 seconds.
+- The Rust `dmm` reference says a box older than 0.62.0 answers HTTP 404 (`Error::Box`) for the dmm role, not HTTP 501.

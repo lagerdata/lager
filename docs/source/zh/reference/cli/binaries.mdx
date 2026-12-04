@@ -207,4 +207,8 @@ lager binaries add ./validate_output --box my-lager-box
 - 新上传的程序通过卷挂载立即在容器中可见。如果某台 Box 上该挂载尚未生效，
   `add` 会打印 `Note: A first-time setup needs a container restart.`，请在那台 Box 上运行一次 `lager update`
 - 文件大小以易读的格式显示
-- 在脚本中请用 `--yes` 跳过确认
+- 在脚本中请用 `--yes` 跳过确认。在 `add` 的提示处，直接按 Enter 表示确认；在 `remove` 的提示处，直接按 Enter 表示取消
+- 二进制程序的名称不能包含 `/` 或 `\`。`add` 会以 `Binary name cannot contain path separators` 拒绝
+- `remove` 会先检查列表。如果该名称不在 Box 上，它会打印 `Binary '<name>' not found on <box>` 以及 Box 上现有的名称
+- 在 JSON 输出模式下（`LAGER_OUTPUT=json` 或 `--output json`），`list` 会输出一个 JSON 对象，包含 `box`、`host_path`、`container_path`、`mounted` 和 `binaries`
+- 在脚本中，可使用 `lager.binaries` 的 `run_custom_binary` 查找并运行该程序。参见 [Python binaries](/source/zh/reference/python/binaries)

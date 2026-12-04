@@ -16,7 +16,7 @@ lager instruments [OPTIONS]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `--json` | 把仪器列表作为一个 JSON 对象输出 |
+| `--json` | 输出一个 JSON 对象 `{"instruments": [...]}`。每个条目包含 Box 报告的字段，外加 `ambiguous`；当多台设备报告同一地址时，它为 `true` |
 
 ---
 

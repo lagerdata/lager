@@ -8,8 +8,10 @@ description: 控制电子负载的设置和模式
 ## 语法
 
 ```bash
-lager eload [OPTIONS] NET_NAME COMMAND [ARGS]...
+lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 ```
+
+未给出 Net 名称且未设置默认 Net 时，`lager eload` 会列出 Box 上的电子负载 Net。使用 `lager defaults add --eload-net NAME` 设置默认 Net。
 
 ## 全局选项
 
@@ -44,6 +46,8 @@ lager eload NET_NAME cc [VALUE] [--box BOX]
 - `VALUE` - 电流值，单位安培（0–40 A）。省略时读取当前设置。超出范围的值会被拒绝。
 
 在 CC 模式下，无论电压如何变化，电子负载都保持恒定的电流消耗。
+
+设置或读取时，命令打印模式和值，例如 `Mode: CC, Current: 2.5 A`。`cv`、`cr` 和 `cp` 命令打印同样的一行，分别为以 V 计的 `Voltage`、以 Ω 计的 `Resistance` 和以 W 计的 `Power`。超出范围的值会以退出码 1 退出，并打印限值。
 
 **示例：**
 ```bash
@@ -102,6 +106,18 @@ lager eload NET_NAME state [--box BOX]
 ```
 
 返回当前工作模式、设置值和测量值的信息。
+
+```text
+Electronic Load State:
+  Mode: CC
+  Input: Enabled
+  Measured Voltage: 5.012 V
+  Measured Current: 0.500 A
+  Measured Power: 2.506 W
+  Current Setting: 0.500 A
+```
+
+最后一行显示当前模式的设置值。使用 `--json` 时，命令打印一个 JSON 对象，包含 `netname` 字段和各状态字段。
 
 ---
 

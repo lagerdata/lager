@@ -55,6 +55,8 @@ $ lager dmm VBAT dcv --range 20 --nplc 10 --json --box my-lager-box
 {"netname": "VBAT", "function": "dcv", "value": 3.300124, "unit": "V", "overload": false}
 ```
 
+使用 `--errors` 或 `--idn` 时，命令打印万用表的回复。使用 `--json` 时，打印 `{"netname": ..., "errors": ...}` 或 `{"netname": ..., "idn": ...}`。
+
 超量程的读数打印为 `OVERLOAD`，通断或二极管输入开路时打印 `OPEN`。使用 `--json` 时，两者都给出 `"value": null, "overload": true`。
 
 ## 受支持的硬件

@@ -57,6 +57,27 @@ lager gpo LED1 0
 lager gpo --box my-lager-box
 ```
 
+### 输出
+
+设置电平后，命令会打印最终的电平。`toggle` 会打印引脚切换后的电平：
+
+```bash
+$ lager gpo LED1 high --box my-lager-box
+GPIO 'LED1' set to HIGH
+
+$ lager gpo LED1 toggle --box my-lager-box
+GPIO 'LED1' toggled to LOW
+```
+
+使用 `--json` 时，命令会打印一个 JSON 对象。`value` 为 `1` 或 `0`，`level` 为 `HIGH` 或 `LOW`，只有 `toggle` 时 `toggled` 才为 `true`：
+
+```bash
+$ lager gpo LED1 high --json --box my-lager-box
+{"netname": "LED1", "value": 1, "level": "HIGH", "toggled": false}
+```
+
+如果指定了 Net 但没有给出电平，命令会以退出码 2 退出。
+
 ### 保持模式
 
 Box 会保持设备会话打开，因此命令退出后引脚会保持其电平。传入 `--hold` 的旧脚本仍可运行：该选项在 `--help` 中隐藏，没有效果，并会打印一条说明。若要释放引脚，请把它设为另一个电平。

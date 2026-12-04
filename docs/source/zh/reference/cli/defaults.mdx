@@ -63,6 +63,8 @@ lager defaults add [OPTIONS]
 - `--user TEXT` - 记录在 Box 锁上的用户名。其他工具可能会以您的邮箱记录锁。要让那样的锁属于您，请把这里设置为该邮箱。请参阅 [Box 锁定](/source/zh/reference/cli/locking)。
   `LAGER_USER` 环境变量会覆盖这个默认值。
 
+不带任何选项运行 `lager defaults add` 时，命令打印 `Error: You must specify at least one setting`，列出各选项，并以退出码 1 退出。调用成功时，设置一项会打印 `Set default KEY: VALUE`，设置多项会打印 `Set defaults:` 和每项设置各一行。`--box` 必须是已保存的 Box 名称。
+
 **示例：**
 ```bash
 # Set default Lager Box
@@ -99,7 +101,11 @@ debug-net     DEBUG_SWD
 未设置任何默认值时，该命令打印
 `No defaults are currently set. Add one with: lager defaults add`。不带子命令运行 `lager defaults`，输出与 `list` 相同。
 
-添加 `--json` 可把默认值作为一个 JSON 对象输出。`env_box` 字段显示 `LAGER_BOX`，它会覆盖默认 Box。
+添加 `--json` 可把默认值作为一个 JSON 对象输出。`defaults` 字段把每项默认值映射到它的值，`env_box` 字段显示 `LAGER_BOX`，它会覆盖默认 Box：
+
+```json
+{"defaults": {"supply-net": "VDD_MAIN", "dac-net": "VOLTAGE_OUTPUT"}, "env_box": null}
+```
 
 ### `delete`
 

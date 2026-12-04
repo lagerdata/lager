@@ -8,7 +8,7 @@ description: 控制 Box 上的 DAC 输出
 ## 语法
 
 ```bash
-lager dac [OPTIONS] NET [VOLTAGE]
+lager dac [OPTIONS] [NET] [VOLTAGE]
 ```
 
 ## 全局选项
@@ -21,8 +21,8 @@ lager dac [OPTIONS] NET [VOLTAGE]
 
 ## 参数
 
-- `NET` - 要控制的 DAC Net 名称
-- `VOLTAGE` - 要输出的电压值，单位伏特
+- `NET` - 要控制的 DAC Net 的名称。可选：未给出 Net 且未设置默认 Net 时，命令会列出 Box 上的 DAC Net。
+- `VOLTAGE` - 要输出的电压值，单位为伏特，范围 0 到 5。超出该范围的值或不是数字的值会失败，退出码为 2。给出 `NET` 时，这一检查发生在联系 Box 之前。
 
 ## 受支持的硬件
 
@@ -59,6 +59,19 @@ lager dac VOLTAGE_OUTPUT --box my-lager-box
 ```
 
 MCC USB-202 不支持回读，因此对 USB-202 Net 的读取会失败。
+
+输出显示的值保留 6 位小数：
+
+```text
+DAC 'VOLTAGE_OUTPUT' set to 3.300000 V
+DAC 'VOLTAGE_OUTPUT': 3.300000 V
+```
+
+第一行是设置的结果，第二行是读取的结果。使用 `--json` 时，命令打印一个 JSON 对象。`action` 字段为 `set` 或 `read`：
+
+```json
+{"netname": "VOLTAGE_OUTPUT", "action": "read", "voltage": 3.3}
+```
 
 ## 默认 Net
 
