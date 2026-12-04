@@ -127,6 +127,8 @@ def test_scope_setting_payload(lager, scope_box, argv, action, params):
 @pytest.mark.parametrize("argv, message", [
     (["timebase", "0"], "Timebase must be between"),
     (["timebase", "100"], "Timebase must be between"),
+    (["timebase", "nan"], "Timebase must be between"),
+    (["scale", "nan"], "Volts/div must be between"),
 ])
 def test_scope_out_of_range_settings_are_refused_locally(lager, scope_box, argv, message):
     result = lager("scope", "scope1", *argv)

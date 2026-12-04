@@ -17,7 +17,7 @@ from ..utility.webcam import (
     _token_withheld, _viewer_url,
 )
 from ...core.net_group import NetGroup
-from ...core.param_types import HexParamType
+from ...core.param_types import FINITE_FLOAT, FiniteFloatRange, HexParamType, parse_finite
 from ...core.utils import StreamDatatypes, normalize_exit_code
 from ...core.net_helpers import (
     require_netname,
@@ -50,9 +50,13 @@ MIN_SAMPLES = 1
 MAX_SAMPLES = 100_000_000   # 100M samples max
 
 
+# The validators below use `not LOW <= value <= HIGH` so that NaN, which
+# compares false against both bounds, is refused too.
+
+
 def _validate_scale(ctx, volts_per_div: float) -> None:
     """Validate volts per division is within acceptable range."""
-    if volts_per_div < MIN_VOLTS_PER_DIV or volts_per_div > MAX_VOLTS_PER_DIV:
+    if not MIN_VOLTS_PER_DIV <= volts_per_div <= MAX_VOLTS_PER_DIV:
         click.secho(
             f"Error: Volts/div must be between {MIN_VOLTS_PER_DIV} and {MAX_VOLTS_PER_DIV}, got {volts_per_div}",
             fg='red', err=True
@@ -63,7 +67,7 @@ def _validate_scale(ctx, volts_per_div: float) -> None:
 
 def _validate_timebase(ctx, seconds_per_div: float) -> None:
     """Validate timebase is within acceptable range."""
-    if seconds_per_div < MIN_TIME_PER_DIV or seconds_per_div > MAX_TIME_PER_DIV:
+    if not MIN_TIME_PER_DIV <= seconds_per_div <= MAX_TIME_PER_DIV:
         click.secho(
             f"Error: Timebase must be between {MIN_TIME_PER_DIV} and {MAX_TIME_PER_DIV} seconds/div, got {seconds_per_div}",
             fg='red', err=True
@@ -74,7 +78,7 @@ def _validate_timebase(ctx, seconds_per_div: float) -> None:
 
 def _validate_duration(ctx, duration: float) -> None:
     """Validate capture duration is within acceptable range."""
-    if duration < MIN_CAPTURE_DURATION or duration > MAX_CAPTURE_DURATION:
+    if not MIN_CAPTURE_DURATION <= duration <= MAX_CAPTURE_DURATION:
         click.secho(
             f"Error: Duration must be between {MIN_CAPTURE_DURATION} and {MAX_CAPTURE_DURATION} seconds, got {duration}",
             fg='red', err=True
@@ -653,7 +657,7 @@ COUPLING_CHOICES = click.Choice(("dc", "ac", "low_freq_rej", "high_freq_rej"))
 @click.option("--source", required=False, metavar="NET",
               help="Trigger source: a channel net, or on a PicoScope also A to D or 1 to 4")
 @click.option("--slope", type=click.Choice(("rising", "falling", "both")), help="Trigger slope")
-@click.option("--level", type=click.FLOAT, help="Trigger level")
+@click.option("--level", type=FINITE_FLOAT, help="Trigger level")
 def edge(ctx, mcu, box, mode, coupling, source, slope, level):
     """Set edge trigger (works with both PicoScope and Rigol)
 
@@ -699,7 +703,7 @@ def edge(ctx, mcu, box, mode, coupling, source, slope, level):
 @click.option("--mode", default="normal", type=MODE_CHOICES, help="Trigger mode", show_default=True)
 @click.option("--coupling", default="dc", type=COUPLING_CHOICES, help="Coupling mode", show_default=True)
 @click.option("--source", required=False, help="Trigger source", metavar="NET")
-@click.option("--level", type=click.FLOAT, help="Trigger level")
+@click.option("--level", type=FINITE_FLOAT, help="Trigger level")
 @click.option("--baud", type=click.INT, default=9600, help="Baud rate", show_default=True)
 @click.option("--parity", type=click.Choice(("none", "even", "odd")), default="none", help="Parity", show_default=True)
 @click.option("--stop-bits", type=click.Choice(("1", "1.5", "2")), default="1", help="Stop bits", show_default=True)
@@ -727,8 +731,8 @@ def uart(ctx, mcu, box, mode, coupling, source, level, baud, parity, stop_bits, 
 @click.option("--coupling", default="dc", type=COUPLING_CHOICES, help="Coupling mode", show_default=True)
 @click.option("--source-scl", required=False, help="SCL source net", metavar="NET")
 @click.option("--source-sda", required=False, help="SDA source net", metavar="NET")
-@click.option("--level-scl", type=click.FLOAT, help="SCL trigger level")
-@click.option("--level-sda", type=click.FLOAT, help="SDA trigger level")
+@click.option("--level-scl", type=FINITE_FLOAT, help="SCL trigger level")
+@click.option("--level-sda", type=FINITE_FLOAT, help="SDA trigger level")
 @click.option("--trigger-on", type=click.Choice(("start", "restart", "stop", "ack_miss", "address", "data", "addr_data")), default="start", help="Trigger condition", show_default=True)
 @click.option("--address", type=HexParamType(), required=False, help="I2C address (hex)")
 @click.option("--addr-width", type=click.Choice(("7", "8", "10")), default="7", help="Address width (bits)", show_default=True)
@@ -760,15 +764,15 @@ def i2c(ctx, mcu, box, mode, coupling, source_scl, source_sda, level_scl, level_
 @click.option("--source-mosi-miso", required=False, help="MOSI/MISO source net", metavar="NET")
 @click.option("--source-sck", required=False, help="SCK source net", metavar="NET")
 @click.option("--source-cs", required=False, help="CS source net", metavar="NET")
-@click.option("--level-mosi-miso", type=click.FLOAT, help="MOSI/MISO trigger level")
-@click.option("--level-sck", type=click.FLOAT, help="SCK trigger level")
-@click.option("--level-cs", type=click.FLOAT, help="CS trigger level")
+@click.option("--level-mosi-miso", type=FINITE_FLOAT, help="MOSI/MISO trigger level")
+@click.option("--level-sck", type=FINITE_FLOAT, help="SCK trigger level")
+@click.option("--level-cs", type=FINITE_FLOAT, help="CS trigger level")
 @click.option("--trigger-on", type=click.Choice(("timeout", "cs")), default="cs", help="Trigger condition", show_default=True)
 @click.option("--data", type=HexParamType(), required=False, help="Data value to match (hex)")
 @click.option("--data-width", type=click.IntRange(4, 32), default=8, help="Data width (bits)", show_default=True)
 @click.option("--clk-slope", type=click.Choice(("rising", "falling")), default="rising", help="Clock edge", show_default=True)
 @click.option("--cs-idle", type=click.Choice(("high", "low")), default="high", help="CS idle state", show_default=True)
-@click.option("--timeout", type=click.FLOAT, required=False, help="Timeout value (seconds)")
+@click.option("--timeout", type=FINITE_FLOAT, required=False, help="Timeout value (seconds)")
 def spi(ctx, mcu, box, mode, coupling, source_mosi_miso, source_sck, source_cs,
         level_mosi_miso, level_sck, level_cs, trigger_on, data, data_width, clk_slope, cs_idle, timeout):
     """Set SPI trigger (Rigol only)"""
@@ -792,10 +796,10 @@ def spi(ctx, mcu, box, mode, coupling, source_mosi_miso, source_sck, source_cs,
 @click.option("--mode", default="normal", type=MODE_CHOICES, help="Trigger mode", show_default=True)
 @click.option("--coupling", default="dc", type=COUPLING_CHOICES, help="Coupling mode", show_default=True)
 @click.option("--source", required=False, help="Trigger source", metavar="NET")
-@click.option("--level", type=click.FLOAT, help="Trigger level")
+@click.option("--level", type=FINITE_FLOAT, help="Trigger level")
 @click.option("--trigger-on", type=click.Choice(("positive", "negative", "positive_greater", "negative_greater", "positive_less", "negative_less")), default="positive", help="Trigger condition", show_default=True)
-@click.option("--upper", type=click.FLOAT, required=False, help="Upper pulse width limit (seconds)")
-@click.option("--lower", type=click.FLOAT, required=False, help="Lower pulse width limit (seconds)")
+@click.option("--upper", type=FINITE_FLOAT, required=False, help="Upper pulse width limit (seconds)")
+@click.option("--lower", type=FINITE_FLOAT, required=False, help="Lower pulse width limit (seconds)")
 def pulse(ctx, mcu, box, mode, coupling, source, level, trigger_on, upper, lower):
     """Set pulse width trigger (Rigol only)"""
     box_ip = _resolve_box(ctx, box)
@@ -810,7 +814,7 @@ def pulse(ctx, mcu, box, mode, coupling, source, level, trigger_on, upper, lower
 
 
 @trigger.command()
-@click.argument("seconds", type=click.FloatRange(0.0, 10.0), required=False)
+@click.argument("seconds", type=FiniteFloatRange(0.0, 10.0), required=False)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 def holdoff(ctx, seconds, box):
@@ -962,7 +966,7 @@ def display_xy(ctx, state, box):
 
 @display_group.command("zoom")
 @click.argument("factor")
-@click.option("--center", type=float, default=0.0, show_default=True,
+@click.option("--center", type=FINITE_FLOAT, default=0.0, show_default=True,
               help="Time to zoom around, in seconds from the trigger")
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
@@ -972,7 +976,7 @@ def display_zoom(ctx, factor, center, box):
         zoom = "off"
     else:
         try:
-            zoom = {"factor": float(factor), "center": center}
+            zoom = {"factor": parse_finite(factor), "center": center}
         except ValueError:
             from ...errors import die
             from ... import exit_codes
@@ -1037,8 +1041,8 @@ def cursor(ctx, box, mcu):
 
 
 @cursor.command("time", context_settings={"ignore_unknown_options": True})
-@click.argument("t1", type=float)
-@click.argument("t2", type=float)
+@click.argument("t1", type=FINITE_FLOAT)
+@click.argument("t2", type=FINITE_FLOAT)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
@@ -1063,8 +1067,8 @@ def cursor_time(ctx, t1, t2, box, mcu):
 
 
 @cursor.command("volts", context_settings={"ignore_unknown_options": True})
-@click.argument("v1", type=float)
-@click.argument("v2", type=float)
+@click.argument("v1", type=FINITE_FLOAT)
+@click.argument("v2", type=FINITE_FLOAT)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
@@ -1097,8 +1101,8 @@ def cursor_off(ctx, box, mcu):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
-@click.option("--x", required=False, type=click.FLOAT, help="Cursor A x coordinate")
-@click.option("--y", required=False, type=click.FLOAT, help="Cursor A y coordinate")
+@click.option("--x", required=False, type=FINITE_FLOAT, help="Cursor A x coordinate")
+@click.option("--y", required=False, type=FINITE_FLOAT, help="Cursor A y coordinate")
 def set_a(ctx, box, mcu, x, y):
     """Set cursor A on the instrument display (Rigol only)"""
     box_ip = _resolve_box(ctx, box)
@@ -1115,8 +1119,8 @@ def set_a(ctx, box, mcu, x, y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
-@click.option("--x", required=False, type=click.FLOAT, help="Cursor B x coordinate")
-@click.option("--y", required=False, type=click.FLOAT, help="Cursor B y coordinate")
+@click.option("--x", required=False, type=FINITE_FLOAT, help="Cursor B x coordinate")
+@click.option("--y", required=False, type=FINITE_FLOAT, help="Cursor B y coordinate")
 def set_b(ctx, box, mcu, x, y):
     """Set cursor B on the instrument display (Rigol only)"""
     box_ip = _resolve_box(ctx, box)
@@ -1133,8 +1137,8 @@ def set_b(ctx, box, mcu, x, y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
-@click.option("--x", required=False, type=click.FLOAT, help="Relative x movement (delta)")
-@click.option("--y", required=False, type=click.FLOAT, help="Relative y movement (delta)")
+@click.option("--x", required=False, type=FINITE_FLOAT, help="Relative x movement (delta)")
+@click.option("--y", required=False, type=FINITE_FLOAT, help="Relative y movement (delta)")
 def move_a(ctx, box, mcu, x, y):
     """Move display cursor A by a relative offset (Rigol only)"""
     box_ip = _resolve_box(ctx, box)
@@ -1151,8 +1155,8 @@ def move_a(ctx, box, mcu, x, y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False)
-@click.option("--x", required=False, type=click.FLOAT, help="Relative x movement (delta)")
-@click.option("--y", required=False, type=click.FLOAT, help="Relative y movement (delta)")
+@click.option("--x", required=False, type=FINITE_FLOAT, help="Relative x movement (delta)")
+@click.option("--y", required=False, type=FINITE_FLOAT, help="Relative y movement (delta)")
 def move_b(ctx, box, mcu, x, y):
     """Move display cursor B by a relative offset (Rigol only)"""
     box_ip = _resolve_box(ctx, box)
@@ -1326,7 +1330,7 @@ def _scope_link_note(ctx, gate, box, box_ip: str) -> bool:
               help="Channel to enable: A to D or 1 to 4 (default: the net's own channel, else A)")
 @click.option("--volts-per-div", "-v", type=float, default=1.0, help="Vertical scale in volts per division (default: 1.0V/div)")
 @click.option("--time-per-div", "-t", type=float, default=0.001, help="Horizontal scale in seconds per division (default: 1ms/div)")
-@click.option("--trigger-level", type=float, default=0.0, help="Trigger threshold voltage (default: 0V)")
+@click.option("--trigger-level", type=FINITE_FLOAT, default=0.0, help="Trigger threshold voltage (default: 0V)")
 @click.option("--trigger-slope", type=TRIGGER_SLOPE_CHOICES, default="rising", help="Trigger edge direction (rising, falling, or either)")
 @click.option("--capture-mode", type=CAPTURE_MODE_CHOICES, default="auto", help="Triggering mode (auto, normal, or single)")
 @click.option("--coupling", type=COUPLING_STREAM_CHOICES, default="dc", help="Input coupling type (dc or ac)")
@@ -1575,9 +1579,9 @@ def stream_capture(ctx, box, output, duration, samples, quiet, json_output, verb
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--channel", "-c", type=CHANNEL_CHOICES, help="Channel to configure")
-@click.option("--volts-per-div", "-v", type=float, help="Volts per division")
-@click.option("--time-per-div", "-t", type=float, help="Time per division (seconds)")
-@click.option("--trigger-level", type=float, help="Trigger level (volts)")
+@click.option("--volts-per-div", "-v", type=FINITE_FLOAT, help="Volts per division")
+@click.option("--time-per-div", "-t", type=FINITE_FLOAT, help="Time per division (seconds)")
+@click.option("--trigger-level", type=FINITE_FLOAT, help="Trigger level (volts)")
 @click.option("--trigger-source", type=CHANNEL_CHOICES, help="Trigger source channel")
 @click.option("--trigger-slope", type=TRIGGER_SLOPE_CHOICES, help="Trigger slope")
 @click.option("--capture-mode", type=CAPTURE_MODE_CHOICES, help="Capture mode")

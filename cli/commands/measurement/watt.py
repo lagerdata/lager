@@ -12,6 +12,7 @@ import click
 from ...output import json_flag_default
 from ...context import get_default_net
 from ...core.net_group import NetGroup
+from ...core.param_types import FiniteFloatRange
 from ...core.net_helpers import (
     resolve_box,
     resolve_box_locked,
@@ -123,7 +124,8 @@ def _run_watt(ctx, box, netname, mode, duration, as_json):
 def _read_options(func):
     func = click.option("--box", required=False, help="Lager Box name or IP")(func)
     func = click.option(
-        "--duration", "-d", type=float, default=0.1, show_default=True,
+        "--duration", "-d", type=FiniteFloatRange(min=0, min_open=True),
+        default=0.1, show_default=True,
         help="Averaging window in seconds (longer = lower noise / higher resolution)",
     )(func)
     func = click.option(

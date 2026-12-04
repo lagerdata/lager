@@ -26,6 +26,7 @@ for inspecting script state. ``lager python --console <id>`` connects to it.
 import os
 import sys
 import json
+import math
 import time
 import errno
 import socket
@@ -57,18 +58,23 @@ def _coerce_number(value, fallback):
 
     Keeps fractional-second timeouts working (don't truncate floats to int),
     while a stray string/None can't reach the wait loop's numeric comparison.
+    ``nan`` and infinity also take the fallback: a deadline of ``nan`` never
+    compares as reached, so the pause would block forever.
     """
     if isinstance(value, bool):
         return fallback
-    if isinstance(value, (int, float)):
+    if isinstance(value, int):
         return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else fallback
     try:
         return int(value)
     except (TypeError, ValueError):
         try:
-            return float(value)
+            parsed = float(value)
         except (TypeError, ValueError):
             return fallback
+        return parsed if math.isfinite(parsed) else fallback
 
 
 def _resolve_timeout(timeout):

@@ -7,10 +7,69 @@
     Custom click parameter types for the CLI.
 """
 import collections
+import math
 import os
 import re
 import itertools
 import click
+
+def parse_finite(value) -> float:
+    """
+        ``float(value)``, refusing ``nan`` and ``inf`` with a ValueError.
+
+        ``float()`` accepts both. NaN compares false against every bound, so it
+        slips past any range check written as comparisons, and infinity is no
+        duration, frequency or setpoint. For a site that reports a bad number
+        its own way; click options use ``FiniteFloat`` or ``FiniteFloatRange``.
+    """
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"{value!r} is not a finite number")
+    return parsed
+
+
+def require_finite(value, name=None):
+    """
+        Return ``value`` unchanged, or raise a usage error (exit 2) when it is
+        ``nan`` or infinite. ``None`` passes. ``name`` is the option or argument
+        named in the error, such as ``'--timeout'``.
+    """
+    if value is not None and not math.isfinite(value):
+        raise click.BadParameter(f"{value} is not a finite number.", param_hint=name)
+    return value
+
+
+class FiniteFloat(click.types.FloatParamType):
+    """
+        ``click.FLOAT`` that refuses ``nan`` and ``inf`` as a usage error.
+    """
+
+    def convert(self, value, param, ctx):
+        parsed = super().convert(value, param, ctx)
+        if not math.isfinite(parsed):
+            self.fail(f"{value!r} is not a finite number.", param, ctx)
+        return parsed
+
+    def __repr__(self):
+        return 'FINITE_FLOAT'
+
+
+FINITE_FLOAT = FiniteFloat()
+
+
+class FiniteFloatRange(click.FloatRange):
+    """
+        ``click.FloatRange`` that refuses ``nan`` and ``inf`` as a usage error.
+
+        ``FloatRange`` alone passes ``nan`` through any bounds, and ``inf``
+        through a range with no upper bound. Finite values behave exactly as
+        they do with ``FloatRange``, including ``clamp``.
+    """
+
+    def convert(self, value, param, ctx):
+        parsed = FINITE_FLOAT.convert(value, param, ctx)
+        return super().convert(parsed, param, ctx)
+
 
 class MemoryAddressType(click.ParamType):
     """

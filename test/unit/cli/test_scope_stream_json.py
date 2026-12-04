@@ -172,6 +172,16 @@ class TestCapture:
         assert obj["status"] == "success"
         assert (obj["captures"], obj["total_samples"]) == (2, 10)
 
+    @pytest.mark.parametrize("duration", ["nan", "inf", "0"])
+    def test_a_duration_out_of_range_is_refused_before_the_box(self, duration):
+        # NaN compares false against both bounds, so it once passed the range
+        # check and then crashed on int(nan) when the timeout was computed.
+        result = _run(["pico1", "stream", "capture", "-d", duration],
+                      json_mode=False)
+        assert result.exit_code == 1, result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "Duration must be between" in result.stderr
+
     def test_a_bad_option_on_the_box_is_a_usage_envelope(self, tmp_path):
         result = _run(["pico1", "stream", "capture", "-d", "1",
                        "-o", str(tmp_path / "missing" / "out.csv")])

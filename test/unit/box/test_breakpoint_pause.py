@@ -90,6 +90,17 @@ def test_resolve_timeout_bool_falls_back_to_default(monkeypatch):
     assert bp._resolve_timeout(False) == bp.DEFAULT_TIMEOUT
 
 
+@pytest.mark.parametrize("value", [
+    float("nan"), float("inf"), float("-inf"), "nan", "inf", "-inf", "NaN",
+])
+def test_resolve_timeout_non_finite_falls_back(monkeypatch, value):
+    # A nan deadline never compares as reached, so the pause blocked forever.
+    monkeypatch.delenv("LAGER_BREAKPOINT_TIMEOUT", raising=False)
+    assert bp._resolve_timeout(value) == bp.DEFAULT_TIMEOUT
+    monkeypatch.setenv("LAGER_BREAKPOINT_TIMEOUT", str(value))
+    assert bp._resolve_timeout(None) == bp.DEFAULT_TIMEOUT
+
+
 def test_noop_without_process_id(monkeypatch):
     monkeypatch.delenv("LAGER_PROCESS_ID", raising=False)
     # Must return promptly and not raise even with a long timeout.

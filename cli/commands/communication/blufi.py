@@ -13,6 +13,7 @@ import json
 import click
 
 from ...core.group_usage import LagerGroup
+from ...core.param_types import FINITE_FLOAT
 from ...core.net_helpers import resolve_box_locked, post_box_command
 
 
@@ -48,7 +49,7 @@ def _print_json(value: dict) -> None:
 @blufi.command('scan')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='Total time box will spend scanning for BluFi devices', default=10.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='Total time box will spend scanning for BluFi devices', default=10.0, type=FINITE_FLOAT, show_default=True)
 @click.option('--name-contains', required=False, help='Filter devices to those whose name contains this string')
 def scan(ctx, box, timeout, name_contains):
     """Scan for BluFi-capable BLE devices"""
@@ -84,7 +85,7 @@ def scan(ctx, box, timeout, name_contains):
 @blufi.command('connect')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=FINITE_FLOAT, show_default=True)
 @click.argument('device_name', required=True)
 def connect(ctx, box, timeout, device_name):
     """Connect to a BluFi device and retrieve version and status"""
@@ -111,7 +112,7 @@ def connect(ctx, box, timeout, device_name):
 @blufi.command('provision')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=FINITE_FLOAT, show_default=True)
 @click.option('--ssid', required=True, help='WiFi network SSID to provision')
 @click.option('--password', required=True, help='WiFi network password')
 @click.argument('device_name', required=True)
@@ -139,8 +140,8 @@ def provision(ctx, box, timeout, ssid, password, device_name):
 @blufi.command('wifi-scan')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=click.FLOAT, show_default=True)
-@click.option('--scan-timeout', required=False, help='WiFi scan duration on device in seconds', default=15.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=FINITE_FLOAT, show_default=True)
+@click.option('--scan-timeout', required=False, help='WiFi scan duration on device in seconds', default=15.0, type=FINITE_FLOAT, show_default=True)
 @click.argument('device_name', required=True)
 def wifi_scan(ctx, box, timeout, scan_timeout, device_name):
     """Scan for WiFi networks via a BluFi device"""
@@ -174,7 +175,7 @@ def wifi_scan(ctx, box, timeout, scan_timeout, device_name):
 @blufi.command('status')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=FINITE_FLOAT, show_default=True)
 @click.argument('device_name', required=True)
 def status(ctx, box, timeout, device_name):
     """Get WiFi connection status from a BluFi device"""
@@ -198,7 +199,7 @@ def status(ctx, box, timeout, device_name):
 @blufi.command('version')
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=click.FLOAT, show_default=True)
+@click.option('--timeout', required=False, help='BLE connection timeout in seconds', default=20.0, type=FINITE_FLOAT, show_default=True)
 @click.argument('device_name', required=True)
 def version(ctx, box, timeout, device_name):
     """Get firmware version from a BluFi device"""

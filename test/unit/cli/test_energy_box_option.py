@@ -100,5 +100,20 @@ def test_a_subcommand_box_wins(subcmd):
     assert boxes == [("resolve_box_locked", "LEAF")]
 
 
+@pytest.mark.parametrize("subcmd", ["read", "stats"])
+@pytest.mark.parametrize("duration", ["0", "-10"])
+def test_duration_must_be_positive(subcmd, duration):
+    """A zero or negative window is refused before the box is contacted.
+
+    The box used to take it: a PPK2 net clamps its capture to 0.3 s but
+    divides the requested duration by the sample count, so `read
+    --duration -10` reported a negative energy and charge.
+    """
+    result, boxes = _run(["e1", subcmd, "--duration", duration])
+    assert result.exit_code == 2, result.output
+    assert "--duration" in result.output
+    assert boxes == []
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

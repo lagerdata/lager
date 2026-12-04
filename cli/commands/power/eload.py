@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import math
 
 import click
 from ...output import json_flag_default
@@ -59,6 +60,11 @@ def _validate_eload_value(ctx, mode, value):
     limits = ELOAD_LIMITS.get(mode)
     if not limits:
         return
+
+    if not math.isfinite(value):
+        click.secho(f"Error: {limits['name'].title()} must be a finite number, got {value}",
+                    fg='red', err=True)
+        ctx.exit(1)
 
     if value < limits["min"]:
         click.secho(

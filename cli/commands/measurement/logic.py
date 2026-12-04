@@ -9,6 +9,7 @@ from __future__ import annotations
 import click
 from ...context import get_default_net
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
@@ -311,7 +312,7 @@ COUPLING_CHOICES = click.Choice(('dc', 'ac', 'low_freq_rej', 'high_freq_rej'))
 @click.option('--coupling', default='dc', type=COUPLING_CHOICES, help='Coupling mode', show_default=True)
 @click.option('--source', required=False, help='Trigger source', metavar='NET')
 @click.option('--slope', type=click.Choice(('rising', 'falling', 'both')), help='Trigger slope')
-@click.option('--level', type=click.FLOAT, help='Trigger level')
+@click.option('--level', type=FINITE_FLOAT, help='Trigger level')
 def edge(ctx, mcu, box, mode, coupling, source, slope, level):
     """
     Set edge trigger
@@ -331,10 +332,10 @@ def edge(ctx, mcu, box, mode, coupling, source, slope, level):
 @click.option('--mode', default='normal', type=MODE_CHOICES, help='Trigger mode', show_default=True)
 @click.option('--coupling', default='dc', type=COUPLING_CHOICES, help='Coupling mode', show_default=True)
 @click.option('--source', required=False, help='Trigger source', metavar='NET')
-@click.option('--level', type=click.FLOAT, help='Trigger level')
+@click.option('--level', type=FINITE_FLOAT, help='Trigger level')
 @click.option('--trigger-on', type=click.Choice(('gt', 'lt', 'gtlt')), help='Trigger on')
-@click.option('--upper', type=click.FLOAT, help='upper width')
-@click.option('--lower', type=click.FLOAT, help='lower width')
+@click.option('--upper', type=FINITE_FLOAT, help='upper width')
+@click.option('--lower', type=FINITE_FLOAT, help='lower width')
 def pulse(ctx, mcu, box, mode, coupling, source, level, trigger_on, upper, lower):
     """
     Set pulse trigger
@@ -354,8 +355,8 @@ def pulse(ctx, mcu, box, mode, coupling, source, level, trigger_on, upper, lower
 @click.option('--coupling', default='dc', type=COUPLING_CHOICES, help='Coupling mode', show_default=True)
 @click.option('--source-scl', required=False, help='Trigger source', metavar='NET')
 @click.option('--source-sda', required=False, help='Trigger source', metavar='NET')
-@click.option('--level-scl', type=click.FLOAT, help='Trigger scl level')
-@click.option('--level-sda', type=click.FLOAT, help='Trigger sda level')
+@click.option('--level-scl', type=FINITE_FLOAT, help='Trigger scl level')
+@click.option('--level-sda', type=FINITE_FLOAT, help='Trigger sda level')
 @click.option('--trigger-on', type=click.Choice(('start', 'restart', 'stop', 'nack', 'address', 'data', 'addr_data')), help='Trigger on')
 @click.option('--address', type=click.INT, help='Address value to trigger on in ADDRESS mode')
 @click.option('--addr-width', type=click.Choice(('7', '8', '10')), help='Address width in bits')
@@ -385,7 +386,7 @@ def i2c(ctx, box, mcu, mode, coupling, source_scl, level_scl, source_sda, level_
 @click.option('--mode', default='normal', type=MODE_CHOICES, help='Trigger mode, e.g. Normal, Automatic, or Single Shot', show_default=True)
 @click.option('--coupling', default='dc', type=COUPLING_CHOICES, help='Coupling mode', show_default=True)
 @click.option('--source', required=False, help='Trigger source', metavar='NET')
-@click.option('--level', type=click.FLOAT, help='Trigger level')
+@click.option('--level', type=FINITE_FLOAT, help='Trigger level')
 @click.option('--trigger-on', type=click.Choice(('start', 'error', 'cerror', 'data')), help='Trigger on')
 @click.option('--parity', type=click.Choice(('even', 'odd', 'none')), help='Data trigger parity')
 @click.option('--stop-bits', type=click.Choice(('1', '1.5', '2')), help='Data trigger stop bits')
@@ -427,15 +428,15 @@ def uart(ctx, box, mcu, mode, coupling, source, level, trigger_on, parity, stop_
 @click.option('--source-mosi-miso', required=False, help='Trigger master/slave data source', metavar='NET')
 @click.option('--source-sck', required=False, help='Trigger clock source', metavar='NET')
 @click.option('--source-cs', required=False, help='Trigger chip select source', metavar='NET')
-@click.option('--level-mosi-miso', type=click.FLOAT, help='Trigger mosi/miso level')
-@click.option('--level-sck', type=click.FLOAT, help='Trigger sck level')
-@click.option('--level-cs', type=click.FLOAT, help='Trigger cs level')
+@click.option('--level-mosi-miso', type=FINITE_FLOAT, help='Trigger mosi/miso level')
+@click.option('--level-sck', type=FINITE_FLOAT, help='Trigger sck level')
+@click.option('--level-cs', type=FINITE_FLOAT, help='Trigger cs level')
 @click.option('--data', type=click.INT, help='Trigger data value')
 @click.option('--data-width', type=click.INT, help='Data width in bits')
 @click.option('--clk-slope', type=click.Choice(('positive', 'negative')), help='Slope of clock edge to sample data')
 @click.option('--trigger-on', type=click.Choice(('timeout', 'cs')), help='Trigger on')
 @click.option('--cs-idle', type=click.Choice(('high', 'low')), help='CS Idle type')
-@click.option('--timeout', type=click.FLOAT, help='Timeout length')
+@click.option('--timeout', type=FINITE_FLOAT, help='Timeout length')
 def spi(ctx, box, mcu, mode, coupling, source_mosi_miso, source_sck, source_cs, level_mosi_miso, level_sck, level_cs, data, data_width, clk_slope, trigger_on, cs_idle, timeout):
     """
     Set SPI trigger
@@ -470,8 +471,8 @@ def cursor():
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False, metavar="MCU", help=_MCU_HELP)
-@click.option('--x', required=False, type=click.FLOAT, help='cursor a x coordinate')
-@click.option('--y', required=False, type=click.FLOAT, help='cursor a y coordinate')
+@click.option('--x', required=False, type=FINITE_FLOAT, help='cursor a x coordinate')
+@click.option('--y', required=False, type=FINITE_FLOAT, help='cursor a y coordinate')
 def set_a(ctx, box, mcu, x, y):
     """
         Set cursor a's x position
@@ -487,8 +488,8 @@ def set_a(ctx, box, mcu, x, y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False, metavar="MCU", help=_MCU_HELP)
-@click.option('--x', required=False, type=click.FLOAT, help='cursor b x coordinate')
-@click.option('--y', required=False, type=click.FLOAT, help='cursor b y coordinate')
+@click.option('--x', required=False, type=FINITE_FLOAT, help='cursor b x coordinate')
+@click.option('--y', required=False, type=FINITE_FLOAT, help='cursor b y coordinate')
 def set_b(ctx, box, mcu, x, y):
     """
         Set cursor b's x position
@@ -504,8 +505,8 @@ def set_b(ctx, box, mcu, x, y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False, metavar="MCU", help=_MCU_HELP)
-@click.option('--del-x', required=False, type=click.FLOAT, help='shift a\'s x coordinate')
-@click.option('--del-y', required=False, type=click.FLOAT, help='shift a\'s y coordinate')
+@click.option('--del-x', required=False, type=FINITE_FLOAT, help='shift a\'s x coordinate')
+@click.option('--del-y', required=False, type=FINITE_FLOAT, help='shift a\'s y coordinate')
 def move_a(ctx, box, mcu, del_x, del_y):
     """
         Shift cursor a's  position
@@ -521,8 +522,8 @@ def move_a(ctx, box, mcu, del_x, del_y):
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option("--mcu", required=False, metavar="MCU", help=_MCU_HELP)
-@click.option('--del-x', required=False, type=click.FLOAT, help='shift b\'s x coordinate')
-@click.option('--del-y', required=False, type=click.FLOAT, help='shift b\'s y coordinate')
+@click.option('--del-x', required=False, type=FINITE_FLOAT, help='shift b\'s x coordinate')
+@click.option('--del-y', required=False, type=FINITE_FLOAT, help='shift b\'s y coordinate')
 def move_b(ctx, box, mcu, del_x, del_y):
     """
         Shift cursor b's position

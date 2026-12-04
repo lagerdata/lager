@@ -20,6 +20,7 @@ import click
 from ...output import json_flag_default
 
 from ...core.net_group import NetGroup
+from ...core.param_types import parse_finite
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_helpers import (
     box_command_error,
@@ -219,7 +220,7 @@ def soc(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -242,7 +243,7 @@ def voc(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -265,7 +266,7 @@ def batt_full(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -288,7 +289,7 @@ def batt_empty(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -311,7 +312,7 @@ def capacity(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -337,7 +338,7 @@ def current_limit(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -363,7 +364,7 @@ def ovp(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)
@@ -386,7 +387,7 @@ def ocp(ctx, box, value):
     parsed_value = None
     if value is not None:
         try:
-            parsed_value = float(value)
+            parsed_value = parse_finite(value)
         except ValueError:
             click.secho(f"Error: '{value}' is not a valid number", fg='red', err=True)
             ctx.exit(1)

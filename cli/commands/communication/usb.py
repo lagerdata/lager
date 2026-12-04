@@ -22,6 +22,7 @@ import click
 
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
@@ -255,7 +256,7 @@ def state(ctx, box, as_json):
 @usb.command()
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option(
-    "--off-time", type=float, default=None, metavar="SECONDS",
+    "--off-time", type=FINITE_FLOAT, default=None, metavar="SECONDS",
     help="How long to hold the port unpowered (default 1.0, range 0.5-10). "
          "Too short a time lets a DUT warm-start instead of cold-booting.",
 )
