@@ -1,0 +1,80 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""Guard tools/check_ste.py --update-baseline.
+
+The baseline is rewritten from whatever `scan()` returns after the --only and
+--path filters, so a filtered rewrite used to drop the budget of every file and
+rule outside the filter, and the next full run then failed on those files.
+"""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _load():
+    """Import the tool by path: tools/ is a script directory, not a package."""
+    path = REPO_ROOT / 'tools' / 'check_ste.py'
+    spec = importlib.util.spec_from_file_location('check_ste', path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tool = _load()
+
+BASELINE = {
+    'docs/source/a.mdx': {'modals': 1, 'length': 1},
+    'docs/source/b.mdx': {'tense': 3},
+}
+
+
+@pytest.fixture
+def fake_tree(tmp_path, monkeypatch):
+    baseline = tmp_path / 'ste_baseline.json'
+    baseline.write_text(json.dumps(BASELINE, indent=2, sort_keys=True) + '\n')
+    monkeypatch.setattr(tool, 'BASELINE', baseline)
+
+    def scan():
+        v = tool.Violation
+        return {
+            'docs/source/a.mdx': [v('docs/source/a.mdx', 1, 'modals', 'x'),
+                                  v('docs/source/a.mdx', 2, 'length', 'x')],
+            'docs/source/b.mdx': [v('docs/source/b.mdx', 1, 'tense', 'x'),
+                                  v('docs/source/b.mdx', 2, 'tense', 'x'),
+                                  v('docs/source/b.mdx', 3, 'tense', 'x')],
+        }
+
+    monkeypatch.setattr(tool, 'scan', scan)
+    return baseline
+
+
+def _main(monkeypatch, *args):
+    monkeypatch.setattr(sys, 'argv', ['check_ste.py', *args])
+    return tool.main()
+
+
+@pytest.mark.parametrize('args', [
+    ('--update-baseline', '--path', 'docs/source/a.mdx'),
+    ('--update-baseline', '--only', 'modals'),
+])
+def test_filtered_update_baseline_is_refused_and_keeps_the_file(
+        fake_tree, monkeypatch, args):
+    before = fake_tree.read_text()
+    with pytest.raises(SystemExit) as exc:
+        _main(monkeypatch, *args)
+    assert exc.value.code == 2
+    assert fake_tree.read_text() == before
+
+
+def test_unfiltered_update_baseline_rewrites_from_the_whole_tree(
+        fake_tree, monkeypatch):
+    assert _main(monkeypatch, '--update-baseline') == 0
+    assert json.loads(fake_tree.read_text()) == BASELINE
+    assert _main(monkeypatch) == 0

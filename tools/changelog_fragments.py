@@ -49,7 +49,8 @@ FRAGMENT_DIR = REPO_ROOT / 'changelog.d'
 TYPES = ('added', 'changed', 'deprecated', 'removed', 'fixed', 'security')
 
 NAME = re.compile(r'^[a-z0-9][a-z0-9._-]*\.(' + '|'.join(TYPES) + r')\.md$')
-VERSION = re.compile(r'^\d+\.\d+\.\d+$')
+VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
+DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 UNRELEASED = '## [Unreleased]'
 
 # Files in changelog.d/ that are not fragments.
@@ -164,8 +165,15 @@ def cmd_preview() -> int:
 
 
 def cmd_assemble(version: str, date: str) -> int:
-    if not VERSION.match(version):
+    if not VERSION.fullmatch(version):
         print(f'FAIL: version must be X.Y.Z, got {version!r}', file=sys.stderr)
+        return 1
+    try:
+        valid_date = bool(DATE.fullmatch(date)) and bool(datetime.date.fromisoformat(date))
+    except ValueError:
+        valid_date = False
+    if not valid_date:
+        print(f'FAIL: --date must be YYYY-MM-DD, got {date!r}', file=sys.stderr)
         return 1
     if cmd_check() != 0:
         return 1

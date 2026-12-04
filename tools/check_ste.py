@@ -569,6 +569,11 @@ def main() -> int:
     parser.add_argument('--list-files', action='store_true',
                         help='print the files in scope, one per line, and exit')
     args = parser.parse_args()
+    # The baseline is rewritten from the filtered scan, so a filtered rewrite
+    # drops the budget of every file and rule outside the filter.
+    if args.update_baseline and (args.only or args.path):
+        parser.error('--update-baseline rewrites the whole baseline; '
+                     'run it without --only or --path')
 
     # Batch conversions run mechanical sweeps (`sed -i` over a term). Deriving
     # the file list from `grep -rl` instead of from here is how the first sweep

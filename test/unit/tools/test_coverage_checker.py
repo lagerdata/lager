@@ -354,6 +354,27 @@ def test_an_anchored_file_rule_matches_only_that_file():
     assert not _covered('source/getting-started/STYLE.md', '/STYLE.md')
 
 
+def test_an_anchored_glob_does_not_cross_a_directory():
+    """A `*` in an anchored rule matches within one path component.
+
+    `/*.md` means the Markdown files in docs/ itself. Matched as one string,
+    `*` also matched `/`, so the rule excluded every .md under docs/ and the
+    unlisted check stayed green for all of them.
+    """
+    assert _covered('STYLE.md', '/*.md')
+    assert not _covered('source/getting-started/install.md', '/*.md')
+    assert _covered('source/notes.mdx', '/source/*.mdx')
+    assert not _covered('source/reference/cli/overview.mdx', '/source/*.mdx')
+
+
+def test_an_anchored_double_star_is_not_understood():
+    """`**` crosses directories under gitignore rules; matching it one component
+    at a time would cover only some depths. Reported as not covering, so the
+    page is named for review instead of half-exempted."""
+    assert not _covered('source/a/b/notes.md', '/source/**/*.md')
+    assert not _covered('source/a/notes.md', '/source/**/*.md')
+
+
 def test_the_shipped_rules_exclude_the_notes_and_nothing_else():
     from tools.check_docs import mintignore_patterns
     rules = mintignore_patterns()

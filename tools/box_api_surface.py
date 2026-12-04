@@ -25,7 +25,10 @@ any checkout without the box's dependencies.
 
 An action name is any string the handler compares `action` with (`==`, `!=`,
 `in`, `not in`), including the strings in a module-level table it compares against
-or indexes with `action`, and those of a module function it hands `action` to.
+or indexes with `action`, and those of any function in the same module it calls,
+whatever it passes: a helper often takes the request body and reads the action
+from it itself. A local assigned from `<body>.get("action")` or `<body>["action"]`
+counts as `action`, whatever its name.
 
 WHAT IS NOT
 -----------
@@ -110,8 +113,28 @@ def _module_functions(tree: ast.Module) -> Dict[str, ast.FunctionDef]:
     return {s.name: s for s in tree.body if isinstance(s, ast.FunctionDef)}
 
 
-def _is_action(node: ast.AST) -> bool:
-    return isinstance(node, ast.Name) and node.id == "action"
+def _reads_action_key(node: ast.AST) -> bool:
+    """`<x>.get("action", ...)` or `<x>["action"]`."""
+    if isinstance(node, ast.Call):
+        return (isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+                and bool(node.args) and _const_str(node.args[0]) == "action")
+    if isinstance(node, ast.Subscript):
+        return _const_str(node.slice) == "action"
+    return False
+
+
+def _dispatch_vars(func: ast.FunctionDef) -> Set[str]:
+    """`action`, and each local `func` assigns from the body's "action" key."""
+    names = {"action"}
+    for node in ast.walk(func):
+        targets: Sequence[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            targets = [node.target]
+        if targets and _reads_action_key(node.value):
+            names |= {t.id for t in targets if isinstance(t, ast.Name)}
+    return names
 
 
 def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
@@ -121,6 +144,10 @@ def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
     seen = set() if seen is None else seen
     seen.add(func.name)
     names: Set[str] = set()
+    dispatch = _dispatch_vars(func)
+
+    def _is_action(node: ast.AST) -> bool:
+        return isinstance(node, ast.Name) and node.id in dispatch
 
     def collection(node: ast.AST) -> Set[str]:
         if isinstance(node, ast.Name):
@@ -144,10 +171,10 @@ def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
             if (isinstance(callee, ast.Attribute) and callee.attr == "get"
                     and node.args and _is_action(node.args[0])):
                 names |= collection(callee.value)
-            # helper(..., action, ...) defined in the same module
+            # helper(...) defined in the same module, whatever it is passed:
+            # it may be handed `action`, or the body it reads the action from
             elif (isinstance(callee, ast.Name) and callee.id in functions
-                    and callee.id not in seen
-                    and any(_is_action(a) for a in node.args)):
+                    and callee.id not in seen):
                 names |= _action_names(functions[callee.id], tables, functions, seen)
     return names
 

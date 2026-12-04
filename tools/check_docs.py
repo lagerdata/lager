@@ -221,8 +221,16 @@ def _covered_by(rel, pattern):
     if anchored:
         # fnmatch, not Path.match: Path.match anchors at the RIGHT, so
         # `/STYLE.md` would also match source/getting-started/STYLE.md, which
-        # is the opposite of what a leading slash asks for.
-        return fnmatch.fnmatchcase(text, pattern)
+        # is the opposite of what a leading slash asks for. Matched one path
+        # component at a time: fnmatch's `*` also matches `/`, so `/*.md`
+        # matched the whole tree, not only the files in docs/ itself.
+        # `**` crosses directories in .mintignore (gitignore rules), which a
+        # per-component match cannot express: treat it as not understood.
+        if '**' in pattern:
+            return False
+        parts, pattern_parts = text.split('/'), pattern.split('/')
+        return len(parts) == len(pattern_parts) and all(
+            fnmatch.fnmatchcase(part, pat) for part, pat in zip(parts, pattern_parts))
     return text == pattern or rel.match(pattern)
 
 

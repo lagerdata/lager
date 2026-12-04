@@ -16,7 +16,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 ignore_file="$here/pip_audit_ignore.txt"
 
 args=()
-while IFS= read -r raw; do
+# `|| [ -n "$raw" ]` keeps a last line that has no trailing newline: `read`
+# returns non-zero on it, and the ID on that line would be dropped silently.
+while IFS= read -r raw || [ -n "$raw" ]; do
     line=${raw%%#*}
     line=$(echo "$line" | tr -d '[:space:]')
     [ -n "$line" ] && args+=(--ignore-vuln "$line")

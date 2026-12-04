@@ -32,7 +32,10 @@ wolf gets muted, and a muted watchdog is the state this one was already in.
 """
 
 import importlib.util
+import json
 import pathlib
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -349,3 +352,28 @@ class TestStaleScheduledQuery:
         assert warnings == []
         problems = bsc.check_schedule(sched, now=NOW, cron=CRON)
         assert any("old" in p for p in problems), problems
+
+
+class TestACrashIsNotReadAsHealthy:
+    """bench-watchdog.yml reads exit 1 as "problems found, see problems.txt"
+    and anything above 1 as "the check could not run". An uncaught exception
+    also exits 1 but writes no problems file, so the step passed green with
+    nothing checked."""
+
+    def _run(self, tmp_path, all_runs_text):
+        (tmp_path / "runs.json").write_text(all_runs_text)
+        (tmp_path / "scheduled.json").write_text("[]")
+        return subprocess.run(
+            [sys.executable, str(TOOL), "runs.json", "scheduled.json"],
+            cwd=tmp_path, capture_output=True, text=True, timeout=30,
+        )
+
+    def test_a_run_with_no_timestamp_exits_above_one(self, tmp_path):
+        res = self._run(tmp_path, json.dumps([{"event": "schedule"}]))
+        assert res.returncode == 2, res.stdout + res.stderr
+        assert "no creation timestamp" in res.stderr
+        assert not (tmp_path / "problems.txt").exists()
+
+    def test_unparseable_run_history_exits_above_one(self, tmp_path):
+        res = self._run(tmp_path, "not json")
+        assert res.returncode == 2, res.stdout + res.stderr

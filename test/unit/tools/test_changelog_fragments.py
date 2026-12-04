@@ -103,6 +103,16 @@ class TestCheck:
         repo('x.fixed.md', '- An entry.\n<<<<<<< HEAD\n- Other.\n')
         assert tool.main(['--check']) == 1
 
+    def test_a_bare_conflict_separator_fails(self, repo):
+        repo('x.fixed.md', '- An entry.\n=======\n- Other.\n')
+        assert tool.main(['--check']) == 1
+
+    def test_an_entry_after_a_one_line_comment_fails(self, repo):
+        """A comment that closes on its own line must not hide what follows."""
+        repo.changelog.write_text(EMPTY.replace(
+            '## [1.0.0]', '<!-- note -->\n- Written in the old place.\n\n## [1.0.0]'))
+        assert tool.main(['--check']) == 1
+
     def test_an_entry_written_into_unreleased_fails(self, repo):
         repo.changelog.write_text(EMPTY.replace(
             '## [1.0.0]', '### Fixed\n\n- Written in the old place.\n\n## [1.0.0]'))
@@ -155,6 +165,23 @@ class TestAssemble:
     def test_refuses_a_bad_version(self, repo):
         repo('x.fixed.md', '- Fix.\n')
         assert tool.main(['--assemble', 'v1.1']) == 1
+
+    def test_refuses_a_version_with_a_trailing_newline(self, repo):
+        # `$` matches before a final newline, so '1.1.0\n' passed the check and
+        # split the version heading across two lines.
+        repo('x.fixed.md', '- Fix.\n')
+        before = repo.changelog.read_text()
+        assert tool.main(['--assemble', '1.1.0\n', '--date', '2026-02-02']) == 1
+        assert repo.changelog.read_text() == before
+        assert (repo.dir / 'x.fixed.md').exists()
+
+    @pytest.mark.parametrize('date', ['tomorrow', '2026-13-01', '2026-2-2', '02/02/2026'])
+    def test_refuses_a_date_that_is_not_yyyy_mm_dd(self, repo, date):
+        repo('x.fixed.md', '- Fix.\n')
+        before = repo.changelog.read_text()
+        assert tool.main(['--assemble', '1.1.0', '--date', date]) == 1
+        assert repo.changelog.read_text() == before
+        assert (repo.dir / 'x.fixed.md').exists()
 
     def test_refuses_when_check_fails(self, repo):
         repo('x.bugfix.md', '- Fix.\n')

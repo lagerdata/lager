@@ -131,6 +131,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from datetime import datetime, timedelta, timezone
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -430,4 +431,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # bench-watchdog.yml reads exit 1 as "problems found, see problems.txt"
+    # and anything above 1 as "the check could not run". An uncaught exception
+    # exits 1 and writes no problems file, so a crash passed the step green.
+    try:
+        sys.exit(main())
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)
