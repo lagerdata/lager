@@ -642,6 +642,12 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
                 if not data.get('name') or not data.get('role') or not data.get('instrument'):
                     self.send_error_response(400, 'name, role, and instrument are required')
                     return
+                # Same save-time refusal as PUT /nets/<name> on the Flask app.
+                from ..http_handlers.nets_handler import _ftdi_gpio_acbus_error
+                error = _ftdi_gpio_acbus_error(data)
+                if error:
+                    self.send_error_response(400, error)
+                    return
                 try:
                     with open('/etc/lager/saved_nets.json', 'r') as f:
                         nets = json.load(f)
