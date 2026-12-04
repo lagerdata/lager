@@ -115,7 +115,10 @@ def test_two_agreeing_reads_are_not_enough_on_their_own(suite, monkeypatch):
 
     suite._wait_for_regulation(psu, 5.0)
 
-    assert psu.reads >= suite._CURRENT_STABLE_READS
+    # The 0.42 pair is not a settle, so the count starts over at the first 0.0
+    # (read 3) and needs _CURRENT_STABLE_READS agreeing reads from there. A
+    # lower bound alone lets a helper that settles one read early pass.
+    assert psu.reads == 2 + suite._CURRENT_STABLE_READS
 
 
 def test_a_steady_load_settles_and_is_left_for_the_caller_to_judge(suite, monkeypatch):
@@ -140,10 +143,20 @@ def test_a_reading_that_pauses_then_moves_restarts_the_count(suite, monkeypatch)
     """Credit earned before a step must not carry across it."""
     monkeypatch.setattr(suite.time, "sleep", lambda _s: None)
     # Agrees twice, steps, agrees twice, steps again, then finally settles.
-    psu = FakePsu([0.30, 0.30, 0.20, 0.20, 0.10, 0.0, 0.0, 0.0, 0.0])
+    script = [0.30, 0.30, 0.20, 0.20, 0.10, 0.0, 0.0, 0.0, 0.0]
+    psu = FakePsu(script)
 
     suite._wait_for_regulation(psu, 5.0)
 
+    # FakePsu reads 0.0 once its script runs out, so the value after the call
+    # cannot tell a restarted count from one that kept the earlier credit.
+    # The read count can: with the reset, the four agreeing reads are the last
+    # four (reads 6-9); carrying the two earlier agreements over would return
+    # at read 7, two reads into the final plateau.
+    assert psu.reads == len(script), (
+        "settled before four consecutive agreeing reads after the last step -- "
+        "agreement from before a step was carried across it"
+    )
     assert psu.current() == 0.0
 
 

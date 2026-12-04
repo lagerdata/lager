@@ -82,6 +82,14 @@ def test_resolve_timeout_coercion(monkeypatch):
     assert bp._resolve_timeout(0) == 0                          # 0 (block-forever) preserved
 
 
+def test_resolve_timeout_bool_falls_back_to_default(monkeypatch):
+    # bool is an int subclass: True would otherwise become a 1 s timeout and
+    # False would mean "block forever".
+    monkeypatch.delenv("LAGER_BREAKPOINT_TIMEOUT", raising=False)
+    assert bp._resolve_timeout(True) == bp.DEFAULT_TIMEOUT
+    assert bp._resolve_timeout(False) == bp.DEFAULT_TIMEOUT
+
+
 def test_noop_without_process_id(monkeypatch):
     monkeypatch.delenv("LAGER_PROCESS_ID", raising=False)
     # Must return promptly and not raise even with a long timeout.

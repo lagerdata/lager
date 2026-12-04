@@ -67,6 +67,32 @@ class TestBlufiCRC:
         b = BlufiCRC.calcCRC(0, b"\xff")
         assert a != b
 
+    def test_known_check_value(self):
+        """Pin the algorithm itself, not just self-consistency: BluFi frames
+        carry ESP-IDF's crc16_be (poly 0x1021, init/xorout 0xFFFF, i.e.
+        CRC-16/GENIBUS), whose catalogue check value for "123456789" is
+        0xD64E. Every other CRC test here compares calcCRC to itself, so a
+        wrong table entry or dropped inversion would still pass them."""
+        assert BlufiCRC.calcCRC(0, b"123456789") == 0xD64E
+        chained = BlufiCRC.calcCRC(BlufiCRC.calcCRC(0, b"1234"), b"56789")
+        assert chained == 0xD64E
+
+    def test_every_table_entry_matches_bitwise_crc(self):
+        """One byte from seed 0 indexes the table at 0xFF ^ byte, so the 256
+        single-byte inputs reach every entry; check each against the
+        bit-by-bit form of the same CRC."""
+        def bitwise(data):
+            crc = 0xFFFF
+            for byte in data:
+                crc ^= byte << 8
+                for _ in range(8):
+                    crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+                    crc &= 0xFFFF
+            return crc ^ 0xFFFF
+
+        for byte in range(256):
+            assert BlufiCRC.calcCRC(0, bytes([byte])) == bitwise(bytes([byte])), hex(byte)
+
 
 # ============================= AES =========================================
 

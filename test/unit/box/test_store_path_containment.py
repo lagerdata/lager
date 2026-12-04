@@ -20,6 +20,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 from unittest.mock import MagicMock
 
 
@@ -123,7 +124,15 @@ class DeviceLockPathsStayInTheLockDir(unittest.TestCase):
     """The slug makes escape impossible; the check pins where locks land."""
 
     def setUp(self):
+        # A private temp root, so the parent listed by the last test holds
+        # only this test's files and not whatever else is using /tmp.
+        self._root = tempfile.mkdtemp(prefix='lager_lock_test_')
+        self.addCleanup(shutil.rmtree, self._root, ignore_errors=True)
+        patcher = mock.patch('tempfile.gettempdir', return_value=self._root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.mgr = DeviceLockManager(lock_subdir='lager_test_locks')
+        self.assertEqual(os.path.dirname(self.mgr.lock_dir), self._root)
 
     def tearDown(self):
         shutil.rmtree(self.mgr.lock_dir, ignore_errors=True)

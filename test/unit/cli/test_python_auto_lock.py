@@ -69,11 +69,12 @@ class TestAutoLockRelease:
     def test_noop_when_no_lock_active(self):
         # release_box_lock is lazily imported inside _auto_lock_release, so
         # patch it at its real home (cli.box_storage) and assert it's not
-        # called when there's no active lock state.
-        with mock.patch('cli.box_storage.release_box_lock', side_effect=AssertionError(
-            'release_box_lock should NOT be called when no lock is active'
-        )):
+        # called when there's no active lock state. _auto_lock_release swallows
+        # any exception from release_box_lock, so a raising side_effect would
+        # be silenced; check the recorded calls instead.
+        with mock.patch('cli.box_storage.release_box_lock') as rb:
             cli_python._auto_lock_release('nothing-active')
+        rb.assert_not_called()
 
     def test_releases_once(self):
         cli_python._AUTO_LOCK_STATE.update({
