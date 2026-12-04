@@ -146,21 +146,40 @@ def remove_binary(name: str) -> dict:
     return {'success': True, 'name': name}
 
 
+def _real_download_roots():
+    """The allowed download roots that are real directories, fully resolved.
+
+    The roots live under world-writable /tmp and are created on first use, so
+    another account can create one first as a symlink to a directory of its
+    choosing. A root that is itself a symlink is skipped. Its parent is still
+    resolved, so a root under a symlinked /tmp (macOS) matches.
+    """
+    roots = []
+    for root in ALLOWED_DOWNLOAD_ROOTS:
+        if os.path.islink(root):
+            continue
+        parent, name = os.path.split(os.path.normpath(root))
+        roots.append(os.path.join(os.path.realpath(parent), name))
+    return roots
+
+
 def resolve_download_path(filename: str) -> Tuple[str, int]:
     """Validate a /download-file target; return (abs_path, size).
 
     Raises StoreError(403) outside the allowlist, (404) if missing, and
     (400) for non-file paths.
     """
-    # Resolve to an absolute path first — eliminates all traversal sequences
+    # Resolve to a canonical path first — eliminates all traversal sequences
     # including '..' components and absolute paths at sensitive locations.
-    abs_filename = os.path.abspath(filename)
+    # realpath, not abspath: a symlink placed under an allowed root must be
+    # judged by where it points, or it reads any file the server can open.
+    abs_filename = os.path.realpath(filename)
 
     # Allowlist check: the resolved path must reside under a permitted root.
     # The os.sep suffix prevents /tmp/lager-output-evil matching /tmp/lager-output.
     if not any(
-        abs_filename == root or abs_filename.startswith(root + os.sep)
-        for root in ALLOWED_DOWNLOAD_ROOTS
+        abs_filename == real_root or abs_filename.startswith(real_root + os.sep)
+        for real_root in _real_download_roots()
     ):
         raise StoreError(403, 'Access to this path is not permitted')
 
