@@ -9,7 +9,8 @@ Provides digital I/O operations for the FT232H USB-to-MPSSE adapter
 
 Pin naming follows the FT232H convention:
 - ADBUS pins: AD0-AD7 (numbers 0-7)
-- ACBUS pins: AC0-AC7 (numbers 8-15)
+- ACBUS pins: AC0-AC7 (numbers 8-15) parse, but are refused: the
+  GpioAsyncController this driver uses is 8 bits wide.
 
 NOTE: The FT232H's GPIO mode claims the entire FTDI interface.
 It cannot be shared simultaneously with I2C or SPI on the same device.
@@ -63,7 +64,13 @@ def _debug(msg: str) -> None:
 # Maximum retries for USB disconnect recovery
 MAX_USB_RETRIES = 3
 
-# Named pin mapping: AD0-AD7 -> 0-7, AC0-AC7 -> 8-15
+# Bits the GPIO driver can drive: ADBUS0-7. pyftdi's GpioAsyncController is 8
+# bits wide, so the ACBUS (bits 8-15 on the FT232H/FT2232H) is out of reach.
+ADBUS_WIDTH = 8
+
+# Named pin mapping: AD0-AD7 -> 0-7, AC0-AC7 -> 8-15. The AC names still
+# parse, so a net on one gets the ACBUS refusal in _check_pin_width and the
+# power-up check can name the pin, but no AC pin can be driven.
 _PIN_NAMES = {}
 for _i in range(8):
     _PIN_NAMES[f"AD{_i}"] = _i
@@ -81,6 +88,36 @@ HOLD_LATENCY = 77
 _PROBE_TIMEOUT_MS = 1000
 
 _hold_safe_ftdi_cls = None
+
+
+def _acbus_error(bit: int) -> Optional[str]:
+    """Why bit *bit* cannot be a gpio net, or None for an ADBUS bit.
+
+    The ACBUS exists on the FT232H/FT2232H, but GpioAsyncController is 8 bits
+    wide: a write raises "Invalid output value", a direction change raises
+    "Invalid direction mask", and configure() drops the bit.
+    """
+    if bit < ADBUS_WIDTH:
+        return None
+    return (
+        f"FTDI ACBUS pin AC{bit - ADBUS_WIDTH} (bit {bit}) cannot be a gpio "
+        f"net: lager drives FTDI GPIO in asynchronous bitbang mode, which "
+        f"reaches ADBUS AD0-AD7 (bits 0-7) only. Move the net to an AD pin."
+    )
+
+
+def acbus_pin_error(pin) -> Optional[str]:
+    """The ACBUS refusal for a gpio net on *pin*, or None.
+
+    The same message the driver raises at construction, for the box's net
+    save to refuse the record before it is written. A pin that does not
+    parse returns None: that is the driver's error to give, at use.
+    """
+    try:
+        bit = FT232HGPIO._parse_pin(pin)
+    except GPIOBackendError:
+        return None
+    return _acbus_error(bit)
 
 
 def _hold_safe_ftdi():
@@ -179,9 +216,11 @@ class FT232HGPIO(GPIOBase):
     Provides GPIO operations on ADBUS (AD0-AD7) pins.
 
     Pin naming:
-    - Integer: 0-7 (AD0-AD7), 8-15 (AC0-AC7)
-    - String numeric: "4", "12"
-    - String named: "AD0"-"AD7", "AC0"-"AC7"
+    - Integer: 0-7 (AD0-AD7)
+    - String numeric: "4", "7"
+    - String named: "AD0"-"AD7"
+
+    ACBUS pins (8-15, "AC0"-"AC7") parse but are refused at construction.
     """
 
     # Callers can test for this to tell a driver that keeps output levels
@@ -217,8 +256,8 @@ class FT232HGPIO(GPIOBase):
 
         Args:
             name: Human-readable name for this GPIO net
-            pin: Pin identifier (0-15, "AD0"-"AD7", "AC0"-"AC7"). Bits 8-15
-                are ACBUS and exist on the FT232H/FT2232H only.
+            pin: Pin identifier (0-7 or "AD0"-"AD7"). ACBUS pins (8-15,
+                "AC0"-"AC7") are refused: see ``_check_pin_width``.
             serial: USB serial number string (for multi-device setups).
                     If None, uses the first available matching device.
             pid: USB PID from the net's VISA address, selecting the part
@@ -243,7 +282,7 @@ class FT232HGPIO(GPIOBase):
                f"interface={self._interface}")
 
     def _check_pin_width(self) -> None:
-        """Refuse an ACBUS pin on a part whose channels are 8 bits wide.
+        """Refuse an ACBUS pin: absent on the FT4232H, unreachable elsewhere.
 
         The FT4232H has no ACBUS: bits 8-15 are not "unused there", they do
         not exist. Configuring one would set a direction bit the device
@@ -256,11 +295,18 @@ class FT232HGPIO(GPIOBase):
                 f"'{self._pin_num}' does not exist. ACBUS pins (8-15) are "
                 f"available on the FT232H and FT2232H only."
             )
+        error = _acbus_error(self._pin_num)
+        if error:
+            raise GPIOBackendError(error)
 
     @staticmethod
     def _parse_pin(pin: int | str) -> int:
         """
         Parse a pin identifier to a bit number (0-15).
+
+        ACBUS identifiers (8-15, "AC0"-"AC7") still parse, so that
+        ``_check_pin_width`` and the power-up check can name the pin in their
+        refusal; the error texts here advertise only what a gpio net accepts.
 
         Args:
             pin: Integer 0-15, string "0"-"15", or named "AD0"-"AD7"/"AC0"-"AC7"
@@ -276,8 +322,8 @@ class FT232HGPIO(GPIOBase):
             if 0 <= pin <= 15:
                 return pin
             raise GPIOBackendError(
-                f"Invalid FT232H pin number {pin}. Valid range: 0-15 "
-                f"(0-7 for AD0-AD7, 8-15 for AC0-AC7)."
+                f"Invalid FT232H pin number {pin}. A gpio net takes "
+                f"0-7 (AD0-AD7)."
             )
 
         # String
@@ -290,8 +336,8 @@ class FT232HGPIO(GPIOBase):
                 if 0 <= num <= 15:
                     return num
                 raise GPIOBackendError(
-                    f"Invalid FT232H pin number {num}. Valid range: 0-15 "
-                    f"(0-7 for AD0-AD7, 8-15 for AC0-AC7)."
+                    f"Invalid FT232H pin number {num}. A gpio net takes "
+                    f"0-7 (AD0-AD7)."
                 )
             except ValueError:
                 pass
@@ -302,7 +348,7 @@ class FT232HGPIO(GPIOBase):
                 return _PIN_NAMES[upper]
 
             raise GPIOBackendError(
-                f"Invalid FT232H pin '{pin}'. Use 0-15, 'AD0'-'AD7', or 'AC0'-'AC7'."
+                f"Invalid FT232H pin '{pin}'. Use 0-7 or 'AD0'-'AD7'."
             )
 
         raise GPIOBackendError(

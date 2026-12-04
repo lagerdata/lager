@@ -126,6 +126,28 @@ def _ud_pin_span_error(data):
     return None
 
 
+def _ftdi_gpio_acbus_error(data):
+    """Refuse an FTDI gpio net on an ACBUS pin (AC0-AC7), or return None.
+
+    The FTDI GPIO driver refuses these at construction, so without this a
+    record written straight to the box saved cleanly and failed at first use.
+    The rule and its message belong to the driver; this only asks the gpio
+    dispatcher whether the record would reach that driver.
+    """
+    if str(data.get("role", "")).lower() != "gpio":
+        return None
+    from ..exceptions import GPIOBackendError
+    from ..io.gpio.dispatcher import _dispatcher
+    from ..io.gpio.ft232h_gpio import FT232HGPIO, acbus_pin_error
+    try:
+        driver = _dispatcher._choose_driver(data.get("instrument"))
+    except GPIOBackendError:
+        return None  # not a gpio instrument this check knows; not its call
+    if driver is not FT232HGPIO:
+        return None
+    return acbus_pin_error(data.get("pin"))
+
+
 def _on_off(enabled):
     """The on/off slot of a brief: ``?`` when the instrument did not say.
 
@@ -1646,7 +1668,7 @@ def register_nets_routes(app: Flask) -> None:
         if not data.get('name') or not data.get('role') or not data.get('instrument'):
             return jsonify({'error': 'name, role, and instrument are required'}), 400
 
-        error = _ud_pin_span_error(data)
+        error = _ud_pin_span_error(data) or _ftdi_gpio_acbus_error(data)
         if error:
             return jsonify({'error': error}), 400
         if data.get('power_up') is not None:
