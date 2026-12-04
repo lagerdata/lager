@@ -9,6 +9,7 @@ This module handles power supply monitoring and control:
 - WebSocket namespace /supply for real-time monitoring and control
 """
 import logging
+import math
 import threading
 import time
 from flask import Flask, request, jsonify
@@ -19,7 +20,7 @@ from lager.exceptions import SupplyBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
 from .battery import _device_error_message
-
+from .request_body import NOT_OBJECT, json_object_body, params_object
 from .state import (
     active_supply_sessions,
     active_supply_sessions_lock,
@@ -78,6 +79,22 @@ def _protection_error(ovp, ocp, limits):
         return f"OVP {ovp}V exceeds the channel's OVP maximum {limits['ovp_max']}V"
     if ocp is not None and limits['ocp_max'] > 0 and ocp > limits['ocp_max']:
         return f"OCP {ocp}A exceeds the channel's OCP maximum {limits['ocp_max']}A"
+    return None
+
+
+def _numeric_param_error(params):
+    """The refusal for a value/ocp/ovp that is not a finite number, or None.
+
+    NaN compares False against every limit, so without this it skipped the
+    hardware-limit checks and reached the driver; a string or list made those
+    comparisons raise TypeError, which surfaced as a 500.
+    """
+    for key in ('value', 'ocp', 'ovp'):
+        v = params.get(key)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return f"'{key}' must be a finite number, got {v!r}"
     return None
 
 
@@ -162,13 +179,19 @@ def register_supply_routes(app: Flask) -> None:
         — so HTTP-only clients can render a live view by polling.
         """
         try:
-            data = request.get_json()
+            data, error = json_object_body()
+            if error is None:
+                params, error = params_object(data)
+            if error is not None:
+                return jsonify({'success': False, 'error': error}), 400
             netname = data.get('netname')
             action = data.get('action')
-            params = data.get('params', {})
 
             if not netname or not action:
                 return jsonify({'success': False, 'error': 'netname and action are required'}), 400
+            numeric_error = _numeric_param_error(params)
+            if numeric_error:
+                return jsonify({'success': False, 'error': numeric_error}), 400
 
             # Cross-role conflict check: if a battery TUI is currently
             # monitoring the same physical Keithley, refuse with a clear
@@ -679,9 +702,15 @@ def register_supply_socketio(socketio: SocketIO) -> None:
         }
         """
         try:
+            if not isinstance(data, dict):
+                emit('supply_command_response', {'success': False, 'error': NOT_OBJECT})
+                return
+            params, error = params_object(data)
+            if error is not None:
+                emit('supply_command_response', {'success': False, 'error': error})
+                return
             netname = data.get('netname')
             action = data.get('action')
-            params = data.get('params', {})
 
             if not netname:
                 emit('supply_command_response', {'success': False, 'error': 'netname is required'})
@@ -689,6 +718,13 @@ def register_supply_socketio(socketio: SocketIO) -> None:
 
             if not action:
                 emit('supply_command_response', {'success': False, 'error': 'action is required'})
+                return
+
+            # The same refusal as the HTTP route: NaN compares False against
+            # every limit below, and a string makes the comparison raise.
+            numeric_error = _numeric_param_error(params)
+            if numeric_error:
+                emit('supply_command_response', {'success': False, 'error': numeric_error})
                 return
 
             import threading as thread_module

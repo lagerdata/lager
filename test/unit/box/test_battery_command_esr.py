@@ -119,6 +119,34 @@ class BatteryEsrCommandTest(unittest.TestCase):
             'error': 'ESR offset out of range (must be -100 to 100 ohm)',
         })
 
+    # ---- request shape: a client error is a 400, never a 500 -----------
+
+    def _raw(self, data):
+        return self.client.post('/battery/command', data=data,
+                                content_type='application/json')
+
+    def test_malformed_body_is_400(self):
+        resp = self._raw('{bad')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json(), {
+            'success': False, 'error': 'Request body is not valid JSON'})
+
+    def test_non_object_body_is_400(self):
+        for body in ('null', '["batt1"]', '"batt1"', '1'):
+            resp = self._raw(body)
+            self.assertEqual(resp.status_code, 400, body)
+            self.assertEqual(resp.get_json()['error'],
+                             'Request body must be a JSON object', body)
+
+    def test_non_object_params_is_400(self):
+        for params in ([0.5], '0.5', 0.5):
+            resp = self.client.post('/battery/command', json={
+                'netname': 'batt1', 'action': 'set_esr', 'params': params})
+            self.assertEqual(resp.status_code, 400, params)
+            self.assertEqual(resp.get_json()['error'],
+                             'params must be a JSON object')
+        self.battery.set_esr.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

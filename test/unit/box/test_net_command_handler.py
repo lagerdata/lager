@@ -803,6 +803,18 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self._DeviceMock.assert_not_called()
 
+    def test_arm_move_zero_timeout_is_400_not_the_default(self):
+        # 0 used to fall through `or 15.0` and run a 15 s move.
+        for action, params in (("move", {"x": 0, "y": 300, "z": 0}),
+                               ("move_by", {"dz": 5})):
+            dev = MagicMock()
+            r, dev = self._run({"netname": "arm1", "action": action,
+                                "params": dict(params, timeout=0)}, dev)
+            self.assertEqual(r.status_code, 400, action)
+            self.assertIn("greater than 0", r.get_json()["error"])
+            dev.move.assert_not_called()
+            dev.move_by.assert_not_called()
+
     def test_arm_move_timeout_at_cap_is_accepted(self):
         dev = MagicMock()
         dev.move.return_value = [0.0, 300.0, 0.0]

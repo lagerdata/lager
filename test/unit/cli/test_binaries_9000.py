@@ -127,6 +127,84 @@ class TestBinariesRemove:
         assert "removed" in result.output
 
 
+class _TextResp:
+    """A non-JSON error body, as a proxy or a crashed handler sends."""
+
+    def __init__(self, status_code, text):
+        self.status_code = status_code
+        self.text = text
+
+    def json(self):
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+
+class TestBinariesNonJsonError:
+    def test_add_shows_status_and_body(self, tmp_path, resolved_box):
+        binary = tmp_path / "tool"
+        binary.write_bytes(b"x")
+
+        with patch.object(binaries_mod.requests, "post",
+                          return_value=_TextResp(502, "Bad Gateway")):
+            result = CliRunner().invoke(
+                binaries_mod.binaries,
+                ["add", str(binary), "--box", "mybox", "--yes"])
+
+        assert result.exit_code == 1
+        assert "HTTP 502: Bad Gateway" in result.output
+        assert "Expecting value" not in result.output
+
+    def test_remove_shows_status_and_body(self, resolved_box):
+        listing = _Resp(200, {"binaries": [{"name": "tool_a"}]})
+        with patch.object(binaries_mod.requests, "get", return_value=listing), \
+             patch.object(binaries_mod.requests, "post",
+                          return_value=_TextResp(500, "Internal Server Error")):
+            result = CliRunner().invoke(
+                binaries_mod.binaries, ["remove", "tool_a", "--box", "mybox", "--yes"])
+
+        assert result.exit_code == 1
+        assert "HTTP 500: Internal Server Error" in result.output
+        assert "Expecting value" not in result.output
+
+    def test_non_object_json_error_shows_status_and_body(self, tmp_path,
+                                                         resolved_box):
+        # A JSON list has no .get(); the raw reply is shown instead.
+        binary = tmp_path / "tool"
+        binary.write_bytes(b"x")
+        reply = _Resp(500, ["boom"])
+
+        with patch.object(binaries_mod.requests, "post", return_value=reply):
+            result = CliRunner().invoke(
+                binaries_mod.binaries,
+                ["add", str(binary), "--box", "mybox", "--yes"])
+        assert result.exit_code == 1
+        assert "HTTP 500: ['boom']" in result.output
+
+        listing = _Resp(200, {"binaries": [{"name": "tool_a"}]})
+        with patch.object(binaries_mod.requests, "get", return_value=listing), \
+             patch.object(binaries_mod.requests, "post", return_value=reply):
+            result = CliRunner().invoke(
+                binaries_mod.binaries, ["remove", "tool_a", "--box", "mybox", "--yes"])
+        assert result.exit_code == 1
+        assert "HTTP 500: ['boom']" in result.output
+
+    def test_list_shows_status_and_body(self, resolved_box):
+        for reply in (_TextResp(502, "Bad Gateway"), _Resp(502, ["boom"])):
+            with patch.object(binaries_mod.requests, "get", return_value=reply):
+                result = CliRunner().invoke(
+                    binaries_mod.binaries, ["list", "--box", "mybox"])
+            assert result.exit_code != 0
+            assert "listing binaries failed: HTTP 502: " in result.output
+            assert "has no attribute" not in result.output
+
+    def test_list_404_without_a_body_is_not_supported(self, resolved_box):
+        for reply in (_TextResp(404, ""), _Resp(404, {})):
+            with patch.object(binaries_mod.requests, "get", return_value=reply):
+                result = CliRunner().invoke(
+                    binaries_mod.binaries, ["list", "--box", "mybox"])
+            assert result.exit_code != 0
+            assert "does not serve the binaries list" in result.output
+
+
 class TestDirectHTTPDownloadFile:
     def test_download_file_targets_9000(self):
         session_mod = importlib.import_module("cli.context.session")

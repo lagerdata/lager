@@ -19,6 +19,7 @@ from lager.dispatchers.helpers import resolve_net_proxy
 from lager.exceptions import BatteryBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
+from .request_body import json_object_body, params_object
 from .state import (
     active_battery_sessions,
     active_battery_sessions_lock,
@@ -145,10 +146,13 @@ def register_battery_routes(app: Flask) -> None:
         by polling.
         """
         try:
-            data = request.get_json()
+            data, error = json_object_body()
+            if error is None:
+                params, error = params_object(data)
+            if error is not None:
+                return jsonify({'success': False, 'error': error}), 400
             netname = data.get('netname')
             action = data.get('action')
-            params = data.get('params', {})
 
             if not netname or not action:
                 return jsonify({'success': False, 'error': 'netname and action are required'}), 400

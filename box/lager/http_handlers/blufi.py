@@ -26,7 +26,7 @@ import logging
 import os
 import time
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify
 
 from lager.http_handlers.ble import (
     BleSessionConflict,
@@ -34,6 +34,11 @@ from lager.http_handlers.ble import (
     bt_adapter_lock,
     require_no_ble_session,
     run_bleak,
+)
+from lager.http_handlers.request_body import (
+    NOT_OBJECT,
+    json_object_body,
+    params_object,
 )
 
 logger = logging.getLogger(__name__)
@@ -367,9 +372,15 @@ def handle_command(data):
     (``lager.host.ble_rpc``) for a container whose Bluetooth is on the host.
     """
     try:
-        data = data if isinstance(data, dict) else {}
+        # None is an empty body (the host agent passes get_json(silent=True)).
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            return {"success": False, "error": NOT_OBJECT}, 400
+        params, error = params_object(data)
+        if error is not None:
+            return {"success": False, "error": error}, 400
         action = data.get("action")
-        params = data.get("params") or {}
 
         if action not in _VALID_ACTIONS:
             return {
@@ -414,11 +425,9 @@ def register_blufi_routes(app: Flask) -> None:
                         | "status" | "version" | "set_mode" | "custom_data",
               "params": { "device_name": ..., ... } }
         """
-        try:
-            data = request.get_json() or {}
-        except Exception as e:
-            logger.exception("[HTTP] /blufi/command unexpected error")
-            return jsonify({"success": False, "error": str(e)}), 500
+        data, error = json_object_body()
+        if error is not None:
+            return jsonify({"success": False, "error": error}), 400
         if os.environ.get("LAGER_HOSTLINK") == "1":
             # No Bluetooth in this container; the host agent has the adapter.
             from lager.hostlink import ble_proxy

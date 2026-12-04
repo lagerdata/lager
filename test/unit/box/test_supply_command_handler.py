@@ -18,7 +18,7 @@ import os
 import sys
 import types
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 
 def _make_module(name: str) -> types.ModuleType:
@@ -336,6 +336,147 @@ class SupplyCommandHandlerTest(unittest.TestCase):
         resp = self._post('warp_drive')
         self.assertEqual(resp.status_code, 400)
         self.assertIn('Unknown action', resp.get_json()['error'])
+
+    # ---- request validation -------------------------------------------
+
+    def _post_raw(self, body):
+        return self.client.post('/supply/command', data=body,
+                                content_type='application/json')
+
+    def test_nan_setpoint_does_not_slip_past_the_limit(self):
+        # NaN compares False against every limit, so it skipped the
+        # "exceeds hardware limit" check and reached the driver.
+        for action in ('voltage', 'current', 'ocp', 'ovp'):
+            resp = self._post_raw(
+                '{"netname": "supply1", "action": "%s",'
+                ' "params": {"value": NaN}}' % action)
+            self.assertEqual(resp.status_code, 400, action)
+            self.assertFalse(resp.get_json()['success'])
+        self.assertEqual(self.supply.calls, [])
+
+    def test_nan_protection_limit_rejected(self):
+        resp = self._post_raw(
+            '{"netname": "supply1", "action": "voltage",'
+            ' "params": {"value": 3.3, "ovp": NaN}}')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(self.supply.calls, [])
+
+    def test_non_numeric_value_is_400_not_500(self):
+        for value in ('5', True, [1], {'v': 1}):
+            resp = self._post('voltage', {'value': value})
+            self.assertEqual(resp.status_code, 400, value)
+            self.assertIn('value', resp.get_json()['error'])
+        self.assertEqual(self.supply.calls, [])
+
+    def test_malformed_body_is_400_not_500(self):
+        for body in ('{bad', 'not json'):
+            resp = self._post_raw(body)
+            self.assertEqual(resp.status_code, 400, body)
+            self.assertEqual(resp.get_json(), {
+                'success': False, 'error': 'Request body is not valid JSON'})
+
+    def test_non_object_body_is_400_not_500(self):
+        for body in ('null', '[1]', '"voltage"', '42'):
+            resp = self._post_raw(body)
+            self.assertEqual(resp.status_code, 400, body)
+            self.assertEqual(resp.get_json()['error'],
+                             'Request body must be a JSON object', body)
+
+    def test_non_object_params_is_400_not_500(self):
+        for params in ([3.3], '3.3', 3.3):
+            resp = self.client.post('/supply/command', json={
+                'netname': 'supply1', 'action': 'voltage', 'params': params,
+            })
+            self.assertEqual(resp.status_code, 400, params)
+            self.assertEqual(resp.get_json()['error'],
+                             'params must be a JSON object')
+        self.assertEqual(self.supply.calls, [])
+
+    def test_integer_value_still_accepted(self):
+        resp = self._post('voltage', {'value': 5})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.supply.named('voltage')[0][2]['value'], 5)
+
+
+class _FakeSocketIO:
+    """Captures the handlers register_supply_socketio defines."""
+
+    def __init__(self):
+        self.handlers = {}
+
+    def on(self, event, namespace=None):
+        def register(fn):
+            self.handlers[event] = fn
+            return fn
+        return register
+
+    def __getattr__(self, name):
+        return MagicMock()
+
+
+class SupplySocketCommandTest(unittest.TestCase):
+    """The Socket.IO supply_command path refuses what the HTTP route does."""
+
+    SID = 'sid-test'
+
+    def setUp(self):
+        sio = _FakeSocketIO()
+        supply_handler.register_supply_socketio(sio)
+        self.handle = sio.handlers['supply_command']
+        self.supply = FakeSupply()
+        self.app = Flask(__name__)
+        with supply_handler.active_supply_sessions_lock:
+            supply_handler.active_supply_sessions[self.SID] = {
+                'supply': self.supply, 'channel': 1,
+                'limits': {'voltage_max': 32.0, 'current_max': 5.0,
+                           'ovp_max': 35.2, 'ocp_max': 5.5},
+            }
+        self.addCleanup(self._drop_session)
+        self.emit = MagicMock()
+        self._emit_patch = patch.object(supply_handler, 'emit', self.emit)
+        self._emit_patch.start()
+        self.addCleanup(self._emit_patch.stop)
+
+    def _drop_session(self):
+        with supply_handler.active_supply_sessions_lock:
+            supply_handler.active_supply_sessions.pop(self.SID, None)
+
+    def _send(self, data):
+        self.emit.reset_mock()
+        with self.app.test_request_context('/'):
+            from flask import request
+            request.sid = self.SID
+            self.handle(data)
+        self.assertEqual(self.emit.call_count, 1)
+        event, payload = self.emit.call_args.args
+        self.assertEqual(event, 'supply_command_response')
+        return payload
+
+    def test_nan_and_non_numeric_values_are_refused(self):
+        for action in ('voltage', 'current', 'ocp', 'ovp'):
+            for value in (float('nan'), float('inf'), '5', [1], True):
+                reply = self._send({'netname': 'supply1', 'action': action,
+                                    'params': {'value': value}})
+                self.assertFalse(reply['success'], (action, value))
+                self.assertIn("'value' must be a finite number",
+                              reply['error'])
+        self.assertEqual(self.supply.calls, [])
+
+    def test_non_object_data_and_params_are_refused(self):
+        reply = self._send(['supply1', 'voltage'])
+        self.assertEqual(reply, {'success': False,
+                                 'error': 'Request body must be a JSON object'})
+        reply = self._send({'netname': 'supply1', 'action': 'voltage',
+                            'params': [3.3]})
+        self.assertEqual(reply, {'success': False,
+                                 'error': 'params must be a JSON object'})
+        self.assertEqual(self.supply.calls, [])
+
+    def test_finite_value_still_set(self):
+        reply = self._send({'netname': 'supply1', 'action': 'voltage',
+                            'params': {'value': 3.3}})
+        self.assertTrue(reply['success'], reply)
+        self.assertEqual(self.supply.named('voltage')[0][2]['value'], 3.3)
 
 
 def _bare(driver_class, **attrs):

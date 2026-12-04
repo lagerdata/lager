@@ -343,6 +343,45 @@ class DfuRouteTests(unittest.TestCase):
     def tearDown(self):
         self._which.stop()
 
+    def test_body_not_an_object_is_400(self):
+        resp = self.client.post('/usb/dfu', json=['list'])
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(resp.get_json()['success'])
+
+    def test_command_body_not_an_object_is_400(self):
+        resp = self.client.post('/usb/command', json=['usb1', 'state'])
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(resp.get_json()['success'])
+
+    def _raw(self, route, data):
+        return self.client.post(route, data=data,
+                                content_type='application/json')
+
+    def test_malformed_body_is_400(self):
+        for route in ('/usb/dfu', '/usb/command'):
+            resp = self._raw(route, '{bad')
+            self.assertEqual(resp.status_code, 400, route)
+            self.assertEqual(resp.get_json(), {
+                'success': False, 'error': 'Request body is not valid JSON'})
+
+    def test_non_object_body_message(self):
+        for route in ('/usb/dfu', '/usb/command'):
+            for body in ('null', '"list"', '7'):
+                resp = self._raw(route, body)
+                self.assertEqual(resp.status_code, 400, (route, body))
+                self.assertEqual(resp.get_json()['error'],
+                                 'Request body must be a JSON object')
+
+    def test_non_object_params_is_400(self):
+        with patch.object(usb_handler, '_run_dfu_util') as run:
+            for params in (['x'], 'x', 3):
+                resp = self.client.post(
+                    '/usb/dfu', json={'action': 'list', 'params': params})
+                self.assertEqual(resp.status_code, 400, params)
+                self.assertEqual(resp.get_json()['error'],
+                                 'params must be a JSON object')
+        run.assert_not_called()
+
     def test_list_parses_devices(self):
         with patch.object(
             usb_handler, '_run_dfu_util',

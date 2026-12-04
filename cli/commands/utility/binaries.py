@@ -30,6 +30,21 @@ def _format_size(size_bytes):
     return f"{size_bytes:.1f} TB"
 
 
+def _error_text(response):
+    """The box's error message, or the raw body when it is not a JSON object.
+
+    A proxy or a crashed handler answers with HTML or plain text; parsing that
+    as JSON used to replace the box's answer with a JSON decode error.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict) and payload.get('error'):
+        return payload['error']
+    return f"HTTP {response.status_code}: {(response.text or '').strip()}"
+
+
 @click.group(cls=LagerGroup, invoke_without_command=True)
 @click.pass_context
 def binaries(ctx):
@@ -137,7 +152,7 @@ def add(ctx, binary_path, box, name, yes):
                 click.secho("Note: A first-time setup needs a container restart.", fg='yellow')
                 click.echo("Run: lager update --box " + box)
         else:
-            error_msg = response.json().get('error', response.text)
+            error_msg = _error_text(response)
             click.secho(f"Error uploading binary: {error_msg}", fg='red', err=True)
             ctx.exit(1)
 
@@ -222,11 +237,8 @@ def list_binaries(ctx, box):
                 click.echo("Run: lager update --box " + box)
 
         else:
-            try:
-                error_msg = response.json().get('error', response.text)
-            except ValueError:
-                error_msg = response.text
-            if response.status_code == 404 and not error_msg.strip('{} '):
+            error_msg = _error_text(response)
+            if response.status_code == 404 and not (response.text or '').strip('{} \n'):
                 die("this box image does not serve the binaries list; update the box.",
                     exit_code=exit_codes.NOT_SUPPORTED, fixes=[f"lager update --box {box}"])
             die(f"listing binaries failed: {error_msg}")
@@ -307,7 +319,7 @@ def remove(ctx, binary_name, box, yes):
         if response.status_code == 200:
             click.secho(f"Binary '{binary_name}' removed from {box}", fg='green')
         else:
-            error_msg = response.json().get('error', response.text)
+            error_msg = _error_text(response)
             click.secho(f"Error removing binary: {error_msg}", fg='red', err=True)
             ctx.exit(1)
 

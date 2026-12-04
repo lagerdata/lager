@@ -843,7 +843,9 @@ def _arm(netname, role, action, params):
         # Refused here, before any device call: a wait past the cap would
         # outlive hardware_service's 30 s call deadline, which restarts the
         # service and every instrument on it (see arm_hs.MAX_MOVE_TIMEOUT_S).
-        timeout = validate_move_timeout(params.get("timeout") or 15.0)
+        # An explicit 0 is a value to refuse, not a request for the default.
+        timeout = params.get("timeout")
+        timeout = validate_move_timeout(15.0 if timeout is None else timeout)
         dev = _proxy(netname, role, timeout=timeout + 15.0)
         if action == "move":
             for key in ("x", "y", "z"):
