@@ -22,6 +22,7 @@ import types
 import unittest
 from unittest import mock
 
+from lager.exceptions import GPIOBackendError
 from lager.io.gpio.ft232h_gpio import FT232HGPIO, HOLD_LATENCY
 from lager.io.gpio.power_up import PowerUpError, backend_for
 from lager.io.gpio.power_up import ftdi as pu
@@ -170,9 +171,11 @@ class ApplyTests(_Fixture):
 class RefusalTests(_Fixture):
 
     def test_an_acbus_pin_is_refused(self):
-        self.add('AC', 'AC2')
-        with self.assertRaises(PowerUpError):
-            self.run_backend('plan', [{'name': 'AC', 'power_up': 'low'}])
+        # The driver refuses an ACBUS gpio net outright, so no plan reaches it.
+        with self.assertRaises(GPIOBackendError):
+            self.add('AC', 'AC2')
+        problem = backend_for('FTDI_FT232H').validate({'name': 'AC', 'pin': 'AC2'})
+        self.assertIn('ACBUS', problem)
 
     def test_a_non_ftdi_driver_is_refused(self):
         self.drivers['X'] = mock.MagicMock()

@@ -172,6 +172,59 @@ class SetPowerUpTests(_Fixture):
         self.assertEqual(self.record('PUMP')['power_up'], 'high')
 
 
+class WholeRecordFtdiAcbusTests(_Fixture):
+    """``PUT /nets/<name>`` refuses an FTDI gpio net on an ACBUS pin.
+
+    The driver refuses AC0-AC7 at construction, so without a save-time
+    check a record written straight to the box saved and failed at use.
+    """
+
+    def _put(self, name, **fields):
+        rec = {"name": name, "role": "gpio", "instrument": "FTDI_FT232H",
+               "address": "USB0::0x0403::0x6014::FT1::INSTR"}
+        rec.update(fields)
+        return self.client.put(f'/nets/{name}', json=rec)
+
+    def _names(self):
+        with open(self.path, encoding='utf-8') as f:
+            return [n.get('name') for n in json.load(f)]
+
+    def test_acbus_pins_are_refused_with_the_driver_message(self):
+        from lager.io.gpio.ft232h_gpio import FT232HGPIO
+        for pin in ("AC2", "ac2", 10, "10"):
+            res = self._put('NEW_AC', pin=pin)
+            self.assertEqual(res.status_code, 400, pin)
+            err = res.get_json()['error']
+            self.assertIn('AC2 (bit 10)', err)
+            self.assertIn('AD0-AD7', err)
+            # The same text the driver raises at use.
+            with self.assertRaises(Exception) as ctx:
+                FT232HGPIO('NEW_AC', pin)
+            self.assertIn(err, str(ctx.exception))
+        self.assertNotIn('NEW_AC', self._names())
+
+    def test_ft2232h_acbus_is_refused_too(self):
+        res = self._put('NEW_AC', pin="AC0", instrument="FTDI_FT2232H",
+                        address="USB0::0x0403::0x6010::FT2::INSTR")
+        self.assertEqual(res.status_code, 400)
+        self.assertNotIn('NEW_AC', self._names())
+
+    def test_adbus_pins_and_other_roles_still_save(self):
+        for pin in (4, "7", "AD5"):
+            res = self._put('NEW_AD', pin=pin)
+            self.assertEqual(res.status_code, 200, (pin, res.get_json()))
+        # Not a gpio net, or not an FTDI one: not this check's call.
+        res = self._put('NEW_SPI', role="spi", pin=10)
+        self.assertEqual(res.status_code, 200, res.get_json())
+        res = self.client.put('/nets/NEW_T7', json={
+            "name": "NEW_T7", "role": "gpio", "instrument": "LabJack_T7",
+            "address": T7, "pin": 10})
+        self.assertEqual(res.status_code, 200, res.get_json())
+        # An unparseable pin is the driver's error to give at use.
+        res = self._put('NEW_BAD', pin="ZZ9")
+        self.assertEqual(res.status_code, 200, res.get_json())
+
+
 class ApplyTests(_Fixture):
     def _post(self, body, run):
         calls = []

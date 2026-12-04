@@ -337,7 +337,10 @@ CHANNEL_MAPS: Dict[str, Dict[str, List[str]]] = {
     "FTDI_FT232H": {
         "spi": ["SPI0"],
         "i2c": ["I2C0"],
-        "gpio": ["4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"],
+        # ADBUS only. The ACBUS (8-15) exists on this part, but the GPIO
+        # driver's GpioAsyncController is 8 bits wide and cannot drive it,
+        # so offering 8-15 created nets that failed at first use.
+        "gpio": ["4", "5", "6", "7"],
         "debug": ["DEVICE_TYPE"],
         # UART channels are filled in at scan time from the actual tty
         # device path (``/dev/ttyUSB<N>``); the scanner replaces this list
@@ -348,7 +351,7 @@ CHANNEL_MAPS: Dict[str, Dict[str, List[str]]] = {
     "FTDI_FT2232H": {
         "spi": ["SPI0"],
         "i2c": ["I2C0"],
-        "gpio": ["4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"],
+        "gpio": ["4", "5", "6", "7"],  # ADBUS only; see FTDI_FT232H
         # Multi-channel: DEVICE_TYPE@A and DEVICE_TYPE@B are both placeholders
         # that the CLI/TUI prompts replace with a real MCU name; the suffix
         # tells the OpenOCD backend which interface to bind to.
@@ -371,10 +374,9 @@ CHANNEL_MAPS: Dict[str, Dict[str, List[str]]] = {
         # two roles (``ftdi_url.validate_interface(require_mpsse=True)``).
         "spi": ["SPI0"],
         "i2c": ["I2C0"],
-        # 0-7, not the FT2232H's 4-15, and the difference is real on both
-        # ends. The FT4232H has no ACBUS, so bits 8-15 do not exist. And its
-        # GPIO runs as asynchronous bitbang rather than MPSSE, so AD0-AD3 are
-        # not reserved for clock/data the way the sibling entry assumes —
+        # 0-7, not the FT2232H's 4-7. The FT4232H has no ACBUS, so bits 8-15
+        # do not exist. And its GPIO runs as asynchronous bitbang rather than
+        # MPSSE, so AD0-AD3 are not reserved for clock/data the way the sibling entry assumes —
         # which is what makes C and D usable as GPIO despite having no MPSSE.
         "gpio": ["0", "1", "2", "3", "4", "5", "6", "7"],
     },

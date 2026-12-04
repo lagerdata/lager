@@ -1513,6 +1513,24 @@ def _is_ftdi_acbus(pin) -> bool:
         return False
 
 
+# FTDI gpio nets drive ADBUS only. The box's GPIO driver uses pyftdi's
+# GpioAsyncController, which is 8 bits wide, so an ACBUS net (AC0-AC7) used
+# to save fine and then fail at its first read or write. The box refuses it
+# too (box/lager/io/gpio/ft232h_gpio.py); checking here moves that refusal to
+# save time, also against a box whose scanner still offers pins 8-15.
+_FTDI_INSTRUMENT_RE = re.compile(r"(ft232h|ft2232h|ft4232h|ftdi)", re.IGNORECASE)
+
+
+def _ftdi_gpio_acbus_problem(role, instrument, pin) -> Optional[str]:
+    """Why a ``role`` net on ``pin`` of ``instrument`` cannot be saved, or None."""
+    if role != "gpio" or not _FTDI_INSTRUMENT_RE.search(str(instrument or "")):
+        return None
+    if not _is_ftdi_acbus(pin):
+        return None
+    return (f"Pin '{pin}' is an FTDI ACBUS pin (AC0-AC7). Lager cannot drive "
+            "ACBUS pins as gpio. Use an ADBUS pin (AD0-AD7).")
+
+
 def _power_up_family(instrument) -> Optional[str]:
     """The power-up backend name for ``instrument``, or None."""
     text = str(instrument or "")
@@ -1879,6 +1897,11 @@ def add_cmd(ctx, name, role, channel, address, box, jlink_script, openocd_config
                     f"'{other_name}' ({other_role}).",
                     fg="yellow", err=True,
                 )
+
+    # ─────────── FTDI ACBUS gpio ───────────
+    acbus_problem = _ftdi_gpio_acbus_problem(role, instrument, channel)
+    if acbus_problem:
+        raise LagerError(acbus_problem)
 
     # ─────────── FTDI channel (--interface) ───────────
     ftdi_params = _ftdi_interface_params(role, instrument, interface)
@@ -2344,6 +2367,9 @@ def create_all_cmd(ctx: click.Context, box: str | None, yes: bool) -> None:
             else:
                 channels = expand_channels(channels)
             for ch in channels:
+                # A box whose scanner still offers FTDI ACBUS gpio pins.
+                if _ftdi_gpio_acbus_problem(role, instr, ch):
+                    continue
                 # Special handling for UART devices:
                 # For UART, the 'channels' list contains USB serial numbers
                 # We store: instrument=device_name, chan=port, pin=usb_serial
@@ -2908,6 +2934,10 @@ def create_batch_cmd(ctx: click.Context, json_file, box: str | None) -> None:
         if uart_device_path:
             normalized_net["device_path"] = net_data["channel"]
 
+        acbus_problem = _ftdi_gpio_acbus_problem(batch_role, instrument,
+                                                 net_data["channel"])
+        if acbus_problem:
+            channel_errors.append(f"{label}: {acbus_problem}")
         try:
             pin_label, params = _batch_record_params(net_data, batch_role, instrument)
         except LagerError as exc:

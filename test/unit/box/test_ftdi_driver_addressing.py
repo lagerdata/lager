@@ -9,7 +9,8 @@ interface is usable:
 * the GPIO state cache was keyed ``serial:pin``, so AD0 on channel A and AD0
   on channel B of one chip shared an entry and clobbered each other between
   CLI invocations;
-* ACBUS pins (8-15) were accepted on any part, but the FT4232H has no ACBUS.
+* ACBUS pins (8-15) were accepted on any part, but the FT4232H has no ACBUS,
+  and the 8-bit GpioAsyncController cannot drive them on the others.
 
 Every driver is constructed directly -- no pyftdi, no hardware. ``_build_url``
 and ``_get_cache_key`` are pure.
@@ -124,12 +125,32 @@ class PinWidthTests(unittest.TestCase):
             FT232HGPIO('g', 'AC0', serial='FT4', pid=FT4232H)
         self.assertIn('ACBUS', str(ctx.exception))
 
-    def test_acbus_pin_still_accepted_on_the_ft232h(self):
-        self.assertEqual(FT232HGPIO('g', 'AC0')._pin_num, 8)
+    def test_acbus_pin_rejected_on_the_ft232h_and_ft2232h(self):
+        """The ACBUS exists there, but GpioAsyncController is 8 bits wide:
+        a write raised pyftdi's "Invalid output value" at first use."""
+        for pid in (FT232H, FT2232H):
+            for pin in ('AC0', 'AC7', 8, '15', 'ac3'):
+                with self.subTest(pid=pid, pin=pin):
+                    with self.assertRaises(GPIOBackendError) as ctx:
+                        FT232HGPIO('g', pin, serial='FT2', pid=pid)
+                    self.assertIn('ACBUS', str(ctx.exception))
+                    self.assertIn('AD0-AD7', str(ctx.exception))
 
-    def test_acbus_pin_still_accepted_on_the_ft2232h(self):
-        self.assertEqual(
-            FT232HGPIO('g', 'AC7', serial='FT2', pid=FT2232H)._pin_num, 15)
+    def test_acbus_names_still_parse(self):
+        """The power-up check names an ACBUS pin from the parse."""
+        self.assertEqual(FT232HGPIO._parse_pin('AC0'), 8)
+        self.assertEqual(FT232HGPIO._parse_pin('AC7'), 15)
+
+    def test_bad_pin_errors_advertise_adbus_only(self):
+        """A pin that does not parse is told the pins a gpio net accepts."""
+        for pin in (16, '16', -1, 'XY3', 'AC8'):
+            with self.subTest(pin=pin):
+                with self.assertRaises(GPIOBackendError) as ctx:
+                    FT232HGPIO._parse_pin(pin)
+                msg = str(ctx.exception)
+                self.assertIn('AD0', msg)
+                self.assertNotIn('AC0', msg)
+                self.assertNotIn('0-15', msg)
 
     def test_adbus_pins_fine_everywhere(self):
         for pid in (FT232H, FT2232H, FT4232H):

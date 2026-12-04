@@ -217,7 +217,7 @@ for i in range(10):
 | LabJack T7 | FIO0-FIO7, EIO0-EIO7, CIO0-CIO3 | 3.3V |
 | LabJack U3 | FIO4-FIO7, EIO0-EIO7, CIO0-CIO3 | |
 | MCC USB-202 | DIO0-DIO7 | 5V TTL |
-| FTDI FT232H / FT2232H | `4`-`15` (AD4-AD7, AC0-AC7; 12 pins per channel) | 3.3V |
+| FTDI FT232H / FT2232H | `4`-`7` (AD4-AD7; 4 pins per channel) | 3.3V |
 | FTDI FT4232H | 8 pins per channel | 3.3V |
 | Total Phase Aardvark | `SCL`, `SDA`, `MISO`, `SCK`, `MOSI`, `SS` (bits 0-5) | 3.3V |
 | YKUSH3 hub | `1`, `2`, `3` | Not verified |
@@ -259,7 +259,7 @@ An FTDI net takes its channel from `params.interface` on the net record, accepti
 | FT2232H | 2 (A, B) | A, B |
 | FT4232H | 4 (A-D) | A-D |
 
-GPIO runs as asynchronous bitbang and needs no MPSSE engine, so every channel the part has is usable. Note the pin width differs: the FT232H and FT2232H offer pins `4`-`15` (AD4-AD7 and AC0-AC7, 12 pins), while each FT4232H channel is 8 pins wide. `AD0`-`AD3` are not offered as `gpio` pins.
+GPIO runs as asynchronous bitbang and needs no MPSSE engine, so every channel the part has is usable. Note the pin width differs: the FT232H and FT2232H offer pins `4`-`7` (AD4-AD7), while each FT4232H channel is 8 pins wide. `AD0`-`AD3` are not offered as `gpio` pins. The ACBUS pins `AC0`-`AC7` (8-15) are not available as `gpio` pins, because the GPIO driver can drive only the 8 ADBUS pins. A net on an ACBUS pin raises `GPIOBackendError`.
 
 See [Nets](/source/reference/cli/nets) for how channels are assigned across net
 types on one chip.
