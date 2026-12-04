@@ -118,7 +118,8 @@ def gpo(ctx, box, netname, level, hold, as_json):
             "Note: --hold is a no-op over the HTTP path. The output level "
             "persists after this command returns (hardware_service keeps the "
             "device session open); there is no hold-then-release-on-exit "
-            "behavior anymore."
+            "behavior anymore.",
+            err=True,
         )
 
 

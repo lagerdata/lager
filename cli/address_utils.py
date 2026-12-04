@@ -28,8 +28,10 @@ import re
 
 # RFC 1123 label: 1-63 chars, alphanumeric and hyphens, no leading/trailing
 # hyphen. Allow single-character labels (e.g. ``a.example.com``).
+# Matched with fullmatch: `$` also matches before a trailing newline, which let
+# a label such as "box\n" through.
 _HOSTNAME_LABEL_RE = re.compile(
-    r"^[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$"
+    r"[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
 )
 
 # User-facing cheatsheet printed after a validation failure. Single source of
@@ -92,7 +94,7 @@ def validate_ip_or_hostname(value: str | None) -> str:
             raise ValueError(
                 f"'{addr}' has an empty label (consecutive dots or a leading/trailing dot)"
             )
-        if not _HOSTNAME_LABEL_RE.match(label):
+        if not _HOSTNAME_LABEL_RE.fullmatch(label):
             raise ValueError(
                 f"'{addr}' contains an invalid hostname label '{label}' "
                 "(labels must be 1-63 alphanumeric or hyphen characters, "

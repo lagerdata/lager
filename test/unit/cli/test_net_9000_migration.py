@@ -587,6 +587,15 @@ class TestRoleSpecificOutput:
             ["NET1", "toggle", "--box", "b"], value=0)
         assert "GPIO 'NET1' toggled to LOW" in result.output
 
+    def test_gpo_hold_json_stdout_is_one_json_object(self):
+        # The --hold note goes to stderr, so --json stdout stays parseable.
+        result, _ = _invoke_output(
+            "cli.commands.measurement.gpo", "gpo",
+            ["NET1", "high", "--hold", "--json", "--box", "b"], value=1)
+        assert json.loads(result.stdout) == {
+            "netname": "NET1", "value": 1, "level": "HIGH", "toggled": False}
+        assert "--hold" in result.stderr
+
     def test_thermocouple_prints_temperature(self):
         result, _ = _invoke_output(
             "cli.commands.measurement.thermocouple", "thermocouple",

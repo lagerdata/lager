@@ -205,6 +205,23 @@ class SizeLimitExceeded(RuntimeError):
     """
 
 
+def _find_venvs(top):
+    """Absolute paths of the Python virtual envs (dirs holding pyvenv.cfg) under top."""
+    return {
+        os.path.abspath(dirpath)
+        for (dirpath, dirnames, filenames) in os.walk(top, onerror=handle_error, followlinks=True)
+        if 'pyvenv.cfg' in filenames
+    }
+
+
+def _keep_dirs(dirpath, dirnames, venvs):
+    """The subdirectories of dirpath to descend into: not .git (or .git*), not a virtual env."""
+    return [
+        d for d in dirnames
+        if not d.startswith('.git') and os.path.abspath(os.path.join(dirpath, d)) not in venvs
+    ]
+
+
 def zip_dir(root, extra_files, max_content_size=math.inf, include_dirs=None, manifest=None):
     """
         Zip a directory into memory
@@ -225,20 +242,15 @@ def zip_dir(root, extra_files, max_content_size=math.inf, include_dirs=None, man
         manifest = {}
 
     rootpath = pathlib.Path(root)
-    exclude = ['.git']
     archive = BytesIO()
     total_size = 0
     with ZipFile(archive, 'w') as zip_archive:
         # Walk once to find and exclude any python virtual envs
-        for (dirpath, dirnames, filenames) in os.walk(root, onerror=handle_error, followlinks=True):
-            for name in filenames:
-                full_name = os.path.join(dirpath, name)
-                if 'pyvenv.cfg' in full_name:
-                    exclude.append(os.path.relpath(os.path.dirname(full_name)))
+        venvs = _find_venvs(root)
 
         # Walk again to grab everything that's not excluded
         for (dirpath, dirnames, filenames) in os.walk(root, onerror=handle_error, followlinks=True):
-            dirnames[:] = [d for d in dirnames if not d.startswith(tuple(exclude))]
+            dirnames[:] = _keep_dirs(dirpath, dirnames, venvs)
 
             for name in filenames:
                 if name.endswith('.pyc'):
@@ -279,18 +291,13 @@ def zip_dir(root, extra_files, max_content_size=math.inf, include_dirs=None, man
                 continue
 
             source_pathlib = pathlib.Path(source_path)
-            include_exclude = ['.git']
 
             # Find virtual envs in the include directory
-            for (dirpath, dirnames, filenames) in os.walk(source_path, onerror=handle_error, followlinks=True):
-                for name in filenames:
-                    full_name = os.path.join(dirpath, name)
-                    if 'pyvenv.cfg' in full_name:
-                        include_exclude.append(os.path.relpath(os.path.dirname(full_name), source_path))
+            include_venvs = _find_venvs(source_path)
 
             # Walk the include directory and add files at the destination path
             for (dirpath, dirnames, filenames) in os.walk(source_path, onerror=handle_error, followlinks=True):
-                dirnames[:] = [d for d in dirnames if not d.startswith(tuple(include_exclude))]
+                dirnames[:] = _keep_dirs(dirpath, dirnames, include_venvs)
 
                 for name in filenames:
                     if name.endswith('.pyc'):

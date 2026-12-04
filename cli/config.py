@@ -29,7 +29,9 @@ DEBUG_SECTION_NAME = 'DEBUG'
 
 def _json_to_configparser(json_data):
     """Convert JSON data to ConfigParser object."""
-    config = configparser.ConfigParser()
+    # interpolation=None: values are literal JSON strings, so a '%' (as in a
+    # devenv command like ``date +%s``) must not be parsed as a reference.
+    config = configparser.ConfigParser(interpolation=None)
 
     # Add LAGER section
     if 'LAGER' not in config:
@@ -156,7 +158,7 @@ def read_config_file(path=None):
 
     # Check if file exists - if not, return empty config (no caching needed)
     if not os.path.exists(path):
-        config = configparser.ConfigParser()
+        config = configparser.ConfigParser(interpolation=None)
         config.add_section('LAGER')
         return config
 
@@ -173,7 +175,7 @@ def read_config_file(path=None):
             return _config_cache[path]
 
     # Parse the config file (JSON only)
-    config = configparser.ConfigParser()
+    config = configparser.ConfigParser(interpolation=None)
 
     try:
         with open(path, 'r') as f:
