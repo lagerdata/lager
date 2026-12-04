@@ -196,6 +196,20 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                 except Exception:
                     ctx.exit(1)
             """, True),
+        'exception_in_a_tuple': ("""
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (OSError, Exception):
+                    ctx.exit(1)
+            """, True),
+        'base_exception': ("""
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except BaseException:
+                    ctx.exit(1)
+            """, True),
         'reraised': ("""
             from click.exceptions import Abort, Exit
             def f(ctx):

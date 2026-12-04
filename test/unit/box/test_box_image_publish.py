@@ -277,7 +277,8 @@ class TestResolveTagScript:
         assert out["ref"] == "v0.46.2"
         assert out["push"] == "false"
 
-    @pytest.mark.parametrize("tag", ["", "main", "0.46.2"])
+    @pytest.mark.parametrize("tag", ["", "main", "0.46.2", "vmain", "v0.46",
+                                     "v0.46.2 ", "v0.46.2-rc1"])
     def test_a_publishing_dispatch_refuses_anything_but_a_tag(self, tmp_path, tag):
         rc, out = _resolve(tmp_path, EVENT_NAME="workflow_dispatch",
                            INPUT_TAG=tag, CACHE_ONLY="false")

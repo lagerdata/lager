@@ -64,9 +64,11 @@ def changed_existing_files(base: str) -> set[str]:
     merge_base = _git("merge-base", base, "HEAD").strip()
     changed: set[str] = set()
     # --no-renames: a rename is a deletion of a file Linux has, and must be
-    # listed under the old path.
-    for line in _git("diff", "--name-status", "--no-renames", merge_base).splitlines():
-        status, _, path = line.partition("\t")
+    # listed under the old path. -z: without it git quotes a path with a
+    # non-ASCII byte or a tab ("box/caf\303\251.py"), which then fails the
+    # prefix test below and passes unlisted.
+    fields = _git("diff", "--name-status", "-z", "--no-renames", merge_base).split("\0")
+    for status, path in zip(fields[0::2], fields[1::2]):
         if status.startswith("A"):
             continue
         if path.startswith(GUARDED_PREFIXES):

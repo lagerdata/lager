@@ -88,8 +88,13 @@ def main() -> int:
         exact |= file_exact
         prefixes |= file_prefixes
 
+    # walk_packages imports each subpackage to recurse into it, and without
+    # an onerror it re-raises anything but ImportError, which would end the
+    # whole check on one broken subpackage. Its name is already listed, so
+    # the loop below records the failure.
     modules = [m.name for m in
-               pkgutil.walk_packages(pkg.__path__, prefix=f'{args.package}.')]
+               pkgutil.walk_packages(pkg.__path__, prefix=f'{args.package}.',
+                                     onerror=lambda name: None)]
     failures: dict[str, str] = {}
     for name in modules:
         try:

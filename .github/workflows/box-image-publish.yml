@@ -126,7 +126,7 @@ jobs:
         # into the script text: `inputs.tag` is dispatch-time attacker-
         # controllable, and a `${{ }}` in a run block is substituted before
         # the shell ever sees it, so a crafted value would execute rather
-        # than compare (zizmor: template-injection). The `case` below still
+        # than compare (zizmor: template-injection). The check below still
         # rejects anything that is not vX.Y.Z.
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -150,10 +150,9 @@ jobs:
             ref="$GITHUB_SHA"
             tag="cache-only-${GITHUB_SHA:0:12}"
           else
-            case "$tag" in
-              v*) ;;
-              *) echo "tag must look like vX.Y.Z (got: $tag)" >&2; exit 1 ;;
-            esac
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "tag must look like vX.Y.Z (got: $tag)" >&2; exit 1
+            fi
             ref="$tag"
           fi
           {

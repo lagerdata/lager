@@ -254,7 +254,8 @@ def check_table_inventory(text: str, fix: bool) -> tuple[list[str], int, str]:
         stale_all.update((path, f) for f in stale)
 
     if fix and stale_all:
-        stale_names = {f for _, f in stale_all}
+        # Per section: the same basename can be stale in one table and live in
+        # another (a file moved between suites), and only the stale row goes.
         kept, current, in_fence = [], None, False
         for line in out:
             stripped = line.rstrip('\n')
@@ -265,7 +266,7 @@ def check_table_inventory(text: str, fix: bool) -> tuple[list[str], int, str]:
                 current = m.group(2) if m and m.group(2) in rows else None
             elif not in_fence and current:
                 m = ROW_FILE.match(stripped)
-                if m and m.group(1) in stale_names:
+                if m and (current, m.group(1)) in stale_all:
                     continue
             kept.append(line)
         out = kept

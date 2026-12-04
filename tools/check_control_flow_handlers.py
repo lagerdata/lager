@@ -58,8 +58,13 @@ def catches_control_flow(handler):
     return bool(CONTROL_FLOW & set(_names(handler.type))) if handler.type else False
 
 
+BROAD = {'Exception', 'BaseException'}
+
+
 def is_broad(handler):
-    return handler.type is None or _names(handler.type) == ['Exception']
+    """Bare `except`, or one whose types include Exception/BaseException --
+    alone or in a tuple such as `except (OSError, Exception)`."""
+    return handler.type is None or bool(BROAD & set(_names(handler.type)))
 
 
 def control_flow_lines(body):
@@ -96,8 +101,10 @@ def findings(roots):
                     continue
                 lines = control_flow_lines(node.body)
                 if lines:
-                    out.append((str(path), node.lineno,
-                                node.handlers[broad].lineno, lines))
+                    h = node.handlers[broad]
+                    shown = ('except' if h.type is None
+                             else f'except {ast.unparse(h.type)}')
+                    out.append((str(path), node.lineno, h.lineno, lines, shown))
     return out
 
 
@@ -115,14 +122,14 @@ def main():
 
     print('FAIL: a broad `except` can swallow control flow raised in its own '
           'try block.\n', file=sys.stderr)
-    for path, tryline, handler, lines in found:
+    for path, tryline, handler, lines, shown in found:
         pretty = ', '.join(f'{path}:{n}' for n in lines)
-        print(f'  {path}:{tryline}: try -- `except Exception` at line {handler}\n'
+        print(f'  {path}:{tryline}: try -- `{shown}` at line {handler}\n'
               f'      swallows: {pretty}', file=sys.stderr)
     print('\n  Add this ahead of the broad handler (see cli/commands/box/ssh.py):\n'
           '\n      except (Exit, Abort):\n          raise\n'
           '\n  with `from click.exceptions import Abort, Exit` at the top of the '
-          'file.\n  Order matters: a handler placed after `except Exception` '
+          'file.\n  Order matters: a handler placed after the broad one '
           'never runs.', file=sys.stderr)
     return 1
 

@@ -146,6 +146,53 @@ def test_extract_reads_every_registration_form(box):
     assert s["capabilities"] == ["customDrivers", "netCommand"]
 
 
+def _route_actions_of(tmp_path, source):
+    write(tmp_path, "box/lager/http_handlers/net_command.py", "ROLE_ACTIONS = {}\n")
+    write(tmp_path, "box/lager/http_handlers/radio.py", source)
+    return bas.extract(tmp_path)["route_actions"]
+
+
+def test_extract_follows_a_helper_that_reads_action_from_the_body(tmp_path):
+    """The /ble/command and /blufi/command form (#934): the handler hands the
+    helper the request body, and the helper reads `action` out of it."""
+    actions = _route_actions_of(tmp_path, '''
+        _VALID = ("scan", "connect")
+
+        def handle_command(data):
+            action = data.get("action")
+            if action not in _VALID:
+                return None
+            if action == "disconnect":
+                return None
+
+        def register(app):
+            @app.route("/radio/command", methods=["POST"])
+            def radio_command_http():
+                return handle_command(request.get_json())
+    ''')
+    assert actions == {"POST /radio/command": ["connect", "disconnect", "scan"]}
+
+
+def test_extract_reads_a_dispatch_variable_by_subscript_under_any_name(tmp_path):
+    actions = _route_actions_of(tmp_path, '''
+        def _run(body):
+            op = body["action"]
+            if op == "start":
+                return _start(body)
+            elif op in {"stop", "reset"}:
+                pass
+
+        def _start(body):
+            pass
+
+        def register(app):
+            @app.route("/radio/command", methods=["POST"])
+            def radio_command_http():
+                return _run(request.get_json())
+    ''')
+    assert actions == {"POST /radio/command": ["reset", "start", "stop"]}
+
+
 def test_extract_finds_the_known_surface_of_this_checkout():
     """Fails when a refactor moves part of the API out of the extractor's
     sight, before a release goes out with the crate check blind to it."""
@@ -153,6 +200,8 @@ def test_extract_finds_the_known_surface_of_this_checkout():
     assert "POST /net/command" in s["routes"]
     assert "GET /nets/state" in s["routes"]
     assert {"voltage", "current", "enable"} <= set(s["route_actions"]["POST /supply/command"])
+    assert {"scan", "connect"} <= set(s["route_actions"]["POST /ble/command"])
+    assert s["route_actions"].get("POST /blufi/command")
     roles = s["net_command"]
     for role in ("gpio", "adc", "scope", "scope-channel", "hsm", "webcam", "arm"):
         assert roles.get(role), f"no actions found for role {role}"

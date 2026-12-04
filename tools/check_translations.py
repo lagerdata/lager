@@ -369,7 +369,9 @@ def reflow(lang: str) -> int:
         out: list[str] = []
         for number, line in enumerate(lines, 1):
             if out and number - 1 in breaks:
-                out[-1] += line.lstrip()
+                # rstrip too: soft_breaks() reports a line ending in one
+                # space, and keeping that space renders the same stray gap.
+                out[-1] = out[-1].rstrip() + line.lstrip()
             else:
                 out.append(line)
         path.write_text('\n'.join(out))
