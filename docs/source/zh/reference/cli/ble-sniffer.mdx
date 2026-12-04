@@ -47,6 +47,8 @@ Lager Box 在后台任务中抓包，并把文件写到 `/tmp/lager-output/ble-s
 | `--json` | 输出 JSON 对象，而不是格式化文本 |
 | `--box TEXT` | Lager Box 名称或 IP 地址 |
 
+`--follow` 和 `--follow-by-name` 不能同时使用。`--public` 和 `--random` 只能与 `--follow` 一起使用。`--only-advertising` 需要 `--follow` 或 `--follow-by-name`。违反其中任何一条都会给出用法错误。
+
 嗅探器总是跟随扫描响应和辅助广播包，与 Wireshark 插件的做法相同。不带 `--follow` 或 `--follow-by-name` 时，它停留在广播信道上：记录广播和连接请求，但不记录连接中的流量。要抓取一个连接，请在设备连接之前跟随其中一个设备。
 
 要求了跟随但没有抓到该设备的任何包时，命令会打印警告，`--json` 中为 `"follow_seen": false`。错误的 `--public`/`--random` 会让嗅探器什么都跟随不到。

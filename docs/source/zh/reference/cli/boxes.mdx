@@ -257,6 +257,8 @@ lager boxes export --output boxes.json
 lager boxes export
 ```
 
+使用 `--output` 时，命令会打印 `Exported configuration to FILE`。如果不存在 `.lager` 文件，它会打印 `No .lager file found. Nothing to export.`，并且不写入任何内容。
+
 ### `import`
 
 从 JSON 文件导入 Box 配置。
@@ -278,6 +280,8 @@ lager boxes import boxes.json --yes
 # Merge imported boxes with existing
 lager boxes import new-boxes.json --merge --yes
 ```
+
+`import` 只读取文件中的 Box（`BOXES` 键，或较早的 `DUTS` 键）。它不会导入 `export` 一并写出的默认值和缓存的 Net。如果文件中没有任何 Box，命令会报错 `Import file does not contain any boxes`。不加 `--yes` 时，它会列出变更并请求确认，提示的默认答案为否。
 
 ### `lock`
 

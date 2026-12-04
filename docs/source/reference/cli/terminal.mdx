@@ -11,7 +11,7 @@ Launch an interactive terminal with tab completion, command history, and auto-su
 lager terminal
 ```
 
-The terminal also launches automatically when you run `lager` with no subcommand.
+The terminal also launches automatically when you run `lager` with no subcommand, but only when both stdin and stdout are terminals. In a script or a pipe, `lager` with no subcommand shows its help instead.
 
 ## Features
 
@@ -75,7 +75,7 @@ The terminal warns you and suggests running these from a regular shell instead.
 
 ## Dependencies
 
-The terminal requires `prompt_toolkit` and `rich`. If these are not installed, the CLI falls back to showing normal help output:
+The terminal requires `prompt_toolkit` and `rich`. If these are not installed, `lager terminal` prints the install command and exits with status 1. Running `lager` with no subcommand shows its normal help instead. To install them:
 
 ```bash
 pip install prompt_toolkit rich
@@ -83,7 +83,7 @@ pip install prompt_toolkit rich
 
 ## Notes
 
-- Running `lager` with no arguments launches the terminal automatically
+- Running `lager` with no arguments launches the terminal automatically when stdin and stdout are terminals
 - Command history persists across sessions in `~/.lager_terminal_history`
 - Exit codes from each command are shown with a check mark or X indicator
 - The welcome screen adapts to your terminal width

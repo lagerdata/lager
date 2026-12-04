@@ -61,12 +61,9 @@ lager ble info ADDRESS [--box BOX]
 ```
 
 **参数：**
-- `ADDRESS` - BLE 设备地址（例如 `AA:BB:CC:DD:EE:FF`）
+- `ADDRESS` - BLE 设备地址（例如 `AA:BB:CC:DD:EE:FF`）。在 Mac Box 上，请使用 `lager ble scan` 列出的设备 UUID。
 
-返回的设备信息包括：
-- 设备名称
-- 服务和特征
-- 厂商数据
+打印地址、服务数量，以及每个服务的 UUID、描述和特征。然后以 JSON 形式打印 Box 的完整回复。
 
 ### `connect`
 
@@ -126,10 +123,12 @@ scan 命令先打印一个表格，然后在 `JSON Output:` 一行之后以 JSON
 ### 设备信息
 
 info 命令显示：
-- 完整的设备名称
-- 广播的全部服务（UUID）
-- 每个服务的特征
-- 读/写/通知属性
+- 设备地址和服务数量
+- 每个服务：UUID、描述和特征数量
+- 每个服务的前三个特征及其属性（例如 `read` 或 `notify`）
+- 在 `JSON Output:` 一行之后，以 JSON 形式给出 Box 的完整回复
+
+connect 命令打印 `[OK] Connected to ADDRESS`、服务数量和前三个服务。disconnect 命令打印 `[OK] Disconnected from ADDRESS`。
 
 ---
 
@@ -163,6 +162,6 @@ lager ble info AA:BB:CC:DD:EE:FF
 
 - BLE 扫描需要 Box 上有蓝牙硬件
 - BLE 使用 Box 宿主机上的 BlueZ。`lager install` 和 `lager update` 会安装它。如果缺少 BlueZ，BLE 命令会失败并显示 `BlueZ is not running on the box host`。要修复这个问题，请对该 Box 运行 `lager update`，或在 Box 上运行 `sudo apt install -y bluez && sudo systemctl enable --now bluetooth`
-- 地址格式为 `XX:XX:XX:XX:XX:XX`（用冒号分隔的十六进制）
+- 地址格式为十六进制，用冒号或短横线分隔，例如 `XX:XX:XX:XX:XX:XX`。Mac Box 使用 `lager ble scan` 列出的设备 UUID。其他地址会失败并显示 `Invalid BLE address format`
 - 扫描超时时间决定 Box 搜索设备的时长
 - 有些设备在连接之前不广播自己的名称

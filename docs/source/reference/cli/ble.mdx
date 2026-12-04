@@ -61,12 +61,9 @@ lager ble info ADDRESS [--box BOX]
 ```
 
 **Arguments:**
-- `ADDRESS` - BLE device address (e.g., `AA:BB:CC:DD:EE:FF`)
+- `ADDRESS` - BLE device address (e.g., `AA:BB:CC:DD:EE:FF`). Use the device UUID from `lager ble scan` on a Mac Box.
 
-Returns device information including:
-- Device name
-- Services and characteristics
-- Manufacturer data
+Prints the address, the number of services, and each service with its UUID, description and characteristics. Then it prints the full box reply as JSON.
 
 ### `connect`
 
@@ -126,10 +123,12 @@ The scan command prints a table, then the same devices as a JSON list after a `J
 ### Device Info
 
 The info command shows:
-- Complete device name
-- All advertised services (UUIDs)
-- Characteristics for each service
-- Read/write/notify properties
+- The device address and the number of services
+- Each service: UUID, description and the number of characteristics
+- The first three characteristics of each service, with their properties (for example `read` or `notify`)
+- The full box reply as JSON, after a `JSON Output:` line
+
+The connect command prints `[OK] Connected to ADDRESS`, the number of services, and the first three services. The disconnect command prints `[OK] Disconnected from ADDRESS`.
 
 ---
 
@@ -166,6 +165,6 @@ lager ble info AA:BB:CC:DD:EE:FF
   box host does not have BlueZ, BLE commands fail with
   `BlueZ is not running on the box host`. To fix this, run `lager update` for the box, or
   run `sudo apt install -y bluez && sudo systemctl enable --now bluetooth` on the box
-- Address format is `XX:XX:XX:XX:XX:XX` (colon-separated hex)
+- Address format is `XX:XX:XX:XX:XX:XX` (hex, separated by colons or dashes). A Mac Box uses the device UUID that `lager ble scan` lists. Any other address fails with `Invalid BLE address format`
 - Scan timeout affects how long the box searches for devices
 - Some devices do not advertise their name until they connect

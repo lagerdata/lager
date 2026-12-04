@@ -271,6 +271,8 @@ lager boxes export --output boxes.json
 lager boxes export
 ```
 
+With `--output`, the command prints `Exported configuration to FILE`. If no `.lager` file exists, it prints `No .lager file found. Nothing to export.` and writes nothing.
+
 ### `import`
 
 Import box configuration from JSON file.
@@ -292,6 +294,8 @@ lager boxes import boxes.json --yes
 # Merge imported boxes with existing
 lager boxes import new-boxes.json --merge --yes
 ```
+
+`import` reads only the boxes from the file (the `BOXES` key, or the older `DUTS` key). It does not import the defaults or cached nets that `export` writes. If the file holds no boxes, the command fails with `Import file does not contain any boxes`. Without `--yes`, it lists the changes and asks for confirmation. The prompt defaults to no.
 
 ### `lock`
 

@@ -16,7 +16,7 @@ lager nets [OPTIONS] [COMMAND]
 | Option | Description |
 |--------|-------------|
 | `--box TEXT` | Lager Box name or IP address |
-| `--json` | Print the saved nets as one JSON object. Each net includes its metadata: `purpose`, `dut_connection`, `test_hints`, `tags`, and `notes` |
+| `--json` | Print one JSON object, `{"box": ..., "ip": ..., "nets": [...]}`, with the saved nets. Each net includes its metadata: `purpose`, `dut_connection`, `test_hints`, `tags`, and `notes` |
 | `--help` | Show help message and exit |
 
 ## Commands
@@ -1013,7 +1013,7 @@ A net can also carry a code. When all nets in a group have the same code, the fo
 
 **JSON output:**
 
-`--json` prints an array with one object for each saved net. Each object holds all stored fields of the net, plus these fields:
+`--json` prints one object, `{"nets": [...]}`, with one entry for each saved net. Each entry holds all stored fields of the net, plus these fields:
 
 | Field | Description |
 |---|---|

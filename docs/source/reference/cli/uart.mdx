@@ -30,14 +30,14 @@ lager uart [NETNAME] [OPTIONS]
 | `--rtscts` / `--no-rtscts` | Hardware flow control (RTS/CTS) |
 | `--dsrdtr` / `--no-dsrdtr` | Hardware flow control (DSR/DTR) |
 | `-i` / `--interactive` | Enable input mode for typing |
-| `--opost` / `--no-opost` | Convert \\n to \\r\\n on output |
+| `--opost` / `--no-opost` | Convert \\n to \\r\\n on output (default: `--no-opost`) |
 | `--line-ending MODE` | Line ending: lf, crlf, cr (default: lf) |
 | `--echo` / `--no-echo` | Interactive mode: whether the device echoes each command back (default: `--echo`) |
 | `--sessions` | List the UART sessions that hold a net, then exit |
 | `--force` | Take over the net if another session holds it |
-| `--duration SECONDS` | Read for this time, then exit |
+| `--duration SECONDS` | Read for this time, then exit. The minimum is 0.1 |
 | `--until REGEX` | Read until the received text matches this regular expression, then exit |
-| `--max-bytes N` | Exit after the command prints this number of bytes |
+| `--max-bytes N` | Exit after the command prints this number of bytes. The minimum is 1 |
 | `--send TEXT` | Write `TEXT` and the line ending to the port, then read |
 
 ---
@@ -91,6 +91,20 @@ lager uart SERIAL1 -i --baudrate 9600 --parity none
 # Show device path for a UART net
 lager uart SERIAL1 serial-port
 ```
+
+The command prints the `/dev` path of the device. If the adapter is not connected, it prints `Serial port for net 'SERIAL1' (IDENTITY) is not connected.` and exits with code 1.
+
+### List UART Nets
+
+With no net name, the command lists the UART nets on the box:
+
+```bash
+lager uart --box my-lager-box
+```
+
+The listing has the columns `Name`, `Bridge Type`, `Device Path`, `Port`, `Baudrate`, `Format` and `Flow Control`. The `Format` column shows the data bits, the parity letter, and the stop bits, for example `8N1`. A net whose adapter is not connected shows `(disconnected)` after its identity in the `Device Path` column. If the box has no UART nets, the command prints `No UART nets found on this box.`
+
+A net name that the box does not have exits with code 3.
 
 ### A Net Held By Another Session
 
@@ -344,7 +358,8 @@ lager update --box my-lager-box --yes
 ## Notes
 
 - Interactive mode requires a TTY terminal
-- USB serial numbers are truncated for display
+- Before it connects, the command prints `Connecting to NET: BRIDGE_TYPE (IDENTITY)` on stderr. An identity longer than 56 characters is shortened in the middle
+- A baudrate outside 300 to 3,000,000 prints an error and exits with code 1
 - Default net can be set with `lager defaults add --uart-net`
 - The box reopens an adapter that re-enumerates, for up to 60 seconds
 

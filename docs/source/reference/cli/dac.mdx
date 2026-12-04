@@ -8,7 +8,7 @@ Control DAC (Digital-to-Analog Converter) output on your device. The DAC command
 ## Syntax
 
 ```bash
-lager dac [OPTIONS] NET [VOLTAGE]
+lager dac [OPTIONS] [NET] [VOLTAGE]
 ```
 
 ## Global Options
@@ -21,8 +21,8 @@ lager dac [OPTIONS] NET [VOLTAGE]
 
 ## Arguments
 
-- `NET` - Name of the DAC Net to control
-- `VOLTAGE` - Voltage value in volts to output
+- `NET` - Name of the DAC Net to control. Optional: with no net and no default net, the command lists the DAC nets on the box.
+- `VOLTAGE` - Voltage value in volts to output, from 0 to 5. A value outside that range, or a value that is not a number, fails with exit code 2. When `NET` is given, this happens before the box is contacted.
 
 ## Supported Hardware
 
@@ -59,6 +59,19 @@ lager dac VOLTAGE_OUTPUT --box my-lager-box
 ```
 
 The MCC USB-202 does not support readback, so a read on a USB-202 net fails.
+
+The output shows the value with 6 decimal places:
+
+```text
+DAC 'VOLTAGE_OUTPUT' set to 3.300000 V
+DAC 'VOLTAGE_OUTPUT': 3.300000 V
+```
+
+The first line is the result of a set, and the second line is the result of a read. With `--json`, the command prints one JSON object. The `action` field is `set` or `read`:
+
+```json
+{"netname": "VOLTAGE_OUTPUT", "action": "read", "voltage": 3.3}
+```
 
 ## Default Net
 

@@ -43,6 +43,12 @@ ADC 'SENSOR_1': 2.450000 V
 
 结果以伏特返回，保留 6 位小数。
 
+使用 `--json` 时，命令打印一个 JSON 对象：
+
+```json
+{"netname": "SENSOR_1", "voltage": 2.45}
+```
+
 ### 列出 ADC Net
 
 不带 Net 名称调用（且未设置默认值）时，会列出全部可用的 ADC Net：

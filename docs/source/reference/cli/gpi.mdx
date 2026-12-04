@@ -192,7 +192,9 @@ lager gpi BUTTON --wait-for high --timeout 60 --box my-lager-box && echo "Button
 - Default net can be set with `lager defaults add --gpio-net`
 - Pin must be configured as input in net configuration
 - USB-202 channels are `DIO0`-`DIO7`
-- For a script, use `--json`: a read gives `value` (`0` or `1`) and `level`, and a wait gives `elapsed_s`
+- For a script, use `--json`.
+- A read gives `netname`, `value` (`0` or `1`) and `level` (`HIGH` or `LOW`).
+- A wait gives `netname`, `level` (the level that you gave to `--wait-for`) and `elapsed_s`.
 - `--wait-for` blocks the process until the target level is detected or the timeout expires
 - `--scan-rate` and `--scans-per-read` only apply to LabJack T7 streaming; they are ignored by other drivers
 - `--poll-interval` applies to non-streaming drivers (LabJack U3, USB-202, Aardvark, FTDI, YKUSH3); ignored by LabJack T7

@@ -25,6 +25,8 @@ lager i2c [NETNAME] [OPTIONS] [SUBCOMMAND]
 
 When invoked without a subcommand, lists I2C nets on the box (or shows configuration for the specified net).
 
+The listing has the columns `Name`, `Instrument`, `Pins (SDA/SCL)`, `Frequency` and `Pull-ups`. The `Pull-ups` column shows `n/a` for a LabJack net. If the box has no I2C nets, the command prints `No I2C nets found on this box.`
+
 ---
 
 ## Subcommands
@@ -70,6 +72,8 @@ lager i2c NETNAME scan [OPTIONS]
 | `--end ADDR` | End address (see [Address Format](#address-format)) | `0x77` |
 
 The default range `0x08`-`0x77` excludes reserved I2C addresses.
+
+The command prints a grid in the style of `i2cdetect`. An address that responds shows as two hex digits, and an address that does not respond shows as `--`. After the grid, the command prints `Found N device(s):` and the list of addresses. If no device responds, it prints `No devices found in range` and the range.
 
 **Examples:**
 
@@ -203,9 +207,13 @@ Data arguments accept multiple hex formats:
 | Unprefixed continuous | `0a03` | `[0x0a, 0x03]` |
 | Space-separated | `0a 03` | `[0x0a, 0x03]` |
 | Comma-separated | `0a,03` | `[0x0a, 0x03]` |
+| Colon-separated | `0a:03` | `[0x0a, 0x03]` |
+| Hyphen-separated | `0a-03` | `[0x0a, 0x03]` |
 | Single byte | `0x0a` | `[0x0a]` |
 
 All values must be within byte range (`0x00`-`0xFF`).
+
+If `write` gets neither `DATA` nor `--data-file`, it prints `No data provided. Provide DATA argument or --data-file.` and exits with code 1.
 
 ---
 
@@ -234,6 +242,9 @@ Clock frequencies accept numeric values with optional suffixes:
 | kHz suffix | `100k` | 100 kHz |
 | MHz suffix | `1M` | 1 MHz |
 | Hz suffix | `400000hz` | 400 kHz |
+| Decimal with suffix | `0.4M` | 400 kHz |
+
+The suffixes are not case-sensitive. The value must be more than 0.
 
 ---
 

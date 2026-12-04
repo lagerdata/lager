@@ -65,6 +65,8 @@ lager defaults add [OPTIONS]
   [Box Locking](/source/reference/cli/locking).
   The `LAGER_USER` environment variable overrides this default.
 
+`lager defaults add` with no option prints `Error: You must specify at least one setting`, lists the options, and exits with code 1. A successful call prints `Set default KEY: VALUE` for one setting, or `Set defaults:` and one line for each setting. `--box` must name a saved box.
+
 **Examples:**
 ```bash
 # Set default Lager Box
@@ -102,7 +104,11 @@ With no defaults set, the command prints
 `No defaults are currently set. Add one with: lager defaults add`. Running
 `lager defaults` with no subcommand gives the same output as `list`.
 
-Add `--json` to print the defaults as one JSON object. The `env_box` field shows `LAGER_BOX`, which overrides the default box.
+Add `--json` to print the defaults as one JSON object. The `defaults` field maps each default to its value, and the `env_box` field shows `LAGER_BOX`, which overrides the default box:
+
+```json
+{"defaults": {"supply-net": "VDD_MAIN", "dac-net": "VOLTAGE_OUTPUT"}, "env_box": null}
+```
 
 ### `delete`
 

@@ -59,6 +59,12 @@ my-lager-box (100.64.1.42):
   Warning: Logs are large, consider cleaning
 ```
 
+With `--verbose`, an `Individual files:` list follows the total, with one
+`path: size` line for each `*.log` file.
+
+When a box does not answer, `size` prints the error for that box and goes on to
+the next one. It does not stop, and it does not exit with an error code for that box.
+
 ### `clean`
 
 Delete the `*.log` files in `~/box/logs` that are older than a number of days.
@@ -69,8 +75,8 @@ lager logs clean --box BOX [--older-than DAYS] [--yes]
 
 **Options:**
 - `--box BOX` (required) - Lager Box to clean
-- `--older-than DAYS` - Remove logs last modified more than N x 24 hours ago (default: 1). `--older-than 1` removes files older than 24 hours
-- `--yes` - Skip confirmation prompt
+- `--older-than DAYS` - Remove logs last modified more than N x 24 hours ago (default: 1). `--older-than 1` removes files older than 24 hours. A negative value is refused with exit code `1`. `0` removes every `*.log` file
+- `--yes` - Skip confirmation prompt. Without it, the command asks `Clean logs older than N day(s) on BOX (IP)?` and stops if you decline
 
 **Examples:**
 ```bash
@@ -126,6 +132,16 @@ Total maximum per container: ~30MB
 The command reads the log file with `sudo -n` over a non-interactive SSH session.
 If `sudo` asks for a password on the box, the size line says `unknown`. The
 command then tells you to allow `sudo -n ls` for the login user of the box.
+
+---
+
+## JSON output
+
+In JSON output mode (`lager --output json logs ...` or `LAGER_OUTPUT=json`), `size`
+prints one JSON object, `{"boxes": [...]}`, with an entry for each box. Each entry has
+`box` and `ip`, and then `total`, `files` (with `--verbose`), `advice` or `error`
+when they apply. `docker` prints an object with `box`, `ip`, `output` (the text the box returned) and
+`needs_sudo`, which is `true` when reading the sizes needs sudo.
 
 ---
 

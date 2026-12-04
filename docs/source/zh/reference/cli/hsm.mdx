@@ -53,6 +53,8 @@ Lager 按以下顺序读取密码：
 如果您的计算机与 Box 之间的网络不可信，只能通过 Tailscale 或 SSH 隧道使用 Box。CLI 通过明文 HTTP 将密码发送到 Box API，这与其他所有 Box API 流量相同。Lager 不保存密码，Box 会从日志中去掉密码。
 </Warning>
 
+只有 `info`、`objects` 和 `generate` 有 `--json` 选项。若要让 `blink`、`pubkey`、`sign`、`delete` 和 `reset` 输出 JSON，请使用根选项：`lager --output json hsm NET_NAME COMMAND`。
+
 出厂登录是认证密钥 `1`，密码为 `password`。在 HSM 上存放重要密钥之前，请先替换这个密钥。
 
 ---
@@ -124,9 +126,9 @@ ID      Type                Algorithm                     Domains  Label
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--algorithm ALGORITHM` | 必填。取值为 `ec-p256`、`ec-p384`、`ec-p521`、`ec-k256`、`ed25519` 之一 |
-| `--id ID` | 密钥的对象 ID，十进制或十六进制（默认：`0`，由 HSM 选择） |
+| `--id ID` | 密钥的对象 ID，十进制或十六进制，`0`–`65535`（默认：`0`，由 HSM 选择） |
 | `--label TEXT` | 与密钥一起保存的标签 |
-| `--domains TEXT` | 密钥所属的域，用逗号分隔（默认：`1`） |
+| `--domains TEXT` | 密钥所属的域，用逗号分隔。每个域是 `1` 到 `16` 的数字（默认：`1`） |
 | `--capability TEXT` | 赋予密钥的能力。可以多次给出。默认值是该算法的签名能力 |
 | `--json` | 输出带有 `id` 和 `public_key_pem` 的 JSON 对象，而不是 PEM |
 | `--auth-key-id`、`--password-stdin` | 参见[登录](#登录) |

@@ -55,6 +55,8 @@ $ lager dmm VBAT dcv --range 20 --nplc 10 --json --box my-lager-box
 {"netname": "VBAT", "function": "dcv", "value": 3.300124, "unit": "V", "overload": false}
 ```
 
+With `--errors` or `--idn`, the command prints the meter's reply. With `--json` it prints `{"netname": ..., "errors": ...}` or `{"netname": ..., "idn": ...}`.
+
 An over-range reading prints `OVERLOAD`, and an open continuity or diode input prints `OPEN`. With `--json` both give `"value": null, "overload": true`.
 
 ## Supported Hardware

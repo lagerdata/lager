@@ -292,11 +292,24 @@ The TUI uses the `textual` Python package, which installs with `lager-cli`.
 | Key | Action |
 |-----|--------|
 | `q` | Quit |
-| `Ctrl+C` | Quit |
+| `Ctrl+C` | Copy the selected text. If no text is selected, quit |
 | `r` | Refresh display |
 | Up/Down arrows | Navigate command history |
 
 **Concurrent access:** While the TUI runs, other `lager supply` CLI commands (e.g., `lager supply PSU voltage 3.3 --yes`) will route through the TUI's WebSocket connection on port 9000. They share the one USB connection to the instrument. If the TUI is not open, commands use direct USB access.
+
+## Output and Exit Codes
+
+A command that succeeds prints `[OK]` and the message that the box returns. With `--json`, `state` prints one JSON object with the keys `net`, `action`, `message` and `state`.
+
+When the box has no power supply Nets, the listing prints `No power supply nets found on this box.`
+
+| Exit code | Cause |
+|-----------|-------|
+| `1` | A value is over a CLI maximum, or the box rejected the command |
+| `2` | A value is negative, or OVP is below the voltage setpoint, or OCP is below the current setpoint |
+| `7` | You answered `n` at a confirmation prompt. The command prints `Aborting` |
+| `8` | A confirmation is needed, but no one can answer: JSON mode, `LAGER_NONINTERACTIVE`, or no input. Run the command again with `--yes` |
 
 ## OVP / OCP Protection
 

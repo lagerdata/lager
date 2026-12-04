@@ -218,6 +218,19 @@ lager battery NETNAME ocp [VALUE] [OPTIONS]
 **Options:**
 - `--box TEXT` - Lager Box name or IP
 
+### Value checks
+
+The CLI checks each value before it contacts the box. A value that fails prints an `Error:` line on stderr, and the command exits with code 1.
+
+| Command | Accepted values |
+|---------|-----------------|
+| `soc` | 0 to 100 |
+| `voc`, `batt-full`, `batt-empty` | 0 or more |
+| `capacity`, `ovp`, `ocp` | More than 0 |
+| `current-limit` | 0.001 to 6.0 |
+
+A value that is not a number also exits with code 1. A `mode` value other than `static` or `dynamic` exits with code 2.
+
 ### `model`
 
 Set or read battery model preset.
@@ -318,7 +331,7 @@ Writes the slot's 101 `voc,resistance` points in the format `model-create`
 accepts. You can therefore export a saved model, edit it, and write it back to
 a slot (`model-export` → edit → `model-create`). Read-only: exporting does
 not recall or change the active model. Exporting an empty slot is an error —
-use `models` to see which slots hold a saved model.
+use `models` to see which slots hold a saved model. On success, the command prints the message from the box and then `Wrote N points to FILE`.
 
 ### `state`
 
@@ -415,11 +428,39 @@ lager battery NETNAME tui [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 
 **TUI Features:**
-- Real-time voltage/current display
-- SOC adjustment slider
-- Enable/disable controls
-- Protection status indicators
-- Keyboard navigation
+- Live display of the measurements, the battery settings, and the protection limits and trip status. The display updates every second.
+- A command prompt. You type the same commands as the CLI, for example `soc 80` or `enable`.
+- A scrollable command log
+
+**TUI commands** (enter at the prompt):
+
+| Command | Description |
+|---------|-------------|
+| `soc`, `voc`, `batt-full`, `batt-empty`, `capacity`, `current-limit`, `ocp`, `ovp [VALUE]` | Set or read the value |
+| `mode [static\|dynamic]` | Set or read the simulation mode |
+| `model [NAME]` | Set or read the battery model |
+| `models` | List the models saved on the instrument |
+| `enable`, `disable` | Enable or disable the output |
+| `state` | Display the current state |
+| `set` | Initialize battery simulator mode |
+| `clear-ocp`, `clear-ovp` | Clear one protection trip |
+| `clear-protection` | Clear all protection trips |
+| `help` | Show the available commands |
+| `clear` | Clear the command log |
+| `q` / `quit` / `exit` | Exit the TUI |
+
+The keys `q` and `r` quit and refresh. `Ctrl+C` copies the selected text, or quits when no text is selected.
+
+## Output and Exit Codes
+
+A command that succeeds prints the message from the box in green. With `--json`, `state` prints one JSON object with the keys `net`, `action`, `message` and `state`.
+
+| Exit code | Cause |
+|-----------|-------|
+| `1` | A value failed a check, the box rejected the command, or `model-create` found a slot that holds a model and `--force` is not set |
+| `2` | A usage error, for example a `mode` value that is not `static` or `dynamic`, or a `SLOT` outside 1 to 9 |
+| `7` | You answered `n` at the `enable` or `disable` prompt |
+| `8` | The prompt cannot be answered: JSON mode, `LAGER_NONINTERACTIVE`, or no input. Run the command again with `--yes` |
 
 ## Examples
 

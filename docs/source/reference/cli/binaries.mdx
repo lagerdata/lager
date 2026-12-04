@@ -210,4 +210,8 @@ lager binaries add ./validate_output --box my-lager-box
   `Note: A first-time setup needs a container restart.` Run `lager update` on
   that box once
 - File sizes are displayed in human-readable format
-- Use `--yes` to skip confirmation in scripts
+- Use `--yes` to skip confirmation in scripts. At the `add` prompt, Enter means yes. At the `remove` prompt, Enter means no
+- A binary name cannot contain `/` or `\`. `add` refuses it with `Binary name cannot contain path separators`
+- `remove` checks the list first. If the name is not on the box, it prints `Binary '<name>' not found on <box>` and the names that are
+- In JSON output mode (`LAGER_OUTPUT=json` or `--output json`), `list` prints one JSON object with `box`, `host_path`, `container_path`, `mounted` and `binaries`
+- Inside a script, `run_custom_binary` from `lager.binaries` finds the binary and runs it. See [Python binaries](/source/reference/python/binaries)

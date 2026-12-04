@@ -57,6 +57,27 @@ lager gpo LED1 0
 lager gpo --box my-lager-box
 ```
 
+### Output
+
+A set prints the resulting level. `toggle` prints the level the pin took:
+
+```bash
+$ lager gpo LED1 high --box my-lager-box
+GPIO 'LED1' set to HIGH
+
+$ lager gpo LED1 toggle --box my-lager-box
+GPIO 'LED1' toggled to LOW
+```
+
+With `--json`, the command prints one JSON object. `value` is `1` or `0`, `level` is `HIGH` or `LOW`, and `toggled` is `true` only for `toggle`:
+
+```bash
+$ lager gpo LED1 high --json --box my-lager-box
+{"netname": "LED1", "value": 1, "level": "HIGH", "toggled": false}
+```
+
+If you name a net and give no level, the command exits with code 2.
+
 ### Hold Mode
 
 The box keeps the device session open, so the pin keeps its level after the command exits.

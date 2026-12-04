@@ -43,6 +43,12 @@ ADC 'SENSOR_1': 2.450000 V
 
 The result is returned in volts with 6 decimal places.
 
+With `--json`, the command prints one JSON object:
+
+```json
+{"netname": "SENSOR_1", "voltage": 2.45}
+```
+
 ### List ADC Nets
 
 When invoked without a net name (and no default is set), lists all available ADC nets:
