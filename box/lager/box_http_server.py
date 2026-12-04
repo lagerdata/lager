@@ -364,6 +364,8 @@ def status():
         with open('/etc/lager/saved_nets.json', 'r') as f:
             saved_nets = _json.load(f)
         for net in saved_nets:
+            if not isinstance(net, dict):
+                continue
             role = net.get('role', '')
             try:
                 net_type = NetType.from_role(role).name
@@ -375,17 +377,24 @@ def status():
             # unset) so a caller can tell "this box reports metadata and the
             # field is empty" from "this box predates the feature", which is
             # the distinction last-write-wins reconciliation turns on.
-            nets.append({
-                'name': net.get('name', ''),
-                'type': net_type,
-                'purpose': net.get('purpose') or '',
-                'notes': net.get('notes') or '',
-                'tags': list(net.get('tags') or []),
-                'dut_connection': net.get('dut_connection') or '',
-                'test_hints': list(net.get('test_hints') or []),
-                'metadata_timestamps': net.get('metadata_timestamps') or {},
-            })
-    except (FileNotFoundError, _json.JSONDecodeError, TypeError):
+            try:
+                nets.append({
+                    'name': net.get('name', ''),
+                    'type': net_type,
+                    'purpose': net.get('purpose') or '',
+                    'notes': net.get('notes') or '',
+                    'tags': list(net.get('tags') or []),
+                    'dut_connection': net.get('dut_connection') or '',
+                    'test_hints': list(net.get('test_hints') or []),
+                    'metadata_timestamps': net.get('metadata_timestamps') or {},
+                })
+            except TypeError:
+                # One record with a non-iterable `tags` or `test_hints` is
+                # skipped; the rest of the list still rides along.
+                continue
+    # ValueError covers JSONDecodeError and UnicodeDecodeError; OSError an
+    # unreadable file. TypeError: a top-level value that is not iterable.
+    except (OSError, ValueError, TypeError):
         pass
 
     # Box-level description, read from its own file. None on a box that has

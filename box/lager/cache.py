@@ -69,8 +69,11 @@ class NetsCache:
                     # Validate that we got a list
                     if not isinstance(data, list):
                         data = []
-                    self._nets = data
-            except (json.JSONDecodeError, IOError):
+                    # Drop non-object entries: one stray value would otherwise
+                    # make every lookup raise on n.get().
+                    self._nets = [n for n in data if isinstance(n, dict)]
+            except (ValueError, IOError):
+                # ValueError covers JSONDecodeError and UnicodeDecodeError.
                 # If file is corrupt or unreadable, use empty list
                 self._nets = []
 

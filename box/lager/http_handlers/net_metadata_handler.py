@@ -111,13 +111,18 @@ def _read_overrides(name: str) -> List[str]:
     try:
         with open(_BENCH_JSON_PATH, "r", encoding="utf-8") as f:
             bench = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # ValueError covers both JSONDecodeError and UnicodeDecodeError.
         return []
 
     if not isinstance(bench, dict):
         return []
 
-    for override in bench.get("net_overrides") or []:
+    overrides = bench.get("net_overrides")
+    if not isinstance(overrides, list):
+        return []
+
+    for override in overrides:
         if not isinstance(override, dict) or override.get("name") != name:
             continue
         return [k for k in ALLOWED_FIELDS if k in override]

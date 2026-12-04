@@ -377,9 +377,10 @@ def _assemble(
     # Nets, with a record of which file authored each metadata field.
     nets: list[NetDescriptor] = []
     metadata_sources: dict[str, dict[str, str]] = {}
+    raw_overrides = bench_cfg.get("net_overrides")
     net_overrides: dict[str, dict[str, Any]] = {
         o["name"]: o
-        for o in (bench_cfg.get("net_overrides") or [])
+        for o in (raw_overrides if isinstance(raw_overrides, list) else [])
         if isinstance(o, dict) and "name" in o
     }
     for raw in raw_nets:
@@ -408,6 +409,9 @@ def _assemble(
     # the newer single-DUT alternative for boxes with one slot.
     dut_slots: list[DUTContext] = []
     raw_slots = bench_cfg.get("dut_slots") or []
+    if not isinstance(raw_slots, list):
+        logger.warning("dut_slots: expected a list, got %r; ignoring", raw_slots)
+        raw_slots = []
     if not raw_slots and isinstance(bench_cfg.get("dut_context"), dict):
         raw_slots = [bench_cfg["dut_context"]]
     for ds in raw_slots:
@@ -437,7 +441,11 @@ def _assemble(
 
     # Interfaces — same per-entry tolerance.
     static_ifaces: list[InterfaceDescriptor] = []
-    for iface in (bench_cfg.get("interfaces") or []):
+    raw_ifaces = bench_cfg.get("interfaces") or []
+    if not isinstance(raw_ifaces, list):
+        logger.warning("interfaces: expected a list, got %r; ignoring", raw_ifaces)
+        raw_ifaces = []
+    for iface in raw_ifaces:
         if not isinstance(iface, dict):
             logger.warning("interfaces: skipping non-dict entry %r", iface)
             continue
@@ -488,7 +496,8 @@ def _read_json(path: str, default: Any = None) -> Any:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             return json.load(fh)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # ValueError covers both JSONDecodeError and UnicodeDecodeError.
         return default if default is not None else {}
 
 

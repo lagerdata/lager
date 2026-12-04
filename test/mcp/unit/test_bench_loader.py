@@ -151,6 +151,36 @@ class TestLoadFromFiles:
         assert bench.box_id == "HW-99"
         assert len(bench.nets) == 1
 
+    def test_bench_json_that_is_not_utf8_is_treated_as_absent(self, tmp_path):
+        nets_file = tmp_path / "saved_nets.json"
+        nets_file.write_text(json.dumps([{"name": "psu1", "role": "power-supply"}]))
+        bench_file = tmp_path / "bench.json"
+        bench_file.write_bytes(b'{"box_id": "\xff"}')
+        bench = load_from_files(
+            saved_nets_path=str(nets_file),
+            bench_json_path=str(bench_file),
+            box_id_path="/nonexistent/box_id",
+            version_path="/nonexistent/version",
+            hostname_path="/nonexistent/hostname",
+        )
+        assert len(bench.nets) == 1
+
+    def test_unreadable_bench_json_is_treated_as_absent(self, tmp_path):
+        nets_file = tmp_path / "saved_nets.json"
+        nets_file.write_text(json.dumps([{"name": "psu1", "role": "power-supply"}]))
+        # A directory where the file should be: open() raises an OSError that
+        # is not FileNotFoundError.
+        bench_dir = tmp_path / "bench.json"
+        bench_dir.mkdir()
+        bench = load_from_files(
+            saved_nets_path=str(nets_file),
+            bench_json_path=str(bench_dir),
+            box_id_path="/nonexistent/box_id",
+            version_path="/nonexistent/version",
+            hostname_path="/nonexistent/hostname",
+        )
+        assert len(bench.nets) == 1
+
     def test_identity_fields_populated_from_files(self, tmp_path):
         """version + hostname come from their own on-box files, not bench.json.
 
@@ -229,6 +259,32 @@ class TestNullTolerance:
         )
         assert len(bench.nets) == 1
         assert bench.dut_slots == []
+
+    def test_net_overrides_that_is_not_a_list_is_ignored(self):
+        for bad in (5, True, 1.5):
+            bench = load_from_dicts(
+                raw_nets=[{"name": "psu1", "role": "power-supply", "purpose": "p"}],
+                bench_cfg={"net_overrides": bad},
+            )
+            assert len(bench.nets) == 1
+            assert bench.nets[0].purpose == "p"
+
+    def test_dut_slots_that_is_not_a_list_is_ignored(self):
+        for bad in (5, True, 1.5):
+            bench = load_from_dicts(
+                raw_nets=[{"name": "psu1", "role": "power-supply"}],
+                bench_cfg={"dut_slots": bad},
+            )
+            assert len(bench.nets) == 1
+            assert bench.dut_slots == []
+
+    def test_interfaces_that_is_not_a_list_is_ignored(self):
+        raw_nets = [{"name": "psu1", "role": "power-supply"}]
+        expected = load_from_dicts(raw_nets=raw_nets, bench_cfg={}).interfaces
+        for bad in (5, True, 1.5):
+            bench = load_from_dicts(raw_nets=raw_nets, bench_cfg={"interfaces": bad})
+            assert len(bench.nets) == 1
+            assert bench.interfaces == expected
 
     def test_instrument_with_null_channels(self):
         bench = load_from_dicts(

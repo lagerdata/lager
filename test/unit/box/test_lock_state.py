@@ -190,6 +190,16 @@ class TestAcquire:
         assert code == 200
         assert body["ttl_seconds"] == 1
 
+    @pytest.mark.parametrize("ttl", [float("inf"), float("-inf"), float("nan")])
+    def test_normalize_ttl_non_finite_float_uses_default(self, lock_state, ttl):
+        # JSON ``1e999`` / ``Infinity`` decode to inf; int(inf) raises
+        # OverflowError, which used to escape as a 500.
+        code, body = lock_state.acquire(
+            user="alice", holder_type="ci", ttl_seconds=ttl,
+        )
+        assert code == 200
+        assert body["ttl_seconds"] == 1800
+
     def test_partial_payload_only_holder_type_uses_ci_default_ttl(self, lock_state):
         # holder_type provided but ttl_seconds absent -> not legacy,
         # ephemeral default doesn't apply because holder_type was given,
@@ -286,6 +296,57 @@ class TestTTL:
         code, body = lock_state.status()
         assert body["locked"] is True
         assert body["user"] == "alice"
+
+    def test_naive_timestamp_is_read_as_utc(self, lock_state):
+        # A record written without a UTC offset used to raise TypeError
+        # (aware minus naive) on every read, so every lock route failed.
+        lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
+        path = lock_state._test_lock_file
+        data = json.loads(path.read_text())
+        data["last_heartbeat"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=300)
+        ).strftime("%Y-%m-%dT%H:%M:%S")
+        path.write_text(json.dumps(data))
+        code, body = lock_state.status()
+        assert code == 200
+        assert body == {"locked": False}
+
+    def _assert_every_route_reads_no_lock(self, lock_state):
+        # A malformed lock file reads as no lock, the same as one that does
+        # not parse, on every route instead of raising.
+        assert lock_state.status() == (200, {"locked": False})
+        assert lock_state.heartbeat("alice")[0] == 404
+        assert lock_state.release("alice")[0] == 200
+        code, body = lock_state.acquire(user="bob", holder_type="ci", ttl_seconds=10)
+        assert code == 200
+        assert body["user"] == "bob"
+
+    def test_non_utf8_lock_file_reads_as_no_lock(self, lock_state):
+        lock_state._test_lock_file.write_bytes(
+            b'{"locked": true, "user": "\xff", "ttl_seconds": null}'
+        )
+        self._assert_every_route_reads_no_lock(lock_state)
+
+    @pytest.mark.parametrize("ttl", ["10", [10], {"s": 10}, True])
+    def test_non_numeric_ttl_reads_as_no_lock(self, lock_state, ttl):
+        lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
+        path = lock_state._test_lock_file
+        data = json.loads(path.read_text())
+        data["ttl_seconds"] = ttl
+        path.write_text(json.dumps(data))
+        self._assert_every_route_reads_no_lock(lock_state)
+
+    @pytest.mark.parametrize("field", ["last_heartbeat", "locked_at"])
+    @pytest.mark.parametrize("stamp", [5, 1.5, ["2026-01-01T00:00:00Z"], {"t": 1}, True])
+    def test_non_string_timestamp_reads_as_no_lock(self, lock_state, field, stamp):
+        lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
+        path = lock_state._test_lock_file
+        data = json.loads(path.read_text())
+        data[field] = stamp
+        if field == "locked_at":
+            data.pop("last_heartbeat")
+        path.write_text(json.dumps(data))
+        self._assert_every_route_reads_no_lock(lock_state)
 
     def test_expired_lock_lets_new_holder_acquire(self, lock_state):
         lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)

@@ -109,6 +109,15 @@ class ReadTests(_BoxMetadataFixture):
             {'description': None, 'updated_at': None},
         )
 
+    def test_file_cut_inside_a_multibyte_character_reads_as_empty(self):
+        # A truncation that lands inside a UTF-8 sequence fails to decode
+        # before it fails to parse, and must degrade the same way.
+        with open(self.path, 'wb') as f:
+            f.write('{"description": "Prü'.encode('utf-8')[:-1])
+        res = self.client.get('/box-metadata')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json(), {'description': None, 'updated_at': None})
+
     def test_non_object_json_reads_as_empty(self):
         self.write_raw('["not", "an", "object"]')
         self.assertEqual(

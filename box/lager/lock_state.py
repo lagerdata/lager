@@ -93,14 +93,19 @@ def _now_utc_iso() -> str:
 
 
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
-    if not value:
+    if not value or not isinstance(value, str):
         return None
     try:
         if value.endswith('Z'):
             value = value[:-1] + '+00:00'
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return None
+    # A stamp without an offset is UTC (every writer uses UTC); comparing
+    # a naive value against the aware "now" would raise TypeError.
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -142,14 +147,30 @@ class FileGuard:
 
 
 def _read_lock_raw() -> Optional[Dict[str, Any]]:
-    """Read raw lock JSON from disk, or ``None`` if missing/invalid."""
+    """Read raw lock JSON from disk, or ``None`` if missing/invalid.
+
+    A record whose ``ttl_seconds`` is not null or a number, or whose
+    ``last_heartbeat`` / ``locked_at`` is not a string, is invalid in the
+    same sense as a file that does not parse: comparing it would raise on
+    every lock route, so it reads as no lock.
+    """
     try:
         with open(LOCK_FILE, 'r') as f:
             data = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, TypeError):
+    except (FileNotFoundError, ValueError, TypeError):
+        # ValueError covers JSONDecodeError and UnicodeDecodeError.
         return None
     if not isinstance(data, dict) or not data.get('locked'):
         return None
+    ttl = data.get('ttl_seconds')
+    if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, (int, float))):
+        logger.warning('lock file has a non-numeric ttl_seconds %r; ignoring it', ttl)
+        return None
+    for key in ('last_heartbeat', 'locked_at'):
+        stamp = data.get(key)
+        if stamp is not None and not isinstance(stamp, str):
+            logger.warning('lock file has a non-string %s %r; ignoring it', key, stamp)
+            return None
     return data
 
 
@@ -262,7 +283,8 @@ def _normalize_ttl(value: Any, default: Optional[int] = 1800) -> Optional[int]:
             return default
     try:
         return max(1, int(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: int() of an infinite float (JSON 1e999/Infinity).
         return default
 
 

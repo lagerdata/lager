@@ -93,13 +93,13 @@ _TIMEOUT_EXIT_CODES = (124, 137)
 MAX_LABELS = 32
 MAX_SCRIPT_KEYS = 256
 MAX_VALUE_LEN = 4096
-_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
+_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z')
 
 # runIds become file names; anything else is refused rather than escaped.
-_RUN_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$')
-_ENV_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
-_GIT_SHA_RE = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?$')
-_SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
+_RUN_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z')
+_ENV_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*\Z')
+_GIT_SHA_RE = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?\Z')
+_SHA256_RE = re.compile(r'^[0-9a-f]{64}\Z')
 
 ETC_LAGER = '/etc/lager'
 HOST_ETC = '/host/etc'
