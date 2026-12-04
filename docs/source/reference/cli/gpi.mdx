@@ -112,7 +112,7 @@ If the timeout expires before the target level is reached, the command exits wit
 | LabJack U3 | FIO4-FIO7, EIO0-EIO7, CIO0-CIO3 | | Polling |
 | MCC USB-202 | DIO0-DIO7 | 3.3V/5V TTL | Polling |
 | Aardvark | SCL, SDA, MISO, SCK, MOSI, SS | 3.3V | Polling |
-| FT232H, FT2232H | 4-15 (AD4-AD7, AC0-AC7) | 3.3V | Polling |
+| FT232H, FT2232H | 4-7 (AD4-AD7) | 3.3V | Polling |
 | FT4232H | 0-7 | 3.3V | Polling |
 | YKUSH3 | 1-3 | | Polling |
 
@@ -142,13 +142,16 @@ The Aardvark I2C/SPI adapter exposes 6 GPIO pins on its 10-pin header. Give the 
 
 ### FT232H Pin Mapping
 
-The FT232H and FT2232H offer 12 GPIO channels. `AD0`-`AD3` are not offered as `gpio`
+The FT232H and FT2232H offer 4 GPIO channels. `AD0`-`AD3` are not offered as `gpio`
 channels:
 
 | Pins | Names | Description |
 |------|-------|-------------|
 | 4-7 | AD4-AD7 | Port A data pins |
-| 8-15 | AC0-AC7 | Port A control pins |
+
+The ACBUS pins `AC0`-`AC7` (8-15) are not available as `gpio` channels. The GPIO
+driver can drive only the 8 ADBUS pins. `lager nets add` and the box refuse a `gpio`
+net on an ACBUS pin. A net already saved on one fails with an error when you use it.
 
 ---
 

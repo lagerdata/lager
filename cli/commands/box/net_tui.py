@@ -590,6 +590,14 @@ def _ftdi_rules():
     return importlib.import_module(f"{__package__}.nets")
 
 
+def _offerable(instrument: str, role: str, channels: list) -> list:
+    """*channels* without the ones no net can use: FTDI ACBUS gpio pins, which
+    a box whose scanner predates the refusal still offers (see
+    ``nets._ftdi_gpio_acbus_problem``)."""
+    problem = _ftdi_rules()._ftdi_gpio_acbus_problem
+    return [ch for ch in channels if not problem(role, instrument, ch)]
+
+
 def _ftdi_part(net: "Net") -> str | None:
     """Canonical FTDI part name when *net* is an FTDI gpio/i2c/spi net."""
     rules = _ftdi_rules()
@@ -3455,7 +3463,8 @@ class NetApp(App):
                 if role == "uart":
                     channels = uart_channel_paths(dev, channels)
                 # Sort channels to ensure consistent ordering
-                sorted_channels = sorted(channels, key=lambda ch: str(ch))
+                sorted_channels = _offerable(instr, role,
+                                             sorted(channels, key=lambda ch: str(ch)))
                 # One row per FTDI channel on an FT2232H/FT4232H.
                 for iface in _ftdi_row_channels(instr, role):
                     for ch in sorted_channels:
@@ -3663,7 +3672,8 @@ def launch_tui(ctx: click.Context, dut: str) -> None:
             if role == "uart":
                 channels = uart_channel_paths(dev, channels)
             # Sort channels to ensure consistent ordering (e.g., /dev/ttyUSB0 before /dev/ttyUSB1)
-            sorted_channels = sorted(channels, key=lambda ch: str(ch))
+            sorted_channels = _offerable(instr, role,
+                                         sorted(channels, key=lambda ch: str(ch)))
             # One row per FTDI channel on an FT2232H/FT4232H, channel by channel.
             for iface in _ftdi_row_channels(instr, role):
                 for ch in sorted_channels:
