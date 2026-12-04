@@ -129,7 +129,7 @@ def _parse_frequency(freq_str: str) -> int:
     try:
         base_value = float(freq_str)
         result = int(base_value * multiplier)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise click.BadParameter(
             f"Invalid frequency '{freq_str}'. Use numeric value with optional suffix "
             f"(e.g., '1000000', '1M', '500k', '1000000hz')"

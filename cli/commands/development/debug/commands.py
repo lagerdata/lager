@@ -16,7 +16,9 @@ import requests
 import signal
 import sys
 from ....context import get_default_box, get_default_net
-from ....core.param_types import MemoryAddressType, HexArrayType, BinfileType, ByteSizeType
+from ....core.param_types import (
+    MemoryAddressType, HexArrayType, BinfileType, ByteSizeType, FiniteFloatRange,
+)
 from ....box_storage import get_box_ip, get_box_name_by_ip, get_box_user
 from ....core.net_group import NetGroupHelpMixin, NetSubCommand
 from ....errors import LagerError
@@ -652,7 +654,7 @@ def _debug(ctx, box):
 @click.option('--no-tunnel', is_flag=True, default=False,
               help='On a box behind a gateway, start the GDB server and return '
                    'without opening a local tunnel to it')
-@click.option('--duration', type=click.FloatRange(min=0.1), default=None, metavar='SECONDS',
+@click.option('--duration', type=FiniteFloatRange(min=0.1), default=None, metavar='SECONDS',
               help='Stream RTT for this many seconds, then exit (requires --rtt or '
                    '--rtt-reset; not with --interactive)')
 def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, interactive,
@@ -2052,6 +2054,8 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
     deep-sleeps, so a plain read fails) — this REBOOTS the DUT. Pass --no-reset
     to skip that step (only safe on a blank/awake part).
     """
+    if length <= 0:
+        raise click.BadParameter("must be greater than 0", param_hint="LENGTH")
 
     target_box = box
 

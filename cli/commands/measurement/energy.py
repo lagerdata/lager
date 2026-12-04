@@ -12,6 +12,7 @@ import click
 from ...output import json_flag_default
 from ...context import get_default_net
 from ...core.net_group import NetGroup
+from ...core.param_types import FiniteFloatRange
 from ...core.net_helpers import (
     resolve_box,
     resolve_box_locked,
@@ -130,7 +131,7 @@ energy.net_examples = [
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option(
     "--duration",
-    type=float,
+    type=FiniteFloatRange(min=0, min_open=True),
     default=10.0,
     show_default=True,
     help="Integration duration in seconds",
@@ -150,7 +151,7 @@ def read_energy(ctx, box, duration, as_json):
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.option(
     "--duration",
-    type=float,
+    type=FiniteFloatRange(min=0, min_open=True),
     default=1.0,
     show_default=True,
     help="Measurement duration in seconds",

@@ -12,6 +12,7 @@ import click
 from ...context import get_default_box, get_default_net
 from ...output import confirm
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT, FiniteFloatRange
 from ...core.net_helpers import (
     resolve_box,
     resolve_box_locked,
@@ -158,7 +159,7 @@ def position(ctx, box):
 
 
 @arm.command(name="move", help="Move arm to absolute XYZ position (mm)")
-@click.option("--timeout", type=click.FloatRange(min=0.1, max=ARM_MAX_MOVE_TIMEOUT_S), default=15.0, show_default=True, help="Move timeout (s)")
+@click.option("--timeout", type=FiniteFloatRange(min=0.1, max=ARM_MAX_MOVE_TIMEOUT_S), default=15.0, show_default=True, help="Move timeout (s)")
 @click.option("--x", "x", type=float, required=True, help="X coordinate (mm)")
 @click.option("--y", "y", type=float, required=True, help="Y coordinate (mm)")
 @click.option("--z", "z", type=float, required=True, help="Z coordinate (mm)")
@@ -197,10 +198,10 @@ def move(ctx, timeout, x, y, z, yes, box):
 
 
 @arm.command(name="move-by", help="Move arm by dX dY dZ (mm)")
-@click.option("--timeout", type=click.FloatRange(min=0.1, max=ARM_MAX_MOVE_TIMEOUT_S), default=15.0, show_default=True, help="Move timeout (s)")
-@click.option("--dx", "dx", type=float, default=0.0, help="Delta X (mm)")
-@click.option("--dy", "dy", type=float, default=0.0, help="Delta Y (mm)")
-@click.option("--dz", "dz", type=float, default=0.0, help="Delta Z (mm)")
+@click.option("--timeout", type=FiniteFloatRange(min=0.1, max=ARM_MAX_MOVE_TIMEOUT_S), default=15.0, show_default=True, help="Move timeout (s)")
+@click.option("--dx", "dx", type=FINITE_FLOAT, default=0.0, help="Delta X (mm)")
+@click.option("--dy", "dy", type=FINITE_FLOAT, default=0.0, help="Delta Y (mm)")
+@click.option("--dz", "dz", type=FINITE_FLOAT, default=0.0, help="Delta Z (mm)")
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")

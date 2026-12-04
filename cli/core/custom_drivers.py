@@ -28,6 +28,7 @@ from typing import Any
 import click
 
 from ..output import json_flag_default
+from .param_types import FINITE_FLOAT, FiniteFloatRange
 
 NET_HTTP_PORT = 9000
 DRIVERS_HTTP_TIMEOUT = 30
@@ -279,8 +280,8 @@ def _click_option(name: str, spec: dict) -> click.Option:
         kwargs['type'] = click.IntRange(spec.get('min'), spec.get('max')) \
             if ('min' in spec or 'max' in spec) else click.INT
     elif kind == 'float':
-        kwargs['type'] = click.FloatRange(spec.get('min'), spec.get('max')) \
-            if ('min' in spec or 'max' in spec) else click.FLOAT
+        kwargs['type'] = FiniteFloatRange(spec.get('min'), spec.get('max')) \
+            if ('min' in spec or 'max' in spec) else FINITE_FLOAT
     elif kind == 'choice':
         kwargs['type'] = click.Choice(spec.get('choices') or [])
     else:

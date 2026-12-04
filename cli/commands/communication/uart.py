@@ -19,6 +19,7 @@ from texttable import Texttable
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_group import NetCommand, HiddenArgument
 from ...core.net_helpers import resolve_box, resolve_box_locked
+from ...core.param_types import FiniteFloatRange
 from ...context import get_default_net
 from ...errors import net_not_specified_error
 
@@ -453,7 +454,7 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
               help='Interactive mode: the device echoes each command back, and '
                    'that echo is hidden. Use --no-echo for a device that does '
                    'not echo, to show every received line')
-@click.option('--duration', type=click.FloatRange(min=0.1), default=None, metavar='SECONDS',
+@click.option('--duration', type=FiniteFloatRange(min=0.1), default=None, metavar='SECONDS',
               help='Read for this many seconds, then exit. With --until, exit 5 '
                    'if the pattern does not appear in time')
 @click.option('--until', 'until_pattern', default=None, metavar='REGEX',

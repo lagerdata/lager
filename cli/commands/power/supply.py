@@ -24,6 +24,7 @@ from ...output import json_flag_default
 from click.exceptions import Abort, Exit
 
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_helpers import (
     box_command_error,
@@ -189,8 +190,8 @@ supply.net_examples = [
 @click.argument("VALUE", required=False, callback=parse_value_with_negatives)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--ocp", required=False, type=click.FLOAT, help="Over-current protection limit in amps (A)")
-@click.option("--ovp", required=False, type=click.FLOAT, help="Over-voltage protection limit in volts (V)")
+@click.option("--ocp", required=False, type=FINITE_FLOAT, help="Over-current protection limit in amps (A)")
+@click.option("--ovp", required=False, type=FINITE_FLOAT, help="Over-voltage protection limit in volts (V)")
 @click.option("--yes", is_flag=True, default=False, help="Confirm the action without prompting")
 def voltage(ctx, box, value, ocp, ovp, yes):
     """Set (or read) voltage in volts (V)"""
@@ -225,8 +226,8 @@ def voltage(ctx, box, value, ocp, ovp, yes):
 @click.argument("VALUE", required=False, callback=parse_value_with_negatives)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
-@click.option("--ocp", required=False, type=click.FLOAT, help="Over-current protection limit in amps (A)")
-@click.option("--ovp", required=False, type=click.FLOAT, help="Over-voltage protection limit in volts (V)")
+@click.option("--ocp", required=False, type=FINITE_FLOAT, help="Over-current protection limit in amps (A)")
+@click.option("--ovp", required=False, type=FINITE_FLOAT, help="Over-voltage protection limit in volts (V)")
 @click.option("--yes", is_flag=True, default=False, help="Confirm the action without prompting")
 def current(ctx, box, value, ocp, ovp, yes):
     """Set (or read) current in amps (A)"""

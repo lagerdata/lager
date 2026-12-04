@@ -103,7 +103,7 @@ def _parse_frequency(freq_str: str) -> int:
     try:
         base_value = float(freq_str)
         result = int(base_value * multiplier)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise click.BadParameter(
             f"Invalid frequency '{freq_str}'. Use numeric value with optional suffix "
             f"(e.g., '100000', '100k', '400k', '1M')"
@@ -517,8 +517,9 @@ def write(ctx, data, box, address, data_file, frequency, output_format):
     elif data_file:
         data_bytes = _read_data_file(data_file)
     else:
-        click.secho("No data provided. Provide DATA argument or --data-file.", fg="red", err=True)
-        ctx.exit(1)
+        raise click.UsageError("No data provided. Provide DATA argument or --data-file.")
+    if not data_bytes:
+        raise click.UsageError("No data to write: DATA or --data-file is empty.")
 
     overrides = {}
     if frequency is not None:

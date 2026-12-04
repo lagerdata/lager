@@ -23,6 +23,7 @@ import shutil
 from ...context import get_default_box
 from ...core.net_group import NetGroupHelpMixin
 from ...core.net_helpers import NET_HTTP_PORT, echo_box_request_failure
+from ...core.param_types import parse_finite
 from ...errors import LagerError
 from ...sort_utils import natural_sort_key as _natural_sort_key
 from ._device_identity import ambiguous_addresses, describe_ambiguity
@@ -2696,7 +2697,7 @@ def _custom_param_value(name: str, raw: str, spec: dict):
         if kind == "int":
             return int(raw)
         if kind == "float":
-            return float(raw)
+            return parse_finite(raw)
         if kind == "bool":
             low = raw.strip().lower()
             if low in ("1", "true", "yes", "on"):

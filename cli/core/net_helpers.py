@@ -38,6 +38,7 @@ import click
 from texttable import Texttable
 
 from .. import exit_codes
+from .param_types import require_finite
 
 if TYPE_CHECKING:
     from typing import Any, Callable
@@ -1035,6 +1036,9 @@ def validate_positive_parameters(**params: float | None) -> None:
         validate_positive_parameters(voltage=3.3, ocp=0.5, ovp=5.5)
     """
     for param_name, value in params.items():
+        # NaN compares false against every bound, so refuse it (and inf)
+        # before the comparisons below and the callers' upper limits.
+        require_finite(value, param_name)
         if value is not None and value < 0:
             if "voltage" in param_name or "ovp" in param_name:
                 unit = "V"
@@ -1118,6 +1122,11 @@ def parse_value_with_negatives(
     if value is None:
         return None
 
+    # NaN compares false against every limit, and infinity is no setpoint.
+    return require_finite(_parse_float_with_negatives(value))
+
+
+def _parse_float_with_negatives(value: str | float) -> float:
     # Handle case where value looks like '--0.050' (negative value with -- separator)
     if isinstance(value, str) and value.startswith('--') and len(value) > 2:
         try:
@@ -1133,7 +1142,7 @@ def parse_value_with_negatives(
         except ValueError:
             raise click.BadParameter(f"'{value}' is not a valid float.")
 
-    return float(value) if value is not None else None
+    return float(value)
 
 
 # =============================================================================

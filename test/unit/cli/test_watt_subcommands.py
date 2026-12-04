@@ -225,5 +225,15 @@ class TestBackwardCompatible:
             assert watt_mod._default_watt_net(None) == expected
 
 
+@pytest.mark.parametrize("subcmd", ["power", "current", "voltage", "all"])
+@pytest.mark.parametrize("duration", ["0", "-1"])
+def test_duration_must_be_positive(subcmd, duration):
+    """A zero or negative averaging window is refused before the box is contacted."""
+    result, calls, _ = _run(["watt1", subcmd, "--duration", duration])
+    assert result.exit_code == 2, result.output
+    assert "--duration" in result.output
+    assert calls == []
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

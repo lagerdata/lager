@@ -18,6 +18,7 @@ from ...output import json_flag_default
 
 from ...context import get_default_net
 from ...core.net_group import NetCommand
+from ...core.param_types import FINITE_FLOAT, parse_finite
 from ...core.net_helpers import (
     display_nets,
     fetch_nets,
@@ -44,7 +45,7 @@ def _parse_range(value: str | None) -> float | str | None:
     if value is None or value.strip().lower() == "auto":
         return None
     try:
-        return float(value)
+        return parse_finite(value)
     except ValueError as exc:
         raise click.BadParameter(f"'{value}' is not a number or 'auto'",
                                  param_hint="--range") from exc
@@ -80,7 +81,7 @@ def _split_function_from_net(ctx, box_ip: str, netname: str | None,
 @click.option("--range", "range_", default=None, metavar="FULL_SCALE",
               help="Full-scale range in base units (20 = 20 V, 2e-6 = 2 uF), or 'auto' "
                    "(default)")
-@click.option("--nplc", type=float, default=None,
+@click.option("--nplc", type=FINITE_FLOAT, default=None,
               help="Integration time in power-line cycles (dcv, dci, res, fres only)")
 @click.option("--sensor", default=None,
               help="Temperature probe for 'temp': rtd:pt100, rtd:pt1000, ther:k, ...")

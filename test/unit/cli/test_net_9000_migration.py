@@ -445,6 +445,33 @@ class TestSimpleCommandDispatch:
         assert calls[0]["params"]["timeout"] == 60.0
         assert calls[0]["http_timeout"] == 80.0
 
+    def test_gpi_wait_for_with_zero_timeout_checks_once(self):
+        # --timeout 0 is a valid wait: the box checks the level once.
+        calls = _invoke_simple(
+            "cli.commands.measurement.gpi", "gpi",
+            ["NET1", "--wait-for", "high", "--timeout", "0", "--box", "b"])
+        assert calls[0]["params"]["timeout"] == 0.0
+        assert calls[0]["http_timeout"] == 20.0
+
+    @pytest.mark.parametrize("timeout", ["-0.5", "-20", "-30", "nan", "inf"])
+    def test_gpi_wait_for_refuses_a_negative_or_non_finite_timeout(self, timeout):
+        # The client budget is --timeout + 20 s, so --timeout -20 or below
+        # made requests raise a bare ValueError (a traceback, not an error
+        # message), and nan or inf left the budget unbounded. Refuse them as
+        # a usage error.
+        mod = importlib.import_module("cli.commands.measurement.gpi")
+        with patch.object(mod, "post_net_command") as post, \
+             patch.object(mod, "resolve_box_locked", lambda *a, **k: "1.2.3.4"), \
+             patch.object(mod, "validate_net_exists",
+                          lambda ctx, ip, name, role: {"name": name}), \
+             patch.object(mod, "get_default_net", lambda ctx, t: None):
+            result = CliRunner().invoke(
+                mod.gpi, ["NET1", "--wait-for", "high", "--timeout", timeout,
+                          "--box", "b"], obj=_Obj())
+        assert result.exit_code == 2, result.output
+        assert "--timeout" in result.output
+        post.assert_not_called()
+
     def test_gpo_output(self):
         calls = _invoke_simple("cli.commands.measurement.gpo", "gpo",
                                ["NET1", "high", "--box", "b"])

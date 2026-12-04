@@ -121,7 +121,7 @@ def scan(ctx, box, timeout, name_contains, name_exact, verbose):
     """
     # Validate timeout range
     MIN_TIMEOUT, MAX_TIMEOUT = 0.1, 300.0
-    if timeout < MIN_TIMEOUT or timeout > MAX_TIMEOUT:
+    if not MIN_TIMEOUT <= timeout <= MAX_TIMEOUT:  # also refuses nan
         from ...errors import die
         from ... import exit_codes
         die(f"Timeout must be between {MIN_TIMEOUT} and {MAX_TIMEOUT} seconds, got {timeout}",

@@ -15,6 +15,7 @@ from __future__ import annotations
 import click
 
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_helpers import (
     resolve_box,
@@ -140,7 +141,7 @@ def _irradiance_range_callback(ctx, param, value):
 
 
 @solar.command("irradiance", help="Set (or read) irradiance in watts per square meter (W/m²)")
-@click.argument("value", required=False, type=float, callback=_irradiance_range_callback)
+@click.argument("value", required=False, type=FINITE_FLOAT, callback=_irradiance_range_callback)
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.pass_context
 def irradiance(ctx: click.Context, value: float | None, box: str | None) -> None:
@@ -180,7 +181,7 @@ def _resistance_range_callback(ctx, param, value):
 
 
 @solar.command("resistance", help="Set (or read) dynamic panel resistance in ohms")
-@click.argument("value", required=False, type=float, callback=_resistance_range_callback)
+@click.argument("value", required=False, type=FINITE_FLOAT, callback=_resistance_range_callback)
 @click.option("--box", required=False, help="Lager Box name or IP")
 @click.pass_context
 def resistance(ctx: click.Context, value: float | None, box: str | None) -> None:
