@@ -149,7 +149,8 @@ class StoreTests(_BinariesBase):
         with open(target, "wb") as f:
             f.write(b"data")
         path, size = store.resolve_download_path(target)
-        self.assertEqual(path, target)
+        # realpath: the scratch dir sits under a symlinked /var on macOS.
+        self.assertEqual(path, os.path.realpath(target))
         self.assertEqual(size, 4)
 
     def test_resolve_rejects_outside_allowlist(self):
@@ -176,6 +177,56 @@ class StoreTests(_BinariesBase):
         with self.assertRaises(store.StoreError) as ctx:
             store.resolve_download_path(target)
         self.assertEqual(ctx.exception.status, 403)
+
+    def test_resolve_rejects_symlink_out_of_root(self):
+        # A link under the root must be judged by its target, not its name.
+        outside = os.path.join(self.tmp, "secret.txt")
+        with open(outside, "w") as f:
+            f.write("x")
+        link = os.path.join(self.download_root, "link.txt")
+        os.symlink(outside, link)
+        with self.assertRaises(store.StoreError) as ctx:
+            store.resolve_download_path(link)
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_resolve_allows_symlink_within_root(self):
+        target = os.path.join(self.download_root, "real.txt")
+        with open(target, "w") as f:
+            f.write("abc")
+        link = os.path.join(self.download_root, "alias.txt")
+        os.symlink(target, link)
+        path, size = store.resolve_download_path(link)
+        self.assertEqual(os.path.realpath(path), os.path.realpath(target))
+        self.assertEqual(size, 3)
+
+    def test_resolve_rejects_a_root_that_is_a_symlink(self):
+        # A root created first, by someone else, as a link to a directory of
+        # their choosing must not extend the allowlist to that directory.
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        secret = os.path.join(elsewhere, "secret.txt")
+        with open(secret, "w") as f:
+            f.write("x")
+        linked_root = os.path.join(self.tmp, "linked-output")
+        os.symlink(elsewhere, linked_root)
+        store.ALLOWED_DOWNLOAD_ROOTS = (linked_root,)
+        with self.assertRaises(store.StoreError) as ctx:
+            store.resolve_download_path(os.path.join(linked_root, "secret.txt"))
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_resolve_allows_a_root_under_a_symlinked_parent(self):
+        # /tmp is a symlink on macOS; a real root below it still works.
+        real_parent = os.path.join(self.tmp, "real-parent")
+        os.makedirs(os.path.join(real_parent, "out"))
+        linked_parent = os.path.join(self.tmp, "linked-parent")
+        os.symlink(real_parent, linked_parent)
+        target = os.path.join(linked_parent, "out", "f.txt")
+        with open(target, "w") as f:
+            f.write("ok")
+        store.ALLOWED_DOWNLOAD_ROOTS = (os.path.join(linked_parent, "out"),)
+        path, size = store.resolve_download_path(target)
+        self.assertEqual(path, os.path.realpath(target))
+        self.assertEqual(size, 2)
 
     def test_resolve_missing_file_is_404(self):
         with self.assertRaises(store.StoreError) as ctx:
