@@ -16,7 +16,9 @@ Unlike the old script path, every action returns structured JSON — including
 import logging
 import threading
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify
+
+from .request_body import json_object_body, params_object
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +139,12 @@ def register_wifi_routes(app: Flask) -> None:
               "params": { ... } }
         """
         try:
-            data = request.get_json() or {}
+            data, error = json_object_body()
+            if error is None:
+                params, error = params_object(data)
+            if error is not None:
+                return jsonify({'success': False, 'error': error}), 400
             action = data.get('action')
-            params = data.get('params') or {}
 
             if action not in _VALID_ACTIONS:
                 return jsonify({

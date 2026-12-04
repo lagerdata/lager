@@ -25,6 +25,8 @@ import os
 
 from flask import Flask, jsonify, request, send_file
 
+from .request_body import json_object_body
+
 logger = logging.getLogger(__name__)
 
 
@@ -70,9 +72,9 @@ def register_binaries_routes(app: Flask) -> None:
         try:
             from lager.binaries import store
 
-            payload = request.get_json(silent=True)
-            if payload is None:
-                return jsonify({'error': 'Invalid JSON'}), 400
+            payload, error = json_object_body()
+            if error is not None:
+                return jsonify({'error': error}), 400
 
             name = payload.get('name')
             try:

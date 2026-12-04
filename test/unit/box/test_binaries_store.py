@@ -129,6 +129,12 @@ class StoreTests(_BinariesBase):
             store.remove_binary("nope")
         self.assertEqual(ctx.exception.status, 404)
 
+    def test_remove_rejects_non_string_name(self):
+        for bad in (123, ["x"], {"a": 1}):
+            with self.assertRaises(store.StoreError) as ctx:
+                store.remove_binary(bad)
+            self.assertEqual(ctx.exception.status, 400)
+
     def test_remove_rejects_traversal(self):
         with self.assertRaises(store.StoreError) as ctx:
             store.remove_binary("../etc/passwd")
@@ -251,6 +257,21 @@ class BinariesHttpTests(_BinariesBase):
         r = self.client.post("/binaries/remove", data="not json",
                              content_type="application/json")
         self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json(),
+                         {"error": "Request body is not valid JSON"})
+
+    def test_remove_route_non_object_body_is_400(self):
+        for body in ("null", "[]", '["gone"]', '"gone"', "42"):
+            r = self.client.post("/binaries/remove", data=body,
+                                 content_type="application/json")
+            self.assertEqual(r.status_code, 400, body)
+            self.assertEqual(r.get_json(),
+                             {"error": "Request body must be a JSON object"})
+
+    def test_remove_route_non_string_name_is_400(self):
+        for name in (123, ["x"], {"a": 1}):
+            r = self.client.post("/binaries/remove", json={"name": name})
+            self.assertEqual(r.status_code, 400, name)
 
     def test_download_route_streams_file(self):
         target = os.path.join(self.download_root, "out.bin")

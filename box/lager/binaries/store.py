@@ -47,6 +47,8 @@ class StoreError(Exception):
 
 
 def _validate_name(name: str) -> None:
+    if not isinstance(name, str):
+        raise StoreError(400, 'name must be a string')
     if '/' in name or '\\' in name or '..' in name:
         raise StoreError(400, 'Invalid binary name')
 

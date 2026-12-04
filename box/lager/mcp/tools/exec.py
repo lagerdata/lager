@@ -106,7 +106,9 @@ def read_file(path: str, max_bytes: int = _DEFAULT_READ_BYTES) -> str:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             data = fh.read(max_bytes + 1)
-    except (FileNotFoundError, IsADirectoryError, PermissionError, OSError) as exc:
+    # ValueError: a path with an embedded NUL byte, which open() rejects
+    # before any system call.
+    except (OSError, ValueError) as exc:
         return _reply({"error": f"Cannot read '{path}': {exc}"})
 
     truncated = len(data) > max_bytes
@@ -152,7 +154,7 @@ def write_file(path: str, content: str) -> str:
             fh.write(content)
         os.replace(tmp, path)
         tmp = None
-    except (PermissionError, IsADirectoryError, OSError) as exc:
+    except (OSError, ValueError) as exc:
         if tmp and os.path.exists(tmp):
             try:
                 os.unlink(tmp)
@@ -201,7 +203,7 @@ def list_dir(path: str) -> str:
                     else "file"
                 )
                 entries.append({"name": entry.name, "type": kind, "size": size})
-    except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
+    except (OSError, ValueError) as exc:
         return _reply({"error": f"Cannot list '{path}': {exc}"})
 
     entries.sort(key=lambda e: e["name"])

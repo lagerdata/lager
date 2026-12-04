@@ -74,6 +74,41 @@ def _fake_run_bleak(result):
     return run
 
 
+class _BadBodyChecks:
+    """A body or params that is not a JSON object is a 400, never a 500.
+
+    Each check needs no hardware: the refusal comes before any action runs.
+    """
+
+    ROUTE = None
+
+    def _raw(self, data):
+        return self.client.post(self.ROUTE, data=data,
+                                content_type='application/json')
+
+    def test_malformed_body_is_400(self):
+        r = self._raw('{bad')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json(), {
+            "success": False, "error": "Request body is not valid JSON"})
+
+    def test_non_object_body_is_400(self):
+        for body in ('null', '["scan"]', '"scan"', '42'):
+            r = self._raw(body)
+            self.assertEqual(r.status_code, 400, body)
+            self.assertEqual(r.get_json()["error"],
+                             "Request body must be a JSON object", body)
+
+    def test_non_object_params_is_400(self):
+        for params in (["x"], "x", 5):
+            r = self.client.post(self.ROUTE,
+                                 json={"action": "scan", "params": params})
+            self.assertEqual(r.status_code, 400, params)
+            self.assertEqual(r.get_json()["error"],
+                             "params must be a JSON object", params)
+
+
+
 # ---------------------------------------------------------------------------
 # /ble/command
 # ---------------------------------------------------------------------------
@@ -88,7 +123,9 @@ SCANNED = [
 ]
 
 
-class TestBleHandler(unittest.TestCase):
+class TestBleHandler(_BadBodyChecks, unittest.TestCase):
+
+    ROUTE = '/ble/command'
 
     def setUp(self):
         app = Flask(__name__)
@@ -202,7 +239,9 @@ _NO_BLUEZ = ("[org.freedesktop.DBus.Error.ServiceUnknown] The name org.bluez "
 # /wifi/command
 # ---------------------------------------------------------------------------
 
-class TestWifiHandler(unittest.TestCase):
+class TestWifiHandler(_BadBodyChecks, unittest.TestCase):
+
+    ROUTE = '/wifi/command'
 
     def setUp(self):
         app = Flask(__name__)
@@ -315,6 +354,44 @@ class TestWifiHandler(unittest.TestCase):
         r = self._post({"action": "bogus"})
         self.assertEqual(r.status_code, 400)
 
+    def test_params_not_an_object_is_400(self):
+        # A malformed request, not a WiFi failure: it must not reach nmcli
+        # or be reported as 502 "WiFi error".
+        with patch('lager.protocols.wifi.scan_wifi') as scan:
+            r = self._post({"action": "scan", "params": ["wlan1"]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("params", r.get_json()["error"])
+        scan.assert_not_called()
+
+    def test_body_not_an_object_is_400(self):
+        r = self._post(["scan"])
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(r.get_json()["success"])
+
+
+class TestHandleCommandBodyShape(unittest.TestCase):
+    """ble/blufi.handle_command also serve the macOS host agent's routes."""
+
+    def test_non_object_body_is_400(self):
+        for handler in (ble_handler, blufi_handler):
+            body, status = handler.handle_command(["scan"])
+            self.assertEqual(status, 400, handler.__name__)
+            self.assertEqual(body["error"], "Request body must be a JSON object")
+
+    def test_non_object_params_is_400(self):
+        for handler in (ble_handler, blufi_handler):
+            body, status = handler.handle_command(
+                {"action": "scan", "params": ["x"]})
+            self.assertEqual(status, 400, handler.__name__)
+            self.assertEqual(body["error"], "params must be a JSON object")
+
+    def test_empty_body_is_an_unknown_action(self):
+        # None is what get_json(silent=True) gives for an empty body.
+        for handler in (ble_handler, blufi_handler):
+            body, status = handler.handle_command(None)
+            self.assertEqual(status, 400, handler.__name__)
+            self.assertIn("action", body["error"])
+
 
 # ---------------------------------------------------------------------------
 # lager.protocols.wifi.connect_to_wifi — nmcli interface pinning
@@ -364,7 +441,9 @@ def _make_blufi_client(wifi_state=None, version="1.0", connect_ok=True,
     return client
 
 
-class TestBlufiHandler(unittest.TestCase):
+class TestBlufiHandler(_BadBodyChecks, unittest.TestCase):
+
+    ROUTE = '/blufi/command'
 
     def setUp(self):
         app = Flask(__name__)

@@ -46,6 +46,8 @@ from lager.util.self_restart import restarting_message
 from lager.util.device_lock import DeviceLockError
 from lager.util.usb_sysfs import enumerate_usb_devices
 
+from .request_body import json_object_body, params_object
+
 logger = logging.getLogger(__name__)
 
 _VALID_ACTIONS = ("enable", "disable", "toggle", "state", "cycle", "recover")
@@ -358,7 +360,9 @@ def register_usb_routes(app: Flask) -> None:
         }
         """
         try:
-            data = request.get_json() or {}
+            data, error = json_object_body()
+            if error is not None:
+                return jsonify({'success': False, 'error': error}), 400
             netname = data.get('netname')
             action = data.get('action')
 
@@ -602,14 +606,12 @@ def register_usb_routes(app: Flask) -> None:
         """
         firmware_path = None
         try:
-            data = request.get_json() or {}
+            data, error = json_object_body()
+            if error is None:
+                params, error = params_object(data)
+            if error is not None:
+                return jsonify({'success': False, 'error': error}), 400
             action = data.get('action')
-            params = data.get('params') or {}
-            if not isinstance(params, dict):
-                return jsonify({
-                    'success': False,
-                    'error': 'params must be a JSON object',
-                }), 400
             if action not in _DFU_ACTIONS:
                 return jsonify({
                     'success': False,

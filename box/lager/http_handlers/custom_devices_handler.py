@@ -23,9 +23,19 @@ return 400 with {"error": ...}; unexpected failures return 500.
 
 import logging
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify
+
+from .request_body import json_object_body
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_payload():
+    """The request body as a dict, or a 400 response to return instead."""
+    data, error = json_object_body()
+    if error is not None:
+        return None, (jsonify({'error': error}), 400)
+    return data, None
 
 
 def register_custom_devices_routes(app: Flask) -> None:
@@ -44,7 +54,9 @@ def register_custom_devices_routes(app: Flask) -> None:
     def custom_devices_assign():
         try:
             from lager.devices import assign as assign_ops
-            payload = request.get_json() or {}
+            payload, err = _parse_payload()
+            if err is not None:
+                return err
             try:
                 return jsonify(assign_ops.assign(payload))
             except assign_ops.AssignmentError as e:
@@ -57,7 +69,9 @@ def register_custom_devices_routes(app: Flask) -> None:
     def custom_devices_remove():
         try:
             from lager.devices import assign as assign_ops
-            payload = request.get_json() or {}
+            payload, err = _parse_payload()
+            if err is not None:
+                return err
             try:
                 return jsonify(assign_ops.remove(payload))
             except assign_ops.AssignmentError as e:

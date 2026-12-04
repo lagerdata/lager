@@ -99,6 +99,11 @@ class TestReadFile:
         result = json.loads(exec_tools.read_file(str(tmp_path / "nope.txt")))
         assert "error" in result
 
+    def test_nul_in_path_is_an_error_reply(self, tmp_path):
+        # open() raises ValueError, not OSError, for an embedded NUL.
+        result = json.loads(exec_tools.read_file(str(tmp_path) + "/a\x00b"))
+        assert "error" in result
+
 
 @pytest.mark.unit
 class TestWriteFile:
@@ -137,6 +142,10 @@ class TestWriteFile:
         assert "error" in result
         assert not (tmp_path / "x.txt.tmp").exists()
 
+    def test_nul_in_path_is_an_error_reply(self, tmp_path):
+        result = json.loads(exec_tools.write_file(str(tmp_path) + "/a\x00b", "data"))
+        assert "error" in result
+
 
 @pytest.mark.unit
 class TestListDir:
@@ -153,6 +162,10 @@ class TestListDir:
 
     def test_missing(self, tmp_path):
         result = json.loads(exec_tools.list_dir(str(tmp_path / "ghost")))
+        assert "error" in result
+
+    def test_nul_in_path_is_an_error_reply(self, tmp_path):
+        result = json.loads(exec_tools.list_dir(str(tmp_path) + "/a\x00b"))
         assert "error" in result
 
 

@@ -444,6 +444,25 @@ class CustomDevicesHttpTests(_CustomDevicesBase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("exactly one", r.get_json()["error"])
 
+    def test_malformed_json_body_is_400(self):
+        # A body that is not JSON is a client error, not a server failure.
+        for route in ('/custom-devices/assign', '/custom-devices/remove'):
+            r = self.client.post(route, data='{not json',
+                                 content_type='application/json')
+            self.assertEqual(r.status_code, 400, route)
+            self.assertEqual(r.get_json()["error"],
+                             "Request body is not valid JSON")
+
+    def test_non_object_json_body_is_400(self):
+        # A JSON list or string used to reach payload.get() and answer 500.
+        for route in ('/custom-devices/assign', '/custom-devices/remove'):
+            for body in ([1, 2], "serial", 42, None):
+                r = self.client.post(route, data=json.dumps(body),
+                                     content_type='application/json')
+                self.assertEqual(r.status_code, 400, (route, body))
+                self.assertEqual(r.get_json()["error"],
+                                 "Request body must be a JSON object")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,1 @@
+- `POST /supply/command` and the supply TUI's `supply_command` Socket.IO event refuse a NaN or infinite `value`, `ocp` or `ovp` with an error. A NaN setpoint compared false against every hardware limit, so it skipped the limit check and reached the instrument.

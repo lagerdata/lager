@@ -745,13 +745,26 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
         ``data['holder_type']`` and would crash with a 500. Reject those
         early as 400.
         """
+        return self._json_object_body()
+
+    def _json_object_body(self, empty_ok=True):
+        """Read the request body as a JSON object.
+
+        Returns (data, error) like ``_lock_request_body``: on failure a 400
+        has already been sent. An empty body means ``{}`` unless
+        ``empty_ok`` is False. ValueError covers both a JSON syntax error and
+        a body that is not UTF-8. The messages match the port-9000 routes
+        (lager.http_handlers.request_body).
+        """
         try:
+            if not empty_ok and int(self.headers.get('Content-Length', 0)) == 0:
+                raise ValueError('empty body')
             data = self._read_json_body()
-        except (json.JSONDecodeError, ValueError):
-            self.send_json_response(400, {'error': 'Invalid JSON'})
+        except ValueError:
+            self.send_error_response(400, 'Request body is not valid JSON')
             return None, True
         if not isinstance(data, dict):
-            self.send_json_response(400, {'error': 'Expected a JSON object'})
+            self.send_error_response(400, 'Request body must be a JSON object')
             return None, True
         return data, False
 
@@ -961,9 +974,11 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
 
     def _handle_python_kill(self):
         """Handle POST /python/kill - Kill Python process"""
-        content_length = int(self.headers.get('Content-Length', 0))
-        body = self.rfile.read(content_length)
-        data = json.loads(body.decode('utf-8'))
+        # An empty body is refused rather than read as {}: a missing
+        # lager_process_id means "kill every process".
+        data, error = self._json_object_body(empty_ok=False)
+        if error:
+            return
 
         sig = data.get('signal', signal.SIGTERM)
         lager_process_id = data.get('lager_process_id')
@@ -977,9 +992,9 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
         import uuid as uuid_mod
         from lager.exec.process import stream_log_file
 
-        content_length = int(self.headers.get('Content-Length', 0))
-        body = self.rfile.read(content_length)
-        data = json.loads(body.decode('utf-8'))
+        data, error = self._json_object_body()
+        if error:
+            return
 
         lager_process_id = data.get('lager_process_id')
         if not lager_process_id:
@@ -1229,13 +1244,8 @@ print("Test execution complete.")
             "name": "my_tool"
         }
         """
-        content_length = int(self.headers.get('Content-Length', 0))
-        body = self.rfile.read(content_length)
-
-        try:
-            data = json.loads(body.decode('utf-8'))
-        except json.JSONDecodeError as e:
-            self.send_error_response(400, f"Invalid JSON: {e}")
+        data, error = self._json_object_body()
+        if error:
             return
 
         name = data.get('name')

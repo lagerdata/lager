@@ -500,4 +500,12 @@ class TestFlaskShim:
     def test_non_dict_body_returns_400(self, client, route, payload):
         resp = client.post(route, json=payload)
         assert resp.status_code == 400
-        assert "Expected a JSON object" in (resp.get_json() or {}).get("error", "")
+        assert (resp.get_json() or {}).get("error") == "Request body must be a JSON object"
+
+    @pytest.mark.parametrize("route", ["/lock", "/lock/heartbeat", "/unlock"])
+    def test_malformed_or_null_body_returns_400(self, client, route):
+        for data, message in (("{bad", "Request body is not valid JSON"),
+                              ("null", "Request body must be a JSON object")):
+            resp = client.post(route, data=data, content_type="application/json")
+            assert resp.status_code == 400, data
+            assert resp.get_json() == {"error": message}

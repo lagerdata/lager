@@ -14,7 +14,9 @@ stay in sync.
 
 from __future__ import annotations
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify
+
+from .request_body import json_object_body
 
 from .. import lock_state
 
@@ -29,17 +31,11 @@ def _parse_lock_body():
 
     Returns (data, error_response). On success ``error_response`` is None;
     on failure ``data`` is None and the caller should return the response.
-
-    Why this exists: ``request.get_json(silent=True) or {}`` silently
-    treats ``[]`` / ``"foo"`` / ``42`` as a valid payload, and downstream
-    ``data.get(...)`` / ``data['holder_type']`` then crashes with a 500.
-    Reject non-dict bodies as 400 instead.
+    The parsing is shared with the other routes; see ``request_body``.
     """
-    data = request.get_json(silent=True)
-    if data is None:
-        return {}, None
-    if not isinstance(data, dict):
-        return None, (jsonify({'error': 'Expected a JSON object'}), 400)
+    data, error = json_object_body()
+    if error is not None:
+        return None, (jsonify({'error': error}), 400)
     return data, None
 
 
