@@ -297,6 +297,31 @@ def test_record_value_refuses_an_integer_other_readers_would_round(tmp_path, mon
     assert record_value('count', str(2 ** 60)) is True
 
 
+def test_a_key_with_a_trailing_newline_is_refused(tmp_path, monkeypatch):
+    # A `$`-anchored pattern also matches before a final newline.
+    from lager.run_assertions import record_value
+    path = tmp_path / 'x.script'
+    monkeypatch.setenv('LAGER_RUN_ASSERTIONS', str(path))
+    with pytest.raises(ValueError):
+        record_value('dut.firmware\n', '2.14.0')
+    path.write_text(json.dumps({'key': 'dut.firmware\n', 'value': '2.14.0'}) + '\n')
+    assert rr.read_script_assertions(str(path)) is None
+
+
+def test_validators_refuse_a_trailing_newline():
+    assert rr.valid_run_id('a1') and not rr.valid_run_id('a1\n')
+    asserted = rr.parse_client_field(json.dumps({
+        'passenv': ['HOME\n'],
+        'git': {'commit': 'a' * 40 + '\n', 'dirty': False},
+        'files': [{'path': 'x.py', 'size': 1, 'sha256': 'b' * 64 + '\n'}],
+        'labels': {'team\n': 'x'},
+    }))
+    assert asserted['passenv'] == []
+    assert asserted['asserted']['git'] is None
+    assert asserted['asserted']['files'] == []
+    assert asserted['asserted']['labels'] == {}
+
+
 def test_record_value_is_a_no_op_outside_a_recorded_run(monkeypatch):
     from lager.run_assertions import record_value
     monkeypatch.delenv('LAGER_RUN_ASSERTIONS', raising=False)

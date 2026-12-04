@@ -365,6 +365,46 @@ class BenchOverrideTests(_NetsFileFixture):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.get_json()['shadowed_by_override'], [])
 
+    def test_bench_json_that_is_not_utf8_is_not_fatal(self):
+        # The save lands before bench.json is read, so a 500 here would tell
+        # the caller a write failed that in fact succeeded.
+        with open(self.bench_path, 'wb') as f:
+            f.write(b'{"net_overrides": [{"name": "\xff"}]}')
+        res = self.client.put('/nets/uart1/metadata', json={"fields": {"purpose": "p"}})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()['shadowed_by_override'], [])
+        self.assertEqual(self.client.get('/nets/uart1/metadata').status_code, 200)
+
+    def test_net_overrides_that_is_not_a_list_is_not_fatal(self):
+        for bad in (5, True, 1.5):
+            self.write_bench({"net_overrides": bad})
+            res = self.client.put('/nets/uart1/metadata', json={"fields": {"purpose": "p"}})
+            self.assertEqual(res.status_code, 200, bad)
+            self.assertEqual(res.get_json()['shadowed_by_override'], [])
+            self.assertEqual(self.client.get('/nets/uart1/metadata').status_code, 200)
+
+
+class DamagedNetsFileTests(_NetsFileFixture):
+    """One bad entry in saved_nets.json must not take every lookup down."""
+
+    def write_raw(self, data: bytes):
+        with open(self.path, 'wb') as f:
+            f.write(data)
+        self.cache.invalidate()
+
+    def test_non_object_entry_is_skipped(self):
+        self.write_raw(json.dumps(_saved_nets() + ["stray", 7, None]).encode())
+        self.assertEqual(self.cache.find_by_name('uart1')['role'], 'uart')
+        self.assertEqual(self.cache.find_by_name_and_role('vbat', 'battery')['role'], 'battery')
+        self.assertTrue(all(isinstance(n, dict) for n in self.cache.get_nets()))
+        res = self.client.get('/nets/uart1/metadata')
+        self.assertEqual(res.status_code, 200)
+
+    def test_non_utf8_file_reads_as_empty(self):
+        self.write_raw(b'[{"name": "uart1", "notes": "\xff"}]')
+        self.assertEqual(self.cache.get_nets(), [])
+        self.assertIsNone(self.cache.find_by_name('uart1'))
+
 
 if __name__ == '__main__':
     unittest.main()

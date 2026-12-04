@@ -43,7 +43,7 @@ __all__ = ['record_value', 'output_dir']
 
 _ENV = 'LAGER_RUN_ASSERTIONS'
 _OUTPUT_ENV = 'LAGER_OUTPUT_DIR'
-_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
+_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z')
 _MAX_VALUE_LEN = 4096
 # The largest integer every JSON reader holds exactly. A record is hashed in
 # canonical JSON (RFC 8785), whose numbers are IEEE doubles: a larger integer

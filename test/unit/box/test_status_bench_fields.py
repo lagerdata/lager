@@ -128,6 +128,57 @@ class StatusNetMetadataFieldsTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         return resp.get_json()['nets']
 
+    def test_non_object_entries_do_not_fail_the_health_probe(self):
+        # A hand-edited file with a stray null or string in the list must not
+        # turn /status into a 500; the well-formed nets still ride along.
+        nets = self._status_with_saved_nets([
+            None, "uart1", {"name": "psu1", "role": "power-supply"},
+        ])
+        self.assertEqual([n['name'] for n in nets], ['psu1'])
+
+    def test_object_at_top_level_does_not_fail_the_health_probe(self):
+        self.assertEqual(self._status_with_saved_nets({"name": "psu1"}), [])
+
+    def test_a_non_iterable_tags_value_skips_only_that_record(self):
+        nets = self._status_with_saved_nets([
+            {"name": "uart1", "role": "uart", "tags": 5},
+            {"name": "psu1", "role": "power-supply", "tags": ["rail"]},
+            {"name": "vbat", "role": "battery", "test_hints": 7},
+        ])
+        self.assertEqual([n['name'] for n in nets], ['psu1'])
+        self.assertEqual(nets[0]['tags'], ['rail'])
+
+    def _status_when_saved_nets_open_raises(self, make_error):
+        real_open = open
+
+        class _Unreadable(io.StringIO):
+            def read(self, *args, **kwargs):
+                raise make_error()
+
+        def fake_open(path, *args, **kwargs):
+            if path == '/etc/lager/saved_nets.json':
+                return _Unreadable('')
+            if str(path).startswith('/etc/lager/'):
+                raise FileNotFoundError(path)
+            return real_open(path, *args, **kwargs)
+
+        with patch('builtins.open', side_effect=fake_open):
+            resp = self.client.get('/status')
+        self.assertEqual(resp.status_code, 200)
+        return resp.get_json()['nets']
+
+    def test_a_non_utf8_file_does_not_fail_the_health_probe(self):
+        # Reading a text-mode file with bytes that are not UTF-8 raises
+        # UnicodeDecodeError from read(), before json gets to parse.
+        nets = self._status_when_saved_nets_open_raises(
+            lambda: UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte'))
+        self.assertEqual(nets, [])
+
+    def test_an_unreadable_file_does_not_fail_the_health_probe(self):
+        nets = self._status_when_saved_nets_open_raises(
+            lambda: PermissionError(13, 'Permission denied'))
+        self.assertEqual(nets, [])
+
     def test_new_fields_ride_along_and_are_present_when_unset(self):
         nets = self._status_with_saved_nets([
             {"name": "uart1", "role": "uart", "purpose": "console",

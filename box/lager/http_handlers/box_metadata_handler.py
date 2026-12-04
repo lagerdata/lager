@@ -41,7 +41,7 @@ def _read_box_metadata() -> Dict[str, Any]:
     try:
         with open(BOX_METADATA_PATH, 'r', encoding='utf-8') as f:
             data = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return dict(_EMPTY)
 
     if not isinstance(data, dict):
