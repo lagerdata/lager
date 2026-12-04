@@ -126,6 +126,19 @@ def test_rejects_overly_long_hostname():
         validate_ip_or_hostname(too_long)
 
 
+def test_accepts_label_at_63_char_limit():
+    # The 64-char label above is rejected; pin that 63 (the RFC 1123 max)
+    # is still accepted so the limit cannot silently tighten.
+    value = "a" * 63 + ".com"
+    assert validate_ip_or_hostname(value) == value
+
+
+def test_accepts_hostname_at_253_char_limit():
+    value = ("a" * 63 + ".") * 3 + "a" * 61
+    assert len(value) == 253
+    assert validate_ip_or_hostname(value) == value
+
+
 @pytest.mark.parametrize(
     "value",
     [

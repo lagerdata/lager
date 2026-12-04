@@ -37,6 +37,7 @@ class VisaEnum(Enum):
             cls.from_cmd(cmd)
         except AttributeError:
             return False
+        return True
 
     def __format__(self, specifier):
         return self.to_cmd()

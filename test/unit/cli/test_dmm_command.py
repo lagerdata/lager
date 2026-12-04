@@ -93,10 +93,16 @@ def test_json():
 
 @pytest.mark.parametrize("as_json", [False, True])
 def test_overload(as_json):
-    reply = {"success": True, "unit": "ohm", "overload": True, "message": "OPEN"}
+    # The current box leaves `value` out on overload, but a box that sends the
+    # meter's raw overflow reading must not have 9.9e37 passed on as a
+    # measurement: --json must report no value and say it overloaded.
+    reply = {"success": True, "value": 9.9e37, "unit": "ohm", "overload": True,
+             "message": "OPEN"}
     result, _, _ = _run(["dmm1", "cont", *(["--json"] if as_json else [])], reply=reply)
     if as_json:
-        assert json.loads(result.output)["value"] is None
+        assert json.loads(result.output) == {"netname": "dmm1", "function": "cont",
+                                             "value": None, "unit": "ohm",
+                                             "overload": True}
     else:
         assert "OPEN" in result.output
 

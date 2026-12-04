@@ -186,6 +186,47 @@ def test_clock_state_has_the_recorded_shape():
     assert clock['synced'] in (True, False, None)
 
 
+class TestClockStateDecision:
+    """The shape test above passes whatever the host's clock is doing, so it
+    cannot tell a synced clock from an unsynced one. These drive adjtimex
+    through a fake libc so each branch of the decision is pinned."""
+
+    @staticmethod
+    def _fake_libc(monkeypatch, state, status=0, maxerror=0):
+        class FakeLibc:
+            def adjtimex(self, ref):
+                tx = ref._obj
+                tx.status = status
+                tx.maxerror = maxerror
+                return state
+
+        monkeypatch.setattr(rr.ctypes, 'CDLL', lambda *a, **k: FakeLibc())
+
+    def test_synced_clock_reports_synced_and_its_max_error(self, monkeypatch):
+        self._fake_libc(monkeypatch, state=0, status=0, maxerror=1234)
+        assert rr.clock_state() == {'synced': True, 'maxErrorMicroseconds': 1234}
+
+    def test_unsync_status_bit_reports_unsynced(self, monkeypatch):
+        # TIME_OK from the call, but the kernel still flags STA_UNSYNC.
+        self._fake_libc(monkeypatch, state=0, status=0x0040 | 0x0001, maxerror=16000000)
+        assert rr.clock_state() == {'synced': False, 'maxErrorMicroseconds': 16000000}
+
+    def test_time_error_state_reports_unsynced(self, monkeypatch):
+        self._fake_libc(monkeypatch, state=5, status=0, maxerror=500)
+        assert rr.clock_state() == {'synced': False, 'maxErrorMicroseconds': 500}
+
+    def test_failed_call_reports_unknown(self, monkeypatch):
+        self._fake_libc(monkeypatch, state=-1)
+        assert rr.clock_state() == {'synced': None, 'maxErrorMicroseconds': None}
+
+    def test_missing_libc_reports_unknown(self, monkeypatch):
+        def no_libc(*a, **k):
+            raise OSError('no libc')
+
+        monkeypatch.setattr(rr.ctypes, 'CDLL', no_libc)
+        assert rr.clock_state() == {'synced': None, 'maxErrorMicroseconds': None}
+
+
 # -------------------------------------------------------- client section ---
 
 class TestClientField:

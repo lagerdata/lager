@@ -18,9 +18,11 @@ calling ``importlib.import_module``, and that ordering is what these pin.
 """
 
 import io
+import os
 import pickle
 import pickletools
 import sys
+import tempfile
 import unittest
 
 from cli.safe_unpickle import RestrictedUnpickler, defaults, restricted_loads
@@ -109,11 +111,22 @@ class ForbiddenGlobalsTests(unittest.TestCase):
         -- executing their module-level code, which is most of what an
         arbitrary-import primitive is worth.
         """
-        victim = 'this_module_should_never_be_imported_by_unpickling'
-        self.assertNotIn(victim, sys.modules)
-        with self.assertRaises(pickle.UnpicklingError):
-            restricted_loads(_payload(victim, 'anything'))
-        self.assertNotIn(victim, sys.modules)
+        # The victim has to be importable: a module that does not exist can
+        # never land in sys.modules, so naming one would pass even if
+        # find_class imported first and turned the ImportError into a refusal.
+        victim = 'lager_unpickle_import_canary'
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, victim + '.py'), 'w') as f:
+                f.write('anything = None\n')
+            sys.path.insert(0, tmp)
+            try:
+                self.assertNotIn(victim, sys.modules)
+                with self.assertRaises(pickle.UnpicklingError):
+                    restricted_loads(_payload(victim, 'anything'))
+                self.assertNotIn(victim, sys.modules)
+            finally:
+                sys.path.remove(tmp)
+                sys.modules.pop(victim, None)
 
     def test_reduce_payload_does_not_execute(self):
         """A REDUCE payload naming a forbidden callable must not run it."""

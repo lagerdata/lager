@@ -332,3 +332,10 @@ def test_display_size_enum_is_not_crossed():
     assert LogicDisplaySize.Large.to_cmd() == "LARGe"
     for member in LogicDisplaySize:
         assert LogicDisplaySize.from_cmd(member.value[1]) is member
+
+
+def test_is_cmd_answers_true_or_false():
+    """`VisaEnum.is_cmd` returned None, not True, for a value it knows."""
+    for member in LogicDisplaySize:
+        assert LogicDisplaySize.is_cmd(member.value[1]) is True
+    assert LogicDisplaySize.is_cmd("HUGE") is False

@@ -15,6 +15,9 @@ Covered:
   - move and move_by refuse a wait past MAX_MOVE_TIMEOUT_S before opening the
     port. A longer call outlives hardware_service's 30 s deadline, and that
     restarts the service.
+  - validate_move_timeout refuses zero and a non-numeric value, and returns
+    a numeric string as a float. The cap itself is covered by the handler
+    tests in test_net_command_handler.py.
   - acceleration: the read retries like position, the write does not, and an
     omitted retract reaches the driver as None (keep the arm's value).
 """
@@ -168,3 +171,29 @@ class TestAcceleration(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             adapter.set_acceleration(61, 62, 43)
         self.assertEqual(opener.call_count, 1)
+
+
+class TestValidateMoveTimeout(unittest.TestCase):
+    """The bounds of validate_move_timeout: (0, MAX_MOVE_TIMEOUT_S]."""
+
+    def test_zero_is_refused(self):
+        with self.assertRaises(ValueError):
+            arm_hs.validate_move_timeout(0)
+
+    def test_a_small_positive_wait_is_accepted(self):
+        self.assertEqual(arm_hs.validate_move_timeout(0.01), 0.01)
+
+    def test_numeric_string_is_returned_as_float(self):
+        value = arm_hs.validate_move_timeout("5")
+        self.assertIsInstance(value, float)
+        self.assertEqual(value, 5.0)
+
+    def test_non_numeric_value_is_a_value_error(self):
+        with self.assertRaises(ValueError):
+            arm_hs.validate_move_timeout("soon")
+
+    def test_message_names_the_cap_and_the_value(self):
+        with self.assertRaises(ValueError) as ctx:
+            arm_hs.validate_move_timeout(30)
+        self.assertIn("at most 25 s", str(ctx.exception))
+        self.assertIn("got 30", str(ctx.exception))
