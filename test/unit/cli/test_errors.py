@@ -134,6 +134,22 @@ class TestConnectionErrorClassifier:
         err = connection_error(exc, host='box1')
         assert 'timed out' in plain(err.format_message()).lower()
 
+    def test_a_connect_timeout_is_unreachable(self):
+        """The box never accepted the connection: exit 4, as net commands give,
+        not the timeout (5) of a box that connected and then did not answer."""
+        import requests
+        from cli import exit_codes
+        err = connection_error(requests.exceptions.ConnectTimeout('connect timeout=10'),
+                               host='box1')
+        assert err.exit_code == exit_codes.UNREACHABLE
+        assert 'did not accept a connection' in plain(err.format_message())
+
+    def test_a_read_timeout_is_still_a_timeout(self):
+        import requests
+        from cli import exit_codes
+        err = connection_error(requests.exceptions.ReadTimeout('read timed out'), host='box1')
+        assert err.exit_code == exit_codes.TIMEOUT
+
     def test_generic_fallback(self):
         err = connection_error(OSError('something weird'), host='box1')
         out = plain(err.format_message())

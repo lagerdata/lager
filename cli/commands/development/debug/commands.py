@@ -1848,7 +1848,7 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
             raise confirmation_required_error(f"Erase flash on {device_type}?")
         if quiet:
             confirm(f"Erase flash on {device_type}? This cannot be undone.",
-                    declined_message="Chip erase cancelled.")
+                    declined_message="Chip erase cancelled.", err=json_output)
         else:
             if erase_range_requested:
                 click.echo(
@@ -1864,7 +1864,8 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
                 click.echo(f"WARNING: This will erase ALL flash memory on {device_type}",
                            err=json_output)
             click.echo("This operation cannot be undone!", err=json_output)
-            confirm("Do you want to continue?", declined_message="Chip erase cancelled.")
+            confirm("Do you want to continue?", declined_message="Chip erase cancelled.",
+                    err=json_output)
     json_output = json_output or json_flag_default()
 
     client = _get_service_client(target_box)

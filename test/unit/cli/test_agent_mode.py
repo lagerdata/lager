@@ -272,7 +272,7 @@ class TestNetCommandHardwareFailure:
         fake_box.status = 502
         fake_box.answer = lambda url, body: {
             'success': False,
-            'error': 'Hardware error: LabJack T7 not found on USB',
+            'error': 'Hardware error: stream read CRC mismatch',
         }
         return fake_box
 
@@ -286,12 +286,12 @@ class TestNetCommandHardwareFailure:
         assert result.stdout == ''
         env = _envelope(result.stderr)
         assert env['code'] == 'failure'
-        assert 'LabJack T7 not found on USB' in env['problem']
+        assert 'stream read CRC mismatch' in env['problem']
 
     def test_text_mode_keeps_the_error_line(self, lager, broken_adc):
         result = lager('adc', 'adc1', '--box', 'bench-a')
         assert result.exit_code == exit_codes.FAILURE
-        assert 'Error: Hardware error: LabJack T7 not found on USB' in result.stderr
+        assert 'Error: Hardware error: stream read CRC mismatch' in result.stderr
 
 
 class TestLocalJsonFlagErrors:

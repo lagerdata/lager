@@ -98,6 +98,10 @@ HOLDS_LOCK = {'ble-sniffer capture', 'ble-sniffer rssi', 'ble-sniffer scan'}
 #: crash of lager itself is checked.
 PASS_THROUGH = {'python', 'exec', 'lease'}
 
+#: Commands whose stdout is a document, printed as text in JSON mode too, so
+#: an agent can read and grep it. Stderr and the exit code are still checked.
+TEXT_BY_DESIGN = {'agent guide'}
+
 #: Command -> the plain stderr text it still writes. The JSON-mode backstop
 #: (cli.output.json_stderr_backstop) turns that text into JSON, so the
 #: command keeps the contract, but only through the backstop. Listed so that
@@ -186,6 +190,30 @@ def _cases():
 
 
 CASES = _cases()
+
+
+def _local_json_cases():
+    """The read and actuate commands that take their own --json flag."""
+    from cli.main import cli as root
+    cases = []
+    for c in CASES:
+        path, argv, cls = c.values
+        if cls not in ('read', 'actuate') or path.endswith('(list)') or path in PASS_THROUGH:
+            continue
+        cmd, ctx = root, click.Context(root)
+        for name in path.split():
+            cmd = cmd.get_command(ctx, name)
+            ctx = click.Context(cmd, parent=ctx)
+        if any(isinstance(p, click.Option) and '--json' in p.opts for p in cmd.params):
+            cases.append(pytest.param(path, argv + ['--json'], cls, id=path))
+    return cases
+
+
+LOCAL_JSON_CASES = _local_json_cases()
+
+#: Command -> why its own --json does not keep the contract yet (without
+#: LAGER_OUTPUT). Can only shrink, as KNOWN_FAILURES.
+LOCAL_JSON_KNOWN: dict[str, str] = {}
 
 
 def test_the_sweep_covers_every_command_in_the_reference():
@@ -419,7 +447,7 @@ class _Hang(Exception):
     pass
 
 
-def _contract(path, argv, cls, box_name):
+def _contract(path, argv, cls, box_name, env=None):
     """Run one command; return the list of ways it breaks the contract."""
     from cli.main import cli as root
     from cli.exit_codes import NAMES, USAGE
@@ -436,7 +464,8 @@ def _contract(path, argv, cls, box_name):
             argv = [box_name if a == BOX else a for a in argv]
             if '--box' not in argv:
                 argv = argv + ['--box', box_name]
-        result = CliRunner().invoke(root, argv, env={'LAGER_OUTPUT': 'json'},
+        result = CliRunner().invoke(root, argv,
+                                    env={'LAGER_OUTPUT': 'json'} if env is None else env,
                                     input=STDIN.get(path, ''))
     except _Hang:
         return ['hang']
@@ -463,7 +492,9 @@ def _contract(path, argv, cls, box_name):
     if code != 0 and code not in NAMES:
         problems.append(f'exit {code} is not a lager exit code')
     out = result.stdout.strip()
-    if code == 0:
+    if code == 0 and path in TEXT_BY_DESIGN:
+        pass
+    elif code == 0:
         try:
             if not isinstance(json.loads(out), dict):
                 problems.append('stdout is JSON but not one object')
@@ -513,3 +544,19 @@ def test_json_contract(box, path, argv, cls):
     if not problems and known is not None:
         pytest.fail(f'lager {path} keeps the JSON contract now: '
                     f'remove it from KNOWN_FAILURES ({known})')
+
+
+@pytest.mark.parametrize('path, argv, cls', LOCAL_JSON_CASES)
+def test_local_json_flag_contract(box, path, argv, cls):
+    """A command's own --json gives the same contract as JSON mode."""
+    problems = [('relies on the stderr backstop: ' + p[len('backstop: '):])
+                if p.startswith('backstop: ') else p
+                for p in _contract(path, argv, cls, BOX, env={})]
+    if path in TEXT_BY_DESIGN:
+        problems = [p for p in problems if p != 'stdout is text']
+    known = LOCAL_JSON_KNOWN.get(path)
+    if problems and known is None:
+        pytest.fail(f'lager {path} --json breaks the JSON contract: {problems}')
+    if not problems and known is not None:
+        pytest.fail(f'lager {path} --json keeps the JSON contract now: '
+                    f'remove it from LOCAL_JSON_KNOWN ({known})')

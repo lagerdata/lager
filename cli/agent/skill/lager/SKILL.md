@@ -78,6 +78,10 @@ around it: tell the human which command you need and why. They must run it
 in their own shell, because a command run from this session (such as
 `! lager ...`) has the variable set too.
 
+The bench changes: the human adds, removes or rewires nets and instruments.
+Run `lager nets` again before a command that depends on what is there, and
+when the human says the bench changed. Do not rely on an earlier listing.
+
 If the nets have no net of the role a request needs (no `uart` net for a
 serial console), say so and stop. Do not probe with a bare command such as
 `lager uart`.
