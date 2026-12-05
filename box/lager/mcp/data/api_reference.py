@@ -685,6 +685,40 @@ API_REFERENCE: dict[str, dict] = {
             '    cam.stop()\n'
         ),
     },
+    "Audio": {
+        "net_type_enum": "NetType.Audio",
+        "get_pattern": 'mic = Net.get("brio-mic", type=NetType.Audio)',
+        "methods": [
+            {"name": "level", "sig": "level(duration: float = 1.0, band: tuple | None = None) -> dict", "desc": "Listen and return rms_dbfs, peak_dbfs and dominant_hz; with band=(lo_hz, hi_hz) also band_dbfs"},
+            {"name": "noise_floor", "sig": "noise_floor(duration: float = 1.0, band: tuple | None = None) -> float", "desc": "The detection level in dBFS with the device idle, to use as a baseline"},
+            {"name": "is_sound_present", "sig": "is_sound_present(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> bool", "desc": "Whether the level over a capture beats the threshold"},
+            {"name": "detect", "sig": "detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> dict", "desc": "Like is_sound_present but returns present, level_dbfs, threshold_dbfs and dominant_hz"},
+            {"name": "wait_for_sound", "sig": "wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> float | None", "desc": "Seconds until the level first beats the threshold, or None on timeout"},
+            {"name": "wait_for_silence", "sig": "wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> float | None", "desc": "Seconds until the level first drops to the threshold or below, or None on timeout"},
+            {"name": "record", "sig": "record(duration: float = 3.0, path: str | None = None) -> str", "desc": "Record up to 30 s to a mono 48 kHz WAV; defaults to the run's output folder"},
+        ],
+        "gotchas": [
+            "There is no default threshold: give threshold_dbfs, or baseline_dbfs from noise_floor() taken with the device idle plus margin_db (default 10).",
+            "Levels are dBFS against 16-bit full scale; a full-scale sine reads about -3 dBFS RMS. Typical rooms sit around -70 to -50 dBFS.",
+            "A vibration motor shows in a narrow band long before it moves the overall level: pass band=(lo_hz, hi_hz) and use the same band for noise_floor() and the check.",
+            "A capture holds the sound card; a second call at the same time fails with a 'busy' error rather than waiting.",
+            "level, detect and the wait_* calls accept 0.1 to 60 s; record() accepts 0.1 to 30 s.",
+            "Audio nets need a Linux box. On a Mac box Net.get() raises AudioBackendError.",
+        ],
+        "example_snippet": (
+            'import time\n'
+            'from lager import Net, NetType\n'
+            '\n'
+            'mic = Net.get("brio-mic", type=NetType.Audio)\n'
+            'band = (150, 300)  # the motor\'s hum, in Hz\n'
+            '\n'
+            'floor = mic.noise_floor(duration=1.0, band=band)  # motor off\n'
+            'motor.on()\n'
+            'time.sleep(0.5)\n'
+            'result = mic.detect(duration=1.0, band=band, baseline_dbfs=floor, margin_db=10)\n'
+            'assert result["present"], f"motor not audible: {result}"\n'
+        ),
+    },
     "Wifi": {
         "net_type_enum": "NetType.Wifi",
         "get_pattern": 'wifi = Net.get("wifi1", type=NetType.Wifi)',
@@ -824,6 +858,7 @@ _DRIVER_CLASSES: dict[str, str] = {
     "Solar":          "lager.power.solar.solar_net_wrapper.SolarNetWrapper",
     "Arm":            "lager.automation.arm.rotrics.Dexarm",
     "Webcam":         "lager.automation.webcam.webcam_net_wrapper.WebcamNetWrapper",
+    "Audio":          "lager.automation.audio.audio_net_wrapper.AudioNetWrapper",
     # The Wifi NET TYPE, which gates one DUT's internet access through an Asus
     # router's parental controls. Not the box's own wifi interface.
     "Wifi":           "lager.protocols.wifi.router.Wifi",

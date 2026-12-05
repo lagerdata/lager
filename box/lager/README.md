@@ -37,6 +37,7 @@ This component provides the core Python functionality for box devices, including
 - **`automation/arm/`** - Robotic arm control (Rotrics)
 - **`automation/usb_hub/`** - USB hub management (Acroname)
 - **`automation/webcam/`** - Webcam capture and streaming
+- **`automation/audio/`** - Microphone capture and level analysis (audio nets)
 
 ### Development Tools
 - **`debug/`** - Embedded debugging interfaces (J-Link, OpenOCD, GDB)

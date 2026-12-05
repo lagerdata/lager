@@ -91,6 +91,7 @@ _net_types = [
     ('eload-net', 'net_eload', 'electronic load net'),
     ('usb-net', 'net_usb', 'USB hub net'),
     ('webcam-net', 'net_webcam', 'webcam net'),
+    ('audio-net', 'net_audio', 'audio net'),
     ('watt-meter-net', 'net_watt_meter', 'watt meter net'),
     ('energy-net', 'net_energy', 'energy analyzer net'),
     ('thermocouple-net', 'net_thermocouple', 'thermocouple net'),

@@ -5,7 +5,7 @@
 CLI commands package.
 
 This package contains grouped command modules organized by domain:
-- measurement/: ADC, DAC, GPI, GPO, scope, logic, dmm, thermocouple, watt commands
+- measurement/: ADC, audio, DAC, GPI, GPO, scope, logic, dmm, thermocouple, watt commands
 - power/: Power supply, battery, solar, eload commands
 - communication/: UART, BLE, WiFi, USB commands
 - development/: Debug, ARM, Python commands
@@ -15,6 +15,7 @@ This package contains grouped command modules organized by domain:
 
 from .measurement import (
     adc,
+    audio,
     dac,
     gpi,
     gpo,
@@ -49,6 +50,7 @@ from .utility import (
 __all__ = [
     # Measurement commands
     "adc",
+    "audio",
     "dac",
     "gpi",
     "gpo",

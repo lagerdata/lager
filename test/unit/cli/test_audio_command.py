@@ -1,0 +1,150 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""
+Unit tests for ``cli/commands/measurement/audio.py`` -- the `lager audio`
+command layer.
+
+``post_net_command`` and the box resolver are patched on the module, so nothing
+resolves a real box, takes a lock, or opens a socket. What lives here:
+
+  * what each subcommand sends to the box (action, band, threshold, timeout);
+  * the exit code: `detect` and the `wait-*` commands exit 1 when the answer
+    is "no", which is how a shell script branches on them;
+  * `record` writing the decoded WAV to disk.
+"""
+
+import base64
+import json
+from importlib import import_module
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from click.testing import CliRunner
+
+audio_mod = import_module('cli.commands.measurement.audio')
+
+
+@pytest.fixture
+def box(monkeypatch):
+    """Patch the box away; returns the list of (action, params) sent."""
+    class Sent(list):
+        reply = None
+
+    sent = Sent()
+    reply = {'value': {}, 'message': 'ok'}
+
+    def post(ctx, box_addr, netname, action, role=None, quiet=False,
+             http_timeout=None, **params):
+        sent.append({'netname': netname, 'action': action, 'role': role,
+                     'http_timeout': http_timeout, 'params': params})
+        return dict(reply)
+
+    monkeypatch.setattr(audio_mod, 'post_net_command', post)
+    monkeypatch.setattr(audio_mod, 'resolve_box_locked', lambda ctx, box, what: '10.0.0.5')
+    monkeypatch.setattr(audio_mod, 'resolve_box', lambda ctx, box, read_only=False: '10.0.0.5')
+    monkeypatch.setattr(audio_mod, 'get_default_net', lambda ctx, kind: None)
+    sent.reply = reply
+    return sent
+
+
+def invoke(args):
+    return CliRunner().invoke(audio_mod.audio, args, obj=SimpleNamespace(),
+                              catch_exceptions=False)
+
+
+class TestBandOption:
+    @pytest.mark.parametrize('text, band', [
+        ('150-300', [150.0, 300.0]),
+        ('150,300', [150.0, 300.0]),
+        ('80.5-120hz', [80.5, 120.0]),
+    ])
+    def test_forms_that_parse(self, text, band):
+        assert audio_mod._band_callback(None, None, text) == band
+
+    @pytest.mark.parametrize('text', ['300-150', '150', 'abc', '100-100', '-5-10'])
+    def test_forms_that_do_not(self, text):
+        import click
+        with pytest.raises(click.BadParameter):
+            audio_mod._band_callback(None, None, text)
+
+
+class TestSubcommands:
+    def test_level_sends_the_band_and_widens_the_http_timeout(self, box):
+        box.reply['value'] = {'rms_dbfs': -40.0}
+        result = invoke(['mic1', 'level', '--duration', '2', '--band', '150-300'])
+        assert result.exit_code == 0
+        (call,) = box
+        assert call['netname'] == 'mic1' and call['action'] == 'level'
+        assert call['role'] == 'audio'
+        assert call['params'] == {'duration': 2.0, 'band': [150.0, 300.0]}
+        assert call['http_timeout'] == 2.0 + audio_mod.HTTP_MARGIN_S
+
+    def test_noise_floor(self, box):
+        invoke(['mic1', 'noise-floor'])
+        assert box[0]['action'] == 'noise-floor'
+        assert box[0]['params'] == {'duration': 1.0}
+
+    def test_unset_options_are_not_sent(self, box):
+        invoke(['mic1', 'detect', '--baseline-dbfs', '-70'])
+        assert box[0]['params'] == {'duration': 1.0, 'baseline_dbfs': -70.0}
+
+    def test_detect_exits_0_when_sound_is_present(self, box):
+        box.reply['value'] = {'present': True}
+        assert invoke(['mic1', 'detect', '--threshold-dbfs', '-50']).exit_code == 0
+
+    def test_detect_exits_1_when_it_is_not(self, box):
+        box.reply['value'] = {'present': False}
+        assert invoke(['mic1', 'detect', '--threshold-dbfs', '-50']).exit_code == 1
+
+    @pytest.mark.parametrize('command', ['wait-for-sound', 'wait-for-silence'])
+    def test_wait_commands_use_the_timeout_and_exit_by_the_answer(self, box, command):
+        box.reply['value'] = {'met': True}
+        ok = invoke(['mic1', command, '--timeout', '3', '--threshold-dbfs', '-50'])
+        assert ok.exit_code == 0
+        assert box[0]['action'] == command
+        assert box[0]['params']['timeout'] == 3.0
+        assert box[0]['http_timeout'] == 3.0 + audio_mod.HTTP_MARGIN_S
+        box.reply['value'] = {'met': False}
+        assert invoke(['mic1', command, '--threshold-dbfs', '-50']).exit_code == 1
+
+    def test_json_output_carries_the_net_and_action(self, box):
+        box.reply['value'] = {'present': True, 'level_dbfs': -30.0}
+        result = invoke(['mic1', 'detect', '--threshold-dbfs', '-50', '--json'])
+        out = json.loads(result.output)
+        assert out['netname'] == 'mic1' and out['action'] == 'detect'
+        assert out['value']['present'] is True
+
+    def test_no_net_lists_the_audio_nets(self, box):
+        with mock.patch.object(audio_mod, 'display_nets') as display:
+            result = invoke([])
+        assert result.exit_code == 0
+        assert display.call_args[0][3] == 'audio'
+        assert not box
+
+
+class TestRecord:
+    def test_record_writes_the_decoded_wav(self, box, tmp_path):
+        wav = b'RIFF....WAVEfmt '
+        box.reply['value'] = {'wav_base64': base64.b64encode(wav).decode(),
+                              'duration_s': 2.0, 'sample_rate': 48000}
+        out = tmp_path / 'clip.wav'
+        result = invoke(['mic1', 'record', '--duration', '2', '--out', str(out)])
+        assert result.exit_code == 0
+        assert out.read_bytes() == wav
+        assert box[0]['params'] == {'duration': 2.0}
+
+    def test_record_defaults_the_file_name_to_the_net(self, box):
+        box.reply['value'] = {'wav_base64': base64.b64encode(b'x').decode()}
+        with CliRunner().isolated_filesystem():
+            result = invoke(['mic1', 'record'])
+            assert result.exit_code == 0
+            import os
+            assert os.path.exists('mic1.wav')
+
+    def test_record_with_no_audio_in_the_reply_fails(self, box):
+        box.reply['value'] = {}
+        result = CliRunner().invoke(audio_mod.audio, ['mic1', 'record'],
+                                    obj=SimpleNamespace())
+        assert result.exit_code != 0
+        assert 'no audio' in result.output.lower()

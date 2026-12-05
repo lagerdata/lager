@@ -999,6 +999,72 @@ def _webcam(netname, role, action, params):
     raise UnknownAction(action)
 
 
+def _audio(netname, role, action, params):
+    # In-process, like the webcam: arecord owns the sound card for the length
+    # of one capture and there is no device handle to cache. It also keeps a
+    # capture off hardware_service, whose 30 s invoke deadline would treat a
+    # long listen as a wedged driver and restart the service.
+    import base64
+    import io
+
+    from lager.automation.audio import capture, service
+
+    def pick(key, default=None):
+        value = params.get(key)
+        return default if value is None else value
+
+    def threshold():
+        return dict(threshold_dbfs=params.get("threshold_dbfs"),
+                    baseline_dbfs=params.get("baseline_dbfs"),
+                    margin_db=params.get("margin_db"))
+
+    rec = _find_rec(netname, role, DeviceError)
+    band = params.get("band")
+
+    if action == "level":
+        result = service.level(rec, pick("duration", 1.0), band)
+        text = "RMS %.1f dBFS, peak %.1f dBFS" % (result["rms_dbfs"], result["peak_dbfs"])
+        if "band_dbfs" in result:
+            text += ", %g-%g Hz %.1f dBFS" % (band[0], band[1], result["band_dbfs"])
+        if result["dominant_hz"] is not None:
+            text += ", dominant %.0f Hz" % result["dominant_hz"]
+        return _ok(text, result)
+
+    if action == "noise-floor":
+        result = service.noise_floor(rec, pick("duration", 1.0), band)
+        return _ok("Noise floor %.1f dBFS" % result["level_dbfs"], result)
+
+    if action == "detect":
+        result = service.detect(rec, pick("duration", 1.0), band, **threshold())
+        verdict = "Sound present" if result["present"] else "No sound"
+        return _ok("%s: %.1f dBFS against a %.1f dBFS threshold"
+                   % (verdict, result["level_dbfs"], result["threshold_dbfs"]), result)
+
+    if action in ("wait-for-sound", "wait-for-silence"):
+        wait = (service.wait_for_sound if action == "wait-for-sound"
+                else service.wait_for_silence)
+        result = wait(rec, pick("timeout", 5.0), band, **threshold())
+        what = "sound" if action == "wait-for-sound" else "silence"
+        if result["met"]:
+            return _ok("Heard %s after %.2f s" % (what, result["after_s"]), result)
+        return _ok("No %s within the timeout" % what, result)
+
+    if action == "record":
+        result = service.record(rec, pick("duration", 3.0))
+        out = io.BytesIO()
+        capture.write_wav(out, result["samples"])
+        wav = out.getvalue()
+        return _ok("Recorded %.1f s" % result["duration_s"], {
+            "wav_base64": base64.b64encode(wav).decode(),
+            "bytes": len(wav),
+            "duration_s": result["duration_s"],
+            "sample_rate": result["sample_rate"],
+            "card": result["card"],
+        })
+
+    raise UnknownAction(action)
+
+
 def _router(netname, role, action, params):
     # MikroTik router via its REST API — a pure `requests` client, so it runs
     # in-process (no device caching or locking needed; the router serializes
@@ -1859,6 +1925,7 @@ ROLE_ACTIONS = {
     "scope": _scope,
     "scope-channel": _scope,
     "webcam": _webcam,
+    "audio": _audio,
     "router": _router,
     "mikrotik": _router,  # saved-net role alias (NetType.from_role)
     "hsm": _hsm,

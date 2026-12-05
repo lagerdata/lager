@@ -94,7 +94,7 @@ lager nets add NAME ROLE CHANNEL ADDRESS [OPTIONS]
 
 **Arguments:**
 - `NAME` - Unique name for the net (e.g., `supply1`, `debug_main`)
-- `ROLE` - The type of net. Valid roles: `power-supply`, `battery`, `solar`, `debug`, `adc`, `dac`, `gpio`, `scope`, `scope-channel`, `logic`, `eload`, `uart`, `usb`, `webcam`, `arm`, `watt-meter`, `energy-analyzer`, `thermocouple`, `dmm`, `ble-sniffer`, `i2c`, `spi`, `hsm`. The legacy tokens `supply` and `batt` are accepted as input aliases and normalized to `power-supply` / `battery` — saved nets always carry the canonical role.
+- `ROLE` - The type of net. Valid roles: `power-supply`, `battery`, `solar`, `debug`, `adc`, `dac`, `gpio`, `scope`, `scope-channel`, `logic`, `eload`, `uart`, `usb`. More roles: `webcam`, `audio`, `arm`, `watt-meter`, `energy-analyzer`, `thermocouple`, `dmm`, `ble-sniffer`, `i2c`, `spi`, `hsm`. The legacy tokens `supply` and `batt` are accepted as input aliases and normalized to `power-supply` / `battery` — saved nets always carry the canonical role.
 - `CHANNEL` - Channel identifier, as `lager instruments` lists it (e.g., `1`, `AIN0`, `FIO0`, `I2C0`, `STM32F4`)
 - `ADDRESS` - VISA address or device path, as `lager instruments` lists it (e.g., `USB0::0x0CD5::0x0007::::INSTR`)
 
@@ -963,6 +963,7 @@ Nets reporting no state:
 | `hsm` | Firmware, serial, audit log use | `fw 2.4.0/sn 12345678/log 3/62` |
 | `eload` | Mode, input, voltage, current | `<mode>/on/5.00V/1.000A` |
 | `webcam` | Stream | `stopped`, `streaming <url>` |
+| `audio` | Whether the sound card is present | `ready (BRIO)`, `no sound card` |
 | `watt-meter` | Current, voltage, power over 0.1 s | `0.1200A/3.300V/0.3960W` |
 | `energy-analyzer` | Mean current, voltage, power over 0.5 s | `0.1200A/3.300V/0.3960W` |
 | `arm` | Position | `X0.0/Y250.0/Z0.0` |
@@ -1108,6 +1109,7 @@ lager nets show battery1 --box my-lager-box
 | `uart` | Serial port | FTDI, Prolific USB, SiLabs CP210x, ESP32 JTAG serial |
 | `usb` | USB port control | Acroname hub, YKUSH, YKUSH3, Plugable hub |
 | `webcam` | Video capture | Any USB UVC camera. A camera with a unique serial is addressed by it; one with no serial, or a serial it shares, is addressed by its USB port as `usb-port:1-1.4`, and its net follows the port |
+| `audio` | Microphone | Logitech BRIO HD, BRIO and BRIO 4K Stream Edition. The channel is the sound card, `hw:CARD=<id>`, and the address is the camera's, so one BRIO backs a `webcam` net and an `audio` net |
 | `arm` | Robot arm | Rotrics Dexarm |
 | `watt-meter` | Power measurement | Yocto Watt, Joulescope JS220, Nordic PPK2 |
 | `energy-analyzer` | Energy and charge integration | Joulescope JS220, Nordic PPK2 |

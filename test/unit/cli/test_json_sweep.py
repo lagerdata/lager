@@ -42,7 +42,7 @@ ROLES = {
     'logic': 'logic', 'usb': 'usb', 'uart': 'uart', 'i2c': 'i2c', 'spi': 'spi',
     'watt': 'watt-meter', 'energy': 'energy-analyzer', 'dmm': 'dmm',
     'thermocouple': 'thermocouple', 'arm': 'arm', 'webcam': 'webcam', 'hsm': 'hsm',
-    'ble-sniffer': 'ble-sniffer', 'debug': 'debug', 'router': 'router',
+    'audio': 'audio', 'ble-sniffer': 'ble-sniffer', 'debug': 'debug', 'router': 'router',
     'custom': 'custom',
 }
 INSTRUMENTS = {
@@ -341,6 +341,10 @@ ANSWERS: dict = {
     ('eload', 'state'): {'mode': 'CC', 'enabled': False},
     ('energy-analyzer', 'read_energy'): {'energy_j': 1.0, 'charge_c': 1.0, 'duration_s': 1.0},
     ('energy-analyzer', 'read_stats'): {'current': {}, 'voltage': {}, 'power': {}},
+    ('audio', 'detect'): {'present': True, 'level_dbfs': -40.0, 'threshold_dbfs': -60.0},
+    ('audio', 'wait-for-sound'): {'met': True, 'after_s': 0.25},
+    ('audio', 'wait-for-silence'): {'met': True, 'after_s': 0.25},
+    ('audio', 'record'): {'wav_base64': 'UklGRg==', 'duration_s': 1.0, 'sample_rate': 48000},
     ('hsm', 'info'): {'serial': '1', 'version': '2.4.0'},
     ('i2c', 'scan'): [],
     ('i2c', 'read'): [1, 2],

@@ -36,8 +36,9 @@ try:
     from lager.devices import custom_store as _custom_store
     from lager.devices import serial_id as _serial_id
     from lager.devices import video_id as _video_id
+    from lager.automation.audio import audio_id as _audio_id
 except Exception:
-    _catalog = _custom_store = _serial_id = _video_id = None
+    _catalog = _custom_store = _serial_id = _video_id = _audio_id = None
 
 T = TypeVar('T')
 
@@ -192,9 +193,12 @@ SUPPORTED_USB: Dict[str, Dict] = {
     # camera — ``_by_camera`` below detects any USB video class camera, so an
     # entry here is only needed to give a model its own name; the rest are
     # listed as ``GENERIC_WEBCAM_NAME``.
-    "Logitech_BRIO_HD":  {"vid": "046d", "pid": "085e", "net_type": ["webcam"]},
-    "Logitech_BRIO":     {"vid": "046d", "pid": "0856", "net_type": ["webcam"]},
-    "Logitech_BRIO_4K_Stream": {"vid": "046d", "pid": "086b", "net_type": ["webcam"]},
+    # The BRIO's microphone is a USB audio interface on the same device, so these
+    # also take an ``audio`` net. ``_by_camera`` advertises it only while the
+    # box has a sound card for the device.
+    "Logitech_BRIO_HD":  {"vid": "046d", "pid": "085e", "net_type": ["webcam", "audio"]},
+    "Logitech_BRIO":     {"vid": "046d", "pid": "0856", "net_type": ["webcam", "audio"]},
+    "Logitech_BRIO_4K_Stream": {"vid": "046d", "pid": "086b", "net_type": ["webcam", "audio"]},
     "Logitech_4K_Pro":   {"vid": "046d", "pid": "087f", "net_type": ["webcam"]},
     "Logitech_C930e":    {"vid": "046d", "pid": "0843", "net_type": ["webcam"]},
     "Logitech_C925e":    {"vid": "046d", "pid": "085b", "net_type": ["webcam"]},
@@ -1117,7 +1121,8 @@ def _read_sysfs_attr(path: Path) -> Optional[str]:
         return None
 
 
-def _by_camera(v4l_root: Path = Path("/sys/class/video4linux")) -> List[dict]:
+def _by_camera(v4l_root: Path = Path("/sys/class/video4linux"),
+               sound_root: Path = Path("/sys/class/sound")) -> List[dict]:
     """Detect USB cameras and their /dev/video capture nodes.
 
     Any USB video class device is a camera, whether or not SUPPORTED_USB names
@@ -1127,7 +1132,15 @@ def _by_camera(v4l_root: Path = Path("/sys/class/video4linux")) -> List[dict]:
     A camera with a serial of its own keeps a VISA address. One with no serial,
     or a serial it shares with another camera here, is addressed by its USB
     port, since nothing else tells it apart.
+
+    A camera whose model SUPPORTED_USB gives ``audio`` (the BRIO) and whose USB
+    device has a sound card is also listed with an ``audio`` channel, the
+    ``hw:CARD=<id>`` its microphone net saves.
     """
+    sound_cards = {}
+    if _audio_id is not None:
+        sound_cards = {card["port_path"]: card
+                       for card in _audio_id.usb_audio_cards(sound_root)}
     cameras = [
         device for device in _video_id.usb_video_devices(v4l_root)
         if (device["vid"], device["pid"]) not in CAPTURE_CARDS
@@ -1142,16 +1155,23 @@ def _by_camera(v4l_root: Path = Path("/sys/class/video4linux")) -> List[dict]:
             address = f"USB0::0x{vid.upper()}::0x{pid.upper()}::{serial}::INSTR"
         else:
             address = f"{_video_id.PORT_ADDRESS_PREFIX}{camera['port_path']}"
+        name = _VIDPID_TO_NAME.get((vid, pid), GENERIC_WEBCAM_NAME)
+        net_type = ["webcam"]
+        channels = {"webcam": [camera["node"]]}
+        card = sound_cards.get(camera["port_path"])
+        if card and "audio" in SUPPORTED_USB.get(name, {}).get("net_type", []):
+            net_type.append("audio")
+            channels["audio"] = [_audio_id.alsa_channel(card)]
         results.append({
-            "name": _VIDPID_TO_NAME.get((vid, pid), GENERIC_WEBCAM_NAME),
+            "name": name,
             "vid": vid,
             "pid": pid,
             "serial": serial,
             "product": camera["product"],
             "port_path": camera["port_path"],
             "address": address,
-            "net_type": ["webcam"],
-            "channels": {"webcam": [camera["node"]]},
+            "net_type": net_type,
+            "channels": channels,
         })
     return results
 

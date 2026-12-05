@@ -577,6 +577,25 @@ def _brief_webcam(netname):
         return None
 
 
+def _brief_audio(netname):
+    # Whether the net's sound card is on the box. Reads sysfs only: opening
+    # the card to listen would take it from a capture that is running.
+    from ..automation.audio.audio_id import AudioDeviceNotFound, resolve_audio_card
+    try:
+        rec = next((r for r in Net.get_local_nets()
+                    if r.get("name") == netname and r.get("role") == "audio"), None)
+        if rec is None:
+            return None
+        try:
+            card = resolve_audio_card(rec.get("address"), str(rec.get("pin") or ""))
+        except AudioDeviceNotFound:
+            return "no sound card"
+        return "ready (%s)" % card["id"]
+    except Exception as e:
+        logger.debug("brief_audio %s: %s", netname, e)
+        return None
+
+
 def _fmt_reading(value, fmt, missing):
     """Format one measured value, or ``missing`` when it was not reported.
 
@@ -721,6 +740,7 @@ _BRIEF_PROBES = {
     "hsm": _brief_hsm,
     "eload": _brief_eload,
     "webcam": _brief_webcam,
+    "audio": _brief_audio,
     "watt-meter": _brief_watt,
     "energy-analyzer": _brief_energy_analyzer,
     "arm": _brief_arm,
@@ -1023,7 +1043,7 @@ def _probe_group_entries(recs, deadline, sink):
 # A debug net's state is whether a GDB server is running; a webcam's is
 # whether a stream is; a router is on the network, not the USB bus; and the
 # USB-hub dispatcher answers hub-absent / hub-serial-mismatch on its own.
-_PRESENCE_EXEMPT_ROLES = frozenset({"usb", "debug", "webcam", "router", "mikrotik"})
+_PRESENCE_EXEMPT_ROLES = frozenset({"usb", "debug", "webcam", "audio", "router", "mikrotik"})
 
 # USB hubs are probed in this process, under the hub dispatcher's own per-hub
 # budget and fail-fast hub lock. So they are left out of the cooldown -- there

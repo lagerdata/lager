@@ -1,0 +1,111 @@
+---
+title: Audio
+description: Listen through a microphone net from Python
+---
+
+Listen through a microphone net and check that a device makes, or stops making, noise. A capture runs on the box with `arecord`, so a script and the CLI share one microphone, one capture at a time.
+
+## Import
+
+```python
+from lager import Net, NetType
+```
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| `level(duration=1.0, band=None)` | Listen and return the levels and the dominant frequency |
+| `noise_floor(duration=1.0, band=None)` | The idle level in dBFS, to use as a baseline |
+| `is_sound_present(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Whether the level is over the threshold |
+| `detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Like `is_sound_present`, with the measurement |
+| `wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Seconds until the level goes over the threshold |
+| `wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Seconds until the level drops to the threshold or below |
+| `record(duration=3.0, path=None)` | Record a mono 48 kHz WAV file |
+
+### `Net.get(name, type=NetType.Audio)`
+
+```python
+mic = Net.get('brio-mic', type=NetType.Audio)
+```
+
+Audio nets need a Linux box. On a Mac box, `Net.get` raises `AudioBackendError`.
+
+### Levels, bands and thresholds
+
+Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS.
+
+`band=(low_hz, high_hz)` looks at one frequency range. The *detection level* is the level of that band when you pass one, and the overall RMS level when you do not. Use the same band for `noise_floor` and for the checks that compare against it.
+
+A threshold is stated one of two ways:
+
+- `threshold_dbfs`: an absolute level.
+- `baseline_dbfs` from `noise_floor()`, plus `margin_db` (default 10).
+
+Giving neither raises `ValueError`. Giving both ways raises `ValueError` too.
+
+### `level(duration=1.0, band=None)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Seconds to listen, 0.1 to 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`, or `None` |
+
+**Returns:** `dict` with `rms_dbfs`, `peak_dbfs` and `dominant_hz` (the strongest frequency, inside `band` when one is given, or `None` for silence). With a `band` it also has `band_hz` and `band_dbfs`.
+
+### `noise_floor(duration=1.0, band=None)`
+
+**Returns:** `float`, the detection level in dBFS. Call it with the device idle.
+
+### `is_sound_present(...)` and `detect(...)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Seconds to listen, 0.1 to 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`, or `None` |
+| `threshold_dbfs` | `float` | Absolute threshold |
+| `baseline_dbfs` | `float` | Idle level from `noise_floor()` |
+| `margin_db` | `float` | dB over `baseline_dbfs` that counts as sound. Default 10 |
+
+`is_sound_present` returns `bool`. `detect` returns a `dict` with `present`, `level_dbfs`, `threshold_dbfs` and `dominant_hz`, which is what to put in a failure message.
+
+### `wait_for_sound(...)` and `wait_for_silence(...)`
+
+Listen in quarter-second windows until one is over (or at or under) the threshold. They take `timeout` (0.1 to 60 seconds) in place of `duration`, and the same band and threshold parameters.
+
+**Returns:** `float`, the seconds from the start of listening to the start of the first matching window, or `None` if the timeout passes first. A timeout is not an error.
+
+### `record(duration=3.0, path=None)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Seconds to record, 0.1 to 30 |
+| `path` | `str` | File to write. Default `<net name>.wav` in `lager.output_dir()` |
+
+**Returns:** `str`, the path written. Files in the output folder come back with `lager python --download`.
+
+## Errors
+
+- `ValueError`: a bad duration, a bad band, or no threshold.
+- `AudioBackendError` (from `lager.exceptions`): the sound card is absent or busy, or it refuses 48 kHz mono capture. The message names the cause.
+
+## Example
+
+```python
+import time
+from lager import Net, NetType
+
+mic = Net.get('brio-mic', type=NetType.Audio)
+band = (150, 300)  # the motor's hum
+
+floor = mic.noise_floor(duration=1.0, band=band)   # motor off
+
+motor.on()
+time.sleep(0.5)
+result = mic.detect(duration=1.0, band=band, baseline_dbfs=floor, margin_db=10)
+assert result['present'], f"motor not audible: {result}"
+
+motor.off()
+assert mic.wait_for_silence(timeout=3.0, band=band, baseline_dbfs=floor, margin_db=10) is not None, \
+    'motor still audible 3 s after off'
+```
