@@ -49,6 +49,7 @@ is the name in brackets below.
 | `EnergyAnalyzer` | `read_energy()`, `read_stats()` | `energy` |
 | `Thermocouple` | `read()` | `tc` |
 | `DMM` | `measure(...)` | `dmm` |
+| `Audio` | `level(duration, band)`, `noise_floor(duration, band)`, `is_sound_present(...)`, `detect(...)`, `wait_for_sound(...)`, `wait_for_silence(...)`, `record(duration)` (levels in dBFS; pass `band=(lo_hz, hi_hz)` to isolate a motor's hum; no default threshold) | `audio` |
 | `Arm` | `position()`, `move_to(x, y, z)`, `move_relative(dx, dy, dz)`, `go_home()`, `enable_motor()`, `disable_motor()` | `arm` |
 
 Every method of an `actuate` kind (power, flash, writes, motion) changes the

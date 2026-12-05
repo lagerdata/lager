@@ -1179,6 +1179,7 @@ NET_ROLES = {
     "scope": "scope",
     "logic": "logic",
     "thermocouple": "thermocouple",
+    "audio": "audio",
     "watt_meter": "watt-meter",
     "adc": "adc",
     "dac": "dac",

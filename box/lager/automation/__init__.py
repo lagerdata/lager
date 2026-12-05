@@ -10,6 +10,7 @@ This package groups physical automation-related hardware interfaces:
 - arm/: Robotic arm control (Rotrics Dexarm)
 - usb_hub/: USB hub port control (Acroname, YKUSH, Plugable)
 - webcam/: Webcam streaming service
+- audio/: Microphone capture and level analysis (imported lazily by audio nets)
 """
 from __future__ import annotations
 

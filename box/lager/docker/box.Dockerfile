@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y ca-certificates libusb-1.0-0-dev libude
 	cups-client lpr zlib1g-dev wget libjpeg-dev libpng-dev libfreetype6-dev \
 	fswebcam automake g++ libtool libleptonica-dev make pkg-config libpango1.0-dev gdb-multiarch tesseract-ocr libtesseract-dev \
 	libturbojpeg0-dev v4l-utils \
+	alsa-utils \
 	libclang-dev \
 	wireless-tools \
 	tini \

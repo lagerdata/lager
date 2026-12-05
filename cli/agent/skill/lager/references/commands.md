@@ -44,6 +44,16 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager arm [NET_NAME] read-and-save-position` · **actuate** -- Recalibrate: save the current pose as the calibration position (M889). Options: `--box`, `--yes`.
 - `lager arm [NET_NAME] set-acceleration` · **actuate** -- Set arm acceleration: print, travel, retract (mm/s^2). Options: `--acceleration`, `--box`, `--retract`, `--travel`.
 
+## audio
+
+- `lager audio [NET_NAME]` · **read** -- Listen through a microphone net and check a device makes noise. Options: `--box`.
+- `lager audio [NET_NAME] detect` · **read** · JSON -- Exit 0 if the level is over the threshold, 1 if it is not. Options: `--band`, `--baseline-dbfs`, `--box`, `--duration`, `--margin-db`, `--threshold-dbfs`.
+- `lager audio [NET_NAME] level` · **read** · JSON -- Listen and report RMS, peak, band level and dominant frequency. Options: `--band`, `--box`, `--duration`.
+- `lager audio [NET_NAME] noise-floor` · **read** · JSON -- Measure the idle level (device off) to use as --baseline-dbfs. Options: `--band`, `--box`, `--duration`.
+- `lager audio [NET_NAME] record` · **read** · JSON -- Record a mono 48 kHz WAV file (up to 30 seconds). Options: `--box`, `--duration`, `--out`.
+- `lager audio [NET_NAME] wait-for-silence` · **read** · JSON -- Listen until it goes quiet, exit 1 if the timeout passes first. Options: `--band`, `--baseline-dbfs`, `--box`, `--margin-db`, `--threshold-dbfs`, `--timeout`.
+- `lager audio [NET_NAME] wait-for-sound` · **read** · JSON -- Listen until sound is heard, exit 1 if the timeout passes first. Options: `--band`, `--baseline-dbfs`, `--box`, `--margin-db`, `--threshold-dbfs`, `--timeout`.
+
 ## battery
 
 - `lager battery [NET_NAME]` · **read** -- Control battery simulator settings and output. Options: `--box`.
@@ -195,9 +205,10 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## defaults
 
 - `lager defaults` · **read** · JSON -- Manage default settings.
-- `lager defaults add` · **admin** -- Set default values. Options: `--adc-net`, `--arm-net`, `--battery-net`, `--ble-sniffer-net`, `--box`, `--dac-net`, `--debug-net`, `--dmm-net`, `--eload-net`, `--energy-net`, `--gpio-net`, `--i2c-net`, `--logic-net`, `--scope-net`, `--serial-port`, `--solar-net`, `--spi-net`, `--supply-net`, `--thermocouple-net`, `--uart-net`, `--usb-net`, `--user`, `--watt-meter-net`, `--webcam-net`.
+- `lager defaults add` · **admin** -- Set default values. Options: `--adc-net`, `--arm-net`, `--audio-net`, `--battery-net`, `--ble-sniffer-net`, `--box`, `--dac-net`, `--debug-net`, `--dmm-net`, `--eload-net`, `--energy-net`, `--gpio-net`, `--i2c-net`, `--logic-net`, `--scope-net`, `--serial-port`, `--solar-net`, `--spi-net`, `--supply-net`, `--thermocouple-net`, `--uart-net`, `--usb-net`, `--user`, `--watt-meter-net`, `--webcam-net`.
 - `lager defaults delete adc-net` · **admin** -- Delete default ADC net. Options: `--yes`.
 - `lager defaults delete arm-net` · **admin** -- Delete default robotic arm net. Options: `--yes`.
+- `lager defaults delete audio-net` · **admin** -- Delete default audio net. Options: `--yes`.
 - `lager defaults delete battery-net` · **admin** -- Delete default battery net. Options: `--yes`.
 - `lager defaults delete ble-sniffer-net` · **admin** -- Delete default BLE sniffer net. Options: `--yes`.
 - `lager defaults delete box` · **admin** -- Delete default box. Options: `--yes`.

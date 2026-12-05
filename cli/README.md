@@ -23,6 +23,7 @@ A powerful command-line interface for controlling embedded hardware, test equipm
 - **Bluetooth LE**: Scan, connect, and interact with BLE devices
 - **USB**: Programmable USB hub control
 - **Webcam**: Video streaming from box devices
+- **Audio**: Listen through a microphone net and check a device makes noise
 
 ## Installation
 

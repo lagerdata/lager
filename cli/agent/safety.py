@@ -49,6 +49,13 @@ _READ = _paths('''
     arm
     arm get-acceleration
     arm position
+    audio
+    audio detect
+    audio level
+    audio noise-floor
+    audio record
+    audio wait-for-silence
+    audio wait-for-sound
     battery
     battery model-export
     battery models
@@ -359,6 +366,7 @@ _ADMIN = _paths('''
     defaults add
     defaults delete adc-net
     defaults delete arm-net
+    defaults delete audio-net
     defaults delete battery-net
     defaults delete ble-sniffer-net
     defaults delete box

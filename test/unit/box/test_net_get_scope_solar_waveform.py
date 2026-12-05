@@ -171,9 +171,13 @@ def test_solar_role_has_a_net_type():
 
 
 def test_solar_is_appended_so_no_member_value_moves():
+    # Members are appended, never inserted, so a saved value does not change
+    # meaning. Solar followed BleSniffer, and Audio followed Solar.
     members = list(NetType)
-    assert members[-1] is NetType.Solar
-    assert NetType.BleSniffer.value == len(members) - 1
+    assert members[-1] is NetType.Audio
+    assert NetType.Solar.value == NetType.BleSniffer.value + 1
+    assert NetType.Audio.value == NetType.Solar.value + 1
+    assert NetType.Audio.value == len(members)
 
 
 def test_net_get_returns_the_solar_wrapper(monkeypatch):

@@ -1,0 +1,105 @@
+---
+title: Audio
+description: 通过麦克风 Net 监听，检查设备是否发出声音
+---
+
+通过麦克风 Net 监听，检查设备是否发出声音，或是否停止发声。可用于测试振动马达是否按时运转、蜂鸣器是否鸣响，或继电器是否发出咔嗒声。
+
+Logitech BRIO 上的麦克风可以作为音频 Net 使用。同一个 BRIO 可以同时支持一个 [webcam](/source/reference/cli/webcam) Net 和一个音频 Net。
+
+## 语法
+
+```bash
+lager audio [NETNAME] SUBCOMMAND [OPTIONS]
+```
+
+不带任何参数时，该命令会列出 Box 上的音频 Net。
+
+## 子命令
+
+| 子命令 | 说明 |
+|------------|-------------|
+| `level` | 监听并报告 RMS 电平、峰值电平、频段电平和主导频率 |
+| `noise-floor` | 测量空闲时的电平，作为 `detect` 的基线 |
+| `detect` | 电平高于阈值时退出码为 0，否则为 1 |
+| `wait-for-sound` | 监听直到电平超过阈值；若先超时则退出码为 1 |
+| `wait-for-silence` | 监听直到电平降到阈值或以下；若先超时则退出码为 1 |
+| `record` | 录制单声道 48 kHz 的 WAV 文件，最长 30 秒 |
+
+## 选项
+
+| 选项 | 子命令 | 说明 |
+|--------|-------------|-------------|
+| `--duration SECONDS` | `level`、`noise-floor`、`detect`、`record` | 监听时长。0.1 到 60 秒（`record` 为 30 秒）。默认 1（`record` 为 3） |
+| `--timeout SECONDS` | `wait-for-sound`、`wait-for-silence` | 等待时长。0.1 到 60 秒。默认 5 |
+| `--band LOW-HIGH` | 除 `record` 外的全部子命令 | 只看一个频率范围，单位 Hz，例如 `150-300` |
+| `--threshold-dbfs DB` | `detect`、`wait-for-*` | 以 dBFS 表示的绝对阈值 |
+| `--baseline-dbfs DB` | `detect`、`wait-for-*` | 来自 `noise-floor` 的空闲电平。阈值等于该值加上 `--margin-db` |
+| `--margin-db DB` | `detect`、`wait-for-*` | 高出 `--baseline-dbfs` 多少算作有声音。默认 10 |
+| `--out FILE` | `record` | 要写入的文件。默认 `NETNAME.wav` |
+| `--box TEXT` | 全部 | Lager Box 名称或 IP 地址 |
+| `--json` | 全部 | 输出 JSON 对象，而不是格式化文本 |
+
+阈值只能用一种方式给出：`--threshold-dbfs`，或 `--baseline-dbfs` 加上可选的 `--margin-db`。没有默认阈值，因为合适的阈值取决于实验台的底噪。
+
+## 电平与频段
+
+电平以 dBFS 表示，以 16 位满量程为基准。满量程正弦波的读数约为 -3 dBFS RMS。安静的房间通常在 -70 到 -50 dBFS 之间。
+
+振动马达会在一个频率及其谐波上发出嗡鸣。在整体电平变化之前，嗡鸣就已经能在它自己的频段内清楚地看到。把马达频率附近的范围交给 `--band`，并且在 `noise-floor` 和与之比较的检查中使用同一个频段。马达开启时运行 `level`，即可读出它的 `dominant_hz`。
+
+## 输出
+
+```bash
+$ lager audio brio-mic noise-floor --band 150-300 --box my-lager-box
+Noise floor -84.2 dBFS
+
+$ lager audio brio-mic level --band 150-300 --box my-lager-box
+RMS -41.5 dBFS, peak -28.3 dBFS, 150-300 Hz -43.0 dBFS, dominant 212 Hz
+
+$ lager audio brio-mic detect --band 150-300 --baseline-dbfs -84.2 --box my-lager-box
+Sound present: -43.0 dBFS against a -74.2 dBFS threshold
+$ echo $?
+0
+```
+
+使用 `--json` 时，每个命令输出一个对象，包含 `netname`、`action` 和 Box 返回的 `value`。
+
+## 测试振动马达
+
+```bash
+# Motor off: measure the room.
+FLOOR=$(lager audio brio-mic noise-floor --band 150-300 --json --box my-lager-box \
+        | jq .value.level_dbfs)
+
+# Motor on: it has to be audible in its band.
+lager gpo motor-en high --box my-lager-box
+lager audio brio-mic detect --band 150-300 --baseline-dbfs "$FLOOR" --box my-lager-box \
+  || echo "motor not running"
+```
+
+## 添加音频 Net
+
+当 Box 检测到 BRIO 的麦克风时，`lager instruments` 会为它显示一个 `audio` 通道：
+
+```bash
+lager nets add brio-mic audio hw:CARD=BRIO USB0::0x046D::0x085E::<serial>::INSTR --box my-lager-box
+```
+
+请使用 `lager instruments` 打印的地址和通道。Box 每次使用时都会根据地址重新找到声卡，因此重启后声卡编号变化也不受影响。
+
+## 支持的硬件
+
+| 设备 | 麦克风 |
+|--------|------------|
+| Logitech BRIO HD | 有 |
+| Logitech BRIO | 有 |
+| Logitech BRIO 4K Stream Edition | 有 |
+
+其他摄像头只能作为 webcam Net 使用。
+
+## 注意事项
+
+- 同一时刻只有一次采集占用声卡。同时发起第二个 `lager audio` 调用会因“busy”错误而失败。
+- 升级后请运行一次 `lager update`，让 Box 获得 `alsa-utils` 软件包，以及允许 Box 打开 BRIO 声卡的规则。
+- 音频 Net 需要 Linux Box。Mac Box 没有 ALSA。
