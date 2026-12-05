@@ -1,0 +1,105 @@
+---
+title: Audio
+description: Listen through a microphone net and check that a device makes noise
+---
+
+Listen through a microphone net and check that a device makes, or stops making, noise. Use it to test that a vibration motor runs on cue, that a buzzer sounds, or that a relay clicks.
+
+The microphone on a Logitech BRIO works as an audio net. The same BRIO can back a [webcam](/source/reference/cli/webcam) net and an audio net at the same time.
+
+## Syntax
+
+```bash
+lager audio [NETNAME] SUBCOMMAND [OPTIONS]
+```
+
+With no arguments, the command lists the audio nets on the box.
+
+## Subcommands
+
+| Subcommand | Description |
+|------------|-------------|
+| `level` | Listen and report the RMS level, peak level, band level and dominant frequency |
+| `noise-floor` | Measure the idle level, to use as a baseline for `detect` |
+| `detect` | Exit 0 if the level is over a threshold, 1 if it is not |
+| `wait-for-sound` | Listen until the level goes over a threshold; exit 1 if the timeout passes first |
+| `wait-for-silence` | Listen until the level drops to the threshold or below; exit 1 if the timeout passes first |
+| `record` | Record a mono 48 kHz WAV file, up to 30 seconds |
+
+## Options
+
+| Option | Subcommands | Description |
+|--------|-------------|-------------|
+| `--duration SECONDS` | `level`, `noise-floor`, `detect`, `record` | How long to listen. 0.1 to 60 seconds (30 for `record`). Default 1 (3 for `record`) |
+| `--timeout SECONDS` | `wait-for-sound`, `wait-for-silence` | How long to wait. 0.1 to 60 seconds. Default 5 |
+| `--band LOW-HIGH` | all but `record` | Look at one frequency range in Hz, for example `150-300` |
+| `--threshold-dbfs DB` | `detect`, `wait-for-*` | Absolute threshold in dBFS |
+| `--baseline-dbfs DB` | `detect`, `wait-for-*` | Idle level from `noise-floor`. The threshold is this plus `--margin-db` |
+| `--margin-db DB` | `detect`, `wait-for-*` | How far over `--baseline-dbfs` counts as sound. Default 10 |
+| `--out FILE` | `record` | File to write. Default `NETNAME.wav` |
+| `--box TEXT` | all | Lager Box name or IP address |
+| `--json` | all | Emit a JSON object instead of formatted text |
+
+Give a threshold one way: `--threshold-dbfs`, or `--baseline-dbfs` with an optional `--margin-db`. There is no default threshold, because the right one depends on the bench's noise floor.
+
+## Levels and bands
+
+Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS. A quiet room usually reads between -70 and -50 dBFS.
+
+A vibration motor makes a hum at one frequency and its harmonics. The hum is easy to see in its own band long before it changes the room's overall level. Give `--band` the range around the motor's frequency, and use the same band for `noise-floor` and for the check that compares against it. Run `level` with the motor on to read its `dominant_hz`.
+
+## Output
+
+```bash
+$ lager audio brio-mic noise-floor --band 150-300 --box my-lager-box
+Noise floor -84.2 dBFS
+
+$ lager audio brio-mic level --band 150-300 --box my-lager-box
+RMS -41.5 dBFS, peak -28.3 dBFS, 150-300 Hz -43.0 dBFS, dominant 212 Hz
+
+$ lager audio brio-mic detect --band 150-300 --baseline-dbfs -84.2 --box my-lager-box
+Sound present: -43.0 dBFS against a -74.2 dBFS threshold
+$ echo $?
+0
+```
+
+With `--json`, each command prints one object with `netname`, `action` and the box's `value`.
+
+## Test a vibration motor
+
+```bash
+# Motor off: measure the room.
+FLOOR=$(lager audio brio-mic noise-floor --band 150-300 --json --box my-lager-box \
+        | jq .value.level_dbfs)
+
+# Motor on: it has to be audible in its band.
+lager gpo motor-en high --box my-lager-box
+lager audio brio-mic detect --band 150-300 --baseline-dbfs "$FLOOR" --box my-lager-box \
+  || echo "motor not running"
+```
+
+## Adding an audio net
+
+The BRIO shows an `audio` channel in `lager instruments` when the box sees its microphone:
+
+```bash
+lager nets add brio-mic audio hw:CARD=BRIO USB0::0x046D::0x085E::<serial>::INSTR --box my-lager-box
+```
+
+Use the address and channel that `lager instruments` prints. The box finds the sound card again from the address on every use, so the card number can change between reboots.
+
+## Supported Hardware
+
+| Device | Microphone |
+|--------|------------|
+| Logitech BRIO HD | Yes |
+| Logitech BRIO | Yes |
+| Logitech BRIO 4K Stream Edition | Yes |
+
+Other cameras are webcam nets only.
+
+## Notes
+
+- One capture holds the sound card at a time. A second `lager audio` call at the same moment fails with a "busy" error.
+- Run `lager update` once after upgrading so the box gets the `alsa-utils` package and the rule that lets the box open the BRIO's sound card.
+- Audio nets need a Linux box. A Mac box has no ALSA.

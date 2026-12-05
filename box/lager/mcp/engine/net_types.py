@@ -212,6 +212,12 @@ NET_TYPES: dict[str, NetTypeInfo] = {
         capabilities=((_R.OBSERVE, 0.5),),
         phase=PHASE_PERIPHERALS, reference="Webcam",
     ),
+    "audio": NetTypeInfo(
+        net_type="Audio", electrical_type="other",
+        capabilities=((_R.OBSERVE, 0.6),),
+        directionality="input", controllable=False,
+        phase=PHASE_PERIPHERALS, reference="Audio",
+    ),
     "arm": NetTypeInfo(
         net_type="Arm", electrical_type="other",
         phase=PHASE_PERIPHERALS, reference="Arm",

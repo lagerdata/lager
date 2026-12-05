@@ -1,0 +1,111 @@
+---
+title: Audio
+description: 在 Python 中通过麦克风 Net 监听
+---
+
+通过麦克风 Net 监听，检查设备是否发出声音，或是否停止发声。采集在 Box 上通过 `arecord` 完成，因此脚本和 CLI 共用同一个麦克风，每次只能进行一次采集。
+
+## 导入
+
+```python
+from lager import Net, NetType
+```
+
+## 方法
+
+| 方法 | 说明 |
+|--------|-------------|
+| `level(duration=1.0, band=None)` | 监听并返回各项电平和主导频率 |
+| `noise_floor(duration=1.0, band=None)` | 空闲电平，单位 dBFS，用作基线 |
+| `is_sound_present(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 电平是否高于阈值 |
+| `detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 与 `is_sound_present` 相同，并附带测量值 |
+| `wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 电平超过阈值所需的秒数 |
+| `wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 电平降到阈值或以下所需的秒数 |
+| `record(duration=3.0, path=None)` | 录制单声道 48 kHz 的 WAV 文件 |
+
+### `Net.get(name, type=NetType.Audio)`
+
+```python
+mic = Net.get('brio-mic', type=NetType.Audio)
+```
+
+音频 Net 需要 Linux Box。在 Mac Box 上，`Net.get` 会抛出 `AudioBackendError`。
+
+### 电平、频段和阈值
+
+电平以 dBFS 表示，以 16 位满量程为基准。满量程正弦波的读数约为 -3 dBFS RMS。
+
+`band=(low_hz, high_hz)` 只看一个频率范围。*检测电平*在传入频段时是该频段的电平，不传时是整体 RMS 电平。`noise_floor` 与和它比较的检查要使用同一个频段。
+
+阈值有两种给法：
+
+- `threshold_dbfs`：绝对电平。
+- 来自 `noise_floor()` 的 `baseline_dbfs`，加上 `margin_db`（默认 10）。
+
+两者都不给会抛出 `ValueError`。两种方式同时给出也会抛出 `ValueError`。
+
+### `level(duration=1.0, band=None)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 监听秒数，0.1 到 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`，或 `None` |
+
+**返回：** `dict`，包含 `rms_dbfs`、`peak_dbfs` 和 `dominant_hz`（最强的频率；给出 `band` 时在该频段内取值，静音时为 `None`）。给出 `band` 时还会有 `band_hz` 和 `band_dbfs`。
+
+### `noise_floor(duration=1.0, band=None)`
+
+**返回：** `float`，即检测电平，单位 dBFS。请在设备空闲时调用。
+
+### `is_sound_present(...)` 和 `detect(...)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 监听秒数，0.1 到 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`，或 `None` |
+| `threshold_dbfs` | `float` | 绝对阈值 |
+| `baseline_dbfs` | `float` | 来自 `noise_floor()` 的空闲电平 |
+| `margin_db` | `float` | 高出 `baseline_dbfs` 多少 dB 算作有声音。默认 10 |
+
+`is_sound_present` 返回 `bool`。`detect` 返回 `dict`，包含 `present`、`level_dbfs`、`threshold_dbfs` 和 `dominant_hz`，失败信息中应当写入这些值。
+
+### `wait_for_sound(...)` 和 `wait_for_silence(...)`
+
+以四分之一秒为窗口监听，直到某个窗口高于（或不高于）阈值。它们用 `timeout`（0.1 到 60 秒）代替 `duration`，频段和阈值参数相同。
+
+**返回：** `float`，从开始监听到第一个符合条件的窗口开始所经过的秒数；若先超时则返回 `None`。超时不是错误。
+
+### `record(duration=3.0, path=None)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 录制秒数，0.1 到 30 |
+| `path` | `str` | 要写入的文件。默认是 `lager.output_dir()` 中的 `<Net 名称>.wav` |
+
+**返回：** `str`，即写入的路径。输出文件夹中的文件可通过 `lager python --download` 取回。
+
+## 错误
+
+- `ValueError`：时长无效、频段无效，或没有给出阈值。
+- `AudioBackendError`（来自 `lager.exceptions`）：声卡不存在、被占用，或不支持 48 kHz 单声道采集。错误信息会指出原因。
+
+## 示例
+
+```python
+import time
+from lager import Net, NetType
+
+mic = Net.get('brio-mic', type=NetType.Audio)
+band = (150, 300)  # the motor's hum
+
+floor = mic.noise_floor(duration=1.0, band=band)   # motor off
+
+motor.on()
+time.sleep(0.5)
+result = mic.detect(duration=1.0, band=band, baseline_dbfs=floor, margin_db=10)
+assert result['present'], f"motor not audible: {result}"
+
+motor.off()
+assert mic.wait_for_silence(timeout=3.0, band=band, baseline_dbfs=floor, margin_db=10) is not None, \
+    'motor still audible 3 s after off'
+```

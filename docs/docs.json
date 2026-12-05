@@ -97,6 +97,7 @@
                   "source/reference/cli/logic",
                   "source/reference/cli/adc",
                   "source/reference/cli/dmm",
+                  "source/reference/cli/audio",
                   "source/reference/cli/thermocouple"
                 ]
               },
@@ -180,6 +181,7 @@
                   "source/reference/python/logic",
                   "source/reference/python/adc",
                   "source/reference/python/dmm",
+                  "source/reference/python/audio",
                   "source/reference/python/tc"
                 ]
               },
@@ -625,6 +627,7 @@
                   "source/zh/reference/cli/logic",
                   "source/zh/reference/cli/adc",
                   "source/zh/reference/cli/dmm",
+                  "source/zh/reference/cli/audio",
                   "source/zh/reference/cli/thermocouple"
                 ]
               },
@@ -708,6 +711,7 @@
                   "source/zh/reference/python/logic",
                   "source/zh/reference/python/adc",
                   "source/zh/reference/python/dmm",
+                  "source/zh/reference/python/audio",
                   "source/zh/reference/python/tc"
                 ]
               },

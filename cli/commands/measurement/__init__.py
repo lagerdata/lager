@@ -6,6 +6,7 @@ Measurement Commands Package
 
 This package groups measurement-related CLI commands:
 - adc: Read voltage from ADC net
+- audio: Listen through a microphone net and check a device makes noise
 - dac: Set or read DAC output voltage
 - gpi: Read GPIO input state
 - gpo: Set GPIO output level
@@ -20,6 +21,7 @@ functionality including box resolution, net validation, and display formatting.
 """
 
 from .adc import adc
+from .audio import audio
 from .dac import dac
 from .gpi import gpi
 from .gpo import gpo
@@ -31,6 +33,7 @@ from .watt import watt
 
 __all__ = [
     "adc",
+    "audio",
     "dac",
     "gpi",
     "gpo",

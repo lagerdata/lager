@@ -18,6 +18,7 @@ __all__ = [
     'SupplyBackendError',
     'BatteryBackendError',
     'SolarBackendError',
+    'AudioBackendError',
     'ELoadBackendError',
     'USBBackendError',
     'ThermocoupleBackendError',
@@ -140,6 +141,12 @@ class SolarBackendError(LagerBackendError):
     """Exception for solar simulator backend errors."""
     def __init__(self, message: str, device: str = None, backend: str = None):
         super().__init__(message, device=device, backend=backend or "Solar")
+
+
+class AudioBackendError(LagerBackendError):
+    """Exception for microphone capture backend errors."""
+    def __init__(self, message: str, device: str = None, backend: str = None):
+        super().__init__(message, device=device, backend=backend or "Audio")
 
 
 class ELoadBackendError(LagerBackendError):

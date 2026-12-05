@@ -7,7 +7,7 @@ Software that runs on Lager box hardware -- dedicated Linux devices that bridge 
 ```
 box/
   lager/                  # Python application (runs inside Docker)
-    automation/           # USB hub, robotic arm, webcam drivers
+    automation/           # USB hub, robotic arm, webcam, audio drivers
     binaries/             # Firmware binary management
     blufi/                # ESP32 WiFi provisioning via BLE
     debug/                # Embedded debug interfaces (J-Link, OpenOCD)

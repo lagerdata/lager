@@ -619,9 +619,9 @@ INSTRUMENT_NET_MAP: dict[str, list[str]] = {
     "Siglent_SDM3065X": ["dmm"],
 
     # webcam
-    "Logitech_BRIO_HD": ["webcam"],
-    "Logitech_BRIO": ["webcam"],
-    "Logitech_BRIO_4K_Stream": ["webcam"],
+    "Logitech_BRIO_HD": ["webcam", "audio"],
+    "Logitech_BRIO": ["webcam", "audio"],
+    "Logitech_BRIO_4K_Stream": ["webcam", "audio"],
     "Logitech_4K_Pro": ["webcam"],
     "Logitech_C930e": ["webcam"],
     "Logitech_C925e": ["webcam"],

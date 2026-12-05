@@ -1296,5 +1296,142 @@ class TestReadFormatting(unittest.TestCase):
         self.assertEqual(net_command._ok_read(3.3, "V")['message'], "3.3 V")
 
 
+class TestAudioNetCommand(unittest.TestCase):
+    """The ``audio`` role: in-process capture, no hardware_service proxy.
+
+    ``capture._spawn`` is faked with PCM the test wants "heard", so the real
+    service, analysis and response shaping run.
+    """
+
+    NETS = [{"name": "mic1", "role": "audio", "instrument": "Logitech_BRIO_HD",
+             "address": "USB0::0x046D::0x085E::SER::INSTR", "pin": "hw:CARD=BRIO"}]
+    CARD = {"card": 3, "id": "BRIO", "vid": "046d", "pid": "085e",
+            "serial": "SER", "product": "BRIO", "port_path": "1-2"}
+
+    def setUp(self):
+        self.client = _make_client()
+
+    def _hear(self, signal):
+        import numpy as np
+        from lager.automation.audio import capture, service
+
+        pcm = np.asarray(signal, dtype="<i2").tobytes()
+
+        class Proc:
+            def __init__(self):
+                import io
+                self.stdout, self.stderr = io.BytesIO(pcm), io.BytesIO(b"")
+                self.returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.returncode = 0
+
+            def kill(self):
+                self.returncode = -9
+
+        return [
+            patch.object(capture, "_spawn", lambda argv: Proc()),
+            patch.object(service, "resolve_audio_card", lambda address, saved: self.CARD),
+        ]
+
+    def _post(self, action, params=None, signal=None, nets=None):
+        import numpy as np
+        if signal is None:
+            signal = np.zeros(48000 * 3, dtype="<i2")
+        patches = self._hear(signal)
+        with patch('lager.http_handlers.net_command.Net') as NetMock:
+            NetMock.get_local_nets.return_value = nets or self.NETS
+            for p in patches:
+                p.start()
+            try:
+                return self.client.post('/net/command', json={
+                    "netname": "mic1", "action": action, "params": params or {}})
+            finally:
+                for p in patches:
+                    p.stop()
+
+    @staticmethod
+    def _tone(freq, amplitude, seconds):
+        import numpy as np
+        t = np.arange(int(48000 * seconds)) / 48000
+        return np.round(amplitude * 32767 * np.sin(2 * np.pi * freq * t))
+
+    def test_level_reports_the_band_and_dominant_frequency(self):
+        r = self._post("level", {"duration": 1.0, "band": [150, 250]},
+                       signal=self._tone(200, 0.5, 1.0))
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(data["success"])
+        self.assertAlmostEqual(data["value"]["dominant_hz"], 200, delta=2)
+        self.assertIn("band_dbfs", data["value"])
+        self.assertIn("dominant 200 Hz", data["message"])
+
+    def test_detect_answers_present_against_a_baseline(self):
+        r = self._post("detect", {"duration": 1.0, "band": [150, 250],
+                                  "baseline_dbfs": -90.0, "margin_db": 10},
+                       signal=self._tone(200, 0.05, 1.0))
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(data["value"]["present"])
+        self.assertIn("Sound present", data["message"])
+
+    def test_detect_without_a_threshold_is_a_400(self):
+        r = self._post("detect", {"duration": 1.0})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("no threshold", r.get_json()["error"])
+
+    def test_a_bad_duration_is_a_400(self):
+        r = self._post("level", {"duration": 500})
+        self.assertEqual(r.status_code, 400)
+
+    def test_wait_for_sound_reports_the_onset(self):
+        import numpy as np
+        signal = np.concatenate([np.zeros(48000), self._tone(200, 0.3, 1.0)])
+        r = self._post("wait-for-sound", {"timeout": 2.0, "band": [150, 250],
+                                          "threshold_dbfs": -40.0}, signal=signal)
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(data["value"]["met"])
+        self.assertAlmostEqual(data["value"]["after_s"], 1.0, delta=0.01)
+
+    def test_a_timed_out_wait_is_a_normal_answer_not_an_error(self):
+        r = self._post("wait-for-sound", {"timeout": 1.0, "threshold_dbfs": -40.0})
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(data["value"]["met"])
+
+    def test_record_returns_a_wav(self):
+        import base64
+        import io
+        import wave
+        r = self._post("record", {"duration": 1.0}, signal=self._tone(200, 0.3, 1.0))
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        with wave.open(io.BytesIO(base64.b64decode(data["value"]["wav_base64"]))) as clip:
+            self.assertEqual((clip.getnchannels(), clip.getframerate()), (1, 48000))
+            self.assertEqual(clip.getnframes(), 48000)
+
+    def test_a_missing_sound_card_is_a_502(self):
+        from lager.automation.audio import audio_id, service
+
+        def gone(address, saved):
+            raise audio_id.AudioDeviceNotFound("No sound card for 046d:085e")
+
+        with patch.object(service, "resolve_audio_card", gone), \
+                patch('lager.http_handlers.net_command.Net') as NetMock:
+            NetMock.get_local_nets.return_value = self.NETS
+            r = self.client.post('/net/command', json={
+                "netname": "mic1", "action": "level", "params": {}})
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("No sound card", r.get_json()["error"])
+
+    def test_an_unknown_action_is_a_400(self):
+        r = self._post("shout")
+        self.assertEqual(r.status_code, 400)
+
+
 if __name__ == '__main__':
     unittest.main()

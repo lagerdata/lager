@@ -381,3 +381,53 @@ class ByCaptureCardTests(unittest.TestCase):
         cams = box_scanner._by_camera(v4l_root=self.sysfs.v4l)
         self.assertEqual([c["name"] for c in cards], ["HDMI_Capture_MS2109"])
         self.assertEqual([c["name"] for c in cams], ["Logitech_C920"])
+
+
+class AudioChannelTests(unittest.TestCase):
+    """A BRIO's microphone is advertised as an ``audio`` channel of the same
+    instrument, and only when the box has a sound card for that USB device."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.sysfs = FakeSysfs(Path(self._tmp.name))
+        self.sound = Path(self._tmp.name) / "class_sound"
+        self.sound.mkdir()
+
+    def _add_sound_card(self, busport, number, card_id):
+        card = self.sysfs.usb / busport / f"{busport}:1.2" / "sound" / f"card{number}"
+        card.mkdir(parents=True)
+        (card / "id").write_text(f"{card_id}\n")
+        (self.sound / f"card{number}").symlink_to(card)
+
+    def _run(self):
+        return box_scanner._by_camera(v4l_root=self.sysfs.v4l, sound_root=self.sound)
+
+    def test_brio_with_a_sound_card_offers_webcam_and_audio(self):
+        self.sysfs.add_camera("1-2", "046d", "085e", serial="BRIOSER", nodes=4)
+        self._add_sound_card("1-2", 1, "BRIO")
+        (cam,) = self._run()
+        self.assertEqual(cam["net_type"], ["webcam", "audio"])
+        self.assertEqual(cam["channels"], {"webcam": ["/dev/video0"],
+                                           "audio": ["hw:CARD=BRIO"]})
+        self.assertEqual(cam["address"], "USB0::0x046D::0x085E::BRIOSER::INSTR")
+
+    def test_brio_without_a_sound_card_stays_webcam_only(self):
+        self.sysfs.add_camera("1-2", "046d", "085e", serial="BRIOSER", nodes=4)
+        (cam,) = self._run()
+        self.assertEqual(cam["net_type"], ["webcam"])
+        self.assertEqual(cam["channels"], {"webcam": ["/dev/video0"]})
+
+    def test_a_camera_whose_model_has_no_audio_role_never_offers_it(self):
+        self.sysfs.add_camera("1-1", "046d", "082d", serial="C920SER", nodes=2)
+        self._add_sound_card("1-1", 1, "C920")
+        (cam,) = self._run()
+        self.assertEqual(cam["net_type"], ["webcam"])
+
+    def test_the_card_is_matched_by_usb_port_not_by_order(self):
+        self.sysfs.add_camera("1-2", "046d", "085e", serial="AAA", nodes=4)
+        self.sysfs.add_camera("1-3", "046d", "085e", serial="BBB", nodes=4)
+        self._add_sound_card("1-3", 5, "BRIO_1")
+        by_serial = {c["serial"]: c for c in self._run()}
+        self.assertEqual(by_serial["AAA"]["net_type"], ["webcam"])
+        self.assertEqual(by_serial["BBB"]["channels"]["audio"], ["hw:CARD=BRIO_1"])
