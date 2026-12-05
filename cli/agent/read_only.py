@@ -50,9 +50,11 @@ def read_only_error(path, cls):
     return LagerError(
         f"Not allowed while {ENV} is set: lager {path}",
         cause=f'{ENV} allows only commands that read, and {what}.',
+        # One fix only. This error is what an agent sees, and it must not
+        # read a way around the setting as a next step: turning read-only
+        # mode off is the human's decision (see overview.mdx, Read-only mode).
         fixes=[
             'Ask a human to run this command in their own shell, where LAGER_READ_ONLY is not set.',
-            f'Or unset {ENV} for a session where changing the bench is allowed.',
         ],
         exit_code=exit_codes.READ_ONLY,
     )

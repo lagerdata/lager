@@ -1656,3 +1656,9 @@ def stream_config(ctx, box, channel, volts_per_div, time_per_div, trigger_level,
         org=None,
         args=(),
     )
+
+
+# A --json flag on every subcommand that has none: they all print through
+# post_net_command or run_backend, which print one JSON object when it is set.
+from ...output import add_json_option  # noqa: E402
+add_json_option(scope)

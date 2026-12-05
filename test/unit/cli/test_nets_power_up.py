@@ -167,7 +167,7 @@ def test_dry_run_never_applies(box):
 
 def test_apply_asks_first(box):
     declined = _invoke("apply-power-up", input="n\n")
-    assert declined.exit_code == 1
+    assert declined.exit_code == 7  # exit_codes.DECLINED
     assert _posts(box) == ["plan"]
     accepted = _invoke("apply-power-up", input="y\n")
     assert accepted.exit_code == 0, accepted.output

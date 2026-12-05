@@ -137,5 +137,7 @@ def guide_cmd(topic, list_topics):
         topics = sorted(agent_install.TOPICS)
         emit({"topics": topics}, lambda _: [click.echo(name) for name in topics])
         return
-    text = agent_install.guide_text(topic)
-    emit({"topic": topic, "text": text}, lambda _: click.echo(text, nl=False))
+    # The guide is a document, printed as text even in JSON mode: the skill
+    # tells agents to set LAGER_OUTPUT=json, and an agent reads or greps the
+    # guide; one JSON string of the whole document is neither.
+    click.echo(agent_install.guide_text(topic), nl=False)
