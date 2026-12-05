@@ -372,7 +372,8 @@ def test_json_at_a_terminal_still_asks_and_keeps_stdout_for_json(monkeypatch):
     assert result.exit_code == exit_codes.DECLINED
     assert 'erase' not in client.calls
     assert 'WARNING: This will erase' in result.stderr
-    assert 'WARNING' not in result.stdout
+    assert 'Do you want to continue?' in result.stderr
+    assert result.stdout == ''  # the question went to stderr too
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,16 @@ class TestRefused:
         assert error['problem'] == 'Not allowed while LAGER_READ_ONLY is set: lager supply enable'
         assert fake_box.posts == [] and fake_box.gets == []
 
+    def test_the_only_fix_is_to_ask_a_human(self, lager, fake_box, ro):
+        """An agent reads `fixes` as next steps. It must not find a way around
+        the setting there: no "unset", no other route."""
+        fake_box.net('supply1', 'power-supply')
+        result = lager('--output', 'json', 'supply', 'supply1', 'enable', '--box', 'bench-a', '--yes')
+        fixes = _envelope(result.stderr)['fixes']
+        assert fixes == ['Ask a human to run this command in their own shell, '
+                         'where LAGER_READ_ONLY is not set.']
+        assert not any('unset' in fix.lower() for fix in fixes)
+
     def test_text_mode_says_why(self, lager, fake_box, ro):
         result = lager('gpo', 'gpio1', '1', '--box', 'bench-a')
         assert result.exit_code == exit_codes.READ_ONLY

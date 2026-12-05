@@ -32,6 +32,7 @@ Example:
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 import click
@@ -316,6 +317,19 @@ def box_request_failure(box_ip: str, exc, timeout=None) -> tuple[str, int]:
     )
 
 
+# What instrument drivers say when the device is not there: LabJack's
+# LJME_DEVICE_NOT_FOUND, the USB hub's "device-not-found", and the plain forms.
+_MISSING_DEVICE = re.compile(
+    r"DEVICE_NOT_FOUND|device[- ]not[- ]found|no such device|device not found|"
+    r"not found on USB|no device (?:was )?found|ENODEV",
+    re.IGNORECASE)
+
+
+def _names_a_missing_device(error: str) -> bool:
+    """Whether a box error says the instrument itself is missing."""
+    return bool(_MISSING_DEVICE.search(error))
+
+
 #: How a failed ``/net/command`` HTTP status maps to an exit code (see
 #: cli.exit_codes). The box sends 404 for an unknown net, 400 for a bad value
 #: or action, 501 for a role its image does not serve, and 504 when a custom
@@ -509,6 +523,13 @@ def post_net_command(
 
     error = result.get("error") or f"HTTP {resp.status_code}"
     code = _NET_COMMAND_STATUS_EXIT.get(resp.status_code, exit_codes.FAILURE)
+    if resp.status_code in (500, 502, 503) and _names_a_missing_device(str(error)):
+        # The box reports an instrument that is gone (unplugged, off, not
+        # enumerated) as a generic hardware error; an agent needs to tell it
+        # from other failures, so it is NOT_FOUND with the commands to check.
+        die(str(error), exit_code=exit_codes.NOT_FOUND,
+            cause="The instrument of this net is not on the box's USB bus, or does not answer.",
+            fixes=[f"lager instruments --box {box_addr}", f"lager nets --box {box_addr}"])
     if resp.status_code == 501:
         die(
             f"{error}. This box image does not support the "

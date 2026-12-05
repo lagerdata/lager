@@ -334,27 +334,27 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## logic
 
 - `lager logic [NET_NAME]` · **read** -- Control logic analyzer channels and triggers. Options: `--box`.
-- `lager logic [NET_NAME] cursor hide` · **actuate** -- Hide cursor. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] cursor move-a` · **actuate** -- Shift cursor a's position. Options: `--box`, `--del-x`, `--del-y`, `--mcu`.
-- `lager logic [NET_NAME] cursor move-b` · **actuate** -- Shift cursor b's position. Options: `--box`, `--del-x`, `--del-y`, `--mcu`.
-- `lager logic [NET_NAME] cursor set-a` · **actuate** -- Set cursor a's x position. Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager logic [NET_NAME] cursor set-b` · **actuate** -- Set cursor b's x position. Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager logic [NET_NAME] disable` · **actuate** -- Disable Net. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] enable` · **actuate** -- Enable Net. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] measure dc-neg` · **read** -- Measure negative duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] measure dc-pos` · **read** -- Measure positive duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] measure freq` · **read** -- Measure frequency of captured net waveform. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] measure period` · **read** -- Measure period of captured net waveform. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] measure pw-neg` · **read** -- Measure negative pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] measure pw-pos` · **read** -- Measure positive pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager logic [NET_NAME] start` · **actuate** -- Start waveform capture. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] start-single` · **actuate** -- Start a single waveform capture. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] stop` · **actuate** -- Stop waveform capture. Options: `--box`, `--mcu`.
-- `lager logic [NET_NAME] trigger edge` · **actuate** -- Set edge trigger. Options: `--box`, `--coupling`, `--level`, `--mcu`, `--mode`, `--slope`, `--source`.
-- `lager logic [NET_NAME] trigger i2c` · **actuate** -- Set I2C trigger. Options: `--addr-width`, `--address`, `--box`, `--coupling`, `--data`, `--data-width`, `--direction`, `--level-scl`, `--level-sda`, `--mcu`, `--mode`, `--source-scl`, `--source-sda`, `--trigger-on`.
-- `lager logic [NET_NAME] trigger pulse` · **actuate** -- Set pulse trigger. Options: `--box`, `--coupling`, `--level`, `--lower`, `--mcu`, `--mode`, `--source`, `--trigger-on`, `--upper`.
-- `lager logic [NET_NAME] trigger spi` · **actuate** -- Set SPI trigger. Options: `--box`, `--clk-slope`, `--coupling`, `--cs-idle`, `--data`, `--data-width`, `--level-cs`, `--level-mosi-miso`, `--level-sck`, `--mcu`, `--mode`, `--source-cs`, `--source-mosi-miso`, `--source-sck`, `--timeout`, `--trigger-on`.
-- `lager logic [NET_NAME] trigger uart` · **actuate** -- Set UART trigger. Options: `--baud`, `--box`, `--coupling`, `--data`, `--data-width`, `--level`, `--mcu`, `--mode`, `--parity`, `--source`, `--stop-bits`, `--trigger-on`.
+- `lager logic [NET_NAME] cursor hide` · **actuate** · JSON -- Hide cursor. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] cursor move-a` · **actuate** · JSON -- Shift cursor a's position. Options: `--box`, `--del-x`, `--del-y`, `--mcu`.
+- `lager logic [NET_NAME] cursor move-b` · **actuate** · JSON -- Shift cursor b's position. Options: `--box`, `--del-x`, `--del-y`, `--mcu`.
+- `lager logic [NET_NAME] cursor set-a` · **actuate** · JSON -- Set cursor a's x position. Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager logic [NET_NAME] cursor set-b` · **actuate** · JSON -- Set cursor b's x position. Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager logic [NET_NAME] disable` · **actuate** · JSON -- Disable Net. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] enable` · **actuate** · JSON -- Enable Net. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] measure dc-neg` · **read** · JSON -- Measure negative duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] measure dc-pos` · **read** · JSON -- Measure positive duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] measure freq` · **read** · JSON -- Measure frequency of captured net waveform. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] measure period` · **read** · JSON -- Measure period of captured net waveform. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] measure pw-neg` · **read** · JSON -- Measure negative pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] measure pw-pos` · **read** · JSON -- Measure positive pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager logic [NET_NAME] start` · **actuate** · JSON -- Start waveform capture. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] start-single` · **actuate** · JSON -- Start a single waveform capture. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] stop` · **actuate** · JSON -- Stop waveform capture. Options: `--box`, `--mcu`.
+- `lager logic [NET_NAME] trigger edge` · **actuate** · JSON -- Set edge trigger. Options: `--box`, `--coupling`, `--level`, `--mcu`, `--mode`, `--slope`, `--source`.
+- `lager logic [NET_NAME] trigger i2c` · **actuate** · JSON -- Set I2C trigger. Options: `--addr-width`, `--address`, `--box`, `--coupling`, `--data`, `--data-width`, `--direction`, `--level-scl`, `--level-sda`, `--mcu`, `--mode`, `--source-scl`, `--source-sda`, `--trigger-on`.
+- `lager logic [NET_NAME] trigger pulse` · **actuate** · JSON -- Set pulse trigger. Options: `--box`, `--coupling`, `--level`, `--lower`, `--mcu`, `--mode`, `--source`, `--trigger-on`, `--upper`.
+- `lager logic [NET_NAME] trigger spi` · **actuate** · JSON -- Set SPI trigger. Options: `--box`, `--clk-slope`, `--coupling`, `--cs-idle`, `--data`, `--data-width`, `--level-cs`, `--level-mosi-miso`, `--level-sck`, `--mcu`, `--mode`, `--source-cs`, `--source-mosi-miso`, `--source-sck`, `--timeout`, `--trigger-on`.
+- `lager logic [NET_NAME] trigger uart` · **actuate** · JSON -- Set UART trigger. Options: `--baud`, `--box`, `--coupling`, `--data`, `--data-width`, `--level`, `--mcu`, `--mode`, `--parity`, `--source`, `--stop-bits`, `--trigger-on`.
 
 ## login
 
@@ -415,59 +415,59 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## scope
 
 - `lager scope [NET_NAME]` · **read** -- Control oscilloscope settings. Options: `--box`.
-- `lager scope [NET_NAME] acquire [MODE]` · **actuate** (reads with no mode) -- Set how captures combine (normal, average, peak); show it with none. Options: `--box`, `--count`.
-- `lager scope [NET_NAME] autoscale` · **actuate** -- Automatically adjust vertical scale and timebase (Rigol only). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] coupling MODE` · **actuate** -- Set channel coupling mode (dc, ac, or gnd). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] acquire [MODE]` · **actuate** (reads with no mode) · JSON -- Set how captures combine (normal, average, peak); show it with none. Options: `--box`, `--count`.
+- `lager scope [NET_NAME] autoscale` · **actuate** · JSON -- Automatically adjust vertical scale and timebase (Rigol only). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] coupling MODE` · **actuate** · JSON -- Set channel coupling mode (dc, ac, or gnd). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] cursor` · **read** -- Place cursors over the capture and read the deltas. Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] cursor hide` · **actuate** -- Hide the instrument display cursors (Rigol only). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] cursor move-a` · **actuate** -- Move display cursor A by a relative offset (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager scope [NET_NAME] cursor move-b` · **actuate** -- Move display cursor B by a relative offset (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager scope [NET_NAME] cursor off` · **actuate** -- Clear both pairs, and stop the web UI drawing them. Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] cursor set-a` · **actuate** -- Set cursor A on the instrument display (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager scope [NET_NAME] cursor set-b` · **actuate** -- Set cursor B on the instrument display (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
-- `lager scope [NET_NAME] cursor time T1 T2` · **actuate** -- Place the two time cursors, in seconds from the trigger. Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] cursor volts V1 V2` · **actuate** -- Place the two voltage cursors, in volts at the probe tip. Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] disable` · **actuate** -- Disable scope channel. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] cursor hide` · **actuate** · JSON -- Hide the instrument display cursors (Rigol only). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] cursor move-a` · **actuate** · JSON -- Move display cursor A by a relative offset (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager scope [NET_NAME] cursor move-b` · **actuate** · JSON -- Move display cursor B by a relative offset (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager scope [NET_NAME] cursor off` · **actuate** · JSON -- Clear both pairs, and stop the web UI drawing them. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] cursor set-a` · **actuate** · JSON -- Set cursor A on the instrument display (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager scope [NET_NAME] cursor set-b` · **actuate** · JSON -- Set cursor B on the instrument display (Rigol only). Options: `--box`, `--mcu`, `--x`, `--y`.
+- `lager scope [NET_NAME] cursor time T1 T2` · **actuate** · JSON -- Place the two time cursors, in seconds from the trigger. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] cursor volts V1 V2` · **actuate** · JSON -- Place the two voltage cursors, in volts at the probe tip. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] disable` · **actuate** · JSON -- Disable scope channel. Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] display` · **read** -- Set how the web UI draws the trace, or show it with no subcommand. Options: `--box`.
-- `lager scope [NET_NAME] display fft CHANNEL` · **actuate** -- Show a spectrum pane for CHANNEL, or off. Options: `--box`, `--window`.
-- `lager scope [NET_NAME] display math EXPR` · **actuate** -- Draw a trace computed from two channels: a+b, a-b, a*b, or off. Options: `--box`.
-- `lager scope [NET_NAME] display persistence VALUE` · **actuate** -- Let traces linger: seconds (up to 60), infinite, or off. Options: `--box`.
-- `lager scope [NET_NAME] display xy STATE` · **actuate** -- Plot channel B against channel A instead of against time. Options: `--box`.
-- `lager scope [NET_NAME] display zoom FACTOR` · **actuate** -- Magnify the capture by FACTOR (1 to 1000), or off. Options: `--box`, `--center`.
-- `lager scope [NET_NAME] enable` · **actuate** -- Enable scope channel. Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] fft` · **actuate** -- Report the strongest frequency components of a channel. Options: `--box`, `--channel`, `--peaks`, `--window`.
-- `lager scope [NET_NAME] force` · **actuate** -- Force trigger manually (bypass trigger condition). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] measure duty-cycle-neg` · **read** -- Measure negative duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure duty-cycle-pos` · **read** -- Measure positive duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure freq` · **read** -- Measure waveform frequency. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure period` · **read** -- Measure waveform period. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure pulse-width-neg` · **read** -- Measure negative pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure pulse-width-pos` · **read** -- Measure positive pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure vavg` · **read** -- Measure average voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure vmax` · **read** -- Measure maximum voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure vmin` · **read** -- Measure minimum voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure vpp` · **read** -- Measure peak-to-peak voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] measure vrms` · **read** -- Measure RMS voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
-- `lager scope [NET_NAME] probe RATIO` · **actuate** -- Set probe attenuation ratio (1x, 10x, 100x, 1000x). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] roll [MODE]` · **actuate** (reads with no mode) -- Stream slow timebases continuously (auto, on, off); show it with none. Options: `--box`.
-- `lager scope [NET_NAME] scale VOLTS_PER_DIV` · **actuate** -- Set vertical scale (volts per division). Options: `--box`, `--mcu`.
-- `lager scope [NET_NAME] start` · **actuate** (`--single` leaves the trigger in single mode after the capture) -- Start waveform capture (continuous or single). Options: `--box`, `--mcu`, `--single`.
-- `lager scope [NET_NAME] status` · **read** -- Show every scope setting: channels, timebase, trigger, acquisition. Options: `--box`.
-- `lager scope [NET_NAME] stop` · **actuate** -- Stop waveform capture. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] display fft CHANNEL` · **actuate** · JSON -- Show a spectrum pane for CHANNEL, or off. Options: `--box`, `--window`.
+- `lager scope [NET_NAME] display math EXPR` · **actuate** · JSON -- Draw a trace computed from two channels: a+b, a-b, a*b, or off. Options: `--box`.
+- `lager scope [NET_NAME] display persistence VALUE` · **actuate** · JSON -- Let traces linger: seconds (up to 60), infinite, or off. Options: `--box`.
+- `lager scope [NET_NAME] display xy STATE` · **actuate** · JSON -- Plot channel B against channel A instead of against time. Options: `--box`.
+- `lager scope [NET_NAME] display zoom FACTOR` · **actuate** · JSON -- Magnify the capture by FACTOR (1 to 1000), or off. Options: `--box`, `--center`.
+- `lager scope [NET_NAME] enable` · **actuate** · JSON -- Enable scope channel. Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] fft` · **actuate** · JSON -- Report the strongest frequency components of a channel. Options: `--box`, `--channel`, `--peaks`, `--window`.
+- `lager scope [NET_NAME] force` · **actuate** · JSON -- Force trigger manually (bypass trigger condition). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] measure duty-cycle-neg` · **read** · JSON -- Measure negative duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure duty-cycle-pos` · **read** · JSON -- Measure positive duty cycle. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure freq` · **read** · JSON -- Measure waveform frequency. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure period` · **read** · JSON -- Measure waveform period. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure pulse-width-neg` · **read** · JSON -- Measure negative pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure pulse-width-pos` · **read** · JSON -- Measure positive pulse width. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure vavg` · **read** · JSON -- Measure average voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure vmax` · **read** · JSON -- Measure maximum voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure vmin` · **read** · JSON -- Measure minimum voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure vpp` · **read** · JSON -- Measure peak-to-peak voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] measure vrms` · **read** · JSON -- Measure RMS voltage. Options: `--box`, `--cursor`, `--display`, `--mcu`.
+- `lager scope [NET_NAME] probe RATIO` · **actuate** · JSON -- Set probe attenuation ratio (1x, 10x, 100x, 1000x). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] roll [MODE]` · **actuate** (reads with no mode) · JSON -- Stream slow timebases continuously (auto, on, off); show it with none. Options: `--box`.
+- `lager scope [NET_NAME] scale VOLTS_PER_DIV` · **actuate** · JSON -- Set vertical scale (volts per division). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] start` · **actuate** (`--single` leaves the trigger in single mode after the capture) · JSON -- Start waveform capture (continuous or single). Options: `--box`, `--mcu`, `--single`.
+- `lager scope [NET_NAME] status` · **read** · JSON -- Show every scope setting: channels, timebase, trigger, acquisition. Options: `--box`.
+- `lager scope [NET_NAME] stop` · **actuate** · JSON -- Stop waveform capture. Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] stream capture` · **read** (needs a running stream: `scope stream start` is actuate, ask first. `--output` is a path on the box) · JSON -- Capture oscilloscope waveform data to CSV file. Options: `--box`, `--duration`, `--output`, `--quiet`, `--samples`, `--verbose`.
-- `lager scope [NET_NAME] stream config` · **actuate** -- Configure oscilloscope streaming settings. Options: `--box`, `--capture-mode`, `--channel`, `--coupling`, `--enable/--disable`, `--time-per-div`, `--trigger-level`, `--trigger-slope`, `--trigger-source`, `--volts-per-div`.
+- `lager scope [NET_NAME] stream config` · **actuate** · JSON -- Configure oscilloscope streaming settings. Options: `--box`, `--capture-mode`, `--channel`, `--coupling`, `--enable/--disable`, `--time-per-div`, `--trigger-level`, `--trigger-slope`, `--trigger-source`, `--volts-per-div`.
 - `lager scope [NET_NAME] stream start` · **actuate** · JSON -- Start oscilloscope streaming with web visualization. Options: `--box`, `--capture-mode`, `--channel`, `--coupling`, `--quiet`, `--time-per-div`, `--trigger-level`, `--trigger-slope`, `--verbose`, `--volts-per-div`.
-- `lager scope [NET_NAME] stream status` · **read** -- Check oscilloscope streaming daemon status. Options: `--box`.
-- `lager scope [NET_NAME] stream stop` · **actuate** -- Stop oscilloscope streaming acquisition. Options: `--box`.
-- `lager scope [NET_NAME] stream web` · **interactive** -- Open the oscilloscope UI in a web browser. Options: `--box`, `--port`.
-- `lager scope [NET_NAME] timebase SECONDS_PER_DIV` · **actuate** -- Set horizontal timebase (seconds per division). Options: `--box`, `--mcu`.
+- `lager scope [NET_NAME] stream status` · **read** · JSON -- Check oscilloscope streaming daemon status. Options: `--box`.
+- `lager scope [NET_NAME] stream stop` · **actuate** · JSON -- Stop oscilloscope streaming acquisition. Options: `--box`.
+- `lager scope [NET_NAME] stream web` · **interactive** · JSON -- Open the oscilloscope UI in a web browser. Options: `--box`, `--port`.
+- `lager scope [NET_NAME] timebase SECONDS_PER_DIV` · **actuate** · JSON -- Set horizontal timebase (seconds per division). Options: `--box`, `--mcu`.
 - `lager scope [NET_NAME] trigger` · **read** -- Configure trigger settings, or show them with no subcommand. Options: `--box`.
-- `lager scope [NET_NAME] trigger edge` · **actuate** -- Set edge trigger (works with both PicoScope and Rigol). Options: `--box`, `--coupling`, `--level`, `--mcu`, `--mode`, `--slope`, `--source`.
-- `lager scope [NET_NAME] trigger holdoff [SECONDS]` · **actuate** (reads with no value) -- Ignore triggers for SECONDS after each one (0 to 10); show it with none. Options: `--box`.
-- `lager scope [NET_NAME] trigger i2c` · **actuate** -- Set I2C trigger (Rigol only). Options: `--addr-width`, `--address`, `--box`, `--coupling`, `--data`, `--data-width`, `--direction`, `--level-scl`, `--level-sda`, `--mcu`, `--mode`, `--source-scl`, `--source-sda`, `--trigger-on`.
-- `lager scope [NET_NAME] trigger pulse` · **actuate** -- Set pulse width trigger (Rigol only). Options: `--box`, `--coupling`, `--level`, `--lower`, `--mcu`, `--mode`, `--source`, `--trigger-on`, `--upper`.
-- `lager scope [NET_NAME] trigger spi` · **actuate** -- Set SPI trigger (Rigol only). Options: `--box`, `--clk-slope`, `--coupling`, `--cs-idle`, `--data`, `--data-width`, `--level-cs`, `--level-mosi-miso`, `--level-sck`, `--mcu`, `--mode`, `--source-cs`, `--source-mosi-miso`, `--source-sck`, `--timeout`, `--trigger-on`.
-- `lager scope [NET_NAME] trigger uart` · **actuate** -- Set UART trigger (Rigol only). Options: `--baud`, `--box`, `--coupling`, `--data`, `--data-width`, `--level`, `--mcu`, `--mode`, `--parity`, `--source`, `--stop-bits`, `--trigger-on`.
+- `lager scope [NET_NAME] trigger edge` · **actuate** · JSON -- Set edge trigger (works with both PicoScope and Rigol). Options: `--box`, `--coupling`, `--level`, `--mcu`, `--mode`, `--slope`, `--source`.
+- `lager scope [NET_NAME] trigger holdoff [SECONDS]` · **actuate** (reads with no value) · JSON -- Ignore triggers for SECONDS after each one (0 to 10); show it with none. Options: `--box`.
+- `lager scope [NET_NAME] trigger i2c` · **actuate** · JSON -- Set I2C trigger (Rigol only). Options: `--addr-width`, `--address`, `--box`, `--coupling`, `--data`, `--data-width`, `--direction`, `--level-scl`, `--level-sda`, `--mcu`, `--mode`, `--source-scl`, `--source-sda`, `--trigger-on`.
+- `lager scope [NET_NAME] trigger pulse` · **actuate** · JSON -- Set pulse width trigger (Rigol only). Options: `--box`, `--coupling`, `--level`, `--lower`, `--mcu`, `--mode`, `--source`, `--trigger-on`, `--upper`.
+- `lager scope [NET_NAME] trigger spi` · **actuate** · JSON -- Set SPI trigger (Rigol only). Options: `--box`, `--clk-slope`, `--coupling`, `--cs-idle`, `--data`, `--data-width`, `--level-cs`, `--level-mosi-miso`, `--level-sck`, `--mcu`, `--mode`, `--source-cs`, `--source-mosi-miso`, `--source-sck`, `--timeout`, `--trigger-on`.
+- `lager scope [NET_NAME] trigger uart` · **actuate** · JSON -- Set UART trigger (Rigol only). Options: `--baud`, `--box`, `--coupling`, `--data`, `--data-width`, `--level`, `--mcu`, `--mode`, `--parity`, `--source`, `--stop-bits`, `--trigger-on`.
 
 ## solar
 

@@ -286,6 +286,34 @@ class json_stderr_backstop:
         return False
 
 
+def _mark_json_flag(ctx, param, value):
+    global _json_flag_given
+    if value:
+        _json_flag_given = True
+
+
+def add_json_option(group):
+    """Give every command under ``group`` a ``--json`` flag, where it has none.
+
+    The flag does what a command's own ``--json`` does for errors (see
+    :func:`errors_as_json`): it marks the run as JSON, and the helpers the
+    command prints through (``post_net_command``, ``run_backend``) print one
+    object. It does not switch the process mode. For groups whose commands
+    all print through those helpers, such as ``scope`` and ``logic``.
+    """
+    def walk(cmd):
+        if isinstance(cmd, click.Group):
+            for sub in cmd.commands.values():
+                walk(sub)
+            return
+        if any(isinstance(p, click.Option) and '--json' in p.opts for p in cmd.params):
+            return
+        cmd.params.append(click.Option(
+            ['--json'], is_flag=True, expose_value=False, callback=_mark_json_flag,
+            help='Emit a machine-readable JSON object instead of formatted text'))
+    walk(group)
+
+
 def echo_group_help(ctx):
     """What a group run without a subcommand prints: its help.
 
@@ -443,7 +471,7 @@ class guard_prompts:
         return False
 
 
-def confirm(prompt, *, yes=False, default=False, declined_message='Aborting'):
+def confirm(prompt, *, yes=False, default=False, declined_message='Aborting', err=None):
     """Ask the human to approve an action; return only if they do.
 
     * ``yes`` true (the command's ``--yes`` flag): approve without asking.
@@ -452,13 +480,32 @@ def confirm(prompt, *, yes=False, default=False, declined_message='Aborting'):
     * stdin ends before an answer: also ``CONFIRMATION_REQUIRED``.
     * The human answers "no": print ``declined_message`` and exit
       ``DECLINED`` (7).
+    * Under a command's own ``--json`` (or ``err=True``), the question and a
+      "no" go to stderr, keeping stdout for the JSON object. With no terminal
+      on stdin as well, the question is a JSON warning line, so every stderr
+      line stays JSON, and the answer is read from stdin.
     """
     if yes:
         return True
     if not prompts_allowed():
         raise confirmation_required_error(prompt)
+    # Under a command's own --json, stdout is for the one JSON object: the
+    # question and a "no" go to stderr.
+    to_stderr = errors_as_json() if err is None else err
+    if to_stderr and errors_as_json() and not stdin_is_tty():
+        warn(f'{prompt} [{"Y/n" if default else "y/N"}]')
+        reply = click.get_text_stream('stdin').readline()
+        if not reply:
+            raise confirmation_required_error(prompt)
+        reply = reply.strip().lower()
+        answer = reply in ('y', 'yes') if reply else default
+        if answer:
+            return True
+        if declined_message:
+            click.echo(declined_message, err=True)
+        raise click.exceptions.Exit(exit_codes.DECLINED)
     try:
-        answer = click.confirm(prompt, default=default)
+        answer = click.confirm(prompt, default=default, err=to_stderr)
     except click.Abort as exc:
         # End of input (EOFError as context) rather than Ctrl-C at a terminal.
         if isinstance(exc.__context__, EOFError) and not stdin_is_tty():
@@ -467,5 +514,5 @@ def confirm(prompt, *, yes=False, default=False, declined_message='Aborting'):
     if answer:
         return True
     if declined_message:
-        click.echo(declined_message)
+        click.echo(declined_message, err=to_stderr)
     raise click.exceptions.Exit(exit_codes.DECLINED)

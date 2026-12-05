@@ -1718,8 +1718,9 @@ def apply_power_up_cmd(ctx: click.Context, box: str | None, dry_run: bool, check
         _render_power_up_report(plan)
     if not yes:
         pins = sum(len(d.get("pins", [])) for d in pending)
-        click.confirm(f"Drive {pins} declared pin(s) now and store the power-up levels of "
-                      f"{len(pending)} device(s)?", abort=True, err=True)
+        from ...output import confirm
+        confirm(f"Drive {pins} declared pin(s) now and store the power-up levels of "
+                f"{len(pending)} device(s)?", declined_message="Aborted.")
 
     result = _box_request(ctx, resolved_box, "POST", "/nets/power-up",
                           json_body={"mode": "apply", "allow_undeclared": allow_undeclared})

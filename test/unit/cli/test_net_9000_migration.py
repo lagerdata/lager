@@ -213,7 +213,7 @@ class TestPostNetCommandFailures:
     def test_box_status_maps_to_exit_code_and_envelope(self, json_mode, capsys,
                                                        status, exit_code, code):
         def fake_post(url, json=None, timeout=None, headers=None):
-            return _Resp(status, {"success": False, "error": "Hardware error: LabJack T7 not found on USB"})
+            return _Resp(status, {"success": False, "error": "Hardware error: stream read CRC mismatch"})
 
         got, out, err = self._fail(fake_post, capsys)
         assert got == exit_code
@@ -221,7 +221,7 @@ class TestPostNetCommandFailures:
         env = self._envelope(err)
         assert env["code"] == code
         assert env["exit_code"] == exit_code
-        assert "LabJack T7 not found on USB" in env["problem"]
+        assert "stream read CRC mismatch" in env["problem"]
 
     def test_501_envelope_says_to_update_the_box(self, json_mode, capsys):
         def fake_post(url, json=None, timeout=None, headers=None):
@@ -858,3 +858,37 @@ class TestNo5000Fallback:
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+class TestAMissingInstrumentIsNotFound:
+    """The box reports an unplugged or silent instrument as a generic hardware
+    error (HTTP 502). The CLI exits NOT_FOUND (3) for it, with the commands
+    that show what is on the box, so an agent can tell it from other failures."""
+
+    @pytest.fixture(autouse=True)
+    def json_mode(self):
+        from cli import output
+        output.set_mode("json")
+        yield
+        output.reset_mode()
+
+    @pytest.mark.parametrize("error", [
+        "Hardware error: LJME_DEVICE_NOT_FOUND (1227)",
+        "Hardware error: LabJack T7 not found on USB",
+        "device-not-found: No Acroname hub detected on USB",
+        "Hardware error: [Errno 19] No such device",
+    ])
+    def test_a_missing_device_exits_3_with_fixes(self, error, capsys):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(502, {"success": False, "error": error})
+        got, _, err = TestPostNetCommandFailures._fail(fake_post, capsys)
+        assert got == 3
+        env = TestPostNetCommandFailures._envelope(err)
+        assert env["code"] == "not_found"
+        assert env["fixes"] == ["lager instruments --box 1.2.3.4", "lager nets --box 1.2.3.4"]
+
+    def test_a_status_the_box_set_on_purpose_still_wins(self, capsys):
+        def fake_post(url, json=None, timeout=None, headers=None):
+            return _Resp(504, {"success": False, "error": "device not found before the timeout"})
+        got, _, _ = TestPostNetCommandFailures._fail(fake_post, capsys)
+        assert got == 5

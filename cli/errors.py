@@ -198,7 +198,22 @@ def connection_error(exc, host=None):
     box = host or '[BOX_NAME]'
     at = f' at {host}' if host else ''
 
-    # Timeout: connected (or tried to) but no response in time.
+    # A connect timeout: the box never accepted the connection. That is an
+    # unreachable box (exit 4), as for net commands, not a slow one.
+    names = {cls.__name__ for cls in type(exc).__mro__}
+    if names & {'ConnectTimeout', 'ConnectTimeoutError'} or 'connect timeout' in text:
+        return LagerError(
+            f'The box{at} did not accept a connection.',
+            cause='It is off, on another network, or the address is wrong.',
+            fixes=[
+                'Check that the box is on, and that your network (Tailscale or VPN) is connected.',
+                'List your saved boxes: lager boxes',
+            ],
+            raw=exc,
+            exit_code=exit_codes.UNREACHABLE,
+        )
+
+    # Timeout: connected but no response in time.
     is_timeout = (
         'timed out' in text or 'timeout' in text
         or exc.__class__.__name__ == 'Timeout'
