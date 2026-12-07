@@ -302,39 +302,13 @@ class AardvarkSPI(SPIBase):
                f"cs_active={self._cs_active}, cs_mode={self._cs_mode}")
 
     def _words_to_bytes(self, words: List[int]) -> List[int]:
+        """Pack words for transmission, per this net's word_size/bit_order.
+
+        Delegates to SPIBase, so the range check (negative or wider than the
+        word size) is the same on every backend.
         """
-        Convert words to bytes based on word_size and bit_order.
-
-        Bit order is handled in software for all word sizes since GPIO
-        bit-bang always transmits MSB-first at the byte level.
-        """
-        max_value = (1 << self._word_size) - 1
-        for w in words:
-            if w > max_value:
-                raise SPIBackendError(
-                    f"Data value 0x{w:X} exceeds {self._word_size}-bit word size "
-                    f"(max 0x{max_value:X}). Use commas to separate into "
-                    f"{self._word_size}-bit values, or set --word-size to match "
-                    f"your data."
-                )
-
-        if self._word_size == 8:
-            if self._bit_order == "lsb":
-                return [self.reverse_bits(w & 0xFF, 8) for w in words]
-            return [w & 0xFF for w in words]
-
-        bytes_per_word = self._word_size // 8
-        result = []
-
-        for word in words:
-            if self._bit_order == "lsb":
-                word = self.reverse_bits(word, self._word_size)
-
-            # Split word into bytes (MSB first for transmission)
-            for i in range(bytes_per_word - 1, -1, -1):
-                result.append((word >> (i * 8)) & 0xFF)
-
-        return result
+        return self.words_to_bytes(words, word_size=self._word_size,
+                                   bit_order=self._bit_order)
 
     def _bytes_to_words(self, data_bytes: List[int]) -> List[int]:
         """

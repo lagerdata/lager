@@ -379,6 +379,22 @@ class TestRelease:
         assert code == 200
         assert body["locked"] is False
 
+    @pytest.mark.parametrize("force", [False, None])
+    def test_release_other_without_force_403(self, lock_state, force):
+        lock_state.acquire(user="alice")
+        code, _ = lock_state.release(user="bob", force=force)
+        assert code == 403
+        assert lock_state.status()[1]["user"] == "alice"
+
+    @pytest.mark.parametrize("force", ["false", "true", "0", "1", 0, 1, [], {}])
+    def test_release_with_a_non_boolean_force_400(self, lock_state, force):
+        # Truthiness read the string "false" as a forced release.
+        lock_state.acquire(user="alice")
+        code, body = lock_state.release(user="bob", force=force)
+        assert code == 400
+        assert body == {"error": "force must be true or false"}
+        assert lock_state.status()[1]["user"] == "alice"
+
     def test_release_when_already_unlocked(self, lock_state):
         code, body = lock_state.release(user="alice")
         assert code == 200
@@ -491,6 +507,12 @@ class TestFlaskShim:
         client.post("/lock", json={"user": "alice"})
         resp = client.post("/unlock", json={"user": "alice"})
         assert resp.status_code == 200
+
+    def test_unlock_force_string_false_does_not_force(self, client):
+        client.post("/lock", json={"user": "alice"})
+        resp = client.post("/unlock", json={"user": "bob", "force": "false"})
+        assert resp.status_code == 400
+        assert client.get("/lock").get_json()["user"] == "alice"
 
     # Regression: non-dict JSON used to crash with 500 because downstream
     # handlers do data.get(...) / data['holder_type']. Each lock-route

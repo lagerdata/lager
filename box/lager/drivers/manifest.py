@@ -108,8 +108,13 @@ def _check_timeout(value, where):
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) \
-        and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # An int past the float range, which JSON allows.
+        return False
 
 
 def _parse_field(name, spec, where, allowed_types):
@@ -283,7 +288,8 @@ def coerce_value(raw, spec, label):
             value = str(raw)
         else:
             raise ValueError
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: float() of an int past the float range.
         raise ManifestError('%s must be %s, got %r' % (label, _describe(kind), raw))
 
     if kind == 'choice' and value not in spec['choices']:

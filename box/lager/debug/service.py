@@ -636,13 +636,27 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
         """Handle POST requests."""
         try:
             # Parse request body
-            content_length = int(self.headers.get('Content-Length', 0))
+            try:
+                content_length = int(self.headers.get('Content-Length', 0))
+            except (TypeError, ValueError):
+                content_length = -1
+            if content_length < 0:
+                # A negative length would make rfile.read() wait for EOF.
+                self.send_error_response(400, 'Invalid Content-Length header')
+                return
             if content_length == 0:
                 self.send_error_response(400, 'Empty request body')
                 return
 
             body = self.rfile.read(content_length)
-            request_data = json.loads(body.decode('utf-8'))
+            try:
+                request_data = json.loads(body.decode('utf-8'))
+            except UnicodeDecodeError as e:
+                self.send_error_response(400, f'Request body is not UTF-8: {e}')
+                return
+            if not isinstance(request_data, dict):
+                self.send_error_response(400, 'Request body must be a JSON object')
+                return
 
             # Route to appropriate handler. The probe-driving endpoints run
             # whole under the probe lock (see _PROBE_LOCKED_ENDPOINTS).

@@ -281,6 +281,19 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertAlmostEqual(value["power"], 0.33, places=3)
         dev.measure.assert_called_once_with("all", 1.0)
 
+    def test_measurement_duration_not_a_number_is_400(self):
+        # float() raises TypeError for a list, which the route answered with
+        # a 500, and accepts "nan", which reached the instrument as the
+        # integration window (and the proxy timeout).
+        for netname, action in (("watt1", "read"), ("energy1", "read_stats")):
+            for bad in ([1], {"s": 1}, "nan", "inf"):
+                with self.subTest(net=netname, duration=bad):
+                    r, dev = self._run({"netname": netname, "action": action,
+                                        "params": {"duration": bad}})
+                    self.assertEqual(r.status_code, 400)
+                    self.assertIn("duration", r.get_json()["error"])
+                    dev.measure.assert_not_called()
+
     # ----- eload -----
 
     def test_eload_state(self):

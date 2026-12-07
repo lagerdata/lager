@@ -32,7 +32,9 @@ def test_both_forms_are_passed_on(address):
 
 
 @pytest.mark.parametrize("address", ["", "nope", DEVICE + "0", DEVICE + "\n",
-                                     DEVICE.replace("-", ""), "00:11:22:33:44"])
+                                     DEVICE.replace("-", ""), "00:11:22:33:44",
+                                     "00:11:22:33:44:55\n",
+                                     "00:11:22:33:44:55:66", "00:11:22:33:44:556"])
 def test_anything_else_is_refused_naming_both_forms(address, capsys):
     with pytest.raises(SystemExit) as exc:
         _validate(address)

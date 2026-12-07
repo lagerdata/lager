@@ -56,7 +56,7 @@ def _post_ble(ctx: click.Context, box_ip: str, action: str,
 
 def _validate_ble_address(ctx: click.Context, address: str) -> None:
     """Validate BLE address format."""
-    if not (BLE_ADDRESS_RE.match(address) or MACOS_DEVICE_UUID_RE.fullmatch(address)):
+    if not (BLE_ADDRESS_RE.fullmatch(address) or MACOS_DEVICE_UUID_RE.fullmatch(address)):
         from ...errors import die
         from ... import exit_codes
         die(f"Invalid BLE address format: {address}",

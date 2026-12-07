@@ -208,13 +208,19 @@ def _gpio(netname, role, action, params):
             raise KeyError("level")
         kwargs = {}
         if params.get("timeout") is not None:
-            kwargs["timeout"] = float(params["timeout"])
-        if params.get("scan_rate") is not None:
-            kwargs["scan_rate"] = int(params["scan_rate"])
-        if params.get("scans_per_read") is not None:
-            kwargs["scans_per_read"] = int(params["scans_per_read"])
+            kwargs["timeout"] = _number(params, "timeout")
+            if kwargs["timeout"] < 0:
+                raise ValueError("timeout must not be negative")
+        for key in ("scan_rate", "scans_per_read"):
+            if params.get(key) is not None:
+                count = _number(params, key)
+                if count < 1 or count != int(count):
+                    raise ValueError("%s must be a whole number of at least 1" % key)
+                kwargs[key] = int(count)
         if params.get("poll_interval") is not None:
-            kwargs["poll_interval"] = float(params["poll_interval"])
+            kwargs["poll_interval"] = _number(params, "poll_interval")
+            if kwargs["poll_interval"] < 0:
+                raise ValueError("poll_interval must not be negative")
         wait_timeout = kwargs.get("timeout")
         # 24h stands in for "no timeout": Device(timeout=None) means "use the
         # 10s default", so an explicit huge budget is how we defer entirely to
@@ -269,7 +275,7 @@ def _adc(netname, role, action, params):
 def _dac(netname, role, action, params):
     dev = _proxy(netname, role)
     if action == "set":
-        v = float(params["value"])
+        v = _number(params, "value")
         dev.output(v)
         return _ok("Set to %.6f V" % v, v)
     if action == "read":
@@ -538,7 +544,9 @@ def _watt_meter(netname, role, action, params):
     # UnsupportedInstrumentError surfaces as a 502.
     if action not in ("read", "power", "current", "voltage", "all"):
         raise UnknownAction(action)
-    duration = float(params.get("duration") or 0.1)
+    duration = _number(params, "duration") if params.get("duration") else 0.1
+    if duration <= 0:
+        raise ValueError("duration must be greater than 0")
     # Widen the proxy timeout to cover the integration window (+margin).
     dev = _proxy(netname, role, timeout=duration + 15.0)
     r = dev.measure(action, duration)
@@ -585,9 +593,8 @@ def _eload(netname, role, action, params):
 
     if action not in ("cc", "cv", "cr", "cp"):
         raise UnknownAction(action)
-    value = params.get("value")
-    if value is not None:
-        res = dev.apply_setpoint(action, float(value))
+    if params.get("value") is not None:
+        res = dev.apply_setpoint(action, _number(params, "value"))
     else:
         res = dev.read_setpoint(action)
     return _ok(str(res), res)
@@ -610,7 +617,7 @@ def _solar(netname, role, action, params):
 
     value = params.get("value")
     if value is not None:
-        value = float(value)
+        value = _number(params, "value")
         if action == "irradiance":
             if value < 0:
                 raise ValueError(
@@ -804,7 +811,7 @@ def _energy_analyzer(netname, role, action, params):
     if action not in ("read_stats", "read_energy"):
         raise UnknownAction(action)
     default = 10.0 if action == "read_energy" else 1.0
-    duration = float(params.get("duration") or default)
+    duration = _number(params, "duration") if params.get("duration") else default
     # Clamp to the box's safe measurement window (matches the old :5000 path's
     # 120s CLI budget). Direct :9000 callers (CLI/Rust crate) are not proxied
     # through Nginx, so long-held requests are fine; the control plane's
@@ -851,12 +858,11 @@ def _arm(netname, role, action, params):
             for key in ("x", "y", "z"):
                 if params.get(key) is None:
                     raise KeyError(key)
-            pos = dev.move(float(params["x"]), float(params["y"]),
-                           float(params["z"]), timeout=timeout)
+            pos = dev.move(_number(params, "x"), _number(params, "y"),
+                           _number(params, "z"), timeout=timeout)
         else:
-            pos = dev.move_by(float(params.get("dx") or 0.0),
-                              float(params.get("dy") or 0.0),
-                              float(params.get("dz") or 0.0),
+            pos = dev.move_by(*(_number(params, key) if params.get(key) is not None
+                                else 0.0 for key in ("dx", "dy", "dz")),
                               timeout=timeout)
         return _ok("X: %s Y: %s Z: %s" % tuple(pos), [float(v) for v in pos])
 

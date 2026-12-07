@@ -433,21 +433,41 @@ def heartbeat(user: str) -> Tuple[int, Dict[str, Any]]:
     return 200, existing
 
 
-def release(user: str, force: bool = False) -> Tuple[int, Dict[str, Any]]:
+def _parse_force(value: Any) -> bool:
+    """The raw ``force`` payload value: JSON ``true`` or ``false``, or absent.
+
+    Raises ValueError for anything else. Plain truthiness turned the string
+    ``"false"`` into a forced release of someone else's lock, and guessing at
+    strings ("yes", "1") would only move the problem.
+    """
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    raise ValueError('force must be true or false')
+
+
+def release(user: str, force: Any = False) -> Tuple[int, Dict[str, Any]]:
     """POST /unlock - release a lock.
 
     ``force=true`` releases even when the holder doesn't match
-    (used by `lager boxes unlock --force`).
+    (used by `lager boxes unlock --force`). The raw payload value may be
+    passed; see ``_parse_force``.
 
     Returns:
         (200, {"locked": False, "message": ...}) when the lock was
         cleared (or was already absent).
         (403, {"error", "lock"}) when locked by someone else and
         ``force`` is false.
-        (400, {"error"}) when ``user`` is empty.
+        (400, {"error"}) when ``user`` is empty or ``force`` is not a
+        JSON boolean.
     """
     if not user:
         return 400, {'error': 'user is required'}
+    try:
+        force = _parse_force(force)
+    except ValueError as exc:
+        return 400, {'error': str(exc)}
 
     with FileGuard():
         lock = _read_lock()

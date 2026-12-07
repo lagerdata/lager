@@ -113,3 +113,34 @@ def test_python_attach_bad_body_is_400(raw, message):
     h = _make_handler(raw)
     h._handle_python_attach()
     assert h._responses == [(400, {'error': message})]
+
+
+class _NoReadPastEnd(io.BytesIO):
+    """A request stream that fails the test if read to EOF: a negative
+    Content-Length made the handler call rfile.read(-1), which on a real
+    socket waits until the client closes the connection."""
+
+    def read(self, size=-1):
+        assert size is not None and size >= 0, 'read to EOF'
+        return super().read(size)
+
+
+@pytest.mark.parametrize('length', ['-1', 'abc', '1.5'])
+def test_a_bad_content_length_is_400_without_reading(length):
+    h = _make_handler(b'{}')
+    h.headers = {'Content-Length': length}
+    h.rfile = _NoReadPastEnd(b'{}')
+    with patch.object(service_mod.binaries_store, 'remove_binary') as remove:
+        h._handle_binaries_remove()
+    assert h._responses == [(400, {'error': NOT_JSON})]
+    remove.assert_not_called()
+
+
+@pytest.mark.parametrize('raw,message', BAD_BODIES + [(b'', NOT_JSON)])
+def test_put_nets_bad_body_is_400(raw, message):
+    # PUT /nets/<name> parsed the body with json.loads and called .get() on
+    # it, so these were a 500.
+    h = _make_handler(raw)
+    h.path = '/nets/n1'
+    h.do_PUT()
+    assert h._responses == [(400, {'error': message})]
