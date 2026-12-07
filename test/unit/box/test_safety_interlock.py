@@ -379,6 +379,23 @@ class NetIdentificationTests(unittest.TestCase):
             )
         self.assertEqual(resolved, 'vbat')
 
+    def test_the_channel_picks_the_net_on_a_shared_address(self):
+        """A multi-channel supply has one address for all its nets. The channel
+        must decide, or a request for the limited channel resolves to a sibling
+        with no limits and the ceiling is skipped."""
+        sibling = {'name': 'vaux', 'role': 'power-supply',
+                   'instrument': 'Rigol_DP832', 'address': VBAT['address'],
+                   'channel': 2}
+        with _use_nets(sibling, VBAT):
+            resolved = safety.resolve_net_name(
+                {'address': VBAT['address'], 'channel': 1}
+            )
+            self.assertEqual(resolved, 'vbat')
+            with self.assertRaises(safety.SafetyViolation):
+                safety.check_invocation(
+                    {'address': VBAT['address'], 'channel': 1},
+                    'voltage', [], {'value': 24.0})
+
     def test_guarded_call_without_identification_is_refused_when_limits_exist(self):
         """Fail closed: a box with limits configured must not accept a guarded
         command it cannot attribute to a net."""

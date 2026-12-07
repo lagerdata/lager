@@ -111,6 +111,16 @@ def test_env_set_replaces_same_name(tmp_path):
     assert sum(1 for e in env if e.startswith('HISTFILE=')) == 1
 
 
+def test_env_set_collapses_duplicate_entries(tmp_path):
+    # A hand-edited file can name one variable twice. Setting it keeps one
+    # entry, at the place of the first, and drops the other.
+    path = _write_cfg(tmp_path, {**BASE_CFG, 'environment': [
+        'HISTFILE=/a', 'KEEP=1', 'HISTFILE=/b']})
+    result = _invoke(path, ['env', 'set', 'HISTFILE=/new'])
+    assert result.exit_code == 0, result.output
+    assert _read(path)['environment'] == ['HISTFILE=/new', 'KEEP=1']
+
+
 def test_env_set_rejects_invalid_name(tmp_path):
     path = _write_cfg(tmp_path, dict(BASE_CFG))
     result = _invoke(path, ['env', 'set', 'bad name=1'])
@@ -120,6 +130,14 @@ def test_env_set_rejects_invalid_name(tmp_path):
 
 def test_env_unset(tmp_path):
     path = _write_cfg(tmp_path, {**BASE_CFG, 'environment': ['HISTFILE=/x', 'KEEP=1']})
+    result = _invoke(path, ['env', 'unset', 'HISTFILE'])
+    assert result.exit_code == 0, result.output
+    assert _read(path)['environment'] == ['KEEP=1']
+
+
+def test_env_unset_removes_every_entry_for_the_name(tmp_path):
+    path = _write_cfg(tmp_path, {**BASE_CFG, 'environment': [
+        'HISTFILE=/a', 'KEEP=1', 'HISTFILE=/b']})
     result = _invoke(path, ['env', 'unset', 'HISTFILE'])
     assert result.exit_code == 0, result.output
     assert _read(path)['environment'] == ['KEEP=1']
