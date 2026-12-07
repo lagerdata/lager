@@ -1,0 +1,1 @@
+- **The box oscilloscope daemon builds with serde_json 1.0.157.** Version 1.0.154 has two advisories: parsing a `Value` from untrusted input can overflow the stack (RUSTSEC-2026-0650), and deserializing a `RawValue` from a map skips JSON validation (RUSTSEC-2026-0649).
