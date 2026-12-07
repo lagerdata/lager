@@ -29,7 +29,7 @@ from lager import Net, NetType
 mic = Net.get('brio-mic', type=NetType.Audio)
 ```
 
-Audio nets need a Linux box. On a Mac box, `Net.get` raises `AudioBackendError`.
+Audio nets work on a Linux box and on a [Mac box](/source/getting-started/setting-up-a-mac-box). The same script runs on both, but measure thresholds on the box that runs the test, because the microphone gain differs.
 
 ### Levels, bands and thresholds
 

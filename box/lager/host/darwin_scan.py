@@ -23,7 +23,7 @@ Linux names ``lager.host.darwin_serial`` gives them, so the Box's code finds
 which USB device and interface a port belongs to the way it does on Linux.
 
 What this does not provide: ``/sys/class/video4linux``. Cameras are therefore
-not listed yet.
+not listed yet. A camera's microphone is, by ``lager.host.darwin_audio``.
 """
 from __future__ import annotations
 
@@ -274,4 +274,14 @@ def list_instruments(root=None):
         if _scanner is None:
             _scanner = _load_scanner(_root)
         _refresh_locked()
-        return _scanner.list_instruments()
+        found = _scanner.list_instruments()
+        supported = getattr(_scanner, "SUPPORTED_USB", None)
+        if not supported:
+            return found
+        # Imported here: darwin_audio takes its port names from this module.
+        from . import darwin_audio
+
+        microphones = darwin_audio.instruments(
+            supported, darwin_usb.enumerate_usb_devices())
+        return sorted(found + microphones,
+                      key=lambda d: (d["name"], d.get("address", "")))

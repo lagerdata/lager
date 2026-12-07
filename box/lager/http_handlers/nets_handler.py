@@ -10,6 +10,7 @@ import contextlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -581,14 +582,20 @@ def _brief_audio(netname):
     # Whether the net's sound card is on the box. Reads sysfs only: opening
     # the card to listen would take it from a capture that is running.
     from ..automation.audio.audio_id import AudioDeviceNotFound, resolve_audio_card
+    from ..exceptions import AudioBackendError
     try:
         rec = next((r for r in Net.get_local_nets()
                     if r.get("name") == netname and r.get("role") == "audio"), None)
         if rec is None:
             return None
         try:
-            card = resolve_audio_card(rec.get("address"), str(rec.get("pin") or ""))
-        except AudioDeviceNotFound:
+            if os.environ.get("LAGER_HOSTLINK") == "1":
+                # A Mac Box: the host agent looks for the microphone.
+                from ..hostlink import audio_proxy
+                card = audio_proxy.card(rec)
+            else:
+                card = resolve_audio_card(rec.get("address"), str(rec.get("pin") or ""))
+        except (AudioDeviceNotFound, AudioBackendError):
             return "no sound card"
         return "ready (%s)" % card["id"]
     except Exception as e:

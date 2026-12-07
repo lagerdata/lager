@@ -694,11 +694,6 @@ class Net:
                     return SolarNetWrapper(name, item)
 
                 if role == NetType.Audio:
-                    if os.environ.get("LAGER_HOSTLINK") == "1":
-                        from ..exceptions import AudioBackendError
-                        raise AudioBackendError(
-                            "Audio nets are not supported on a Mac box "
-                            "(no ALSA); use a Linux box.")
                     from ..automation.audio.audio_net_wrapper import AudioNetWrapper
                     return AudioNetWrapper(name, item)
 

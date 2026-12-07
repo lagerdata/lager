@@ -143,6 +143,8 @@ OPTIONAL_AGENT_REQUIREMENTS = (
     # in one install; unpinned, AVFoundation pulls a newer core.
     ("Webcams", "opencv-python-headless==4.10.0.84"),
     ("Webcams", " ".join(f"{name}>=10.3,<11" for name in PYOBJC_WEBCAM)),
+    # Audio nets record in the agent. The macOS wheel carries PortAudio.
+    ("Microphones", "sounddevice>=0.4.6,<0.6"),
     # BLE and BluFi run in the agent: the Box image's bleak, which brings its
     # own Core Bluetooth packages, the cipher BluFi negotiates with, and the
     # Box image's Flask-SocketIO, which the handlers' package imports.

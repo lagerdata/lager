@@ -148,6 +148,9 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   by the same address. The built-in camera's address is `avfoundation:<ID>`, and an error
   from `lager webcam <net> start` lists each camera's address. Camera controls such as
   focus and exposure are not available on a Mac.
+- **Microphones run on the Mac.** `lager instruments` shows the `audio` channel of a
+  Logitech BRIO. When an audio net first records, macOS asks if the Lager host agent can
+  use the microphone. Click **Allow**. A Mac cannot tell two BRIO microphones apart.
 - **A BLE device has a UUID on a Mac, not a Bluetooth address.** macOS does not show
   Bluetooth addresses. `lager ble scan` lists each device by a UUID that this Mac gives
   it, and other `lager ble` commands take that UUID. A `XX:XX:XX:XX:XX:XX` address does

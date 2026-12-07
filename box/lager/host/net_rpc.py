@@ -40,7 +40,9 @@ RELEASE_PATH = "/cache/release_direct_usb"
 _ALLOWED_DUNDERS = frozenset({"__enter__", "__exit__", "__next__", "__iter__",
                               "__len__", "__getitem__", "__contains__", "__call__"})
 
-_lock = threading.Lock()
+# Reentrant: where a stand-in shares this process (the unit tests), garbage
+# collection can run its __del__, which closes a handle, while this is held.
+_lock = threading.RLock()
 _objects = {}
 _ids = itertools.count(1)
 
