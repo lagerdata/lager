@@ -121,7 +121,7 @@ def test_restore_puts_back_the_pre_run_dispositions():
         assert signal.getsignal(sig) == signal.SIG_DFL, sig
 
 
-def test_a_failed_rpc_is_reported_not_raised():
+def test_a_failed_rpc_is_reported_not_raised(capsys):
     """Raising out of a signal handler would unwind the streaming loop from
     whatever line the signal happened to interrupt."""
     import requests
@@ -131,7 +131,45 @@ def test_a_failed_rpc_is_reported_not_raised():
 
     signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
 
-    kill_python.assert_called_once()
+    kill_python.assert_called_once_with(signal.SIGTERM)
+    # Not raising is only half of it: the operator must be told the box may
+    # still be running the script.
+    assert 'Failed to stop job on 10.0.0.1: nope' in capsys.readouterr().err
+
+
+def test_a_second_install_keeps_the_pre_run_dispositions():
+    """The originals are recorded once. A second install must not record the
+    first install's handler as the original, or restore would leave it in
+    place and a later Ctrl+C would send the kill RPC again instead of
+    stopping the client."""
+    cli_python._ORIGINAL_STOP_HANDLERS.clear()
+    for sig in cli_python._STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_DFL)
+
+    cli_python._install_stop_handlers(mock.Mock(), '10.0.0.1')
+    cli_python._install_stop_handlers(mock.Mock(), '10.0.0.1')
+    cli_python._restore_stop_handlers()
+
+    for sig in cli_python._STOP_SIGNALS:
+        assert signal.getsignal(sig) == signal.SIG_DFL, sig
+
+
+def test_restore_skips_an_original_installed_from_c():
+    """getsignal() returns None for a handler installed outside Python, and
+    signal.signal() rejects None, so that one is left alone and the rest are
+    still restored."""
+    cli_python._ORIGINAL_STOP_HANDLERS.clear()
+    for sig in cli_python._STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_DFL)
+    cli_python._install_stop_handlers(mock.Mock(), '10.0.0.1')
+    cli_python._ORIGINAL_STOP_HANDLERS[signal.SIGINT] = None
+
+    cli_python._restore_stop_handlers()
+
+    assert signal.getsignal(signal.SIGINT).func is cli_python.sigint_handler
+    for sig in cli_python._STOP_SIGNALS:
+        if sig != signal.SIGINT:
+            assert signal.getsignal(sig) == signal.SIG_DFL, sig
 
 
 def test_install_is_a_no_op_off_the_main_thread():

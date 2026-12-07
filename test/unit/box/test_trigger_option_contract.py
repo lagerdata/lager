@@ -309,19 +309,20 @@ def test_an_unknown_spi_clock_edge_is_refused():
             trigger_on="cs", cs_idle="high", timeout=None))
 
 
-@pytest.mark.parametrize("value, method, kwargs", [
-    ("gt", "set_trigger_on_pulse_greater_than_width", None),
-    ("lt", "set_trigger_on_pulse_less_than_width", None),
-    ("gtlt", "set_trigger_on_pulse_less_than_greater_than",
+@pytest.mark.parametrize("value, method, args, kwargs", [
+    # gt takes the upper bound, lt the lower one: both are given, so a
+    # handler that passed the other bound would set the wrong width.
+    ("gt", "set_trigger_on_pulse_greater_than_width", (0.002,), {}),
+    ("lt", "set_trigger_on_pulse_less_than_width", (0.001,), {}),
+    ("gtlt", "set_trigger_on_pulse_less_than_greater_than", (),
      {"max_pulse_width": 0.002, "min_pulse_width": 0.001}),
 ])
-def test_logic_pulse_conditions_reach_the_mapper(value, method, kwargs):
+def test_logic_pulse_conditions_reach_the_mapper(value, method, args, kwargs):
     calls, _ = run_handler(*cli_params(
         "logic", ["pulse", "--trigger-on", value, "--upper", "0.002", "--lower", "0.001"]))
     matching = [c for c in calls if c[0] == f"pulse.{method}"]
     assert len(matching) == 1, call_names(calls)
-    if kwargs is not None:
-        assert matching[0][2] == kwargs
+    assert matching[0][1:] == (args, kwargs)
 
 
 def test_a_pulse_condition_without_its_width_changes_nothing_and_says_so(capsys):

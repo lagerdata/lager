@@ -5,11 +5,21 @@
 # Unit tests for the install-wheel command (no box required).
 # Run with: pytest test/unit/cli/test_install_wheel.py -v
 
+import ast
+import contextlib
+import importlib
 import os
+import re
 import tempfile
+from unittest import mock
+
 import pytest
 from click.testing import CliRunner
 from cli.commands.utility.install_wheel import install_wheel
+
+# The package re-exports the `python` command under the module's own name,
+# so on Python 3.10 a dotted patch target finds the command, not the module.
+_PYTHON_MODULE = importlib.import_module('cli.commands.development.python')
 
 
 # ---------------------------------------------------------------------------
@@ -17,8 +27,34 @@ from cli.commands.utility.install_wheel import install_wheel
 # ---------------------------------------------------------------------------
 
 def _parse_package_name(wheel_basename):
-    """Replicate the parsing logic from the command."""
-    return wheel_basename.split('-')[0].replace('_', '-')
+    """Run the command on a wheel with this name and return the package name
+    its box-side script uninstalls.
+
+    A copy of the parsing expression here would pass whatever the command
+    does, so the name is read back from the script the command builds.
+    """
+    scripts = []
+
+    def fake_run(ctx, runnable, *args, **kwargs):
+        with open(runnable) as fh:
+            scripts.append(fh.read())
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, wheel_basename)
+        with open(path, 'wb') as fh:
+            fh.write(b'fake')
+        with mock.patch('cli.box_storage.resolve_and_validate_box',
+                        return_value='10.0.0.1'), \
+                mock.patch('cli.box_storage.auto_lock_around_command',
+                           return_value=contextlib.nullcontext()), \
+                mock.patch.object(_PYTHON_MODULE, 'run_python_internal',
+                                  side_effect=fake_run):
+            result = CliRunner().invoke(install_wheel, [path])
+    assert result.exit_code == 0, result.output
+    assert len(scripts) == 1
+    match = re.search(r'^package_name = (.+)$', scripts[0], re.MULTILINE)
+    assert match, scripts[0]
+    return ast.literal_eval(match.group(1))
 
 
 class TestPackageNameParsing:

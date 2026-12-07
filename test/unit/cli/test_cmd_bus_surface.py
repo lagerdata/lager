@@ -92,6 +92,30 @@ def test_i2c_write_accepts_separated_bytes(lager, bus, data):
     assert _net_command(bus)["params"]["data"] == [0x0A, 0x03]
 
 
+@pytest.mark.parametrize("data, sent", [("0xA03", [0x0A, 0x03]), ("0x1", [0x01]),
+                                        ("abc", [0x0A, 0xBC])])
+def test_i2c_write_pads_an_odd_length_hex_string_on_the_left(lager, bus, data, sent):
+    # An odd digit count is a leading nibble: "A03" is 0x0A 0x03, not
+    # 0xA0 0x03 with the last digit taken as a whole byte.
+    result = lager("i2c", "i2c1", "write", data, "--address", "0x48")
+    assert result.exit_code == 0, result.output
+    assert _net_command(bus)["params"]["data"] == sent
+
+
+def test_i2c_write_refuses_a_separated_value_wider_than_a_byte(lager, bus):
+    result = lager("i2c", "i2c1", "write", "0a 1ff", "--address", "0x48")
+    assert result.exit_code == 2
+    assert "exceeds byte range" in result.output
+    assert bus.posts == []
+
+
+@pytest.mark.parametrize("address, value", [("0x00", 0x00), ("0x7F", 0x7F), ("127", 127)])
+def test_i2c_address_accepts_both_ends_of_the_7_bit_range(lager, bus, address, value):
+    result = lager("i2c", "i2c1", "read", "1", "--address", address)
+    assert result.exit_code == 0, result.output
+    assert _net_command(bus)["params"]["address"] == value
+
+
 @pytest.mark.parametrize("address", ["0x80", "0xFF", "zz"])
 def test_i2c_write_refuses_an_address_outside_7_bits(lager, bus, address):
     result = lager("i2c", "i2c1", "write", "0x01", "--address", address)

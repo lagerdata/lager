@@ -16,9 +16,9 @@ def natural_sort_key(text):
     This makes "BOX7" come before "BOX10" instead of alphabetical order.
 
     Examples:
-        "BOX1"  -> ["BOX", 1]
-        "BOX10" -> ["BOX", 10]
-        "adc2"  -> ["adc", 2]
+        "BOX1"  -> ["box", 1, ""]
+        "BOX10" -> ["box", 10, ""]
+        "adc2"  -> ["adc", 2, ""]
     """
     def atoi(s):
         return int(s) if s.isdigit() else s.lower()
