@@ -35,7 +35,7 @@ pyvisa-py>=0.7,<1
 flask>=3,<4
 pyserial>=3.5,<4
 pyusb>=1.2,<2
-cryptography>=42,<51
+cryptography>=42,<52
 # The MCP SDK, needed to import lager.mcp.* for test/mcp/unit/. Declared
 # DIRECTLY and not left to arrive under `fastmcp`, which used to be listed
 # here: nothing in this repo imports fastmcp, and its own dependency chain
