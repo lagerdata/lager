@@ -331,6 +331,36 @@ def test_an_output_name_that_leaves_the_run_folder_is_not_written(tmp_path, monk
     assert not (tmp_path.parent / 'evil').exists()
 
 
+def test_a_record_run_id_that_is_a_path_does_not_move_the_run_folder(tmp_path, monkeypatch):
+    # The runId names the local folder and the saved record, and it comes off
+    # the network like the output names do: one that climbs out of the current
+    # directory must not decide where files are written.
+    work = tmp_path / 'work'
+    work.mkdir()
+
+    class PathRunIdSession(FakeSession):
+        def get_run_record(self, box, run_id):
+            resp = super().get_run_record(box, run_id)
+            resp._body = dict(resp._body, runId='../escaped')
+            return resp
+
+    session = PathRunIdSession(frames((1, b'hello\n'), exit_code=0))
+    assert run(work, monkeypatch, session) == 0
+    assert not (tmp_path / 'escaped').exists()
+    assert not (tmp_path / f'escaped{crr.RECORD_SUFFIX}').exists()
+    saved = work / session.run_id / f'{session.run_id}{crr.RECORD_SUFFIX}'
+    assert json.loads(saved.read_text())['runId'] == '../escaped'
+
+
+class TestRunFolder:
+    def test_a_plain_run_id_names_the_folder(self):
+        assert crr.run_folder({'runId': 'r1'}, 'client') == 'r1'
+
+    @pytest.mark.parametrize('bad', ['..', '.', '', '../x', 'a/b', '/abs', 'a\\b', None, 7])
+    def test_a_run_id_that_is_not_a_plain_name_falls_back_to_the_client_id(self, bad):
+        assert crr.run_folder({'runId': bad}, 'client') == 'client'
+
+
 def test_a_mismatched_log_is_warned_about(tmp_path, monkeypatch, capsys):
     session = FakeSession(frames((1, b'hello\n'), (1, b'more\n'), exit_code=0))
     run(tmp_path, monkeypatch, session)

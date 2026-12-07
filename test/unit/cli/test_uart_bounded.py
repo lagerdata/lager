@@ -179,6 +179,30 @@ def test_bounds_reach_the_read_only_client(monkeypatch):
     ctx.exit.assert_called_once_with(exit_codes.TIMEOUT)
 
 
+@pytest.mark.parametrize('message, code', [
+    ('Connection refused', 4),
+    ('Read timed out', 5),
+    ('No route to host', 4),
+    ('Name or service not known', 4),
+    ('something else broke', 1),
+])
+def test_a_failed_connect_exits_with_its_documented_code(monkeypatch, message, code):
+    """An unreachable box exits 4 and a timeout 5, as for other commands.
+
+    These branches run when the connect itself raises out of the session
+    (the session normally reports its own connection failure); they used to
+    print their error and return without an exit code.
+    """
+    def fake_readonly(box_url, netname, overrides, box_label=None, **bounds):
+        raise OSError(message)
+
+    monkeypatch.setattr(_live_wsc(), 'connect_uart_readonly', fake_readonly)
+    monkeypatch.setattr('time.sleep', lambda s: None)
+    ctx = MagicMock()
+    uart_cmd._connect_uart_http(ctx, '1.2.3.4', 'uart1', {}, False)
+    ctx.exit.assert_called_once_with(code)
+
+
 # ---------------------------------------------------------------------------
 # A missing UART net exits 3
 # ---------------------------------------------------------------------------
@@ -217,3 +241,23 @@ def test_a_missing_net_in_text_mode(lager, uart_nets):
     assert result.exit_code == exit_codes.NOT_FOUND
     assert "UART net 'nosuch' not found" in result.stderr
     assert 'lager nets add nosuch uart' in result.stderr
+
+
+@pytest.mark.parametrize('exc, code', [
+    (ConnectionRefusedError('[Errno 61] Connection refused'), 4),
+    (TimeoutError('timed out'), 5),
+])
+def test_a_refused_or_timed_out_session_returns_its_documented_code(monkeypatch, exc, code):
+    """connect_and_run reports a failed connect itself; it used to return 1
+    whatever the failure, where other commands exit 4 or 5."""
+    wsc = _live_wsc()
+    gateway_auth = importlib.import_module('cli.gateway_auth')
+    monkeypatch.setattr(gateway_auth, 'ws_handshake_recovery',
+                        lambda url, headers=None: ({}, None))
+    monkeypatch.setattr(wsc.sys.stdin, 'isatty', lambda: False, raising=False)
+    client = wsc.UARTWebSocketClient('http://10.0.0.5:9000', 'uart1', {},
+                                     interactive=False)
+    client.sio = MagicMock()
+    client.sio.connect.side_effect = exc
+    assert client.connect_and_run() == code
+    assert client.failure_shown

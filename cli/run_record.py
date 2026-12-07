@@ -233,9 +233,25 @@ def fetch(session, box, run_id):
         return None
 
 
+def _plain_name(name):
+    """``name`` if it is one path component that stays where it is put, else None."""
+    if not isinstance(name, str) or name in ('', '.', '..'):
+        return None
+    if '/' in name or '\\' in name or os.sep in name or (os.altsep and os.altsep in name):
+        return None
+    if os.path.isabs(name) or os.path.splitdrive(name)[0]:
+        return None
+    return name
+
+
 def run_folder(record, run_id):
-    """The local folder a run's downloads and record go in: named after the run."""
-    return record.get('runId') or run_id
+    """The local folder a run's downloads and record go in: named after the run.
+
+    The record's runId comes off the network, so one that is not a plain name
+    (a path, ``..``) is not used: the folder is then named after the run id
+    this client sent.
+    """
+    return _plain_name(record.get('runId')) or run_id
 
 
 def local_path(record, box_path):
@@ -255,7 +271,8 @@ def local_path(record, box_path):
 
 def save(record, folder):
     """Write the record into the run folder. Returns its path, or None."""
-    path = os.path.join(folder, f"{record.get('runId')}{RECORD_SUFFIX}")
+    name = _plain_name(record.get('runId')) or os.path.basename(os.path.normpath(folder))
+    path = os.path.join(folder, f"{name}{RECORD_SUFFIX}")
     try:
         os.makedirs(folder, exist_ok=True)
         with open(path, 'w') as f:

@@ -258,6 +258,44 @@ def test_spi_write_with_8_bit_words_splits_bytes(lager, bus):
     assert params["overrides"] == {"word_size": 8}
 
 
+@pytest.mark.parametrize("word_size, data, words", [
+    ("16", "0x12345678", [0x1234, 0x5678]),
+    ("16", "0x123456", [0x0012, 0x3456]),
+    ("32", "0x0102030405060708", [0x01020304, 0x05060708]),
+])
+def test_spi_write_splits_a_run_of_hex_into_words_of_the_word_size(
+        lager, bus, word_size, data, words):
+    # The write --help text: a run of hex with no separators is split into
+    # words of --word-size. Only 8 split; 16 and 32 read the run as one word
+    # and refused it as wider than the word size.
+    result = lager("spi", "spi1", "write", data, "--word-size", word_size)
+    assert result.exit_code == 0, result.output
+    assert _net_command(bus)["params"]["data"] == words
+
+
+def test_spi_write_splits_by_a_saved_16_bit_word_size(lager, bus):
+    bus.net("spi16", "spi", params={"word_size": 16})
+    result = lager("spi", "spi16", "write", "0x9f010203")
+    assert result.exit_code == 0, result.output
+    assert _net_command(bus)["params"]["data"] == [0x9F01, 0x0203]
+
+
+@pytest.mark.parametrize("word_size, data", [("16", "0x1ffff"), ("32", "0x1ffffffff")])
+def test_spi_write_refuses_one_word_wider_than_the_word_size(lager, bus, word_size, data):
+    result = lager("spi", "spi1", "write", data, "--word-size", word_size)
+    assert result.exit_code == 2
+    assert f"exceeds {word_size}-bit range" in result.output
+    assert bus.posts == []
+
+
+@pytest.mark.parametrize("data", ["0x1_2", "0x+12", "0x"])
+def test_spi_write_refuses_a_run_that_is_not_hex_digits(lager, bus, data):
+    result = lager("spi", "spi1", "write", data, "--word-size", "16")
+    assert result.exit_code == 2, result.output
+    assert "Invalid hex value" in result.output
+    assert bus.posts == []
+
+
 def test_spi_write_refuses_a_word_wider_than_the_word_size(lager, bus):
     result = lager("spi", "spi1", "write", "0x1ff 0x01", "--word-size", "8")
     assert result.exit_code == 2

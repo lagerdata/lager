@@ -472,6 +472,41 @@ class TestSimpleCommandDispatch:
         assert "--timeout" in result.output
         post.assert_not_called()
 
+    @pytest.mark.parametrize("option,value", [
+        ("--poll-interval", "-0.5"),
+        ("--scan-rate", "0"),
+        ("--scan-rate", "-100"),
+        ("--scans-per-read", "0"),
+        ("--scans-per-read", "-1"),
+    ])
+    def test_gpi_wait_for_refuses_a_non_positive_wait_option(self, option, value):
+        # A negative --poll-interval reached the box's polling loop, where
+        # time.sleep() raised ValueError once the first poll missed the level;
+        # a stream rate or batch size of zero or below is never valid. Refuse
+        # them as a usage error before any request.
+        mod = importlib.import_module("cli.commands.measurement.gpi")
+        with patch.object(mod, "post_net_command") as post, \
+             patch.object(mod, "resolve_box_locked", lambda *a, **k: "1.2.3.4"), \
+             patch.object(mod, "validate_net_exists",
+                          lambda ctx, ip, name, role: {"name": name}), \
+             patch.object(mod, "get_default_net", lambda ctx, t: None):
+            result = CliRunner().invoke(
+                mod.gpi, ["NET1", "--wait-for", "high", option, value,
+                          "--box", "b"], obj=_Obj())
+        assert result.exit_code == 2, result.output
+        assert option in result.output
+        post.assert_not_called()
+
+    def test_gpi_wait_for_passes_zero_poll_interval_and_positive_stream_options(self):
+        calls = _invoke_simple(
+            "cli.commands.measurement.gpi", "gpi",
+            ["NET1", "--wait-for", "low", "--poll-interval", "0",
+             "--scan-rate", "1000", "--scans-per-read", "1", "--box", "b"])
+        params = calls[0]["params"]
+        assert params["poll_interval"] == 0.0
+        assert params["scan_rate"] == 1000
+        assert params["scans_per_read"] == 1
+
     def test_gpo_output(self):
         calls = _invoke_simple("cli.commands.measurement.gpo", "gpo",
                                ["NET1", "high", "--box", "b"])

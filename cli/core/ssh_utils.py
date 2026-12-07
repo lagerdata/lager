@@ -108,7 +108,14 @@ class SSHConnectionPool:
 
     def __init__(self):
         self.control_dir = Path.home() / '.lager_cache' / 'ssh_control'
-        self.control_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.control_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # The pool is built at import time, so a ~/.lager_cache that
+            # cannot be made (a file in its place, a read-only home) would
+            # stop every lager command. Keep connection reuse working from a
+            # private temporary folder instead.
+            self.control_dir = Path(tempfile.mkdtemp(prefix='lager-ssh-'))
         # host -> identity path that authenticated (or None for "ssh defaults").
         # Populated by ensure_connection; absent until it has run for a host.
         self._identities = {}

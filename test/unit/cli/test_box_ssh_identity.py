@@ -1312,3 +1312,23 @@ class ControlPlaneManagedBox(unittest.TestCase):
 
         for module in (_ssh, ssh_setup):
             self.assertNotIn("stout", inspect.getsource(module).lower())
+
+
+class ControlDirFallback(unittest.TestCase):
+    """The pool is built when `cli.core.ssh_utils` is imported, so a
+    ~/.lager_cache that cannot be made used to stop every lager command."""
+
+    def test_an_unusable_cache_folder_falls_back_to_a_private_temp_folder(self):
+        with tempfile.TemporaryDirectory() as home:
+            pathlib.Path(home, ".lager_cache").write_text("not a folder")
+            with mock.patch.object(pathlib.Path, "home",
+                                   return_value=pathlib.Path(home)):
+                pool = ssh_utils.SSHConnectionPool()
+            try:
+                self.assertTrue(pool.control_dir.is_dir())
+                self.assertFalse(str(pool.control_dir).startswith(home))
+                self.assertEqual(pool.control_dir.stat().st_mode & 0o777, 0o700)
+                self.assertTrue(pool.get_control_path("10.0.0.1").startswith(
+                    str(pool.control_dir)))
+            finally:
+                pool.control_dir.rmdir()

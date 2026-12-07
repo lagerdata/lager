@@ -109,14 +109,21 @@ def _read_bench_json(box_ip: str) -> dict:
     body = (stdout or "").strip()
     if not body:
         return {}
+    # Stop on a file that does not parse to an object. Reading it as {} let
+    # `add-doc` and `edit` write back only the DUT block, which deleted every
+    # other key in bench.json.
+    from ...errors import die
     try:
-        return json.loads(body)
+        payload = json.loads(body)
     except json.JSONDecodeError as e:
-        click.secho(
-            f"bench.json on {box_ip} is not valid JSON: {e}",
-            fg="red", err=True,
-        )
-        return {}
+        die(f"{_BENCH_JSON_PATH} on {box_ip} is not valid JSON: {e}",
+            cause="lager stopped, and did not change the file.",
+            fixes=["Correct the file on the box, then run the command again."])
+    if not isinstance(payload, dict):
+        die(f"{_BENCH_JSON_PATH} on {box_ip} is not a JSON object.",
+            cause="lager stopped, and did not change the file.",
+            fixes=["Correct the file on the box, then run the command again."])
+    return payload
 
 
 def _write_bench_json(box_ip: str, payload: dict) -> bool:

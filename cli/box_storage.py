@@ -430,9 +430,13 @@ def format_lock_user(user):
                 return f'drone {repo} build {build}' if build else f'drone {repo}'
             if provider == 'gitlab':
                 # <project>#<pipeline>/<job>:<pid>@<host>
-                pipeline_part, _, _suffix = rest.partition(':')
-                project_pipeline, _, job = pipeline_part.partition('/')
-                project, _, pipeline = project_pipeline.partition('#')
+                # <project> is a group path ("group/project"), so split on
+                # `#` first; only the `/` after the pipeline starts the job.
+                # A job name can hold `:` (parallel matrix jobs), so the
+                # `:<pid>` suffix is the last colon, not the first.
+                pipeline_part, _, _suffix = rest.rpartition(':')
+                project, _, pipeline_job = pipeline_part.partition('#')
+                pipeline, _, job = pipeline_job.partition('/')
                 bits = ['gitlab', project, f'pipeline {pipeline}' if pipeline else '']
                 if job:
                     bits.append(f'job {job}')

@@ -93,15 +93,31 @@ class MemoryAddressType(click.ParamType):
     def __repr__(self):
         return 'ADDR'
 
+def parse_hex_digits(text):
+    """Hex digits with an optional ``0x`` prefix, as a non-negative int.
+
+    ``int(text, 16)`` also takes a sign, underscores and surrounding
+    whitespace, so "-1" became -1 and "1_0" became 0x10. Raises ValueError
+    for anything but ``[0x]`` followed by hex digits.
+    """
+    digits = text[2:] if text[:2].lower() == '0x' else text
+    if not re.fullmatch(r'[0-9a-fA-F]+', digits):
+        raise ValueError(text)
+    return int(digits, 16)
+
+
 class HexParamType(click.ParamType):
     """
-        Hexadecimal integer parameter
+        Hexadecimal integer parameter: hex digits, optionally after ``0x``.
+        A sign, an underscore or a space is refused.
     """
     name = 'hex'
 
     def convert(self, value, param, ctx):
+        if isinstance(value, int):
+            return value
         try:
-            return int(value, 16)
+            return parse_hex_digits(value)
         except ValueError:
             self.fail(f"{value} is not a valid hex integer", param, ctx)
 

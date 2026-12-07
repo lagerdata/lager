@@ -142,7 +142,7 @@ lager defaults delete SUBCOMMAND [OPTIONS]
 - `user` - 删除默认用户
 
 **选项（适用于全部子命令）：**
-- `--yes` - 跳过确认提示
+- `--yes` - 跳过确认提示。如果在提示处回答“no”，默认设置保留，命令以代码 `7` 退出
 
 **示例：**
 ```bash
@@ -158,7 +158,7 @@ lager defaults delete serial-port
 
 ### `delete-all`
 
-删除全部默认设置。命令会请求确认；加上 `--yes` 可跳过确认。
+删除全部默认设置。命令会请求确认；加上 `--yes` 可跳过确认。如果回答“no”，不会删除任何默认设置，命令以代码 `7` 退出。
 
 ```bash
 lager defaults delete-all [--yes]

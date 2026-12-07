@@ -26,7 +26,12 @@ class DebugNetCache:
     CACHE_TTL = 300  # 5 minutes
 
     def __init__(self):
-        self.CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # No cache folder means no cache: every lookup is a miss, and
+            # _save_cache fails quietly.
+            pass
         self._cache = self._load_cache()
 
     def _load_cache(self) -> Dict[str, Any]:
@@ -36,9 +41,10 @@ class DebugNetCache:
 
         try:
             with open(self.CACHE_FILE, 'r') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
+                data = json.load(f)
+        except (ValueError, OSError):
             return {}
+        return data if isinstance(data, dict) else {}
 
     def _save_cache(self):
         """Save cache to disk."""
@@ -70,8 +76,10 @@ class DebugNetCache:
         if not entry:
             return None
 
-        # Check if cache entry is still valid
-        if time.time() - entry.get('timestamp', 0) > self.CACHE_TTL:
+        # Check if cache entry is still valid. A malformed entry is a miss.
+        timestamp = entry.get('timestamp', 0) if isinstance(entry, dict) else None
+        if (not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool)
+                or time.time() - timestamp > self.CACHE_TTL):
             # Cache expired
             del self._cache[key]
             self._save_cache()
