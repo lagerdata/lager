@@ -44,7 +44,7 @@ Give a threshold one way: `--threshold-dbfs`, or `--baseline-dbfs` with an optio
 
 ## Levels and bands
 
-Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS. A quiet room usually reads between -70 and -50 dBFS.
+Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS. The idle level depends on the room and on the microphone gain of the sound card. Measure it on your bench.
 
 A vibration motor makes a hum at one frequency and its harmonics. The hum is easy to see in its own band long before it changes the room's overall level. Give `--band` the range around the motor's frequency, and use the same band for `noise-floor` and for the check that compares against it. Run `level` with the motor on to read its `dominant_hz`.
 

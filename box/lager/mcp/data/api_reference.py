@@ -699,7 +699,7 @@ API_REFERENCE: dict[str, dict] = {
         ],
         "gotchas": [
             "There is no default threshold: give threshold_dbfs, or baseline_dbfs from noise_floor() taken with the device idle plus margin_db (default 10).",
-            "Levels are dBFS against 16-bit full scale; a full-scale sine reads about -3 dBFS RMS. Typical rooms sit around -70 to -50 dBFS.",
+            "Levels are dBFS against 16-bit full scale; a full-scale sine reads about -3 dBFS RMS. The idle level depends on the room and the sound card's mic gain, so measure noise_floor() on the bench.",
             "A vibration motor shows in a narrow band long before it moves the overall level: pass band=(lo_hz, hi_hz) and use the same band for noise_floor() and the check.",
             "A capture holds the sound card; a second call at the same time fails with a 'busy' error rather than waiting.",
             "level, detect and the wait_* calls accept 0.1 to 60 s; record() accepts 0.1 to 30 s.",

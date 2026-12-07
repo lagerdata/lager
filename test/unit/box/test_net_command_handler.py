@@ -1328,7 +1328,9 @@ class TestAudioNetCommand(unittest.TestCase):
         import numpy as np
         from lager.automation.audio import capture, service
 
-        pcm = np.asarray(signal, dtype="<i2").tobytes()
+        # The capture discards its first SETTLE_S; the signal starts after it.
+        settle = np.zeros(int(round(capture.SETTLE_S * capture.RATE)), dtype="<i2")
+        pcm = settle.tobytes() + np.asarray(signal, dtype="<i2").tobytes()
 
         class Proc:
             def __init__(self):

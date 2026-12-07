@@ -30,6 +30,10 @@ RATE = 48000
 SAMPLE_BYTES = 2
 # How far past the requested time a capture may run before it is killed.
 WATCHDOG_SLACK_S = 5.0
+# Audio thrown away at the start of every capture. A BRIO reads 7-8 dB too loud
+# for about the first 100 ms after the device is opened, which inflates short
+# measurements and can satisfy wait_for_sound with no sound at all.
+SETTLE_S = 0.2
 
 
 def _argv(card_number: int, seconds: int) -> List[str]:
@@ -71,15 +75,18 @@ def windows(card_number: int, card_id: str, total_s: float,
             window_s: float = 0.25) -> Iterator[np.ndarray]:
     """Yield consecutive ``window_s`` windows of int16 samples for ``total_s``.
 
-    The last window may be short. Closing the generator early (the caller
-    found what it was waiting for) stops ``arecord`` at once. A capture that
-    yields nothing raises ``AudioBackendError`` with the reason.
+    The first ``SETTLE_S`` of the device's audio is discarded and does not
+    count toward ``total_s``. The last window may be short. Closing the
+    generator early (the caller found what it was waiting for) stops
+    ``arecord`` at once. A capture that yields nothing raises
+    ``AudioBackendError`` with the reason.
     """
     if total_s <= 0 or window_s <= 0:
         raise ValueError("total_s and window_s must be positive")
-    seconds = max(1, int(math.ceil(total_s)))
+    seconds = max(1, int(math.ceil(total_s + SETTLE_S)))
     window_bytes = max(SAMPLE_BYTES, int(window_s * RATE) * SAMPLE_BYTES)
     wanted_bytes = int(round(total_s * RATE)) * SAMPLE_BYTES
+    settle_bytes = int(round(SETTLE_S * RATE)) * SAMPLE_BYTES
 
     try:
         proc = _spawn(_argv(card_number, seconds))
@@ -93,6 +100,7 @@ def windows(card_number: int, card_id: str, total_s: float,
     watchdog.start()
     produced = 0
     try:
+        proc.stdout.read(settle_bytes)
         while produced < wanted_bytes:
             want = min(window_bytes, wanted_bytes - produced)
             chunk = proc.stdout.read(want)

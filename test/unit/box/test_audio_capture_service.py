@@ -59,7 +59,11 @@ def hear(monkeypatch):
     calls = []
 
     def install(signal=None, stderr=b"", returncode=0):
-        pcm = b"" if signal is None else np.asarray(signal, dtype="<i2").tobytes()
+        # Every capture opens with the device's loud transient, ahead of the
+        # signal: a measurement that sees it is wrong.
+        pcm = b"" if signal is None else (
+            tone(500, 0.9, capture.SETTLE_S).tobytes()
+            + np.asarray(signal, dtype="<i2").tobytes())
 
         def spawn(argv):
             calls.append(argv)
@@ -83,7 +87,15 @@ def test_capture_asks_arecord_for_mono_48k_through_plughw(hear):
     assert argv[argv.index("-c") + 1] == "1"
     assert argv[argv.index("-r") + 1] == "48000"
     assert argv[argv.index("-f") + 1] == "S16_LE"
-    assert argv[argv.index("-d") + 1] == "1"
+    # 1 s asked for plus the settle time, rounded up to whole seconds.
+    assert argv[argv.index("-d") + 1] == "2"
+
+
+def test_the_start_up_transient_is_not_part_of_the_capture(hear):
+    hear(silence(1.0))
+    samples = capture.capture(3, "BRIO", 1.0)
+    assert len(samples) == RATE
+    assert not samples.any()
 
 
 def test_a_fractional_duration_rounds_the_arecord_time_up_and_trims_the_samples(hear):
