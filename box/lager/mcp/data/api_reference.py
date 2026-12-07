@@ -703,7 +703,7 @@ API_REFERENCE: dict[str, dict] = {
             "A vibration motor shows in a narrow band long before it moves the overall level: pass band=(lo_hz, hi_hz) and use the same band for noise_floor() and the check.",
             "A capture holds the sound card; a second call at the same time fails with a 'busy' error rather than waiting.",
             "level, detect and the wait_* calls accept 0.1 to 60 s; record() accepts 0.1 to 30 s.",
-            "Audio nets need a Linux box. On a Mac box Net.get() raises AudioBackendError.",
+            "Mic gain differs between a Mac box and a Linux box: measure thresholds on the box that runs the test.",
         ],
         "example_snippet": (
             'import time\n'

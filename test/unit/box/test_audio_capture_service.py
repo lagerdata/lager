@@ -277,10 +277,9 @@ def test_net_get_returns_the_audio_wrapper(monkeypatch):
     assert net.name == "brio-mic"
 
 
-def test_net_get_on_a_mac_box_says_audio_is_unsupported(monkeypatch):
+def test_net_get_on_a_mac_box_returns_the_same_wrapper(monkeypatch):
     from lager.nets.constants import NetType
     from lager.nets.net import Net
     monkeypatch.setenv("LAGER_HOSTLINK", "1")
     monkeypatch.setattr(Net, "get_local_nets", classmethod(lambda cls: [dict(AUDIO_RECORD)]))
-    with pytest.raises(AudioBackendError, match="Mac box"):
-        Net.get("brio-mic", NetType.Audio)
+    assert isinstance(Net.get("brio-mic", NetType.Audio), AudioNetWrapper)

@@ -29,7 +29,7 @@ from lager import Net, NetType
 mic = Net.get('brio-mic', type=NetType.Audio)
 ```
 
-音频 Net 需要 Linux Box。在 Mac Box 上，`Net.get` 会抛出 `AudioBackendError`。
+音频 Net 在 Linux Box 和 [Mac Box](/source/getting-started/setting-up-a-mac-box) 上都能使用。同一个脚本在两者上都能运行，但麦克风增益不同，请在运行测试的那台 Box 上测量阈值。
 
 ### 电平、频段和阈值
 

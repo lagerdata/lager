@@ -17,6 +17,7 @@ threshold, because the right one depends on the bench's noise floor.
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Optional, Tuple
 
@@ -33,6 +34,10 @@ Band = Optional[Tuple[float, float]]
 
 
 def _card(net_config: dict) -> dict:
+    if os.environ.get("LAGER_HOSTLINK") == "1":
+        # This container has no sound cards; the host agent finds the device.
+        from ...hostlink import audio_proxy
+        return audio_proxy.card(net_config)
     try:
         return resolve_audio_card(net_config.get("address"), str(net_config.get("pin") or ""))
     except AudioDeviceNotFound as e:

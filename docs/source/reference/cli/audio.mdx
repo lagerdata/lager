@@ -100,6 +100,8 @@ Other cameras are webcam nets only.
 
 ## Notes
 
-- One capture holds the sound card at a time. A second `lager audio` call at the same moment fails with a "busy" error.
+- On a Linux box, one capture holds the sound card at a time. A second `lager audio` call at the same moment fails with a "busy" error.
 - Run `lager update` once after upgrading so the box gets the `alsa-utils` package and the rule that lets the box open the BRIO's sound card.
-- Audio nets need a Linux box. A Mac box has no ALSA.
+- On a [Mac box](/source/getting-started/setting-up-a-mac-box), macOS records the audio. Run `lager install` again after an upgrade. macOS asks if the Lager host agent can use the microphone: click **Allow**.
+- The levels of a Mac box and a Linux box do not match, because each sets its own microphone gain. Measure the noise floor and the thresholds on the box that runs the test.
+- A Mac box cannot tell two BRIO microphones apart. Connect only one.

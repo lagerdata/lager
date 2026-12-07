@@ -12,11 +12,15 @@ arrives.
 ``arecord`` owns the ALSA device while it runs. It is a subprocess, not a
 library call, so a wedged driver can be killed from here: every capture has a
 watchdog that kills the process shortly after the time it was asked to run.
+
+On a Mac Box the container cannot see the microphone, so the host agent records
+and ``lager.hostlink.audio_proxy`` stands in for the ``arecord`` process.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import threading
 import wave
@@ -142,6 +146,11 @@ def capture(card_number: int, card_id: str, duration: float) -> np.ndarray:
     if not parts:
         raise AudioBackendError("No audio was captured from sound card %s" % card_id)
     return np.concatenate(parts)
+
+
+if os.environ.get("LAGER_HOSTLINK") == "1":
+    # This container cannot see the microphone; the host agent records.
+    from ...hostlink.audio_proxy import argv as _argv, spawn as _spawn  # noqa: F811
 
 
 def write_wav(path: str, samples: np.ndarray) -> None:

@@ -143,8 +143,8 @@ def create_app(endpoint: config.Endpoint) -> Flask:
             darwin_ble.install()
         except Exception:
             logger.exception("Bluetooth support is unavailable")
-    from . import (ble_rpc, debug_rpc, invoke_guard, net_rpc, scope_rpc, serial_rpc,
-                   usb_rpc, webcam_rpc)
+    from . import (audio_rpc, ble_rpc, debug_rpc, invoke_guard, net_rpc, scope_rpc,
+                   serial_rpc, usb_rpc, webcam_rpc)
 
     # Here /invoke runs as the Mac's user, not inside a container.
     invoke_guard.install(hardware_service.app)
@@ -155,6 +155,7 @@ def create_app(endpoint: config.Endpoint) -> Flask:
     scope_rpc.install(hardware_service.app, os.environ.get(scope_rpc.HOST_DAEMON_ENV),
                       scope_rpc.private_state_dir)
     webcam_rpc.install(hardware_service.app)
+    audio_rpc.install(hardware_service.app)
     ble_rpc.install(hardware_service.app)
     return install(hardware_service.app, endpoint)
 

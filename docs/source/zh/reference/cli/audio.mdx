@@ -100,6 +100,8 @@ lager nets add brio-mic audio hw:CARD=BRIO USB0::0x046D::0x085E::<serial>::INSTR
 
 ## 注意事项
 
-- 同一时刻只有一次采集占用声卡。同时发起第二个 `lager audio` 调用会因“busy”错误而失败。
+- 在 Linux Box 上，同一时刻只有一次采集占用声卡。同时发起第二个 `lager audio` 调用会因“busy”错误而失败。
 - 升级后请运行一次 `lager update`，让 Box 获得 `alsa-utils` 软件包，以及允许 Box 打开 BRIO 声卡的规则。
-- 音频 Net 需要 Linux Box。Mac Box 没有 ALSA。
+- 在 [Mac Box](/source/getting-started/setting-up-a-mac-box) 上，由 macOS 录制音频。升级后请再次运行 `lager install`。macOS 会询问是否允许 Lager 主机代理使用麦克风：请点击 **Allow**。
+- Mac Box 与 Linux Box 的电平读数并不一致，因为两者各自设置麦克风增益。请在运行测试的那台 Box 上测量底噪和阈值。
+- Mac Box 无法区分两个 BRIO 麦克风。请只连接一个。
