@@ -8,14 +8,14 @@ Read thermocouple temperature values from thermocouple nets through the Lager CL
 ## Syntax
 
 ```bash
-lager thermocouple [NETNAME] [OPTIONS]
+lager thermocouple [NET_NAME] [OPTIONS]
 ```
 
 ## Arguments
 
 | Argument | Description |
 |----------|-------------|
-| `NETNAME` | Thermocouple net name (optional if default is set) |
+| `NET_NAME` | Thermocouple net name (optional if default is set) |
 
 ## Options
 
@@ -88,14 +88,14 @@ fi
 
 ```bash
 # Create a thermocouple net
-lager nets add TEMP_SENSOR thermocouple 0 PHIDGET_SERIAL --box my-lager-box
+lager nets add TEMP_SENSOR thermocouple 0 PHIDGET_ADDRESS --box my-lager-box
 ```
 
 Where:
 - `TEMP_SENSOR` - Net name
 - `thermocouple` - Net type
 - `0` - Channel number (0-3 for 4-channel Phidget)
-- `PHIDGET_SERIAL` - Phidget device serial number
+- `PHIDGET_ADDRESS` - The Phidget address, as `lager instruments` lists it (e.g., `USB0::0x06C2::0x0046::<serial>::INSTR`)
 
 ---
 

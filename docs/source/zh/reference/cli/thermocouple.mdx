@@ -8,14 +8,14 @@ description: 读取热电偶温度测量值
 ## 语法
 
 ```bash
-lager thermocouple [NETNAME] [OPTIONS]
+lager thermocouple [NET_NAME] [OPTIONS]
 ```
 
 ## 参数
 
 | 参数 | 说明 |
 |----------|-------------|
-| `NETNAME` | 热电偶 Net 名称（设置了默认值时可省略） |
+| `NET_NAME` | 热电偶 Net 名称（设置了默认值时可省略） |
 
 ## 选项
 
@@ -88,14 +88,14 @@ fi
 
 ```bash
 # 创建一个热电偶 Net
-lager nets add TEMP_SENSOR thermocouple 0 PHIDGET_SERIAL --box my-lager-box
+lager nets add TEMP_SENSOR thermocouple 0 PHIDGET_ADDRESS --box my-lager-box
 ```
 
 其中：
 - `TEMP_SENSOR` - Net 名称
 - `thermocouple` - Net 类型
 - `0` - 通道号（4 通道 Phidget 为 0-3）
-- `PHIDGET_SERIAL` - Phidget 设备的序列号
+- `PHIDGET_ADDRESS` - Phidget 的地址，以 `lager instruments` 列出的为准（例如 `USB0::0x06C2::0x0046::<serial>::INSTR`）
 
 ---
 

@@ -112,6 +112,21 @@ lager blufi version ESP32-DEVICE --box my-lager-box
 
 ---
 
+## Output
+
+Each command prints a short summary, then a `JSON Output:` heading and its
+result as indented JSON. `scan` prints a table of `Name`, `Address` and
+`RSSI`, and its JSON is the list of devices with `name`, `address` and
+`rssi`. If it finds no device, it prints `No BluFi devices found!`, prints no
+JSON and exits `0`. `wifi-scan` prints a table of `SSID` and `RSSI`, and
+`No WiFi networks found!` if the list is empty.
+
+With `lager --output json blufi ...` or `LAGER_OUTPUT=json`, the summary and
+the heading are not printed. The command prints the box result as one JSON
+object.
+
+---
+
 ## Typical Flow
 
 ```bash

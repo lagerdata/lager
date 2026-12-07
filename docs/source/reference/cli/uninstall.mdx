@@ -27,7 +27,7 @@ lager uninstall [OPTIONS]
 | `--dry-run` | flag | | List what the command removes. Make no changes. |
 | `--help` | | | Show help message and exit |
 
-Give exactly one of `--box` and `--ip`. `--keep-config` with `--purge-config` is an error,
+Give `--box` or `--ip`, not both. With neither, the command removes the Box on this Mac when it runs on a Mac. On any other system it exits 1 with `Error: Either --box or --ip is required`. To uninstall the Box on a Linux machine you are logged in to, pass `--ip 127.0.0.1`. `--keep-config` with `--purge-config` is an error,
 and so is `--include-control-plane` without `--purge-config`.
 
 ## What Gets Removed

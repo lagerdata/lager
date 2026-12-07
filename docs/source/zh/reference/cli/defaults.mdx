@@ -63,7 +63,7 @@ lager defaults add [OPTIONS]
 - `--user TEXT` - 记录在 Box 锁上的用户名。其他工具可能会以您的邮箱记录锁。要让那样的锁属于您，请把这里设置为该邮箱。请参阅 [Box 锁定](/source/zh/reference/cli/locking)。
   `LAGER_USER` 环境变量会覆盖这个默认值。
 
-不带任何选项运行 `lager defaults add` 时，命令打印 `Error: You must specify at least one setting`，列出各选项，并以退出码 1 退出。调用成功时，设置一项会打印 `Set default KEY: VALUE`，设置多项会打印 `Set defaults:` 和每项设置各一行。`--box` 必须是已保存的 Box 名称。
+不带任何选项运行 `lager defaults add` 时，命令打印 `Error: You must specify at least one setting`，列出各选项，打印 `Aborted!`，并以退出码 1 退出。调用成功时，设置一项会打印 `Set default KEY: VALUE`，设置多项会打印 `Set defaults:` 和每项设置各一行。`--box` 必须是已保存的 Box 名称。
 
 **示例：**
 ```bash
@@ -144,6 +144,8 @@ lager defaults delete SUBCOMMAND [OPTIONS]
 **选项（适用于全部子命令）：**
 - `--yes` - 跳过确认提示。如果在提示处回答“no”，默认设置保留，命令以代码 `7` 退出
 
+不带 `--yes` 时，子命令会显示当前值并询问 `Delete this default?`。默认回答为否，回答否时打印 `Cancelled. Default not deleted.`。如果该默认值未设置，子命令打印 `No default <name> is currently set.`，不做任何更改。
+
 **示例：**
 ```bash
 # Delete default Lager Box
@@ -186,8 +188,9 @@ lager supply voltage 3.3
 ## 默认值的解析顺序
 
 1. 命令行选项（优先级最高）
-2. `lager defaults` 中的默认设置
-3. 该项必填且没有默认值时报错
+2. 仅对 Box：`LAGER_BOX` 环境变量
+3. `lager defaults` 中的默认设置
+4. 该项必填且没有默认值时报错
 
 ---
 

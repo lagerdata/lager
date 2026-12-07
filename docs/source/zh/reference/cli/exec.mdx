@@ -18,14 +18,14 @@ lager exec [OPTIONS] [COMMAND] [EXTRA_ARGS]...
 | `--command TEXT` | | 字符串 | | 要执行的原始 shell 命令（例如 `'make build'`） |
 | `--save-as TEXT` | | 字符串 | | 把该命令保存为这个别名，供以后使用 |
 | `--warn / --no-warn` | | 标志 | `--warn` | 覆盖已保存的命令时给出警告 |
-| `--env FOO=BAR` | | 可多次 | | 在容器中设置环境变量 |
-| `--passenv NAME` | | 可多次 | | 从当前 shell 继承环境变量 |
+| `--env FOO=BAR` | | 可多次 | | 在容器中设置环境变量。名称须以字母或下划线开头，只能包含字母、数字和下划线；缺少 `=` 的参数会被拒绝 |
+| `--passenv NAME` | | 可多次 | | 从当前 shell 继承环境变量。您的 shell 中未设置的名称会被跳过 |
 | `--mount NAME` | `-m` | 字符串 | | 要挂载的 Docker 卷 |
 | `--volume HOST:CONTAINER[:ro]` | | 可多次 | | 把宿主机路径绑定挂载到容器中。可重复；追加 `:ro` 表示只读 |
 | `--interactive / --no-interactive` | `-i` | 标志 | `--interactive` | 保持 STDIN 打开 |
 | `--tty / --no-tty` | `-t` | 标志 | `--tty` | 分配一个伪终端 |
-| `--user TEXT` | `-u` | 字符串 | 当前 UID | 在容器中以该用户运行 |
-| `--group TEXT` | `-g` | 字符串 | 当前 GID | 在容器中以该组运行 |
+| `--user TEXT` | `-u` | 字符串 | `.lager` 中的 `user`，否则为当前 UID | 在容器中以该用户运行 |
+| `--group TEXT` | `-g` | 字符串 | `.lager` 中的 `group`，否则为当前 GID | 在容器中以该组运行 |
 | `--verbose` | `-v` | 标志 | | 显示实际执行的完整 Docker 命令。在 CI 中，指出哪些仅对容器有效的 `.lager` 键被忽略了 |
 | `--help` | | | | 显示帮助信息并退出 |
 
@@ -44,7 +44,7 @@ lager exec [OPTIONS] [COMMAND] [EXTRA_ARGS]...
 lager devenv create
 ```
 
-这会配置 `lager exec` 所使用的 Docker 镜像、挂载目录和 shell。
+这会配置 `lager exec` 所使用的 Docker 镜像、挂载目录和 shell。没有 `DEVENV` 部分时，`lager exec` 会输出 `No devenv configuration found in PATH` 并以 `1` 退出。当前文件夹及其上级文件夹中都没有 `.lager` 文件时，它会输出 `No .lager config file found.` 并以 `1` 退出。既没有 `COMMAND` 也没有 `--command` 时，它会输出帮助文本并以 `0` 退出。
 
 ## 命令参考
 
@@ -73,6 +73,8 @@ lager exec build
 # Runs: make clean && make build --verbose --debug
 lager exec build -- --verbose --debug
 ```
+
+额外参数用单个空格拼接到命令后，作为一个字符串交给 shell。`lager exec` 不会为它们加引号，所以由 shell 进行拆分和展开。
 
 对以短横线开头的额外参数，请在它们之前写上 `--`。否则，如果某个参数与
 `lager exec` 自己的选项同名（例如 `--verbose`），它会被 `lager exec` 自己吃掉。

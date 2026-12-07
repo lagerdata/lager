@@ -36,7 +36,9 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 - `RUNNABLE` - 要执行的 Python 脚本文件或目录（除非使用了 `--kill`、`--kill-all`、`--reattach`、`--continue` 或 `--console` 之类的进程管理标志，否则必填）
 - `ARGS` - 传给该脚本的额外参数
 
-**`--kill`/`--kill-all` 可选的信号：** SIGINT、SIGQUIT、SIGABRT、SIGKILL、SIGUSR1、SIGUSR2、SIGTERM、SIGSTOP
+**`--kill`/`--kill-all` 可选的信号：** SIGINT、SIGQUIT、SIGABRT、SIGKILL、SIGUSR1、SIGUSR2、SIGTERM、SIGSTOP。信号名不区分大小写，因此 `--signal sigkill` 也可以。`lager python --help` 以小写列出它们。
+
+如果运行 `lager python` 时既没有 `RUNNABLE`，也没有上述任何进程管理标志，命令会失败并提示 `Please supply a RUNNABLE, --kill, --kill-all, --reattach, --continue, or --console option`。
 
 ## 基本用法
 
@@ -63,6 +65,8 @@ lager python test.py --box my-lager-box --env API_KEY=abc123 --env DEBUG=true
 export SECRET_TOKEN=xyz
 lager python test.py --box my-lager-box --passenv SECRET_TOKEN
 ```
+
+传给 `--passenv` 的每个名称都必须已在您的 shell 中设置。如果有一个没有设置，命令会在发送脚本之前失败，并提示 `--passenv: not set in this environment: NAME`。
 
 ### 自动注入的变量
 
@@ -95,6 +99,8 @@ with open(os.path.join(output_dir(), 'results.csv'), 'w') as f:
 lager python test.py --box my-lager-box --download
 ```
 
+`--download` 是标志，不接受路径。像 `--download /tmp/lager-output/results.csv` 这样的旧命令行会失败，并提示 `--download no longer takes a path`。路径以 `/tmp/lager-output`、`/tmp/lager-results` 或 `/tmp/lager-job-output` 开头时适用此规则。
+
 脚本结束后，CLI 会在当前目录中新建一个以该次运行命名的文件夹，把脚本写入 `lager.output_dir()` 的每个文件（包括子文件夹）以及运行记录复制到其中。然后 CLI 会把每个文件与记录中的哈希进行比较：
 
 ```
@@ -112,7 +118,13 @@ lager python test.py --box my-lager-box --download
 ```bash
 # Start a long-running script in the background
 lager python long_running.py --box my-lager-box --detach
+# Process detached (Process ID: 7f3c...)
+# To reattach: lager python --reattach 7f3c... --box my-lager-box
+# To kill: lager python --kill 7f3c... --box my-lager-box
 ```
+
+使用 `lager --output json` 或 `LAGER_OUTPUT=json` 时，命令改为打印一个对象：
+`{"process_id": "...", "box": "...", "reattach": "...", "kill": "..."}`。
 
 在分离模式下：
 - 只要 Box 接受了这个作业，命令就返回。它在脚本开始之前就返回，也在脚本所需的准备工作（解包模块目录、安装它的 `requirements.txt`）之前返回
@@ -154,6 +166,8 @@ lager python --kill <PROCESS_ID> --signal SIGKILL --box my-lager-box
 lager python --kill-all --box my-lager-box
 # All processes killed
 ```
+
+在前台运行中按 Ctrl+C 可停止脚本。CLI 随后打印 `Attempting to stop Lager Python job`，并向 Box 上的脚本发送 SIGTERM。向 CLI 发送 SIGTERM 和 SIGHUP 效果相同。
 
 ## 端口转发
 

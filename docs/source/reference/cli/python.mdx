@@ -36,7 +36,9 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 - `RUNNABLE` - Python script file or directory to execute (required unless a process-management flag such as `--kill`, `--kill-all`, `--reattach`, `--continue`, or `--console` is used)
 - `ARGS` - Additional arguments passed to the script
 
-**Signal choices for `--kill`/`--kill-all`:** SIGINT, SIGQUIT, SIGABRT, SIGKILL, SIGUSR1, SIGUSR2, SIGTERM, SIGSTOP
+**Signal choices for `--kill`/`--kill-all`:** SIGINT, SIGQUIT, SIGABRT, SIGKILL, SIGUSR1, SIGUSR2, SIGTERM, SIGSTOP. The names are not case-sensitive, so `--signal sigkill` works. `lager python --help` lists them in lowercase.
+
+If you run `lager python` with no `RUNNABLE` and none of those process-management flags, it fails with `Please supply a RUNNABLE, --kill, --kill-all, --reattach, --continue, or --console option`.
 
 ## Basic Usage
 
@@ -63,6 +65,8 @@ lager python test.py --box my-lager-box --env API_KEY=abc123 --env DEBUG=true
 export SECRET_TOKEN=xyz
 lager python test.py --box my-lager-box --passenv SECRET_TOKEN
 ```
+
+Every name that you give to `--passenv` must be set in your shell. If one is not, the command fails before it sends the script, with `--passenv: not set in this environment: NAME`.
 
 ### Auto-Injected Variables
 
@@ -96,6 +100,11 @@ Then add `--download` to get all of them back:
 lager python test.py --box my-lager-box --download
 ```
 
+`--download` is a flag. It takes no path. An older command line such as
+`--download /tmp/lager-output/results.csv` fails with `--download no longer takes
+a path`. This applies when the path starts with `/tmp/lager-output`,
+`/tmp/lager-results` or `/tmp/lager-job-output`.
+
 When the script finishes, the CLI makes a new folder in the current directory,
 named after the run. It copies into that folder every file the script wrote to
 `lager.output_dir()`, with any subfolders, and the run record. The CLI then
@@ -119,7 +128,13 @@ Run scripts in the background without waiting for output:
 ```bash
 # Start a long-running script in the background
 lager python long_running.py --box my-lager-box --detach
+# Process detached (Process ID: 7f3c...)
+# To reattach: lager python --reattach 7f3c... --box my-lager-box
+# To kill: lager python --kill 7f3c... --box my-lager-box
 ```
+
+With `lager --output json` or `LAGER_OUTPUT=json`, the command prints one object instead:
+`{"process_id": "...", "box": "...", "reattach": "...", "kill": "..."}`.
 
 In detached mode:
 - The command returns as soon as the box accepts the job. It returns before the
@@ -166,6 +181,10 @@ lager python --kill <PROCESS_ID> --signal SIGKILL --box my-lager-box
 lager python --kill-all --box my-lager-box
 # All processes killed
 ```
+
+Press Ctrl+C in an attached run to stop the script. The CLI then prints
+`Attempting to stop Lager Python job` and sends SIGTERM to the script on the box.
+SIGTERM and SIGHUP sent to the CLI do the same.
 
 ## Port Forwarding
 

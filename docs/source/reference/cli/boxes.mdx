@@ -132,6 +132,8 @@ lager boxes delete --name old-lager-box
 lager boxes delete --name old-lager-box --yes
 ```
 
+Without `--yes`, the command shows the name and IP of the box and asks `Delete this box?`. The default answer is no. If the name is not saved, the command lists the saved boxes and exits with code `1`.
+
 ### `edit`
 
 Edit an existing box configuration.
@@ -249,6 +251,8 @@ Delete all box configurations.
 ```bash
 lager boxes delete-all [--yes]
 ```
+
+The command lists every box that it will delete, then asks `Are you sure you want to delete ALL boxes?`. The default answer is no. If no box is saved, it prints `No boxes found in .lager file. Nothing to delete.` and changes nothing.
 
 ### `export`
 

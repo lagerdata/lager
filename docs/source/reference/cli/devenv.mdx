@@ -65,9 +65,11 @@ With no options, `create` prompts for the image and the mount directory and offe
 defaults above. Give `--image` and `--mount-dir` to create the section without prompts.
 
 The image name is validated against standard Docker naming (`name`,
-`name:tag`, `registry/name`, `registry/name:tag`). For `lagerdata/*` images the
-shell defaults to `/bin/bash`; for other images you'll be prompted. If a
-`DEVENV` section already exists you'll be asked before overwriting it.
+`name:tag`, `registry/name`, `registry/name:tag`). An invalid name prints an
+error and exits with code 1. For `lagerdata/*` images the
+shell defaults to `/bin/bash`. For other images, `create` prompts for the shell and
+offers `/bin/bash`. If a `DEVENV` section already exists, `create` asks before it
+overwrites the section. If you answer no, it exits with code 0 and changes nothing.
 
 ---
 
@@ -96,7 +98,7 @@ lager devenv terminal
 | `--shell TEXT` | `-s` | Shell to use when attaching (default: config shell or `/bin/bash`) |
 | `--volume TEXT` | `-v` | Bind-mount a host path (`HOST:CONTAINER[:ro]`). Repeatable |
 | `--env FOO=BAR` | `-e` | Set an environment variable. Repeatable |
-| `--passenv NAME` | | Pass a variable through from your current shell. Repeatable |
+| `--passenv NAME` | | Pass a variable through from your current shell. Repeatable. A variable that is not set in your shell is skipped |
 | `--info` | | Print the resolved `docker` command and config, then exit without launching |
 
 CLI flags take precedence over the matching keys stored in the `DEVENV`
@@ -105,8 +107,9 @@ config. The CLI applies the config-defined `ports`, `volumes`, and
 
 `terminal` also wires up SSH for you automatically. It forwards your
 `SSH_AUTH_SOCK` agent socket, and it mounts `~/.ssh/id_ed25519` and
-`~/.ssh/known_hosts` (read-only) when they exist. It also mounts your global
-`.lager` config into the container, so nested `lager` calls are authenticated.
+`~/.ssh/known_hosts` (read-only) when they exist. If your global
+`.lager` config file exists, `terminal` also mounts it into the container, and sets
+`LAGER_CONFIG_FILE_DIR=/lager`.
 
 `terminal` and `lager exec` also mount your `lager login` session
 (`~/.lager_gateway_auth`) at `/lager/.lager_gateway_auth`, and set
@@ -120,7 +123,18 @@ Use `--info` to see what runs, without launching anything:
 lager devenv terminal --info
 ```
 
+The `--info` output has these lines: `Resolved docker command:`, `Config:`, `Image:`,
+then `Mounts:`, `Environment:`, `Ports:`, `Network:` and `Platform:` when they apply,
+and last `(--info: nothing was launched)`. The exit code is 0.
+
+If `DEVENV` is not configured, `terminal` prints `No devenv configuration found`
+and exits with code 1. If Docker is not installed, it prints an error and exits
+with code 1.
+
 ### Attach to a running container
+
+With `--attach`, `terminal` runs `docker exec -it NAME SHELL` and exits with the
+exit code of that command. It ignores the other options.
 
 ```bash
 # Open a second shell in a container started with --detach --name build
@@ -151,9 +165,21 @@ lager devenv set port 8080:8080      # appends to the ports list
 lager devenv unset platform
 ```
 
+Each command prints one line, for example `Set mount_dir = /workspace` or
+`Added ports: 8080:8080`. `set image` checks the image name the same way as
+`create`. If the port is already in the list, `set` prints `ports already contains: VALUE`
+and changes nothing. A key that is not on the lists below prints an error that names
+the valid keys, and exits with code 1. `unset` accepts any key, including list keys
+and the `port` alias. If the key is not set, it prints `devenv key not set: KEY` and
+exits with code 1.
+
 Scalar keys (replaced on `set`): `image`, `mount_dir`, `shell`, `user`,
 `group`, `entrypoint`, `hostname`, `macaddr`, `network`, `platform`,
 `repo_root_relative_path`.
+
+When `repo_root_relative_path` is set and `terminal` has no `--mount`, it mounts the
+directory that this path names, instead of the directory that holds `.lager`. It sets the working directory
+to the matching subdirectory inside the container.
 
 The `ports` key is a list and is **appended** to (the singular alias `port`
 is accepted). Edit `volumes` and `environment` with `lager devenv mount` and
@@ -176,7 +202,11 @@ lager devenv delete build      # remove one
 ```
 
 Command names can contain only letters, numbers, dashes, and underscores. If
-you omit the command string, `add` prompts for it.
+you omit the command string, `add` prompts for it. An empty command is an error.
+If the name already exists and `--warn` is on, `add` prints the previous value to
+standard error and overwrites it. `commands` prints one `NAME: COMMAND` line for
+each saved command, or `No commands defined`. `delete` exits with code 1 if the
+name does not exist.
 
 | Subcommand | Option | Description |
 | --- | --- | --- |
@@ -199,8 +229,13 @@ lager devenv mount remove /host/cache:/root/.cache
 
 Specs use Docker `-v` form: `HOST:CONTAINER[:ro]` for a bind-mount or
 `NAME:CONTAINER` for a named volume. For portability across machines, specs can
-use `~`, environment variables, and `${PROJECT_ROOT}` (which expands to your
-project's `.lager` directory).
+use `~`, environment variables, and `${PROJECT_ROOT}`. `${PROJECT_ROOT}` expands
+to the directory that holds your `.lager` file. `${LAGER_PROJECT_ROOT}` is an
+equivalent name.
+
+A spec with no `:` is an error (exit code 1). `mount add` does nothing if the spec is
+already in the list. `mount remove` exits with code 1 if the spec is not in the list.
+`mount list` prints `No volumes configured` when the list is empty.
 
 ---
 
@@ -215,7 +250,9 @@ lager devenv env list
 lager devenv env unset DEBUG
 ```
 
-`env set` replaces any existing value for the same variable.
+`env set` replaces any existing value for the same variable. The argument must have
+the form `NAME=VALUE`. `env unset NAME` exits with code 1 if the variable is not set.
+`env list` prints `No environment variables configured` when the list is empty.
 
 ---
 
@@ -241,3 +278,5 @@ in place and ignores mounts. See
 - `terminal` launches the container with `--rm` by default, so it's removed on
   exit unless you pass `--detach`.
 - Exit codes from the container are propagated to the CLI.
+- Every command except `create` exits with code 1 and prints `No devenv configuration found`
+  when the config has no `DEVENV` section. Run `lager devenv create` first.

@@ -57,7 +57,7 @@ lager devenv create
 不带选项时，`create` 会提示输入镜像和挂载目录，并以上表的默认值作为建议。给出 `--image` 和 `--mount-dir` 即可不经提示创建该段。
 
 镜像名称会按标准 Docker 命名规则校验（`name`、`name:tag`、`registry/name`、
-`registry/name:tag`）。对 `lagerdata/*` 镜像，shell 默认为 `/bin/bash`；对其他镜像，系统会提示您输入。如果 `DEVENV` 段已经存在，覆盖之前会先询问您。
+`registry/name:tag`）。名称无效时会打印错误，并以退出码 1 退出。对 `lagerdata/*` 镜像，shell 默认为 `/bin/bash`。对其他镜像，`create` 会提示输入 shell，并以 `/bin/bash` 作为建议。如果 `DEVENV` 段已经存在，`create` 会在覆盖该段之前先询问您。如果您回答否，它以退出码 0 退出，不做任何更改。
 
 ---
 
@@ -84,13 +84,13 @@ lager devenv terminal
 | `--shell TEXT` | `-s` | 连接时使用的 shell（默认取配置中的 shell，否则 `/bin/bash`） |
 | `--volume TEXT` | `-v` | 绑定挂载宿主机路径（`HOST:CONTAINER[:ro]`）。可重复 |
 | `--env FOO=BAR` | `-e` | 设置一个环境变量。可重复 |
-| `--passenv NAME` | | 从当前 shell 透传一个变量。可重复 |
+| `--passenv NAME` | | 从当前 shell 透传一个变量。可重复。当前 shell 中未设置的变量会被跳过 |
 | `--info` | | 打印解析后的 `docker` 命令和配置，然后退出而不启动容器 |
 
 命令行标志优先于 `DEVENV` 配置中对应的键。CLI 先应用配置中定义的
 `ports`、`volumes` 和 `environment`，然后再追加您在命令行上传入的内容。
 
-`terminal` 还会自动为您配置好 SSH。它转发您的 `SSH_AUTH_SOCK` agent 套接字，并在 `~/.ssh/id_ed25519` 和 `~/.ssh/known_hosts` 存在时以只读方式挂载它们。它也会把您的全局 `.lager` 配置挂载到容器中，这样嵌套调用的 `lager` 命令也是已认证的。
+`terminal` 还会自动为您配置好 SSH。它转发您的 `SSH_AUTH_SOCK` agent 套接字，并在 `~/.ssh/id_ed25519` 和 `~/.ssh/known_hosts` 存在时以只读方式挂载它们。如果您的全局 `.lager` 配置文件存在，`terminal` 还会把它挂载到容器中，并设置 `LAGER_CONFIG_FILE_DIR=/lager`。
 
 `terminal` 和 `lager exec` 还会把您的 `lager login` 会话（`~/.lager_gateway_auth`）挂载到 `/lager/.lager_gateway_auth`，并把 `LAGER_GATEWAY_AUTH_FILE` 设置为该路径。这样嵌套调用的 `lager` 命令可以使用位于访问网关之后的 Box，而且一边的登录会立即在另一边生效。如果该文件不存在，它们会先创建一个空文件。
 
@@ -100,7 +100,13 @@ lager devenv terminal
 lager devenv terminal --info
 ```
 
+`--info` 的输出包含以下各行：`Resolved docker command:`、`Config:`、`Image:`，然后在适用时依次为 `Mounts:`、`Environment:`、`Ports:`、`Network:` 和 `Platform:`，最后是 `(--info: nothing was launched)`。退出码为 0。
+
+如果未配置 `DEVENV`，`terminal` 会打印 `No devenv configuration found`，并以退出码 1 退出。如果未安装 Docker，它会打印错误，并以退出码 1 退出。
+
 ### 连接到正在运行的容器
+
+使用 `--attach` 时，`terminal` 运行 `docker exec -it NAME SHELL`，并以该命令的退出码退出。它会忽略其他选项。
 
 ```bash
 # Open a second shell in a container started with --detach --name build
@@ -130,9 +136,13 @@ lager devenv set port 8080:8080      # appends to the ports list
 lager devenv unset platform
 ```
 
+每条命令打印一行，例如 `Set mount_dir = /workspace` 或 `Added ports: 8080:8080`。`set image` 会像 `create` 一样校验镜像名称。如果该端口已在列表中，`set` 会打印 `ports already contains: VALUE`，不做任何更改。不在下面列表中的键会打印一条列出有效键的错误，并以退出码 1 退出。`unset` 接受任何键，包括列表键和别名 `port`。如果该键未设置，它会打印 `devenv key not set: KEY`，并以退出码 1 退出。
+
 标量键（`set` 时会被替换）：`image`、`mount_dir`、`shell`、`user`、
 `group`、`entrypoint`、`hostname`、`macaddr`、`network`、`platform`、
 `repo_root_relative_path`。
+
+设置了 `repo_root_relative_path` 且 `terminal` 没有 `--mount` 时，它挂载该路径所指的目录，而不是 `.lager` 所在的目录。它会把容器内的工作目录设置为对应的子目录。
 
 `ports` 键是一个列表，会被**追加**（也接受单数别名 `port`）。请分别用 `lager devenv mount` 和 `lager devenv env` 编辑 `volumes` 和
 `environment` —— `set` 会拒绝它们，并指引您使用正确的命令。
@@ -152,7 +162,7 @@ lager devenv delete build      # remove one
 ```
 
 命令名称只能包含字母、数字、短横线和下划线。如果省略命令字符串，
-`add` 会提示您输入。
+`add` 会提示您输入。空命令是错误。如果该名称已存在且 `--warn` 处于开启状态，`add` 会把之前的值打印到标准错误，然后覆盖它。`commands` 为每个已保存的命令打印一行 `NAME: COMMAND`，没有命令时打印 `No commands defined`。如果名称不存在，`delete` 以退出码 1 退出。
 
 | 子命令 | 选项 | 说明 |
 | --- | --- | --- |
@@ -174,7 +184,9 @@ lager devenv mount remove /host/cache:/root/.cache
 ```
 
 写法采用 Docker `-v` 的形式：绑定挂载为 `HOST:CONTAINER[:ro]`，命名卷为 `NAME:CONTAINER`。为了在不同计算机之间可移植，写法中可以使用
-`~`、环境变量，以及 `${PROJECT_ROOT}`（它展开为您项目的 `.lager` 所在目录）。
+`~`、环境变量，以及 `${PROJECT_ROOT}`。`${PROJECT_ROOT}` 展开为您的 `.lager` 文件所在的目录。`${LAGER_PROJECT_ROOT}` 是一个等价的名称。
+
+不含 `:` 的写法是错误（退出码 1）。如果该写法已在列表中，`mount add` 不做任何事。如果该写法不在列表中，`mount remove` 以退出码 1 退出。列表为空时，`mount list` 打印 `No volumes configured`。
 
 ---
 
@@ -189,7 +201,7 @@ lager devenv env list
 lager devenv env unset DEBUG
 ```
 
-`env set` 会替换同一变量已有的值。
+`env set` 会替换同一变量已有的值。参数必须采用 `NAME=VALUE` 的形式。如果该变量未设置，`env unset NAME` 以退出码 1 退出。列表为空时，`env list` 打印 `No environment variables configured`。
 
 ---
 
@@ -211,3 +223,4 @@ lager devenv env unset DEBUG
 - 配置保存在最近的 `.lager` 配置文件的 `DEVENV` 段中，该文件通过从当前目录逐级向上查找得到。
 - `terminal` 默认以 `--rm` 启动容器，因此退出时容器会被移除，除非您传入 `--detach`。
 - 容器中的退出码会传递给 CLI。
+- 当配置中没有 `DEVENV` 段时，除 `create` 外的每条命令都会打印 `No devenv configuration found`，并以退出码 1 退出。请先运行 `lager devenv create`。

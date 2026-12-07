@@ -132,6 +132,8 @@ lager boxes delete --name old-lager-box
 lager boxes delete --name old-lager-box --yes
 ```
 
+不加 `--yes` 时，命令会显示该 Box 的名称和 IP，并询问 `Delete this box?`。默认答案是否。如果名称未保存，命令会列出已保存的 Box，并以错误码 `1` 退出。
+
 ### `edit`
 
 编辑已有的 Box 配置。
@@ -236,6 +238,8 @@ Your CLI: 0.47.0
 ```bash
 lager boxes delete-all [--yes]
 ```
+
+命令会列出将要删除的每一台 Box，然后询问 `Are you sure you want to delete ALL boxes?`。默认答案是否。如果没有保存任何 Box，它会打印 `No boxes found in .lager file. Nothing to delete.`，不做任何更改。
 
 ### `export`
 

@@ -65,7 +65,7 @@ lager defaults add [OPTIONS]
   [Box Locking](/source/reference/cli/locking).
   The `LAGER_USER` environment variable overrides this default.
 
-`lager defaults add` with no option prints `Error: You must specify at least one setting`, lists the options, and exits with code 1. A successful call prints `Set default KEY: VALUE` for one setting, or `Set defaults:` and one line for each setting. `--box` must name a saved box.
+`lager defaults add` with no option prints `Error: You must specify at least one setting`, lists the options, prints `Aborted!`, and exits with code 1. A successful call prints `Set default KEY: VALUE` for one setting, or `Set defaults:` and one line for each setting. `--box` must name a saved box.
 
 **Examples:**
 ```bash
@@ -147,6 +147,11 @@ lager defaults delete SUBCOMMAND [OPTIONS]
 **Options (for all subcommands):**
 - `--yes` - Skip confirmation prompt. If you answer "no" at the prompt, the default stays and the command exits with code `7`
 
+Without `--yes`, a subcommand shows the value and asks `Delete this default?`. The
+answer defaults to no, and a no prints `Cancelled. Default not deleted.` If the
+default is not set, the subcommand prints `No default <name> is currently set.`
+and changes nothing.
+
 **Examples:**
 ```bash
 # Delete default Lager Box
@@ -189,8 +194,9 @@ lager supply voltage 3.3
 ## Default Resolution Order
 
 1. Command-line option (highest priority)
-2. Default setting from `lager defaults`
-3. Error if required and no default
+2. For the box only, the `LAGER_BOX` environment variable
+3. Default setting from `lager defaults`
+4. Error if required and no default
 
 ---
 

@@ -62,6 +62,10 @@ my-lager-box (100.64.1.42):
 
 当某台 Box 没有响应时，`size` 会打印该 Box 的错误并继续检查下一台。它不会停止，也不会因这台 Box 而以错误码退出。
 
+对每台 Box 的每次 SSH 调用都有时间限制。如果获取总大小的调用超过 10 秒，`size` 会为该 Box 打印 `Connection timed out`，然后继续检查下一台。如果 `--verbose` 的文件列表超过 15 秒，`size` 会打印一条警告并保留总大小。
+
+如果 Box 名称未保存，或 `--box` 为空，`size` 会报错并停止。空的 `--box ""` 不表示所有 Box。
+
 ### `clean`
 
 删除 `~/box/logs` 中超过指定天数的 `*.log` 文件。
@@ -73,7 +77,7 @@ lager logs clean --box BOX [--older-than DAYS] [--yes]
 **选项：**
 - `--box BOX`（必填）- 要清理的 Lager Box
 - `--older-than DAYS` - 删除最后修改时间早于 N x 24 小时之前的日志（默认 1）。`--older-than 1` 删除超过 24 小时的文件。负值会被拒绝，退出码为 `1`。`0` 会删除所有 `*.log` 文件
-- `--yes` - 跳过确认提示。不加时，命令会询问 `Clean logs older than N day(s) on BOX (IP)?`，如果您拒绝则停止
+- `--yes` - 跳过确认提示。不加时，命令会询问 `Clean logs older than N day(s) on BOX (IP)?`。如果您拒绝，命令打印 `Aborted!` 并以代码 `7` 退出
 
 **示例：**
 ```bash
@@ -92,6 +96,8 @@ lager logs clean --box my-lager-box --yes
 Cleaning logs on my-lager-box... OK
 Current logs size: 48M
 ```
+
+删除调用的限制为 30 秒。如果超时，命令会打印 `TIMEOUT` 和 `SSH command timed out after 30 seconds`，并以错误码 `1` 退出。如果 Box 未保存，或 `--box` 为空，命令会在连接之前报错并停止。
 
 ### `docker`
 
@@ -124,6 +130,8 @@ Container: lager
 Note: Docker logs are automatically rotated with max-size=10m, max-file=3
 Total maximum per container: ~30MB
 ```
+
+如果 SSH 命令超过 30 秒，命令会以错误码 `5`（超时）退出。如果 Box 上的 `docker` 本身失败（例如登录用户不在 `docker` 组中），命令会报错退出并打印 `Failed to check Docker logs.`。如果没有正在运行的容器，它会打印 `No containers found or no logs`。
 
 该命令通过非交互式 SSH 会话，用 `sudo -n` 读取日志文件。如果 Box 上的 `sudo` 要求输入密码，大小那一行会显示 `unknown`，命令还会提示您为该 Box 的登录用户允许 `sudo -n ls`。
 

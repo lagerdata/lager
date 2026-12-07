@@ -125,10 +125,11 @@ lager usb USB2 cycle --box my-lager-box
 
 | 退出码 | 原因 |
 |---|---|
-| `1` | 集线器拒绝了命令，或者 `cycle` 之后设备没有回来 |
+| `1` | 集线器拒绝了命令、集线器正忙、`--off-time` 超出范围，或者 `cycle` 之后设备没有回来 |
 | `3` | Box 找不到集线器或网络 |
 | `4` | Box 没有应答 |
-| `5` | Box 没有及时应答 |
+| `5` | Box 没有及时应答，或者集线器没有及时完成 |
+| `6` | 另一位用户持有 Box 锁。`state` 只检查锁，`enable`、`disable`、`toggle`、`cycle` 和 `recover` 会获取锁。列出网络不会被拒绝，但会打印一条提示 |
 | `9` | Box 镜像没有 USB 命令；请更新 Box |
 
 ```bash

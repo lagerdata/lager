@@ -54,6 +54,8 @@ lager lease --pool nrf52  --  lager python flash_and_test.py
    sets.
 5. When COMMAND stops, Lager releases the box. This also occurs when COMMAND
    fails and when you push Ctrl-C.
+   Lager passes a `SIGTERM` or `SIGHUP` that it gets on to COMMAND. Lager does
+   not pass on Ctrl-C, because the terminal sends it to COMMAND already.
 
 Every `lager` command in COMMAND uses `LAGER_BOX` and `LAGER_LOCK_HOLDER`. Thus,
 each command uses the leased box, and each command sees the lock of the lease
@@ -112,8 +114,9 @@ cannot sign in.
 | Status | Meaning |
 | --- | --- |
 | The status of COMMAND | COMMAND ran. A status of 128+N means that signal N stopped COMMAND. |
-| `75` | Lager could not lease a box, so COMMAND did not run. Or, the lease ended while COMMAND ran, so Lager stopped COMMAND. |
+| `75` | The lease server has no box for the lease, so COMMAND did not run. This includes a pool name that the server does not know. Or, the lease ended while COMMAND ran. Lager then stops COMMAND. If COMMAND had already stopped, Lager shows an error and still uses `75`. |
 | `127` | Lager could not start COMMAND. |
+| `1` | Lager could not reach the lease server, or no server or credential is set. COMMAND did not run. |
 
 Status 75 is different from a test failure. Thus, your CI can show "no box
 available" separately from "test failed".
@@ -124,6 +127,9 @@ available" separately from "test failed".
 | --- | --- |
 | All the matching boxes are in use. | Lager stops with status 75 and shows that all boxes are in use. |
 | No box agrees with the requirements of the pool. | Lager stops with status 75. Change the requirements of the pool. |
+| The server has no pool with that name. | Lager stops with status 75. Check the pool name. |
+| COMMAND does not stop 10 seconds after Lager stops it. | Lager ends COMMAND with `SIGKILL`. |
+| Lager cannot release the box when COMMAND stops. | Lager shows a warning. The box releases itself after the TTL. |
 | The lease server is not available during a renewal. | COMMAND continues. The lease stays active until the TTL ends. Lager shows a warning after half of the TTL. |
 | The job or the computer stops unexpectedly. | The renewals stop. The lease ends, and the box releases itself, after the TTL. |
 | An administrator ends the lease. | Lager stops COMMAND and exits with status 75. Another job can then use the box. |

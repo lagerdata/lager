@@ -31,7 +31,13 @@ lager install [OPTIONS]
 | `--timeout INTEGER` | int | `1800` | Max seconds for the deploy step, which includes the container build. `0` disables the budget. Without the flag, `LAGER_INSTALL_TIMEOUT` sets the value. The flag overrides the variable |
 | `--help` | | | Show help message and exit |
 
-Either `--box` or `--ip` is required. If both are provided, the command exits with an error.
+Give `--box` or `--ip`. If both are provided, the command exits with an error.
+
+With neither, the command installs onto the machine it runs on:
+
+- On a Mac, it installs a Box on that Mac. `--fork` is not supported there. A `--version` that names a branch or commit runs it on the published image of the release it is based on.
+- On Linux, it connects over SSH to this machine's loopback address as the current user (or as `--user`), then runs the usual install. It prints `No --box or --ip: installing onto this machine, over SSH as <user>@127.0.0.1.` The machine needs an SSH server. If nothing answers on port 22, the command stops and names the install command for one.
+- On any other system, it stops with an error that says an install there is not yet supported.
 
 ## The Box Image
 
