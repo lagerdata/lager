@@ -19,7 +19,13 @@ def scan_wifi_networks(interface='wlan0'):
 
         if result.returncode != 0:
             # Try nmcli as fallback
-            result = subprocess.run(['nmcli', 'dev', 'wifi'], capture_output=True, text=True)
+            # Terse output with named fields: the default table has a RATE
+            # column with a space in it ("54 Mbit/s"), an IN-USE column that
+            # is blank on all but one row, and SSIDs that may contain spaces,
+            # so splitting it on whitespace misreads every column.
+            result = subprocess.run(
+                ['nmcli', '-t', '-f', 'BSSID,SSID,SIGNAL,SECURITY', 'dev', 'wifi'],
+                capture_output=True, text=True)
             if result.returncode == 0:
                 return parse_nmcli_output(result.stdout)
             else:
@@ -50,19 +56,19 @@ def parse_iwlist_output(output):
                 current_network['ssid'] = essid_match.group(1)
 
         elif 'Signal level=' in line:
-            signal_match = re.search(r'Signal level=([^\s]+)', line)
-            if signal_match:
-                signal_str = signal_match.group(1)
-                try:
-                    # Convert to approximate percentage
-                    if 'dBm' in signal_str:
-                        dbm = int(signal_str.replace('dBm', ''))
-                        strength = min(100, max(0, (dbm + 100) * 2))
-                    else:
-                        strength = 50  # Default
-                    current_network['strength'] = strength
-                except (ValueError, TypeError):
-                    current_network['strength'] = 50
+            # iwlist prints the unit after a space ("Signal level=-40 dBm"),
+            # or a relative level ("Signal level=60/100") on some drivers.
+            dbm_match = re.search(r'Signal level=(-?\d+)\s*dBm', line)
+            ratio_match = re.search(r'Signal level=(\d+)/(\d+)', line)
+            if dbm_match:
+                # Convert to approximate percentage
+                dbm = int(dbm_match.group(1))
+                current_network['strength'] = min(100, max(0, (dbm + 100) * 2))
+            elif ratio_match and int(ratio_match.group(2)) > 0:
+                level, scale = int(ratio_match.group(1)), int(ratio_match.group(2))
+                current_network['strength'] = min(100, level * 100 // scale)
+            else:
+                current_network['strength'] = 50  # Default
 
         elif 'Encryption key:' in line:
             if 'off' in line:
@@ -76,24 +82,42 @@ def parse_iwlist_output(output):
 
     return {"access_points": networks}
 
-def parse_nmcli_output(output):
-    """Parse nmcli dev wifi output"""
-    networks = []
-    lines = output.strip().split('\n')[1:]  # Skip header
+def _split_terse(line):
+    """Split one ``nmcli -t`` line on its unescaped ':' separators.
 
-    for line in lines:
-        parts = line.split()
-        if len(parts) >= 6:
-            try:
-                network = {
-                    'ssid': parts[1] if parts[1] != '--' else 'Hidden',
-                    'address': parts[0],
-                    'strength': int(parts[5]) if parts[5].isdigit() else 50,
-                    'security': 'Secured' if parts[7] != '--' else 'Open'
-                }
-                networks.append(network)
-            except (IndexError, ValueError):
-                continue
+    Terse mode escapes a ':' or '\\' inside a value with a backslash, which
+    is how a BSSID such as ``AA\\:BB\\:...`` reaches us.
+    """
+    fields, current, escaped = [], [], False
+    for ch in line:
+        if escaped:
+            current.append(ch)
+            escaped = False
+        elif ch == '\\':
+            escaped = True
+        elif ch == ':':
+            fields.append(''.join(current))
+            current = []
+        else:
+            current.append(ch)
+    fields.append(''.join(current))
+    return fields
+
+def parse_nmcli_output(output):
+    """Parse ``nmcli -t -f BSSID,SSID,SIGNAL,SECURITY dev wifi`` output"""
+    networks = []
+
+    for line in output.splitlines():
+        parts = _split_terse(line)
+        if len(parts) != 4:
+            continue
+        bssid, ssid, signal, security = parts
+        networks.append({
+            'ssid': ssid if ssid and ssid != '--' else 'Hidden',
+            'address': bssid,
+            'strength': int(signal) if signal.isdigit() else 50,
+            'security': 'Secured' if security and security != '--' else 'Open',
+        })
 
     return {"access_points": networks}
 

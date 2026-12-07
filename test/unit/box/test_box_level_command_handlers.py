@@ -426,6 +426,75 @@ class TestConnectToWifiInterface(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# lager.protocols.wifi.scan_wifi — signal strength and nmcli fallback parsing
+# ---------------------------------------------------------------------------
+
+_IWLIST_SCAN = """\
+wlan0     Scan completed :
+          Cell 01 - Address: AA:BB:CC:DD:EE:01
+                    Channel:6
+                    Quality=24/70  Signal level=-86 dBm
+                    Encryption key:on
+                    ESSID:"weaknet"
+          Cell 02 - Address: AA:BB:CC:DD:EE:02
+                    Channel:11
+                    Quality=70/70  Signal level=-40 dBm
+                    Encryption key:off
+                    ESSID:"strongnet"
+          Cell 03 - Address: AA:BB:CC:DD:EE:03
+                    Quality:60/100  Signal level=60/100
+                    Encryption key:on
+                    ESSID:"relnet"
+"""
+
+# What `nmcli dev wifi` prints by default: RATE holds a space, IN-USE is
+# blank except on the active row, and an SSID may hold a space.
+_NMCLI_TABLE = """\
+IN-USE  BSSID              SSID        MODE   CHAN  RATE        SIGNAL  BARS  SECURITY
+*       AA:BB:CC:DD:EE:01  labnet      Infra  6     54 Mbit/s   82      ▂▄▆█  WPA2
+        AA:BB:CC:DD:EE:02  guest wifi  Infra  11    54 Mbit/s   35      ▂▄__  --
+"""
+
+_NMCLI_TERSE = (
+    "AA\\:BB\\:CC\\:DD\\:EE\\:01:labnet:82:WPA2\n"
+    "AA\\:BB\\:CC\\:DD\\:EE\\:02:guest wifi:35:\n"
+)
+
+
+class TestScanWifiParsing(unittest.TestCase):
+
+    def test_iwlist_dbm_signal_sets_strength(self):
+        from lager.protocols.wifi import scan_wifi
+
+        with patch('lager.protocols.wifi.scan.subprocess.run',
+                   return_value=MagicMock(returncode=0, stdout=_IWLIST_SCAN)):
+            result = scan_wifi('wlan0')
+        by_ssid = {n['ssid']: n for n in result['access_points']}
+        self.assertEqual(by_ssid['weaknet']['strength'], 28)
+        self.assertEqual(by_ssid['strongnet']['strength'], 100)
+        self.assertEqual(by_ssid['relnet']['strength'], 60)
+
+    def test_nmcli_fallback_reads_each_column(self):
+        from lager.protocols.wifi import scan_wifi
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == 'iwlist':
+                return MagicMock(returncode=1, stdout='')
+            out = _NMCLI_TERSE if '-t' in cmd else _NMCLI_TABLE
+            return MagicMock(returncode=0, stdout=out)
+
+        with patch('lager.protocols.wifi.scan.subprocess.run',
+                   side_effect=fake_run):
+            result = scan_wifi('wlan0')
+        self.assertEqual(result['access_points'], [
+            {'ssid': 'labnet', 'address': 'AA:BB:CC:DD:EE:01',
+             'strength': 82, 'security': 'Secured'},
+            {'ssid': 'guest wifi', 'address': 'AA:BB:CC:DD:EE:02',
+             'strength': 35, 'security': 'Open'},
+        ])
+
+
+# ---------------------------------------------------------------------------
 # /blufi/command
 # ---------------------------------------------------------------------------
 
