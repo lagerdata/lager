@@ -134,6 +134,29 @@ class TestFormatLockUserNew:
         out = box_storage.format_lock_user('ci:generic:box-99:11')
         assert out == 'ci on box-99'
 
+    def test_gitlab_human_readable(self):
+        # CI_PROJECT_PATH is always <group>/<project>, so the project holds a
+        # '/' of its own; only the '/' after '#<pipeline>' starts the job.
+        out = box_storage.format_lock_user('ci:gitlab:grp/proj#991/test:5@runner-7')
+        assert out == 'gitlab grp/proj pipeline 991 job test'
+
+    def test_gitlab_project_without_group(self):
+        out = box_storage.format_lock_user('ci:gitlab:proj#991/test:5@runner-7')
+        assert out == 'gitlab proj pipeline 991 job test'
+
+    def test_gitlab_job_name_with_a_colon(self):
+        out = box_storage.format_lock_user(
+            'ci:gitlab:grp/proj#991/build: [linux]:5@runner-7')
+        assert out == 'gitlab grp/proj pipeline 991 job build: [linux]'
+
+    def test_bitbucket_human_readable(self):
+        out = box_storage.format_lock_user('ci:bitbucket:team/repo#77:5@runner-7')
+        assert out == 'bitbucket team/repo build 77'
+
+    def test_jenkins_human_readable(self):
+        out = box_storage.format_lock_user('ci:jenkins:jenkins-main-42:5@runner-7')
+        assert out == 'jenkins jenkins-main-42'
+
     def test_malformed_github_holder_falls_back_to_raw(self):
         # partition() never raises, so malformed strings used to render as
         # 'github  run ' garbage instead of hitting the fallback.

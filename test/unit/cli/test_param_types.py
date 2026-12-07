@@ -113,6 +113,28 @@ class HexParamTypeTests(unittest.TestCase):
         with self.assertRaises(click.BadParameter):
             convert(HexParamType(), 'nope')
 
+    def test_negative_is_rejected(self):
+        """int(x, 16) takes a sign, so '-1' was -1: a negative I2C trigger
+        address or --bin flash address went to the box."""
+        for value in ('-1', '-0x10'):
+            with self.subTest(value=value), self.assertRaises(click.BadParameter):
+                convert(HexParamType(), value)
+
+    def test_zero_is_accepted(self):
+        self.assertEqual(convert(HexParamType(), '0'), 0)
+
+    def test_sign_underscore_and_spaces_are_rejected(self):
+        """int(x, 16) also took '+10', '1_0' and ' 10 ' as 0x10."""
+        for value in ('+10', '1_0', '0x1_0', ' 10 ', '0x'):
+            with self.subTest(value=value), self.assertRaises(click.BadParameter):
+                convert(HexParamType(), value)
+
+    def test_prefix_and_either_case_are_accepted(self):
+        for value in ('10', '0x10', '0X10'):
+            with self.subTest(value=value):
+                self.assertEqual(convert(HexParamType(), value), 0x10)
+        self.assertEqual(convert(HexParamType(), 'aBcD'), 0xABCD)
+
     def test_repr(self):
         self.assertEqual(repr(HexParamType()), 'HEX')
 

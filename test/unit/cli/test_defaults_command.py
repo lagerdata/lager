@@ -156,6 +156,7 @@ def test_delete_one_net_default(lager, lager_file):
 def test_delete_declined_keeps_the_default(lager, lager_file):
     lager("defaults", "add", "--supply-net", "supply1")
     result = lager("defaults", "delete", "supply-net", input="n\n")
+    assert result.exit_code == 7  # exit_codes.DECLINED
     assert "Cancelled" in result.output
     assert _default_net("power_supply") == "supply1"
 
@@ -191,5 +192,21 @@ def test_delete_all_clears_defaults_but_not_boxes(lager, lager_file):
 def test_delete_all_declined_keeps_everything(lager, lager_file):
     lager("defaults", "add", "--supply-net", "supply1")
     result = lager("defaults", "delete-all", input="n\n")
+    assert result.exit_code == 7  # exit_codes.DECLINED
     assert "Cancelled. No defaults were deleted." in result.output
     assert _default_net("power_supply") == "supply1"
+
+
+@pytest.mark.parametrize("sub, option, value", [
+    ("box", "--box", "bench-a"),
+    ("serial-port", "--serial-port", "/dev/ttyUSB0"),
+    ("user", "--user", "benchuser@example.com"),
+])
+def test_declining_a_non_net_delete_exits_declined(lager, lager_file, sub, option, value):
+    # A "no" at the prompt exits DECLINED (7), as the documented exit codes
+    # say, so a script can tell a declined delete from a done one.
+    lager("defaults", "add", option, value)
+    result = lager("defaults", "delete", sub, input="n\n")
+    assert result.exit_code == 7, result.output
+    assert "Cancelled. Default not deleted." in result.output
+    assert value in lager("defaults").output

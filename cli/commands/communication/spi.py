@@ -25,6 +25,7 @@ import click
 from texttable import Texttable
 
 from ...core.net_group import NetGroupHelpMixin
+from ...core.param_types import parse_hex_digits
 from ...core.net_helpers import resolve_box, resolve_box_locked, fetch_nets, post_net_command
 from ...context import get_default_net
 from ...errors import net_not_specified_error
@@ -141,21 +142,36 @@ def _parse_frequency(freq_str: str) -> int:
     return result
 
 
+def _hex_int(text: str) -> int:
+    """Hex digits only, after the caller has removed any ``0x`` prefix.
+
+    ``int()`` also takes a sign, underscores and surrounding whitespace, so
+    "0x1_2" would be sent as 0x12 and a run would split around the "_".
+    """
+    if text[:2].lower() == '0x':
+        raise ValueError(text)
+    return parse_hex_digits(text)
+
+
 def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
     """
     Parse hex data string into list of values.
 
     Supports:
     - "0x9f" -> [0x9f]
-    - "0x9f01" -> [0x9f, 0x01] (for 8-bit) or [0x9f01] (for 16-bit or unspecified)
+    - "0x9f01" -> [0x9f, 0x01] (8-bit), [0x9f01] (16-bit or unspecified)
+    - "0x12345678" -> [0x1234, 0x5678] (16-bit), [0x12345678] (32-bit)
     - "9f 01 02" -> [0x9f, 0x01, 0x02]
     - "9f,01,02" -> [0x9f, 0x01, 0x02]
     - "0x1234 0x5678" -> [0x1234, 0x5678] (for 16-bit word size)
 
     When word_size is None (no --word-size and the net's saved word size is
-    unknown), continuous hex strings are parsed as a single value. Byte-pair
-    splitting only occurs when word_size is 8; callers pass the net's saved
-    word size when --word-size is absent.
+    unknown), continuous hex strings are parsed as a single value. With a
+    word size of 8, 16 or 32, a run is split into words of that many hex
+    digits, padded on the left; callers pass the net's saved word size when
+    --word-size is absent. A run at most one digit longer than a word that
+    does not fit in one word is refused rather than split ("0x1FF" for
+    8-bit); a longer run is split ("0x1FFF" -> [0x1F, 0xFF]).
 
     Args:
         data_str: Hex string to parse
@@ -189,7 +205,7 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
                 part = part[2:]
 
             try:
-                value = int(part, 16)
+                value = _hex_int(part)
                 if max_value is not None and value > max_value:
                     raise click.BadParameter(
                         f"Hex value '0x{part}' exceeds {word_size}-bit range "
@@ -208,13 +224,14 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
         if data_str.lower().startswith('0x'):
             data_str = data_str[2:]
 
-        # For explicit 8-bit words, split into byte pairs
-        if word_size == 8:
+        # With a word size of 8, 16 or 32 bits, split into words of that
+        # many hex digits
+        if word_size in (8, 16, 32):
             # Check if the entire value exceeds the word size before splitting.
             # e.g., 0x1FF (511) should be rejected for 8-bit word size even though
             # it pads to "01FF" and splits into valid-looking bytes [0x01, 0xFF].
             try:
-                full_value = int(data_str, 16)
+                full_value = _hex_int(data_str)
             except ValueError:
                 raise click.BadParameter(
                     f"Invalid hex value '{raw_str}'. Use hex format (e.g., '9f', '01')"
@@ -226,26 +243,16 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
                     f"(max 0x{max_value:X})"
                 )
 
-            # Pad to even length
-            if len(data_str) % 2:
-                data_str = '0' + data_str
-            pairs = [data_str[i:i+2] for i in range(0, len(data_str), 2)]
-
-            result = []
-            for pair in pairs:
-                try:
-                    value = int(pair, 16)
-                    result.append(value)
-                except ValueError:
-                    raise click.BadParameter(
-                        f"Invalid hex value '{pair}'. Use hex format (e.g., '9f', '01')"
-                    )
-            return result
+            # Pad on the left to a whole number of words
+            remainder = len(data_str) % hex_digits_per_word
+            if remainder:
+                data_str = '0' * (hex_digits_per_word - remainder) + data_str
+            return [int(data_str[i:i + hex_digits_per_word], 16)
+                    for i in range(0, len(data_str), hex_digits_per_word)]
         else:
-            # For 16/32-bit words or when word_size not specified (None),
-            # treat the whole string as one value
+            # Word size unknown: treat the whole string as one value
             try:
-                value = int(data_str, 16)
+                value = _hex_int(data_str)
                 if max_value is not None and value > max_value:
                     raise click.BadParameter(
                         f"Hex value '0x{data_str}' exceeds {word_size}-bit range "

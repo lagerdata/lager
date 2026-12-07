@@ -18,6 +18,26 @@ from ...box_storage import (
 )
 
 
+def _json_object(resp):
+    """The reply body as a dict; {} for a body that is not a JSON object.
+
+    The status code already says what happened. A body that is not JSON,
+    such as an HTML error page from a proxy in front of the box, must not
+    turn a granted lock into a traceback and exit 1.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _lock_info(data):
+    """The ``lock`` object of a refusal, or {} when it is missing or null."""
+    lock_info = data.get('lock')
+    return lock_info if isinstance(lock_info, dict) else {}
+
+
 @click.command()
 @click.option('--box', required=True, help='Name of the box to lock')
 @click.option('--user', 'lock_user', default=None, help='Username to lock as (useful when running inside Docker where the user is otherwise root)')
@@ -59,13 +79,12 @@ def lock(ctx, box, lock_user):
         return
 
     if resp.status_code == 200:
-        data = resp.json()
-        click.secho(f"Box '{display_name}' is locked by {format_lock_user(data.get('user'))}", fg='green')
+        data = _json_object(resp)
+        click.secho(f"Box '{display_name}' is locked by {format_lock_user(data.get('user') or user)}", fg='green')
     elif resp.status_code == 409:
-        data = resp.json()
-        lock_info = data.get('lock', {})
+        lock_info = _lock_info(_json_object(resp))
         click.secho(
-            f"Box '{display_name}' is already locked by {format_lock_user(lock_info.get('user'))} "
+            f"Box '{display_name}' is already locked by {format_lock_user(lock_info.get('user') or 'unknown')} "
             f"(since {lock_info.get('locked_at', 'unknown')})",
             fg='red', err=True,
         )
@@ -151,9 +170,8 @@ def unlock(ctx, box, unlock_user, force):
     if resp.status_code == 200:
         click.secho(f"Box '{display_name}' is now unlocked", fg='green')
     elif resp.status_code == 403:
-        data = resp.json()
-        lock_info = data.get('lock', {})
-        locked_by = format_lock_user(lock_info.get('user', 'unknown'))
+        lock_info = _lock_info(_json_object(resp))
+        locked_by = format_lock_user(lock_info.get('user') or 'unknown')
         click.secho(
             f"Box '{display_name}' is locked by {locked_by}. "
             f"To force unlock: lager boxes unlock --box {display_name} --force",

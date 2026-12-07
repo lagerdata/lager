@@ -376,10 +376,12 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
             exit_code = connect_func(box_url, netname, overrides, box_label=box_label, **extra)
             ctx.exit(exit_code)
             return
-        except (Exit, Abort):
+        except (Exit, Abort, click.ClickException):
             # ctx.exit() above is how this function returns. Catching it as a
             # connection error retried the whole session and then rewrote the
-            # session's exit code to 1.
+            # session's exit code to 1. A LagerError is not a connection
+            # failure either: retrying cannot fix it, and the generic message
+            # below would drop its cause and fixes.
             raise
         except Exception as e:
             last_error = e
@@ -397,7 +399,9 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
             break
 
     # All retries exhausted - show helpful error message
+    from ...exit_codes import FAILURE, TIMEOUT, UNREACHABLE
     error_str = str(last_error) if last_error else "Unknown error"
+    code = UNREACHABLE
     if "Connection refused" in error_str:
         click.secho(f"Error: Connection refused to {box_ip}:9000", fg='red', err=True)
         click.secho("Possible causes:", err=True)
@@ -409,6 +413,7 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
         click.secho(f"Error: Connection timed out to {box_ip}:9000", fg='red', err=True)
         click.secho("The box answers, but the UART service does not.", err=True)
         click.secho("Try restarting the Docker container on the box.", err=True)
+        code = TIMEOUT
     elif "No route to host" in error_str:
         click.secho(f"Error: No route to host {box_ip}", fg='red', err=True)
         click.secho("Check your network connection and VPN status.", err=True)
@@ -421,7 +426,8 @@ def _connect_uart_http(ctx, box_ip, netname, overrides, interactive, box_label=N
         # `str(last_error) != "0"` -- matching str(Exit(0)) -- to recover a
         # clean disconnect that had been captured as an error.
         click.secho(f"Error: WebSocket connection failed: {last_error}", fg='red', err=True)
-        ctx.exit(1)
+        code = FAILURE
+    ctx.exit(code)
 
 
 # ---------- CLI ----------

@@ -145,7 +145,7 @@ lager defaults delete SUBCOMMAND [OPTIONS]
 - `user` - Delete default user
 
 **Options (for all subcommands):**
-- `--yes` - Skip confirmation prompt
+- `--yes` - Skip confirmation prompt. If you answer "no" at the prompt, the default stays and the command exits with code `7`
 
 **Examples:**
 ```bash
@@ -161,7 +161,7 @@ lager defaults delete serial-port
 
 ### `delete-all`
 
-Delete all default settings. The command asks for confirmation; add `--yes` to skip it.
+Delete all default settings. The command asks for confirmation; add `--yes` to skip it. If you answer "no", no default is deleted and the command exits with code `7`.
 
 ```bash
 lager defaults delete-all [--yes]

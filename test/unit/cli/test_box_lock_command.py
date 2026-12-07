@@ -46,7 +46,14 @@ class FakeResponse:
         self._body = body or {}
 
     def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
         return self._body
+
+
+#: What ``requests`` raises for a reply that is not JSON, such as an HTML
+#: error page from a proxy in front of the box.
+NOT_JSON = ValueError('Expecting value: line 1 column 1 (char 0)')
 
 
 class LockCommandTestCase(unittest.TestCase):
@@ -126,6 +133,32 @@ class LockTests(LockCommandTestCase):
         self.assertIn('already locked', result.output)
         self.assertIn('bob', result.output)
         self.assertIn('2026-07-27T10:00:00Z', result.output)
+
+    def test_a_lock_granted_with_a_reply_that_is_not_json_exits_zero(self):
+        """The box took the lock; an unreadable body must not report a failure."""
+        with self.post(FakeResponse(200, NOT_JSON)):
+            with mock.patch.object(lock_mod, 'get_lager_user', return_value='ada'):
+                result = self.runner.invoke(lock_mod.lock, ['--box', 'bench-1'])
+        self.assertIsNone(result.exception)
+        self.assertEqual(result.exit_code, 0)
+        self.assertIn("Box 'bench-1' is locked by ada", result.output)
+
+    def test_a_conflict_with_a_reply_that_is_not_json_exits_one(self):
+        with self.post(FakeResponse(409, NOT_JSON)):
+            with mock.patch.object(lock_mod, 'get_lager_user', return_value='ada'):
+                result = self.runner.invoke(lock_mod.lock, ['--box', 'bench-1'])
+        self.assertNotIsInstance(result.exception, ValueError)
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('already locked', result.output)
+        self.assertIn('locked by unknown', result.output)
+
+    def test_a_conflict_with_a_null_lock_exits_one(self):
+        with self.post(FakeResponse(409, {'error': 'locked', 'lock': None})):
+            with mock.patch.object(lock_mod, 'get_lager_user', return_value='ada'):
+                result = self.runner.invoke(lock_mod.lock, ['--box', 'bench-1'])
+        self.assertNotIsInstance(result.exception, AttributeError)
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('already locked', result.output)
 
     def test_unexpected_status_exits_nonzero(self):
         with self.post(FakeResponse(500)):
@@ -210,6 +243,17 @@ class UnlockTests(LockCommandTestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn('bob', result.output)
         self.assertIn('--force', result.output)
+
+    def test_forbidden_with_a_reply_that_is_not_json_suggests_force(self):
+        for body in (NOT_JSON, {'lock': None}):
+            with self.subTest(body=body):
+                with self.post(FakeResponse(403, body)):
+                    with mock.patch.object(lock_mod, 'get_lager_user', return_value='ada'):
+                        result = self.runner.invoke(lock_mod.unlock, ['--box', 'bench-1'])
+                self.assertIsInstance(result.exception, SystemExit)
+                self.assertEqual(result.exit_code, 1)
+                self.assertIn('locked by unknown', result.output)
+                self.assertIn('--force', result.output)
 
     def test_unexpected_status_exits_nonzero(self):
         with self.post(FakeResponse(500)):

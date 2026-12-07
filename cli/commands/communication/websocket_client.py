@@ -533,9 +533,12 @@ class UARTWebSocketClient:
                     from ...errors import connection_error
                     from urllib.parse import urlparse
                     host = urlparse(self.box_url).hostname or self.box_url
-                    connection_error(e, host=host).show()
+                    err = connection_error(e, host=host)
+                    err.show()
                     self.failure_shown = True
-                    return 1
+                    # 4 for an unreachable box, 5 for a timeout, as for
+                    # every other command that cannot reach the box.
+                    return err.exit_code
 
             # Start UART session
             self.sio.emit('start_uart', {
@@ -595,6 +598,10 @@ class UARTWebSocketClient:
         except KeyboardInterrupt:
             click.secho('\n\033[31mDisconnected\033[0m', err=True)
             return 0
+        except click.ClickException:
+            # An actionable LagerError (e.g. no termios in _setup_terminal):
+            # let Click show it whole, with its cause and fixes.
+            raise
         except Exception as e:
             if self.capture:
                 self.failure = (str(e), [])

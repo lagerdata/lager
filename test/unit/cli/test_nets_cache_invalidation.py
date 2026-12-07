@@ -18,6 +18,7 @@ net. The box is the in-memory :9000 fake; the cache is the real
 """
 
 import base64
+import json
 import importlib
 import os
 import sys
@@ -142,3 +143,37 @@ class TestForgettingIsBestEffort:
         monkeypatch.setattr(cache_mod, "get_net_cache", lambda: Broken())
         result = _run(["remove-script", "debug1"])
         assert result.exit_code == 0, result.output
+
+
+class TestAnUnusableCacheIsAMiss:
+    """The cache is an optimization: a cache file or folder that lager cannot
+    use must read as an empty cache, not stop `lager debug` (or, at import,
+    every lager command)."""
+
+    def _cache_at(self, path):
+        class TempCache(cache_mod.DebugNetCache):
+            CACHE_FILE = path
+        return TempCache
+
+    def test_a_cache_folder_that_cannot_be_made_is_not_fatal(self, tmp_path):
+        blocker = tmp_path / "not-a-folder"
+        blocker.write_text("")
+        c = self._cache_at(blocker / "debug_net_cache.json")()
+        assert c.get(BOX, "debug1") is None
+        c.set(BOX, "debug1", dict(NET))     # the save fails quietly
+
+    @pytest.mark.parametrize("content", [b"[]", b"null", b"42", b"\xff\xfe\x00"])
+    def test_a_cache_file_that_is_not_a_json_object_is_empty(self, tmp_path, content):
+        path = tmp_path / "debug_net_cache.json"
+        path.write_bytes(content)
+        c = self._cache_at(path)()
+        assert c.get(BOX, "debug1") is None
+        c.set(BOX, "debug1", dict(NET))
+        assert c.get(BOX, "debug1") == NET
+
+    @pytest.mark.parametrize("entry", [[], "x", 7, {"timestamp": "soon", "net_config": NET}])
+    def test_a_malformed_entry_is_a_miss(self, tmp_path, entry):
+        path = tmp_path / "debug_net_cache.json"
+        path.write_text(json.dumps({f"{BOX}:debug1": entry}))
+        c = self._cache_at(path)()
+        assert c.get(BOX, "debug1") is None

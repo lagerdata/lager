@@ -16,7 +16,7 @@ from ...output import json_flag_default
 
 from ...context import get_default_net
 from ...core.net_group import NetCommand
-from ...core.param_types import FINITE_FLOAT, FiniteFloatRange
+from ...core.param_types import FiniteFloatRange
 from ...core.net_helpers import (
     resolve_box,
     resolve_box_locked,
@@ -46,9 +46,9 @@ def _level_label(value: int) -> str:
 )
 @click.option("--timeout", type=FiniteFloatRange(min=0), default=None,
               help="Timeout in seconds for --wait-for")
-@click.option("--scan-rate", type=int, default=None, help="LabJack streaming sample rate in Hz (advanced)")
-@click.option("--scans-per-read", type=int, default=None, help="LabJack scans per read batch (advanced)")
-@click.option("--poll-interval", type=FINITE_FLOAT, default=None, help="Poll interval in seconds for non-streaming drivers (advanced)")
+@click.option("--scan-rate", type=click.IntRange(min=1), default=None, help="LabJack streaming sample rate in Hz (advanced)")
+@click.option("--scans-per-read", type=click.IntRange(min=1), default=None, help="LabJack scans per read batch (advanced)")
+@click.option("--poll-interval", type=FiniteFloatRange(min=0), default=None, help="Poll interval in seconds for non-streaming drivers (advanced)")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Emit a machine-readable JSON object instead of formatted text")
 @click.argument("netname", required=False, metavar="[NET_NAME]")

@@ -7,7 +7,7 @@
     Default settings management commands
 """
 import click
-from ...output import json_flag_default
+from ...output import confirm, json_flag_default
 from texttable import Texttable
 from ...config import read_config_file, write_config_file
 from ...core.group_usage import LagerGroup
@@ -220,9 +220,8 @@ def delete_box_default(yes):
         click.echo(f"  box: {value}")
         click.echo()
 
-        if not click.confirm("Delete this default?", default=False):
-            click.echo("Cancelled. Default not deleted.")
-            return
+        confirm("Delete this default?", default=False,
+                declined_message="Cancelled. Default not deleted.")
 
     # Remove the gateway_id option
     config.remove_option('LAGER', 'gateway_id')
@@ -253,9 +252,8 @@ def serial_port(yes):
         click.echo(f"  serial-port: {value}")
         click.echo()
 
-        if not click.confirm("Delete this default?", default=False):
-            click.echo("Cancelled. Default not deleted.")
-            return
+        confirm("Delete this default?", default=False,
+                declined_message="Cancelled. Default not deleted.")
 
     # Remove the serial_device option
     config.remove_option('LAGER', 'serial_device')
@@ -281,9 +279,8 @@ def delete_user_default(yes):
         click.echo(f"  user: {value}")
         click.echo()
 
-        if not click.confirm("Delete this default?", default=False):
-            click.echo("Cancelled. Default not deleted.")
-            return
+        confirm("Delete this default?", default=False,
+                declined_message="Cancelled. Default not deleted.")
 
     config.remove_option('LAGER', 'user')
     write_config_file(config)
@@ -309,9 +306,8 @@ def _create_net_delete_command(net_type, config_key, display_name):
             click.echo(f"  {net_type}: {value}")
             click.echo()
 
-            if not click.confirm("Delete this default?", default=False):
-                click.echo("Cancelled. Default not deleted.")
-                return
+            confirm("Delete this default?", default=False,
+                    declined_message="Cancelled. Default not deleted.")
 
         config.remove_option('LAGER', config_key)
         write_config_file(config)
@@ -367,9 +363,8 @@ def delete_all(yes):
     click.echo()
 
     # Ask for confirmation unless --yes flag is provided (default is No)
-    if not yes and not click.confirm("Are you sure you want to delete ALL defaults?", default=False):
-        click.echo("Cancelled. No defaults were deleted.")
-        return
+    confirm("Are you sure you want to delete ALL defaults?", yes=yes, default=False,
+            declined_message="Cancelled. No defaults were deleted.")
 
     # Remove all options from LAGER section
     config.remove_section('LAGER')

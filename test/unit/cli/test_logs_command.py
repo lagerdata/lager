@@ -45,11 +45,12 @@ class FakeRunner:
         return self.answers[min(len(self.calls), len(self.answers)) - 1]
 
 
-def _logs(argv, runner, boxes=BOXES):
+def _logs(argv, runner, boxes=BOXES, input=None):
     with mock.patch.object(logs_mod, "list_boxes", return_value=boxes), \
             mock.patch.object(logs_mod, "default_ssh_runner", runner), \
             mock.patch.object(logs_mod, "resolve_box_user", return_value="benchuser"):
-        return CliRunner().invoke(logs_mod.logs, argv, obj=types.SimpleNamespace())
+        return CliRunner().invoke(logs_mod.logs, argv, obj=types.SimpleNamespace(),
+                                     input=input)
 
 
 def test_no_command_names_a_login_user_itself():
@@ -90,6 +91,14 @@ def test_size_with_no_box_checks_every_saved_box():
     result = _logs(["size"], runner, boxes)
     assert result.exit_code == 0, result.output
     assert sorted(ip for ip, _, _ in runner.calls) == ["192.0.2.7", "192.0.2.8"]
+
+
+def test_clean_declined_exits_declined_and_runs_nothing():
+    # A "no" at the prompt exits DECLINED (7), not 1 as a failure would.
+    runner = FakeRunner()
+    result = _logs(["clean", "--box", "bench-a"], runner, input="n\n")
+    assert result.exit_code == 7, result.output
+    assert runner.calls == []
 
 
 def test_an_auth_failure_names_the_saved_user():

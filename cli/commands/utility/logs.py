@@ -62,8 +62,9 @@ def clean(ctx, box, older_than, yes):
 
     ip = _saved_box_ip(ctx, box)
 
-    if not yes:
-        click.confirm(f"Clean logs older than {older_than} day(s) on {box} ({ip})?", abort=True)
+    from ...output import confirm
+    confirm(f"Clean logs older than {older_than} day(s) on {box} ({ip})?",
+            yes=yes, declined_message='Aborted!')
 
     # Remove logs modified more than N x 24 hours ago. `-mtime +N` would count
     # whole days only, so `--older-than 1` would keep anything under 48 hours.
