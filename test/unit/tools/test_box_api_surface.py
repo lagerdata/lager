@@ -271,3 +271,74 @@ def test_cli_writes_a_report_only_when_the_surface_changed(box, tmp_path, capsys
 def test_cli_refuses_a_directory_that_is_not_a_lager_checkout(tmp_path):
     with pytest.raises(SystemExit):
         bas.main(["extract", str(tmp_path)])
+
+
+def test_extract_reads_method_shortcut_decorators(tmp_path):
+    """Flask's `@bp.post(path)` registers a route just as `@bp.route(path,
+    methods=["POST"])` does; the extractor must not drop it."""
+    write(tmp_path, "box/lager/http_handlers/net_command.py", "ROLE_ACTIONS = {}\n")
+    write(tmp_path, "box/lager/http_handlers/radio.py", '''
+        def register(bp):
+            @bp.post("/radio/command")
+            def radio_command_http():
+                if action == "scan":
+                    pass
+
+            @bp.get("/radio/state")
+            def radio_state():
+                pass
+
+            @bp.delete("/radio/<name>")
+            def radio_forget(name):
+                pass
+    ''')
+    s = bas.extract(tmp_path)
+    assert s["routes"] == ["DELETE /radio/<name>", "GET /radio/state",
+                           "POST /radio/command"]
+    assert s["route_actions"] == {"POST /radio/command": ["scan"]}
+
+
+def test_extract_reads_async_route_handlers(tmp_path):
+    write(tmp_path, "box/lager/http_handlers/net_command.py", "ROLE_ACTIONS = {}\n")
+    write(tmp_path, "box/lager/http_handlers/radio.py", '''
+        async def _run(body):
+            action = body.get("action")
+            if action == "scan":
+                pass
+
+        def register(app):
+            @app.route("/radio/command", methods=["POST"])
+            async def radio_command_http():
+                return await _run(request.get_json())
+    ''')
+    s = bas.extract(tmp_path)
+    assert s["routes"] == ["POST /radio/command"]
+    assert s["route_actions"] == {"POST /radio/command": ["scan"]}
+
+
+def test_extract_reads_methods_named_by_a_module_table(tmp_path):
+    write(tmp_path, "box/lager/http_handlers/net_command.py", "ROLE_ACTIONS = {}\n")
+    write(tmp_path, "box/lager/http_handlers/radio.py", '''
+        _METHODS = ["GET", "POST"]
+
+        def register(app):
+            @app.route("/radio/state", methods=_METHODS)
+            def radio_state():
+                pass
+    ''')
+    assert bas.extract(tmp_path)["routes"] == ["GET /radio/state", "POST /radio/state"]
+
+
+def test_extract_keeps_a_route_whose_methods_table_it_cannot_resolve(tmp_path):
+    """A `methods=` name imported from elsewhere cannot be read here. The
+    route must still appear, under the table's name, not vanish."""
+    write(tmp_path, "box/lager/http_handlers/net_command.py", "ROLE_ACTIONS = {}\n")
+    write(tmp_path, "box/lager/http_handlers/radio.py", '''
+        from .shared import RADIO_METHODS
+
+        def register(app):
+            @app.route("/radio/state", methods=RADIO_METHODS)
+            def radio_state():
+                pass
+    ''')
+    assert bas.extract(tmp_path)["routes"] == ["RADIO_METHODS /radio/state"]

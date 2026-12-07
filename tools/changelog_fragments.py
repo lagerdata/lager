@@ -106,14 +106,23 @@ def unreleased_entries(lines: list[str]) -> list[str]:
     start, end = unreleased_span(lines)
     found, in_comment = [], False
     for ln in lines[start + 1:end]:
-        s = ln.strip()
-        if in_comment:
-            in_comment = '-->' not in s
-            continue
-        if s.startswith('<!--'):
-            in_comment = '-->' not in s
-            continue
-        if s:
+        # Text outside the comment markers renders, wherever it sits on the
+        # line: before `<!--`, or after a `-->` that closes the comment.
+        rest, visible = ln, ''
+        while rest:
+            if in_comment:
+                close = rest.find('-->')
+                if close < 0:
+                    break
+                rest, in_comment = rest[close + 3:], False
+            else:
+                opening = rest.find('<!--')
+                if opening < 0:
+                    visible += rest
+                    break
+                visible += rest[:opening]
+                rest, in_comment = rest[opening + 4:], True
+        if visible.strip():
             found.append(ln)
     return found
 

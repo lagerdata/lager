@@ -118,6 +118,13 @@ class TestSummaryParsing:
         ('1547 passed, 7 skipped in 54.55s', counts(1547, skipped=7)),
         ('105 passed in 3.20s', counts(105)),
         ('79 passed, 4 skipped, 2 warnings in 5.00s', counts(79, skipped=4)),
+        # Nothing passed: pytest's summary then leads with the skip or xfail
+        # count, and a suite that ran cleanly must not read as unparseable.
+        ('4 skipped in 0.10s', counts(0, skipped=4)),
+        ('2 xfailed in 0.10s', counts(0, xfailed=2)),
+        ('3 skipped, 1 xfailed in 0.10s', counts(0, skipped=3, xfailed=1)),
+        ('1 xpassed in 0.10s', counts(0)),
+        ('5 deselected in 0.10s', counts(0)),
     ])
     def test_summary_lines_parse(self, monkeypatch, summary, expected):
         class Result:

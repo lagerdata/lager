@@ -196,6 +196,63 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                 except Exception:
                     ctx.exit(1)
             """, True),
+        'raise_abort_class_not_called': ("""
+            import click
+            def f(ctx):
+                try:
+                    raise click.Abort
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'runtime_error': ("""
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except RuntimeError:
+                    ctx.exit(1)
+            """, True),
+        'ctx_abort': ("""
+            def f(ctx):
+                try:
+                    ctx.abort()
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'raise_exit_class_bare_name': ("""
+            from click.exceptions import Exit
+            def f(ctx):
+                try:
+                    raise Exit
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'runtime_error_in_a_tuple': ("""
+            def f(ctx):
+                try:
+                    raise Abort()
+                except (ValueError, RuntimeError):
+                    ctx.exit(1)
+            """, True),
+        'exit_reraised_but_abort_raised': ("""
+            import click
+            def f(ctx):
+                try:
+                    raise click.Abort()
+                except click.exceptions.Exit:
+                    raise
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'exit_reraised_for_ctx_exit': ("""
+            import click
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except click.exceptions.Exit:
+                    raise
+                except Exception:
+                    ctx.exit(1)
+            """, False),
         'exception_in_a_tuple': ("""
             def f(ctx):
                 try:

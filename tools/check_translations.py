@@ -218,7 +218,10 @@ def relink(lang: str) -> int:
 # block holds the same command, and `## heading` opens the same section. Count
 # those and leave the words alone. If English has 22 bullets and the
 # translation has 19, three bullets of content are gone.
-FENCE = re.compile(r'^\s{0,3}(`{3,}|~{3,})')
+# Any indent, not CommonMark's top-level 0-3: a fence inside a list item is
+# indented to the item's content ("1.  " puts it at four spaces), and a page's
+# numbered steps carry their code blocks that way.
+FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 HEADING = re.compile(r'^#{2,6}\s+\S')
 BULLET = re.compile(r'^\s*[-*+]\s+\S')
 NUMBERED = re.compile(r'^\s*\d{1,9}[.)]\s+\S')

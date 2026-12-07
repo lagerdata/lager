@@ -100,8 +100,17 @@ def main() -> int:
     if not wanted:
         print("error: --pages selected no pages", file=sys.stderr)
         return 1
+    if args.dpi < 1:
+        print(f"error: --dpi must be a positive integer, got {args.dpi}", file=sys.stderr)
+        return 1
 
-    doc = fitz.open(args.pdf)
+    # pymupdf raises a RuntimeError subclass for an empty, corrupt or
+    # non-PDF file; report it like every other bad input, not as a traceback.
+    try:
+        doc = fitz.open(args.pdf)
+    except RuntimeError as exc:
+        print(f"error: cannot open {args.pdf} as a PDF: {exc}", file=sys.stderr)
+        return 1
     try:
         out_of_range = [p for p in wanted if p > doc.page_count]
         if out_of_range:

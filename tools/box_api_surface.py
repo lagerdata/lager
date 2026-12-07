@@ -109,8 +109,14 @@ def _module_tables(tree: ast.Module) -> Dict[str, Set[str]]:
     return tables
 
 
+_FUNCTION_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+# Flask's method shortcuts: `@bp.post(path)` is `@bp.route(path, methods=["POST"])`.
+_ROUTE_SHORTCUTS = ("get", "post", "put", "delete", "patch")
+
+
 def _module_functions(tree: ast.Module) -> Dict[str, ast.FunctionDef]:
-    return {s.name: s for s in tree.body if isinstance(s, ast.FunctionDef)}
+    return {s.name: s for s in tree.body if isinstance(s, _FUNCTION_DEFS)}
 
 
 def _reads_action_key(node: ast.AST) -> bool:
@@ -180,7 +186,8 @@ def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
 
 
 def _route_decorations(
-        func: ast.FunctionDef) -> Iterator[Tuple[str, str, Union[List[str], str]]]:
+        func: ast.FunctionDef, tables: Optional[Dict[str, Set[str]]] = None,
+) -> Iterator[Tuple[str, str, Union[List[str], str]]]:
     """(kind, path_or_event, methods_or_namespace) for each route decorator."""
     for dec in func.decorator_list:
         if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)):
@@ -190,8 +197,18 @@ def _route_decorations(
             continue
         kwargs = {k.arg: k.value for k in dec.keywords if k.arg}
         if dec.func.attr == "route":
-            methods = sorted(_strings(kwargs["methods"])) if "methods" in kwargs else ["GET"]
+            if "methods" not in kwargs:
+                methods = ["GET"]
+            elif isinstance(kwargs["methods"], ast.Name):
+                name = kwargs["methods"].id
+                # A table this module does not define stays visible by name,
+                # so the route is never dropped from the surface.
+                methods = sorted((tables or {}).get(name, set())) or [name]
+            else:
+                methods = sorted(_strings(kwargs["methods"]))
             yield "route", first, methods
+        elif dec.func.attr in _ROUTE_SHORTCUTS and first.startswith("/"):
+            yield "route", first, [dec.func.attr.upper()]
         elif dec.func.attr == "on" and "namespace" in kwargs:
             namespace = _const_str(kwargs["namespace"])
             if namespace is not None:
@@ -217,9 +234,9 @@ def _routes_and_events(root: Path):
         tables = _module_tables(tree)
         functions = _module_functions(tree)
         for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
+            if not isinstance(node, _FUNCTION_DEFS):
                 continue
-            for kind, name, extra in _route_decorations(node):
+            for kind, name, extra in _route_decorations(node, tables):
                 if isinstance(extra, str):
                     socketio.setdefault(extra, set()).add(name)
                     continue

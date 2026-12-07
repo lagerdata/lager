@@ -1,7 +1,7 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the --reflow mode of tools/check_translations.py."""
+"""Unit tests for the --reflow and --completeness modes of tools/check_translations.py."""
 
 import importlib.util
 from pathlib import Path
@@ -46,3 +46,46 @@ def test_reflow_keeps_a_two_space_hard_break(tmp_path, monkeypatch):
     page.write_text("第一行  \n第二行\n")
     assert mod.reflow("zh") == 0
     assert page.read_text() == "第一行  \n第二行\n"
+
+
+# A fence inside a numbered list item is indented to the item's content, four
+# spaces after "1.  ". CommonMark reads it as a fence; the structure counters
+# must too, or a dropped list-item code block goes unreported and the lines
+# inside it are counted as page structure.
+_LIST_ITEM_FENCE = (
+    "1.  **Save the config.**\n"
+    "\n"
+    "    ```yaml\n"
+    "    nets:\n"
+    "      - name: VDD\n"
+    "      - name: GND\n"
+    "    ```\n"
+    "\n"
+    "2.  **Run it.**\n"
+)
+
+
+def test_structure_counts_a_fence_indented_inside_a_list_item(tmp_path, monkeypatch):
+    mod = _load(tmp_path, monkeypatch)
+    page = tmp_path / "page.mdx"
+    page.write_text(_LIST_ITEM_FENCE)
+    counts, unbalanced = mod.structure(page)
+    assert not unbalanced
+    assert counts["code fences"] == 1
+    assert counts["numbered items"] == 2
+    # The YAML list is code, not two bullets of page content.
+    assert counts["bullets"] == 0
+
+
+def test_completeness_reports_a_dropped_list_item_code_block(tmp_path, monkeypatch):
+    mod = _load(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "DOCS", tmp_path)
+    (tmp_path / "page.mdx").write_text(_LIST_ITEM_FENCE)
+    (tmp_path / "zh" / "page.mdx").write_text(
+        "1.  **保存配置。**\n"
+        "\n"
+        "2.  **运行。**\n"
+    )
+    failures = mod.completeness()
+    assert len(failures) == 1
+    assert "code fences: en 1 vs zh 0" in failures[0]

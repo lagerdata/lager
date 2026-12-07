@@ -274,7 +274,10 @@ def nav_pages():
 # example is not caught here. `--check-jlink` was in a table and would be; a
 # stray `--hexfile` in a REPL transcript would not. Examples need a human, or
 # a future check that executes them.
-_DECLARATION = re.compile(r'^\s*(?:\|\s*|[-*]\s+)`(--[a-zA-Z0-9][a-zA-Z0-9-]*)')
+#
+# The first spelling may be the short one (`-i` / `--interactive`,
+# `-d, --duration FLOAT`): those rows declare the long flag just the same.
+_DECLARATION = re.compile(r'^\s*(?:\|\s*|[-*]\s+)`(--?[a-zA-Z0-9][a-zA-Z0-9-]*)')
 
 
 def lager_flags_in(path: Path) -> set[str]:
@@ -369,8 +372,17 @@ def main() -> int:
                                     f'and again in {changelog.relative_to(REPO)}')
                 first_seen.setdefault(version, changelog)
         versions = set(first_seen)
-        noted = {p.stem.lstrip('v') for p in (SOURCE / 'release-notes').glob('*.mdx')
-                 if not p.name.startswith('_')}
+        noted = set()
+        for p in sorted((SOURCE / 'release-notes').glob('*.mdx')):
+            if p.name.startswith('_'):
+                continue
+            # The version sorts below parse each part as an int, so a page not
+            # named vX.Y.Z is a finding here, not a traceback there.
+            if not re.fullmatch(r'v?\d+\.\d+\.\d+', p.stem):
+                failures.append(f'notes: release-notes page {p.name} is not named '
+                                f'vX.Y.Z, so no CHANGELOG version can match it')
+                continue
+            noted.add(p.stem.lstrip('v'))
         gaps = sorted(versions - noted - NOTES_EXEMPT,
                       key=lambda v: tuple(int(x) for x in v.split('.')))
         for version in gaps:

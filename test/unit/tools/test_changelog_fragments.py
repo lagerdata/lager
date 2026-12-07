@@ -113,6 +113,28 @@ class TestCheck:
             '## [1.0.0]', '<!-- note -->\n- Written in the old place.\n\n## [1.0.0]'))
         assert tool.main(['--check']) == 1
 
+    def test_an_entry_after_a_comment_on_the_same_line_fails(self, repo):
+        """Text after `-->` renders in CHANGELOG.md; it is not comment."""
+        repo.changelog.write_text(EMPTY.replace(
+            'More comment. -->', 'More comment. --> - Written in the old place.'))
+        assert tool.main(['--check']) == 1
+
+    def test_an_entry_after_a_one_line_comment_on_its_line_fails(self, repo):
+        repo.changelog.write_text(EMPTY.replace(
+            '## [1.0.0]', '<!-- note --> - Written in the old place.\n\n## [1.0.0]'))
+        assert tool.main(['--check']) == 1
+
+    def test_a_comment_opened_after_text_is_still_a_comment(self, repo):
+        """Only the visible text before `<!--` is an entry, not the comment
+        lines that follow it."""
+        lines = EMPTY.splitlines()
+        start = lines.index('## [Unreleased]')
+        body = lines[start + 1:lines.index('## [1.0.0] - 2026-01-01')]
+        assert tool.unreleased_entries(
+            ['## [Unreleased]', '- Stray <!-- open', 'still comment -->', '## [1]']
+        ) == ['- Stray <!-- open']
+        assert tool.unreleased_entries(['## [Unreleased]', *body, '## [1]']) == []
+
     def test_an_entry_written_into_unreleased_fails(self, repo):
         repo.changelog.write_text(EMPTY.replace(
             '## [1.0.0]', '### Fixed\n\n- Written in the old place.\n\n## [1.0.0]'))
