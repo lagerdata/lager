@@ -9,6 +9,7 @@ Provides endpoints to list, update, delete, and query live state of saved nets.
 import contextlib
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -1395,9 +1396,17 @@ def _validate_safety_limits(payload):
         # True would otherwise sail through as 1.0 V.
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None, '%s must be a number' % key
-        if value <= 0:
+        # NaN compares false against every setpoint, so a NaN ceiling would
+        # leave the net unrestricted while it reads as limited.
+        try:
+            ceiling = float(value)
+        except OverflowError:
+            ceiling = math.inf
+        if not math.isfinite(ceiling):
+            return None, '%s must be a finite number' % key
+        if ceiling <= 0:
             return None, '%s must be greater than zero' % key
-        limits[key] = float(value)
+        limits[key] = ceiling
 
     return limits, None
 

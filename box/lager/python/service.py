@@ -296,7 +296,11 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             logger.warning(f"multipart/form-data with no boundary: {content_type}")
             return {}
 
-        content_length = int(self.headers.get('Content-Length', '0') or 0)
+        try:
+            content_length = self._content_length()
+        except ValueError:
+            logger.warning("multipart request with an invalid Content-Length")
+            return {}
         logger.info(f"Parsing multipart request: type={content_type}, length={content_length}")
 
         # Read exactly Content-Length. NOT self.rfile.read() with no argument:
@@ -636,9 +640,9 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             path = parsed.path
             if path.startswith('/nets/'):
                 name = unquote(path[len('/nets/'):])
-                content_length = int(self.headers.get('Content-Length', 0))
-                body = self.rfile.read(content_length)
-                data = json.loads(body)
+                data, error = self._json_object_body(empty_ok=False)
+                if error:
+                    return
                 if not data.get('name') or not data.get('role') or not data.get('instrument'):
                     self.send_error_response(400, 'name, role, and instrument are required')
                     return
@@ -725,9 +729,21 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
     LOCK_FILE = _lock_state.LOCK_FILE
     del _lock_state
 
+    def _content_length(self):
+        """The Content-Length header as a non-negative int.
+
+        Raises ValueError for a value that is not an integer or is negative:
+        a negative length would make ``rfile.read()`` wait for the client to
+        close the connection.
+        """
+        length = int(self.headers.get('Content-Length', '0') or 0)
+        if length < 0:
+            raise ValueError('negative Content-Length')
+        return length
+
     def _read_json_body(self):
         """Read and parse JSON from request body."""
-        content_length = int(self.headers.get('Content-Length', 0))
+        content_length = self._content_length()
         if content_length == 0:
             return {}
         body = self.rfile.read(content_length)
@@ -757,7 +773,7 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
         (lager.http_handlers.request_body).
         """
         try:
-            if not empty_ok and int(self.headers.get('Content-Length', 0)) == 0:
+            if not empty_ok and self._content_length() == 0:
                 raise ValueError('empty body')
             data = self._read_json_body()
         except ValueError:
@@ -814,7 +830,7 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             return
         code, body = lock_state.release(
             user=data.get('user'),
-            force=bool(data.get('force', False)),
+            force=data.get('force', False),
         )
         self.send_json_response(code, body)
 

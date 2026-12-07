@@ -153,6 +153,14 @@ class ValidationTests(unittest.TestCase):
             self.assertIsNone(limits, bad)
             self.assertIn('greater than zero', error)
 
+    def test_non_finite_ceiling_is_refused(self):
+        """A NaN ceiling compares false against every setpoint, so storing
+        one would leave the net unrestricted while it looks limited."""
+        for bad in (float('nan'), float('inf'), 10 ** 400):
+            limits, error = nets_handler._validate_safety_limits({"max_voltage": bad})
+            self.assertIsNone(limits, bad)
+            self.assertIn('finite', error)
+
     def test_allow_destructive_must_be_boolean(self):
         limits, error = nets_handler._validate_safety_limits({"allow_destructive": "no"})
         self.assertIsNone(limits)

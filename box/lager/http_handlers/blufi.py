@@ -30,6 +30,7 @@ from flask import Flask, jsonify
 
 from lager.http_handlers.ble import (
     BleSessionConflict,
+    _timeout,
     bluez_unavailable_hint,
     bt_adapter_lock,
     require_no_ble_session,
@@ -82,7 +83,7 @@ def _connect_and_secure(params):
     device_name = params.get("device_name")
     if not device_name:
         raise ValueError("device_name is required")
-    timeout = float(params.get("timeout") or 20.0)
+    timeout = _timeout(params, 20.0)
 
     client = BlufiClient()
     try:
@@ -151,7 +152,7 @@ async def _scan_async(timeout):
 
 
 def _scan(params):
-    timeout = float(params.get("timeout") or 10.0)
+    timeout = _timeout(params, 10.0)
     name_contains = params.get("name_contains")
 
     devices = run_bleak(_scan_async(timeout), timeout + 20.0)
@@ -232,7 +233,7 @@ def _provision(params):
 
 
 def _wifi_scan(params):
-    scan_timeout = float(params.get("scan_timeout") or 15.0)
+    scan_timeout = _timeout(params, 15.0, "scan_timeout")
 
     client = _connect_and_secure(params)
     try:

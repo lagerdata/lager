@@ -267,6 +267,7 @@ def test_failed_job_with_packets_saves_them_and_fails(lager, sniffer_box, tmp_pa
     (["-d", "0.5"], "between 1 and 86400"),
     (["-d", "86401"], "between 1 and 86400"),
     (["--follow", "AA:BB:CC"], "not an address"),
+    (["--follow", "AA:BB:CC:DD:EE:FF\n"], "not an address"),
     (["--follow", "AA:BB:CC:DD:EE:FF", "--follow-by-name", "dut"], "cannot be combined"),
     (["--rssi-cut-off", "-5"], "between -255 and -10"),
     (["--public"], "apply only to --follow"),

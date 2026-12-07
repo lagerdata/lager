@@ -120,6 +120,17 @@ class TestParseManifest(unittest.TestCase):
         with self.assertRaises(m.ManifestError):
             m.parse_manifest(bad)
 
+    def test_bound_too_large_for_a_float_is_a_manifest_error(self):
+        # JSON allows an integer of any length. One past the float range used
+        # to raise OverflowError out of math.isfinite, which the install route
+        # answers with a 500 instead of naming the bad bound.
+        huge = 10 ** 400
+        for bound in ('min', 'max'):
+            with self.subTest(bound=bound):
+                bad = _with(actions={'go': {'args': {'n': {'type': 'float', bound: huge}}}})
+                with self.assertRaisesRegex(m.ManifestError, 'must be a number'):
+                    m.parse_manifest(bad)
+
     def test_default_is_checked_against_its_spec(self):
         bad = _with(actions={'go': {'args': {'n': {'type': 'int', 'max': 3, 'default': 9}}}})
         with self.assertRaisesRegex(m.ManifestError, 'at most'):
@@ -188,6 +199,9 @@ class TestCoerce(unittest.TestCase):
             {'seconds': 1, 'fast': 'maybe'},
             {'seconds': 1, 'mode': 'c'},
             {'seconds': float('inf')},
+            # An integer past the float range: float() raises OverflowError,
+            # which /net/command does not map to 400.
+            {'seconds': 10 ** 400},
         ]
         for raw in cases:
             with self.subTest(raw=raw):

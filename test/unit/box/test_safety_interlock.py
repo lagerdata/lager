@@ -172,6 +172,23 @@ class SafetyCheckTests(unittest.TestCase):
                 safety.check('vbat', 'voltage', [], {'value': 3.7, 'ocp': 9.0})
         self.assertEqual(ctx.exception.limit_kind, 'max_current')
 
+    def test_nan_setpoint_is_refused(self):
+        """NaN compares false against any ceiling, so a plain ``>`` check
+        lets it through to the instrument. A non-finite setpoint is never
+        within a ceiling."""
+        for value in (float('nan'), 'nan', float('-nan')):
+            with self.subTest(value=value):
+                with _use_nets(VBAT):
+                    with self.assertRaises(safety.SafetyViolation) as ctx:
+                        safety.check('vbat', 'voltage', [], {'value': value})
+                self.assertEqual(ctx.exception.limit_kind, 'max_voltage')
+
+    def test_nan_inline_trip_is_refused(self):
+        with _use_nets(VBAT):
+            with self.assertRaises(safety.SafetyViolation) as ctx:
+                safety.check('vbat', 'voltage', [], {'value': 3.7, 'ovp': float('nan')})
+        self.assertEqual(ctx.exception.limit_kind, 'max_voltage')
+
     def test_inline_trips_within_limits_pass(self):
         with _use_nets(VBAT):
             safety.check('vbat', 'voltage', [], {'value': 3.7, 'ovp': 4.2, 'ocp': 1.0})

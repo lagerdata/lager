@@ -170,7 +170,7 @@ def _check_duration(duration: float) -> None:
 
 
 def _check_address(address: str | None, option: str) -> None:
-    if address is not None and not _ADDRESS_RE.match(address):
+    if address is not None and not _ADDRESS_RE.fullmatch(address):
         raise click.BadParameter(f"'{address}' is not an address like AA:BB:CC:DD:EE:FF",
                                  param_hint=option)
 

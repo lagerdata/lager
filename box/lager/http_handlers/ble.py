@@ -647,9 +647,7 @@ async def _session_notify_poll_async(session, char_filter, max_messages, wait):
 
 def scan(params):
     require_no_ble_session()
-    timeout = float(params.get("timeout") or 5.0)
-    if not 0.1 <= timeout <= 300.0:
-        raise ValueError("timeout must be between 0.1 and 300 seconds")
+    timeout = _timeout(params, 5.0)
     name_contains = params.get("name_contains")
     name_exact = params.get("name_exact")
 
@@ -669,7 +667,7 @@ def scan(params):
 
 def _require_address(params):
     address = params.get("address") or ""
-    if not _BLE_ADDRESS_RE.match(address):
+    if not isinstance(address, str) or not _BLE_ADDRESS_RE.fullmatch(address):
         raise ValueError("Invalid BLE address format. Use XX:XX:XX:XX:XX:XX")
     return address
 
@@ -677,7 +675,7 @@ def _require_address(params):
 def info(params):
     require_no_ble_session()
     address = _require_address(params)
-    timeout = float(params.get("timeout") or 10.0)
+    timeout = _timeout(params, 10.0)
     result = run_bleak(_device_info_async(address, timeout), timeout + 20.0)
     return {
         "message": "Connected to %s: %d service(s)"
@@ -723,10 +721,10 @@ def _number(params, key, default):
     return default if value is None else float(value)
 
 
-def _timeout(params, default):
-    timeout = _number(params, "timeout", default)
+def _timeout(params, default, key="timeout"):
+    timeout = _number(params, key, default)
     if not 0.1 <= timeout <= 300.0:
-        raise ValueError("timeout must be between 0.1 and 300 seconds")
+        raise ValueError("%s must be between 0.1 and 300 seconds" % key)
     return timeout
 
 

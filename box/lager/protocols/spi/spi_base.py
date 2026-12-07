@@ -185,6 +185,11 @@ class SPIBase(ABC):
         """
         max_value = (1 << word_size) - 1
         for w in words:
+            if w < 0:
+                raise SPIBackendError(
+                    f"Data value {w} is negative; SPI words are unsigned "
+                    f"(0 to 0x{max_value:X})."
+                )
             if w > max_value:
                 raise SPIBackendError(
                     f"Data value 0x{w:X} exceeds {word_size}-bit word size "

@@ -34,6 +34,7 @@ declaring none.
 """
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -312,8 +313,9 @@ def _enforce(
     if not isinstance(configured, (int, float)) or isinstance(configured, bool):
         return
     # abs(): a two-quadrant supply legitimately sources negative voltage, and a
-    # -24 V setpoint is exactly as damaging as +24 V.
-    if abs(requested) > float(configured):
+    # -24 V setpoint is exactly as damaging as +24 V. NaN compares false
+    # against any ceiling, so it is refused explicitly rather than let through.
+    if math.isnan(requested) or abs(requested) > float(configured):
         raise SafetyViolation(
             net_name=net_name,
             limit_kind=limit_key,

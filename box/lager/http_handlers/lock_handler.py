@@ -74,6 +74,6 @@ def register_lock_routes(app: Flask) -> None:
         if err is not None:
             return err
         code, body = lock_state.release(
-            user=data.get('user'), force=bool(data.get('force', False)),
+            user=data.get('user'), force=data.get('force', False),
         )
         return jsonify(body), code

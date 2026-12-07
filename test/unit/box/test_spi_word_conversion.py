@@ -105,6 +105,49 @@ class T7BehaviourIsUnchangedTests(unittest.TestCase):
                 self.assertIn(f"exceeds {word_size}-bit word size", str(ctx.exception))
 
 
+class OutOfRangeWordsAreRefusedOnEveryBackendTests(unittest.TestCase):
+    """A word that does not fit is refused, never masked and sent as another.
+
+    The CLI leaves the range check to the box when it does not know the word
+    size, and a Python script reaches the drivers directly, so the drivers are
+    the last place an oversized or negative value can be caught.
+    """
+
+    def _drivers(self, word_size):
+        from lager.protocols.spi.aardvark_spi import AardvarkSPI
+        from lager.protocols.spi.ft232h_spi import FT232HSPI
+        return {
+            "t7": _driver(word_size, "msb"),
+            "ft232h": FT232HSPI(word_size=word_size),
+            "aardvark": AardvarkSPI(word_size=word_size),
+        }
+
+    def test_an_oversized_word_is_refused(self):
+        for word_size, bad in ((8, 0x1FF), (16, 0x12345), (32, 0x100000000)):
+            for name, drv in self._drivers(word_size).items():
+                with self.subTest(driver=name, word_size=word_size):
+                    with self.assertRaises(SPIBackendError) as ctx:
+                        drv._words_to_bytes([bad])
+                    self.assertIn(f"exceeds {word_size}-bit word size",
+                                  str(ctx.exception))
+
+    def test_a_negative_word_is_refused(self):
+        for word_size in (8, 16, 32):
+            for name, drv in self._drivers(word_size).items():
+                with self.subTest(driver=name, word_size=word_size):
+                    with self.assertRaises(SPIBackendError) as ctx:
+                        drv._words_to_bytes([-1])
+                    self.assertIn("negative", str(ctx.exception))
+
+    def test_in_range_words_are_packed_as_before(self):
+        for word_size in (8, 16, 32):
+            for name, drv in self._drivers(word_size).items():
+                with self.subTest(driver=name, word_size=word_size):
+                    self.assertEqual(
+                        drv._words_to_bytes(WORDS[word_size]),
+                        WORDS_TO_BYTES[(word_size, "msb")])
+
+
 class SharedOnTheBaseTests(unittest.TestCase):
     """The helpers are reachable from the base, so a second driver can reuse them."""
 

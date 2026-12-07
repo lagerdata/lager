@@ -68,6 +68,12 @@ class TestAddresses:
         with pytest.raises(ValueError, match="XX:XX:XX:XX:XX:XX"):
             ble._require_address({"address": DEVICE})
 
+    @pytest.mark.parametrize("address", ["00:11:22:33:44:55\n", "00:11:22:33:44:55 ",
+                                         "00:11:22:33:44:55:66"])
+    def test_a_linux_box_refuses_a_bluetooth_address_with_anything_after_it(self, address):
+        with pytest.raises(ValueError, match="XX:XX:XX:XX:XX:XX"):
+            ble._require_address({"address": address})
+
 
 class TestReasons:
 
