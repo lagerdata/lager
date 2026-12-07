@@ -46,7 +46,8 @@ lager dut show --box my-lager-box
 
 ### Edit
 
-Round-trip the DUT context through `$EDITOR` (falls back to `nano`, then `vi`).
+Round-trip the DUT context through your editor. The command uses `$EDITOR`. If that is not set,
+it uses `$VISUAL`, then `nano`, then `vi`.
 On save, the new JSON is validated and written back to `/etc/lager/bench.json`.
 
 ```bash

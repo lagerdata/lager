@@ -65,6 +65,10 @@ With `--verbose`, an `Individual files:` list follows the total, with one
 When a box does not answer, `size` prints the error for that box and goes on to
 the next one. It does not stop, and it does not exit with an error code for that box.
 
+Each SSH call to a box has a time limit. If the total-size call takes longer than 10 seconds, `size` prints `Connection timed out` for that box and goes on to the next one. If the `--verbose` file list takes longer than 15 seconds, `size` prints a warning and keeps the total.
+
+If a box name is not saved, or `--box` is empty, `size` stops with an error. An empty `--box ""` does not mean every box.
+
 ### `clean`
 
 Delete the `*.log` files in `~/box/logs` that are older than a number of days.
@@ -76,7 +80,7 @@ lager logs clean --box BOX [--older-than DAYS] [--yes]
 **Options:**
 - `--box BOX` (required) - Lager Box to clean
 - `--older-than DAYS` - Remove logs last modified more than N x 24 hours ago (default: 1). `--older-than 1` removes files older than 24 hours. A negative value is refused with exit code `1`. `0` removes every `*.log` file
-- `--yes` - Skip confirmation prompt. Without it, the command asks `Clean logs older than N day(s) on BOX (IP)?` and stops if you decline
+- `--yes` - Skip confirmation prompt. Without it, the command asks `Clean logs older than N day(s) on BOX (IP)?`. If you decline, it prints `Aborted!` and exits with code `7`
 
 **Examples:**
 ```bash
@@ -95,6 +99,8 @@ Output:
 Cleaning logs on my-lager-box... OK
 Current logs size: 48M
 ```
+
+The delete call has a limit of 30 seconds. If it takes longer, the command prints `TIMEOUT` and `SSH command timed out after 30 seconds`, and exits with code `1`. If the box is not saved, or `--box` is empty, the command stops with an error before it connects.
 
 ### `docker`
 
@@ -128,6 +134,8 @@ Container: lager
 Note: Docker logs are automatically rotated with max-size=10m, max-file=3
 Total maximum per container: ~30MB
 ```
+
+If the SSH command takes longer than 30 seconds, the command exits with code `5` (timeout). If `docker` fails on the box, the command exits with an error. It prints `Failed to check Docker logs.` One cause is a login user that is not in the `docker` group. If no container runs, the command prints `No containers found or no logs`.
 
 The command reads the log file with `sudo -n` over a non-interactive SSH session.
 If `sudo` asks for a password on the box, the size line says `unknown`. The

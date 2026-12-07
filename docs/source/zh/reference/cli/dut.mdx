@@ -43,7 +43,7 @@ lager dut show --box my-lager-box
 
 ### Edit
 
-把 DUT 上下文经由 `$EDITOR` 往返编辑一次（`$EDITOR` 不存在时依次退回 `nano`、`vi`）。保存时，新的 JSON 会先被校验，然后写回 `/etc/lager/bench.json`。
+把 DUT 上下文经由 `$EDITOR` 往返编辑一次（先用 `$EDITOR`；未设置时依次退回 `$VISUAL`、`nano`、`vi`）。保存时，新的 JSON 会先被校验，然后写回 `/etc/lager/bench.json`。
 
 ```bash
 lager dut edit --box my-lager-box

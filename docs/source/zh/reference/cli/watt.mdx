@@ -30,7 +30,7 @@ lager watt [NET_NAME] [COMMAND] [OPTIONS]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `-d, --duration FLOAT` | 平均时间窗口，单位秒（默认 `0.1`）。窗口越长，参与平均的采样越多，读数噪声越低、有效分辨率越高。 |
+| `-d, --duration FLOAT` | 平均时间窗口，单位秒（默认 `0.1`）。该值必须是有限数且大于 0：`0`、负数和 `nan` 会被拒绝。窗口越长，参与平均的采样越多，读数噪声越低、有效分辨率越高。 |
 | `--json` | 输出程序可读的 JSON 对象，而不是格式化文本 |
 | `--help` | 显示帮助信息并退出 |
 
@@ -70,14 +70,21 @@ Measurements 'POWER_METER' (0.1s):
   Power:   39.600 mW
 ```
 
-使用 `--json` 时，输出是单个 JSON 对象（单位为 SI 基本单位 —— 安培、伏特、瓦特）：
+使用 `--json` 时，输出是单个 JSON 对象（单位为 SI 基本单位 —— 安培、伏特、瓦特）。`duration_s` 是命令实际使用的平均窗口。单次读数的键是 `power`、`current` 或 `voltage`：
+
+```bash
+lager watt POWER_METER current --json --box my-lager-box
+{"netname": "POWER_METER", "current": 0.012, "duration_s": 0.1}
+```
+
+`all` 包含全部三个键：
 
 ```bash
 lager watt POWER_METER all --json --box my-lager-box
 {"netname": "POWER_METER", "current": 0.012, "voltage": 3.3, "power": 0.0396, "duration_s": 0.1}
 ```
 
-默认读取超时为 30 秒（`--duration` 窗口较长时会相应放大）。如果在该时间内没有读数到达，命令会以错误退出。错误信息会指出两种可能的原因：设备断开，或 USB 故障。
+读取超时为 30 秒；如果 `--duration` 加 20 秒更长，则取后者。如果在该时间内没有读数到达，命令会以错误退出。错误信息会指出两种可能的原因：设备断开，或 USB 故障。
 
 ### 提高分辨率
 

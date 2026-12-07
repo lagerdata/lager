@@ -29,7 +29,7 @@ These options are available on each read subcommand (`power`/`current`/`voltage`
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `-d, --duration FLOAT` | Averaging window in seconds (default `0.1`). Longer windows average more samples for a lower-noise, higher-resolution reading. |
+| `-d, --duration FLOAT` | Averaging window in seconds (default `0.1`). The value must be finite and greater than 0: `0`, a negative number and `nan` are refused. Longer windows average more samples for a lower-noise, higher-resolution reading. |
 | `--json` | Emit a machine-readable JSON object instead of formatted text |
 | `--help` | Show help message and exit |
 
@@ -70,14 +70,21 @@ Measurements 'POWER_METER' (0.1s):
   Power:   39.600 mW
 ```
 
-With `--json`, output is a single JSON object (units are base SI — amps, volts, watts):
+With `--json`, output is a single JSON object (units are base SI — amps, volts, watts). `duration_s` is the averaging window that the command used. A single reading has the key `power`, `current` or `voltage`:
+
+```bash
+lager watt POWER_METER current --json --box my-lager-box
+{"netname": "POWER_METER", "current": 0.012, "duration_s": 0.1}
+```
+
+`all` has all three keys:
 
 ```bash
 lager watt POWER_METER all --json --box my-lager-box
 {"netname": "POWER_METER", "current": 0.012, "voltage": 3.3, "power": 0.0396, "duration_s": 0.1}
 ```
 
-The default reading timeout is 30 seconds (scaled up for long `--duration` windows). If no reading arrives within that time, the command exits with an error. The error names the two likely causes: a disconnected device, or a USB fault.
+The reading timeout is 30 seconds, or `--duration` plus 20 seconds when that is longer. If no reading arrives within that time, the command exits with an error. The error names the two likely causes: a disconnected device, or a USB fault.
 
 ### Increasing resolution
 

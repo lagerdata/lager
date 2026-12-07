@@ -53,7 +53,10 @@ Type      Version   Status   Deps         SHA-256        Nets
 stepper   1.2.0     ok       2 packages   3f1c0e9a2b7d   RIG_1
 ```
 
-驱动包无法加载的驱动会显示 `error:` 及原因，其他驱动不受影响。
+驱动包无法加载的驱动会显示 `error:` 及原因，其他驱动不受影响。没有版本的驱动在 Version 列显示 `-`，没有 Net 的驱动在 Nets 列显示 `-`。
+
+如果 Box 上没有自定义驱动，命令打印
+`No custom drivers are installed on this box.`
 
 Deps 列显示驱动的 Python 包数量；没有包时显示 `-`。如果这些包是为不同的 Python 版本或 CPU 安装的，则显示 `stale`，请运行 `reinstall-deps` 修复。
 
@@ -71,6 +74,24 @@ lager drivers show TYPE --box BOX
 **选项：**
 - `--box BOX` - Lager Box 名称或 IP 地址
 
+输出：
+```
+stepper 1.2.0  (sha256 3f1c0e9a2b7d)
+<description from the manifest>
+
+Net settings (lager nets add-custom ... --param NAME=VALUE):
+  <name>  <kind[, required][, default VALUE]>  <help text>
+
+Python packages: <package list>
+
+Actions:
+  <one line for each action>
+
+Nets: RIG_1
+```
+
+只有清单文件中包含时，才会打印说明、Net 设置和 Python 包这几部分。没有 Net 使用该驱动时，最后一行为 `Nets: none`。如果驱动加载失败，命令打印 `Driver 'TYPE' failed to load` 及原因，并以错误退出。在 JSON 输出模式（`--output json`）下，命令改为以 JSON 打印 Box 中的该条目。
+
 ### `install`
 
 从驱动包目录安装驱动，或替换已安装的同类型驱动。该目录必须包含 `lager_driver.json` 和 `driver.py`。Box 会校验清单文件，如果无效则不会安装任何内容。
@@ -86,9 +107,13 @@ lager drivers install BUNDLE_DIR --box BOX
 - `--box BOX` - Lager Box 名称或 IP 地址
 - `--yes` - 替换已安装的驱动时不再询问
 
+如果已安装同类型的驱动，命令会显示其版本和 Net，并询问 `Replace it with VERSION?`。默认回答为是。如果回答否，命令打印 `Cancelled.`，不安装任何内容。
+
 驱动包必须小于 5 MB。Box 将其保存在 `/etc/lager/drivers/` 中，因此 `lager update` 之后仍然保留。
 
-如果清单文件指定了 requirements 文件，Box 还会安装其中的 Python 包，这可能需要几分钟。如果这些包无法安装，驱动不会被安装。参见[自定义驱动](/source/zh/reference/python/custom-drivers)中的“Python 包”一节。
+如果清单文件指定了 requirements 文件，Box 还会安装其中的 Python 包，这可能需要几分钟。如果这些包无法安装，驱动不会被安装。如果 Box 运行的 Lager 版本无法安装包，命令会以错误退出，并提示您运行 `lager update --box BOX`。参见[自定义驱动](/source/zh/reference/python/custom-drivers)中的“Python 包”一节。
+
+首次安装后，命令会打印接下来要运行的 `lager nets add-custom` 命令。替换时，它打印 `Replaced driver` 而不是 `Installed driver`。
 
 **示例：**
 ```bash
@@ -127,6 +152,8 @@ lager drivers remove TYPE --box BOX
 - `--box BOX` - Lager Box 名称或 IP 地址
 - `--force` - 即使仍有 Net 使用也移除该驱动
 - `--yes` - 跳过确认提示
+
+不带 `--yes` 时，命令会询问 `Remove driver 'TYPE' from this box?`。默认回答为否。如果回答否，命令打印 `Cancelled.`。强制移除后，命令列出现在没有驱动的 Net。请用 `lager nets delete` 删除它们。
 
 ## 说明
 

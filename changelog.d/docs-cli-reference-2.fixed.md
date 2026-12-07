@@ -1,0 +1,14 @@
+- The CLI reference now matches the commands on more pages:
+  - `blufi`: what each command prints, the empty-result messages and JSON mode.
+  - `defaults`: the `delete` prompt, the `Aborted!` line, exit code 7 on a "no", and that `LAGER_BOX` outranks the saved default box.
+  - `devenv` and `drivers`: prompts and defaults, printed messages, `show` and `--info` output, exit codes, and what `${PROJECT_ROOT}` means.
+  - `exec`: the `--user` and `--group` defaults, the `--env` and `--passenv` rules and the exit codes.
+  - `install` and `uninstall` with neither `--box` nor `--ip`.
+  - `lease`: more exit statuses and how signals reach COMMAND.
+  - `logs`: timeouts, and exit code 7 when `clean` is declined. `boxes delete`: its prompts.
+  - `python`: the detach output, the `--passenv` and `--download` errors, `--signal` names and Ctrl+C.
+  - `thermocouple`: the argument name and the net address in the example.
+  - `usb`: exit codes 1, 5 and 6.
+  - `watt`: the JSON shape of one reading, the `--duration` limits and the timeout.
+  - `webcam`: listing webcam nets with `lager webcam --box`.
+  - `dut edit`: the `$VISUAL` fallback.

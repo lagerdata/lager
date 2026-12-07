@@ -30,6 +30,8 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `--open` | 用于 `start`、`start-all` 或 `url`：同时在 Web 浏览器中打开视频流 |
 | `--out FILE` | 用于 `snapshot`：JPEG 的写入位置（默认 `<NET>-<timestamp>.jpg`） |
 
+不带命令运行 `lager webcam --box BOX`，会列出该 Box 上的摄像头 net。如果未指定 Box，CLI 会显示帮助文本。设置 `LAGER_OUTPUT=json` 时，列表以 `{"nets": [...]}` 的形式输出。
+
 ---
 
 ## 命令参考

@@ -61,7 +61,11 @@ stepper   1.2.0     ok       2 packages   3f1c0e9a2b7d   RIG_1
 ```
 
 A driver whose bundle cannot be loaded is listed with `error:` and the reason.
-Other drivers are not affected.
+Other drivers are not affected. A driver with no version shows `-` in the Version
+column, and a driver with no nets shows `-` in the Nets column.
+
+If the box has no custom drivers, the command prints
+`No custom drivers are installed on this box.`
 
 The Deps column shows how many Python packages a driver has, or `-` if it has
 none. It shows `stale` when the packages were installed for a different Python
@@ -82,6 +86,28 @@ lager drivers show TYPE --box BOX
 **Options:**
 - `--box BOX` - Lager Box name or IP address
 
+Output:
+```
+stepper 1.2.0  (sha256 3f1c0e9a2b7d)
+<description from the manifest>
+
+Net settings (lager nets add-custom ... --param NAME=VALUE):
+  <name>  <kind[, required][, default VALUE]>  <help text>
+
+Python packages: <package list>
+
+Actions:
+  <one line for each action>
+
+Nets: RIG_1
+```
+
+The description, the net settings and the Python packages sections print only when
+the manifest has them. The last line is `Nets: none` when no net uses the driver.
+If the driver fails to load, the command prints `Driver 'TYPE' failed to load` with
+the reason and exits with an error. In JSON output mode (`--output json`), the
+command prints the box entry as JSON instead.
+
 ### `install`
 
 Install a driver from a bundle directory, or replace an installed driver of the
@@ -99,13 +125,21 @@ lager drivers install BUNDLE_DIR --box BOX
 - `--box BOX` - Lager Box name or IP address
 - `--yes` - Replace an installed driver without asking
 
+If a driver of the same type is installed, the command shows its version and nets
+and asks `Replace it with VERSION?`. The default answer is yes. If you answer no,
+the command prints `Cancelled.` and installs nothing.
+
 The bundle must be smaller than 5 MB. The box keeps it in `/etc/lager/drivers/`,
 so it stays installed after `lager update`.
 
 If the manifest names a requirements file, the box also installs those Python
 packages, which can take a few minutes. If they cannot be installed, the driver is
-not installed. See
+not installed. If the box runs a Lager version that cannot install packages, the
+command exits with an error and tells you to run `lager update --box BOX`. See
 [Python packages](/source/reference/python/custom-drivers#python-packages).
+
+After a first install, the command prints the `lager nets add-custom` command to
+run next. After a replace, it prints `Replaced driver` instead of `Installed driver`.
 
 **Examples:**
 ```bash
@@ -146,6 +180,11 @@ lager drivers remove TYPE --box BOX
 - `--box BOX` - Lager Box name or IP address
 - `--force` - Remove the driver even if nets still use it
 - `--yes` - Skip the confirmation prompt
+
+Without `--yes`, the command asks `Remove driver 'TYPE' from this box?`. The default
+answer is no. If you answer no, the command prints `Cancelled.`. After a forced
+removal, the command lists the nets that now have no driver. Delete them with
+`lager nets delete`.
 
 ## Notes
 

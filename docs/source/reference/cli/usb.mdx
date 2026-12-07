@@ -134,10 +134,11 @@ envelope, and the exit code gives the cause:
 
 | Exit code | Cause |
 |---|---|
-| `1` | The hub refused the command, or the device did not come back after `cycle` |
+| `1` | The hub refused the command, the hub is busy, an `--off-time` is out of range, or the device did not come back after `cycle` |
 | `3` | The box cannot find the hub or the net |
 | `4` | The box does not answer |
-| `5` | The box did not answer in time |
+| `5` | The box did not answer in time, or the hub did not finish in time |
+| `6` | Another user holds the box lock. `state` only checks the lock, and `enable`, `disable`, `toggle`, `cycle` and `recover` take it. The list of nets is not refused; it prints a note |
 | `9` | The box image does not have the USB command; update the box |
 
 ```bash

@@ -45,6 +45,7 @@ lager lease --pool nrf52  --  lager python flash_and_test.py
 
 4. COMMAND 运行期间，Lager 按服务器设定的间隔为租用续期。
 5. COMMAND 结束时，Lager 释放该 Box。COMMAND 失败时以及您按下 Ctrl-C 时也是如此。
+   Lager 会把收到的 `SIGTERM` 或 `SIGHUP` 转发给 COMMAND。Lager 不转发 Ctrl-C，因为终端已经把它发给了 COMMAND。
 
 COMMAND 中的每条 `lager` 命令都会使用 `LAGER_BOX` 和 `LAGER_LOCK_HOLDER`。因此，每条命令都使用所租用的 Box，并把这次租用的锁视为自己的锁。请参阅 [Box 锁定](/source/zh/reference/cli/locking)。
 
@@ -96,8 +97,9 @@ Lager 按以下顺序查找租用服务器：
 | 状态 | 含义 |
 | --- | --- |
 | COMMAND 的状态 | COMMAND 已运行。状态 128+N 表示信号 N 终止了 COMMAND。 |
-| `75` | Lager 无法租到 Box，因此 COMMAND 没有运行。或者，租用在 COMMAND 运行期间结束，因此 Lager 终止了 COMMAND。 |
+| `75` | 租用服务器没有可租的 Box，因此 COMMAND 没有运行。服务器不认识的池名称也属于这种情况。或者，租用在 COMMAND 运行期间结束，此时 Lager 会终止 COMMAND。如果 COMMAND 已经停止，Lager 会显示错误，并仍然使用 `75`。 |
 | `127` | Lager 无法启动 COMMAND。 |
+| `1` | Lager 无法连接租用服务器，或者没有设置服务器或凭据。COMMAND 没有运行。 |
 
 状态 75 与测试失败不同。因此，您的 CI 可以把“没有可用的 Box”与“测试失败”分开显示。
 
@@ -107,6 +109,9 @@ Lager 按以下顺序查找租用服务器：
 | --- | --- |
 | 所有符合条件的 Box 都在使用中。 | Lager 以状态 75 退出，并显示所有 Box 都在使用中。 |
 | 没有 Box 符合池的要求。 | Lager 以状态 75 退出。请修改池的要求。 |
+| 服务器没有该名称的池。 | Lager 以状态 75 退出。请检查池名称。 |
+| COMMAND 在 Lager 终止它 10 秒后仍未停止。 | Lager 用 `SIGKILL` 结束 COMMAND。 |
+| COMMAND 停止时 Lager 无法释放 Box。 | Lager 显示警告。TTL 结束后 Box 自行释放。 |
 | 续期时租用服务器不可用。 | COMMAND 继续运行。租用在 TTL 结束前保持有效。经过一半 TTL 后，Lager 会显示警告。 |
 | 作业或计算机意外停止。 | 续期停止。TTL 结束后，租用结束，Box 自行释放。 |
 | 管理员结束了这次租用。 | Lager 终止 COMMAND，并以状态 75 退出。随后其他作业可以使用该 Box。 |

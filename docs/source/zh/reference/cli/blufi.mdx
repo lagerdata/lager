@@ -107,6 +107,14 @@ lager blufi version ESP32-DEVICE --box my-lager-box
 
 ---
 
+## 输出
+
+每条命令先打印一段简短摘要，然后是 `JSON Output:` 标题，以及以缩进 JSON 表示的结果。`scan` 打印一个包含 `Name`、`Address` 和 `RSSI` 的表格，其 JSON 是设备列表，每项含 `name`、`address` 和 `rssi`。如果没有找到设备，它打印 `No BluFi devices found!`，不打印 JSON，并以 `0` 退出。`wifi-scan` 打印一个包含 `SSID` 和 `RSSI` 的表格；列表为空时打印 `No WiFi networks found!`。
+
+使用 `lager --output json blufi ...` 或 `LAGER_OUTPUT=json` 时，不打印摘要和标题。命令把 Box 的结果作为一个 JSON 对象打印。
+
+---
+
 ## 典型流程
 
 ```bash

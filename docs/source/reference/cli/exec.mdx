@@ -18,14 +18,14 @@ lager exec [OPTIONS] [COMMAND] [EXTRA_ARGS]...
 | `--command TEXT` | | string | | Raw shell command to execute (e.g., `'make build'`) |
 | `--save-as TEXT` | | string | | Save the command under this alias for later use |
 | `--warn / --no-warn` | | flag | `--warn` | Warn when overwriting a saved command |
-| `--env FOO=BAR` | | multiple | | Set environment variable in the container |
-| `--passenv NAME` | | multiple | | Inherit environment variable from current shell |
+| `--env FOO=BAR` | | multiple | | Set environment variable in the container. A name must start with a letter or underscore and use only letters, digits and underscores; an argument without `=` is refused |
+| `--passenv NAME` | | multiple | | Inherit environment variable from current shell. A name that is not set in your shell is skipped |
 | `--mount NAME` | `-m` | string | | Docker volume to mount |
 | `--volume HOST:CONTAINER[:ro]` | | multiple | | Bind-mount a host path into the container. Repeatable; append `:ro` for read-only |
 | `--interactive / --no-interactive` | `-i` | flag | `--interactive` | Keep STDIN open |
 | `--tty / --no-tty` | `-t` | flag | `--tty` | Allocate a pseudo-TTY |
-| `--user TEXT` | `-u` | string | current UID | User to run as in the container |
-| `--group TEXT` | `-g` | string | current GID | Group to run as in the container |
+| `--user TEXT` | `-u` | string | `user` from `.lager`, else current UID | User to run as in the container |
+| `--group TEXT` | `-g` | string | `group` from `.lager`, else current GID | Group to run as in the container |
 | `--verbose` | `-v` | flag | | Show the full Docker command being executed. In CI, name the container-only `.lager` keys that are ignored |
 | `--help` | | | | Show help message and exit |
 
@@ -45,6 +45,8 @@ lager devenv create
 ```
 
 This configures the Docker image, mount directory, and shell used by `lager exec`.
+Without a `DEVENV` section, `lager exec` prints `No devenv configuration found in PATH` and exits `1`. With no `.lager` file in this folder or a parent, it prints `No .lager config file found.` and exits `1`.
+With neither `COMMAND` nor `--command`, it prints its help text and exits `0`.
 
 ## Command Reference
 
@@ -73,6 +75,10 @@ lager exec build
 # Runs: make clean && make build --verbose --debug
 lager exec build -- --verbose --debug
 ```
+
+Extra arguments are joined to the command with single spaces and passed to the
+shell as one string. `lager exec` does not quote them, so the shell splits and
+expands them.
 
 Put `--` before extra arguments that start with a dash. Without it, `lager exec`
 takes an argument that matches one of its own options, such as `--verbose`, for

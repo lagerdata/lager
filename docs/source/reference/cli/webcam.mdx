@@ -30,6 +30,10 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `--open` | With `start`, `start-all` or `url`: also open the stream in your web browser |
 | `--out FILE` | With `snapshot`: where to write the JPEG (default `<NET>-<timestamp>.jpg`) |
 
+Run `lager webcam --box BOX` with no command to list the webcam nets on that
+box. If a box is not given, the CLI shows the help text instead. With
+`LAGER_OUTPUT=json`, the list is printed as `{"nets": [...]}`.
+
 ---
 
 ## Command Reference
