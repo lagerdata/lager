@@ -58,29 +58,38 @@ def catches_control_flow(handler):
     return bool(CONTROL_FLOW & set(_names(handler.type))) if handler.type else False
 
 
-BROAD = {'Exception', 'BaseException'}
+BROAD = {'Exception', 'BaseException', 'RuntimeError'}
 
 
 def is_broad(handler):
-    """Bare `except`, or one whose types include Exception/BaseException --
+    """Bare `except`, or one whose types include Exception, BaseException or
+    RuntimeError (the base of Exit and Abort) --
     alone or in a tuple such as `except (OSError, Exception)`."""
     return handler.type is None or bool(BROAD & set(_names(handler.type)))
 
 
-def control_flow_lines(body):
-    """Lines in `body` that raise click control flow: ctx.exit() / raise Abort()."""
+def _kind(node):
+    """'Exit'/'Abort' if `node` raises click control flow, else None."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ('exit', 'abort')
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == 'ctx'):
+        return 'Exit' if node.func.attr == 'exit' else 'Abort'
+    if isinstance(node, ast.Raise) and node.exc is not None:
+        exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+        n = _names(exc)
+        if n in (['Abort'], ['Exit']):
+            return n[0]
+    return None
+
+
+def _raises(body):
     module = ast.Module(body=body, type_ignores=[])
-    lines = set()
-    for node in ast.walk(module):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == 'exit'
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == 'ctx'):
-            lines.add(node.lineno)
-        elif (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
-                and _names(node.exc.func) in (['Abort'], ['Exit'])):
-            lines.add(node.lineno)
-    return sorted(lines)
+    return [(node.lineno, k) for node in ast.walk(module) if (k := _kind(node))]
+
+
+def control_flow_lines(body):
+    return sorted({ln for ln, _ in _raises(body)})
 
 
 def findings(roots):
@@ -97,9 +106,9 @@ def findings(roots):
                 broad = next((i for i, h in enumerate(node.handlers) if is_broad(h)), None)
                 if broad is None:
                     continue
-                if any(catches_control_flow(h) for h in node.handlers[:broad]):
-                    continue
-                lines = control_flow_lines(node.body)
+                reraised = {n for h in node.handlers[:broad] if h.type is not None
+                            for n in _names(h.type)}
+                lines = sorted({ln for ln, k in _raises(node.body) if k not in reraised})
                 if lines:
                     h = node.handlers[broad]
                     shown = ('except' if h.type is None

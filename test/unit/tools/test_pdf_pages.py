@@ -84,3 +84,28 @@ def test_out_of_range_errors(tmp_path, monkeypatch):
         sys, "argv", ["pdf_pages.py", str(pdf), "--pages", "5-8", "--out", str(tmp_path)]
     )
     assert pdf_pages.main() == 1
+
+
+@pytest.mark.parametrize("content", [b"", b"not a pdf\n"])
+def test_unreadable_pdf_is_an_error_not_a_traceback(tmp_path, monkeypatch, capsys, content):
+    pdf = tmp_path / "broken.pdf"
+    pdf.write_bytes(content)
+
+    monkeypatch.setattr(sys, "argv", ["pdf_pages.py", str(pdf), "--pages", "1"])
+    assert pdf_pages.main() == 1
+    assert "error: cannot open" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dpi", ["0", "-72"])
+def test_non_positive_dpi_is_rejected(tmp_path, monkeypatch, capsys, dpi):
+    pdf = tmp_path / "sample.pdf"
+    _make_pdf(pdf, n_pages=1)
+    out = tmp_path / "renders"
+
+    monkeypatch.setattr(
+        sys, "argv",
+        ["pdf_pages.py", str(pdf), "--pages", "1", "--dpi", dpi, "--out", str(out)],
+    )
+    assert pdf_pages.main() == 1
+    assert "--dpi" in capsys.readouterr().err
+    assert not out.exists()

@@ -59,6 +59,26 @@ jobs:
         run: twine check dist/*
         shell: bash
 
+      - name: The wheel and sdist ship LICENSE and NOTICE
+        # Same check as packaging.yml, against the bytes that get uploaded.
+        run: |
+          python - dist <<'EOF'
+          import pathlib, sys, tarfile, zipfile
+          dist = pathlib.Path(sys.argv[1])
+          wheel = zipfile.ZipFile(next(dist.glob("*.whl"))).namelist()
+          sdist = tarfile.open(next(dist.glob("*.tar.gz"))).getnames()
+          missing = [
+              f"{kind}: {name}"
+              for kind, names in (("wheel", wheel), ("sdist", sdist))
+              for name in ("LICENSE", "NOTICE")
+              if not any(n.endswith("/" + name) for n in names)
+          ]
+          if missing:
+              sys.exit("missing license files: " + ", ".join(missing))
+          print("LICENSE and NOTICE in both the wheel and the sdist")
+          EOF
+        shell: bash
+
       - name: Version must equal the tag
         # v0.36.1 -> 0.36.1. The classic broken release is a tag cut after
         # bumping the CHANGELOG but not cli/__init__.py; this is the only
@@ -90,6 +110,22 @@ jobs:
           "$RUNNER_TEMP/sdistenv/bin/lager" --version
           "$RUNNER_TEMP/sdistenv/bin/python" tools/check_imports.py \
             --package cli --baseline tools/packaging_import_baseline.txt
+        shell: bash
+
+      - name: The wheel and sdist ship the agent guide
+        # Same check as packaging.yml, against the bytes that get uploaded.
+        run: |
+          for env in wheelenv sdistenv; do
+            # Assigned first: a failing command substitution in a `for` word
+            # list does not trip `-e`, and an empty list skips the loop.
+            topics=$("$RUNNER_TEMP/$env/bin/lager" agent guide --list)
+            [ -n "$topics" ] || { echo "$env: agent guide --list printed no topics" >&2; exit 1; }
+            for topic in $topics; do
+              out=$("$RUNNER_TEMP/$env/bin/lager" agent guide --topic "$topic")
+              [ -n "$out" ] || { echo "$env: agent guide topic '$topic' is empty" >&2; exit 1; }
+            done
+            echo "$env: every agent guide topic prints"
+          done
         shell: bash
 
       - name: Upload the release artifact

@@ -321,8 +321,11 @@ def run_suite(paths: list[str]) -> dict[str, int]:
             print(proc.stderr[-3000:], file=sys.stderr)
         raise SystemExit(2)
 
+    # pytest leads with the first non-zero outcome, so a suite where nothing
+    # passed -- every test skipped, say -- starts at `N skipped`, `N xfailed`,
+    # `N xpassed` or `N deselected`.
     tail = [ln for ln in proc.stdout.splitlines()
-            if re.match(r'^\d+ (passed|failed)', ln)]
+            if re.match(r'^\d+ (passed|failed|skipped|xfailed|xpassed|deselected)', ln)]
     if not tail:
         print(f'  could not parse summary for {" ".join(paths)}', file=sys.stderr)
         print(proc.stdout[-3000:], file=sys.stderr)
