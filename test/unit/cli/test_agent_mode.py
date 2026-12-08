@@ -69,11 +69,47 @@ class TestResolveMode:
         monkeypatch.setenv('LAGER_OUTPUT', 'json')
         assert output.resolve_mode() == 'text'
 
+    def test_trailing_output_with_no_value_falls_back_to_env(self, monkeypatch):
+        # `lager --output` with nothing after it: no crash, and the env var
+        # still decides.
+        monkeypatch.setattr('sys.argv', ['lager', '--output'])
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        assert output.resolve_mode() == 'json'
+
+    def test_unknown_flag_value_falls_back_to_env(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', '--output=yaml', 'hello'])
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        assert output.resolve_mode() == 'json'
+
     def test_a_commands_json_flag_switches_the_process(self, monkeypatch):
         monkeypatch.setattr('sys.argv', ['lager', 'nets', 'show', '--json'])
         assert output.wants_json(local=False) is False
         assert output.wants_json(local=True) is True
         assert output.resolve_mode() == 'json'
+
+
+class TestPromptsAllowed:
+    @pytest.mark.parametrize('value', ['', '0', 'false', 'No', ' off '])
+    def test_false_values_of_noninteractive_still_allow_prompts(self, monkeypatch, value):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', value)
+        assert output.prompts_allowed() is True
+
+    @pytest.mark.parametrize('value', ['1', 'true', 'YES', 'on'])
+    def test_true_values_of_noninteractive_stop_prompts(self, monkeypatch, value):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        monkeypatch.setenv('LAGER_NONINTERACTIVE', value)
+        assert output.prompts_allowed() is False
+
+    def test_unset_noninteractive_allows_prompts(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', 'hello'])
+        monkeypatch.delenv('LAGER_NONINTERACTIVE', raising=False)
+        assert output.prompts_allowed() is True
+
+    def test_json_mode_stops_prompts(self, monkeypatch):
+        monkeypatch.setattr('sys.argv', ['lager', '--output', 'json', 'hello'])
+        monkeypatch.delenv('LAGER_NONINTERACTIVE', raising=False)
+        assert output.prompts_allowed() is False
 
 
 class TestEmit:

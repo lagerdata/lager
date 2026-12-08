@@ -98,6 +98,63 @@ class TestGetLockHolder:
         monkeypatch.setattr('socket.gethostname', lambda: 'box-99')
         assert box_storage.get_lock_holder() == 'ci:generic:box-99:11'
 
+    # The GitLab, Bitbucket and Jenkins holders were only ever exercised as
+    # hand-written strings fed to format_lock_user / lock_scope. These pin the
+    # producer side, so the two halves cannot drift apart unnoticed.
+
+    def _ci_host(self, monkeypatch, pid=5, host='runner-7'):
+        monkeypatch.setenv('CI', 'true')
+        monkeypatch.setattr(os, 'getpid', lambda: pid)
+        monkeypatch.setattr('socket.gethostname', lambda: host)
+
+    def test_gitlab_holder(self, monkeypatch):
+        self._ci_host(monkeypatch)
+        monkeypatch.setenv('CI_SERVER_NAME', 'GitLab')
+        monkeypatch.setenv('CI_PROJECT_PATH', 'grp/proj')
+        monkeypatch.setenv('CI_PROJECT_NAME', 'proj')
+        monkeypatch.setenv('CI_PIPELINE_ID', '991')
+        # A matrix job name holds a colon, so the pid suffix is the last one.
+        monkeypatch.setenv('CI_JOB_NAME', 'build: [linux, 3.12]')
+        holder = box_storage.get_lock_holder()
+        assert holder == 'ci:gitlab:grp/proj#991/build: [linux, 3.12]:5@runner-7'
+        assert (box_storage.format_lock_user(holder)
+                == 'gitlab grp/proj pipeline 991 job build: [linux, 3.12]')
+
+    def test_gitlab_holder_falls_back_to_project_name(self, monkeypatch):
+        self._ci_host(monkeypatch)
+        monkeypatch.setenv('CI_SERVER_NAME', 'GitLab')
+        monkeypatch.delenv('CI_PROJECT_PATH', raising=False)
+        monkeypatch.setenv('CI_PROJECT_NAME', 'proj')
+        monkeypatch.setenv('CI_PIPELINE_ID', '991')
+        monkeypatch.setenv('CI_JOB_NAME', 'test')
+        assert (box_storage.get_lock_holder()
+                == 'ci:gitlab:proj#991/test:5@runner-7')
+
+    def test_bitbucket_holder(self, monkeypatch):
+        self._ci_host(monkeypatch)
+        monkeypatch.setenv('BITBUCKET_BUILD_NUMBER', '77')
+        monkeypatch.setenv('BITBUCKET_REPO_FULL_NAME', 'team/repo')
+        monkeypatch.setenv('BITBUCKET_REPO_SLUG', 'repo')
+        holder = box_storage.get_lock_holder()
+        assert holder == 'ci:bitbucket:team/repo#77:5@runner-7'
+        assert box_storage.format_lock_user(holder) == 'bitbucket team/repo build 77'
+
+    def test_bitbucket_holder_falls_back_to_repo_slug(self, monkeypatch):
+        self._ci_host(monkeypatch)
+        monkeypatch.setenv('BITBUCKET_BUILD_NUMBER', '77')
+        monkeypatch.delenv('BITBUCKET_REPO_FULL_NAME', raising=False)
+        monkeypatch.setenv('BITBUCKET_REPO_SLUG', 'repo')
+        assert box_storage.get_lock_holder() == 'ci:bitbucket:repo#77:5@runner-7'
+
+    def test_jenkins_holder(self, monkeypatch):
+        self._ci_host(monkeypatch)
+        monkeypatch.setenv('BUILD_TAG', 'jenkins-main-42')
+        holder = box_storage.get_lock_holder()
+        assert holder == 'ci:jenkins:jenkins-main-42:5@runner-7'
+        assert box_storage.format_lock_user(holder) == 'jenkins jenkins-main-42'
+        # The pid is the only thing two commands of one build differ in.
+        assert box_storage.lock_scope(holder) == 'ci:jenkins:jenkins-main-42@runner-7'
+
     def test_matrix_safety_pid_differentiates(self, monkeypatch):
         # Two "processes" with otherwise-identical GitHub matrix env still
         # get distinct holders because pid differs.
