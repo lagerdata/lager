@@ -1,1 +1,0 @@
-- **The box `/download-file` endpoints judge a file by where it really is.** A symlink inside an allowed download root that points outside it is refused with a 403. An allowed root that is itself a symlink, for example one another account on the box created first under `/tmp`, is no longer trusted. The same check guards the files a run record keeps.

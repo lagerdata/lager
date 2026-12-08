@@ -12,6 +12,238 @@ A change adds its entry as a file under [changelog.d/](changelog.d/README.md), n
      changelog.d/ instead (see changelog.d/README.md); the release moves
      those files into a version section here. -->
 
+## [0.69.0] - 2026-12-07
+
+### Added
+
+- New `audio` net type: a microphone net that listens to a device and checks it makes (or stops making) noise, for tests such as "is the motor vibrating". It runs on the microphone of a Logitech BRIO, which can back an `audio` net and a `webcam` net at the same time. `lager audio NET level|noise-floor|detect|wait-for-sound|wait-for-silence|record` and the Python `Net.get(name, NetType.Audio)` report levels in dBFS, optionally for one frequency band (a motor's hum shows in its band long before it moves the room's overall level), and `detect` and the `wait-for-*` commands exit 1 when the answer is no. Run `lager update` so the box gets `alsa-utils` and the udev rule for the BRIO's sound card. Audio nets also work on a Mac box, where the host agent records the BRIO's microphone: run `lager install` again so the agent gets its audio package.
+
+- **`--json` on every `lager scope` and `lager logic` command.** Before, most
+  of them took JSON output only from `LAGER_OUTPUT=json`.
+
+- **The agent docs say what lager enforces.** A new "What Is Enforced" section
+  on the `lager agent` page, the read-only mode section, the agent skill and
+  the `AGENTS.md` / `CLAUDE.md` block now say that only `LAGER_READ_ONLY=1`
+  stops a command: the safety classes and the guide are advice the agent
+  reads. Set `LAGER_READ_ONLY=1` for an agent that runs without a human.
+
+### Changed
+
+- **`--json` output that was a JSON array is one JSON object.**
+  `lager hsm NET objects --json` prints `{"netname", "objects": [...]}`,
+  `lager drivers list --json` prints `{"drivers": [...]}`,
+  `lager nets state --json` prints `{"nets": [...]}`, each
+  `lager box-config <group> list --json` prints an object named for its field
+  (for example `{"pip_packages": [...]}`), and `lager box-config audit --json`
+  prints `{"entries": [...]}`. Read the list from that field.
+
+- **`lager debug NET erase --quiet` asks for confirmation.** `--quiet` drops
+  the warning lines but no longer skips the confirmation, so only `--yes`
+  approves an erase. Where no human can answer, the erase exits 8.
+
+- **A command that only reads no longer takes the box lock.** `lager adc NET`,
+  `lager supply NET voltage` with no value, `lager usb NET state` and the other
+  reads examine the lock and stop with exit code 6 when another holder has the
+  box, but do not take it. So a read does not show the box as in use to other
+  users. A command that can change the bench takes the lock as before.
+  `ble-sniffer capture`, `scan` and `rssi` also take it, because they keep the
+  sniffer in use for a long time.
+
+- **More failures exit with the code that names them.** A usage mistake exits 2
+  (`gpo` with no level, `debug flash` with no image, `arm move` out of bounds, an
+  invalid BLE address, `scope trigger edge` with no option, `scope display zoom`
+  with a bad factor). A box name that is not saved exits 3 in `install`,
+  `uninstall`, `logs` and `defaults add`, with the same message as other
+  commands. A custom net or driver that is not on the box exits 3. A box image
+  without `/drivers` or the bench manifest exits 9. These exited 1 before.
+
+- **`lager debug NET erase --json` asks for confirmation.** `--json` used to
+  skip it, so an agent that asked for JSON output erased the chip without
+  asking. Add `--yes` once a human approves the erase. With `--json`, the
+  output is one JSON object, and a failed erase puts the programmer's output in
+  the error envelope.
+
+### Fixed
+
+- **The `LAGER_READ_ONLY` refusal names one fix: ask a human.** Its error
+  envelope also listed "unset LAGER_READ_ONLY", which an agent can read as a
+  next step. Turning read-only mode off is the human's decision.
+
+- **`lager agent guide` prints the guide as text in JSON mode.** With
+  `LAGER_OUTPUT=json`, which the guide itself tells agents to set, it printed
+  the whole document as one JSON string. `--list` still prints JSON.
+
+- **A missing instrument exits 3 (`not_found`).** When the box reports that a
+  net's instrument is not on USB or does not answer (for example
+  `LJME_DEVICE_NOT_FOUND`), the command exits 3 with `lager instruments` and
+  `lager nets` as fixes, instead of 1 with no fixes.
+
+- **A box that does not accept a connection exits 4 (`unreachable`)
+  everywhere.** `lager hello` and other commands gave 5 (`timeout`) for a
+  connect timeout, which net commands report as 4. A box that accepts the
+  connection and then does not answer still exits 5.
+
+- **A command's own `--json` keeps stdout for the JSON object when it asks
+  for confirmation.** The question and a "no" go to stderr; with stdin piped,
+  the question is a JSON warning line and the answer is read from stdin.
+  `lager nets apply-power-up` asks through the same confirmation as other
+  commands, so "no" exits 7.
+
+- **`lager usb` keeps the JSON output contract.** In JSON mode, or with the new
+  `--json` on each subcommand, a command prints one JSON object with the box
+  result. A failure is the error envelope with an exit code that names the
+  cause: 3 for a hub the box cannot find, 4 or 5 for a box that does not
+  answer, 9 for a box image without the USB command. (#930)
+
+- **`lager scope NET stream` keeps the JSON output contract.** `stream status`,
+  `stream stop` and `stream config` print one JSON object in JSON mode. A
+  failed `stream capture` or `stream start` with `--json` prints the error
+  envelope on stderr and nothing on stdout, with the hint from the box, such as
+  the command that starts the stream, in `fixes`. (#931)
+
+- **Net listings print JSON in JSON mode.** `lager adc --box X` and the listing
+  of each other net group print `{"nets": [...]}` instead of a table.
+
+- **A command's own error is the error envelope in JSON mode.** An error that a
+  command raised as a plain Click exception, such as a failed `ble-sniffer`
+  capture download, was printed as text.
+
+- **`lager battery model-create` rejects a file that is not CSV text with a
+  clear error.** On Python 3.10, a file with a NUL byte ended the command with
+  a traceback, and a binary file did the same on every version.
+
+- **Every command keeps the JSON output contract.** In JSON mode
+  (`LAGER_OUTPUT=json` or `lager --output json`), each command prints one JSON
+  object on success and nothing on stdout on failure, and each stderr line is a
+  JSON error or warning. This now includes `logic`, the `scope` cursor, display
+  and bus-trigger commands, `solar`, `router`, `arm`, `ble`, `blufi`,
+  `ble-sniffer`, `i2c`, `spi`, `webcam`, `hsm`, `watt NET`, `box-config`,
+  `binaries list`, `drivers`, `custom`, `logs`, `whoami` and `agent guide`. A
+  test runs every command in the CLI in JSON mode and fails on any change that
+  breaks the contract.
+
+- **`lager uart NET --duration N` in JSON mode prints one object** with the
+  serial text in `output`, the byte count and what stopped the read, instead of
+  streaming. A held net is the error envelope with the take-over command in
+  `fixes`. An `--until` pattern that does not appear exits 5.
+
+- **`lager debug status` and `lager debug disconnect` no longer print a
+  traceback** when the box's debug service refuses the connection. They exit 4
+  with the error envelope, as `debug gdbserver`, `health`, `memrd`, `reset` and
+  a failed auto-connect now do. A timeout exits 5.
+
+- **A plain-text line on stderr in JSON mode is a JSON line.** A command that
+  still writes one gets the error envelope when it fails, or a JSON warning when
+  it succeeds, so a caller that parses stderr as JSON lines does not break.
+
+- Box HTTP routes answer a request body that is not valid JSON with 400 "Request body is not valid JSON", and a body or `params` that is not a JSON object (including `null`) with 400 "Request body must be a JSON object" or "params must be a JSON object", instead of a 500. This covers `/custom-devices/assign`, `/custom-devices/remove`, `/wifi/command`, `/usb/command`, `/usb/dfu`, `/ble/command`, `/blufi/command`, `/supply/command`, `/battery/command`, `/binaries/remove` and the `/lock`, `/lock/heartbeat` and `/unlock` routes.
+- The python-exec service's `/binaries/remove`, `/python/kill` and `/python/attach` answer a malformed, non-UTF-8 or non-object JSON body with 400 instead of 500, and `/binaries/remove` on either server answers a `name` that is not a string with 400.
+- `POST /supply/command` and the supply TUI's `supply_command` Socket.IO event refuse a `value`, `ocp` or `ovp` that is a string, list or boolean, instead of answering 500 or failing in the driver.
+- `lager binaries add`, `list` and `remove` show the box's HTTP status and reply text when the box answers an error that is not a JSON object, instead of a JSON decode error or `'list' object has no attribute 'get'`.
+- The box MCP `read_file`, `write_file` and `list_dir` tools answer a path containing a NUL byte with an `{"error": ...}` reply instead of raising.
+- A box arm `move` or `move_by` with `timeout` 0 is refused with 400 instead of running with the 15 s default.
+
+- SPI on an FT232H refuses a word that does not fit the word size, as the LabJack and Aardvark backends do, instead of masking it down and sending a different value. Every backend refuses a negative word from a Python script.
+- A custom-driver number too large for a float is a 400 naming it, not a 500: as a `float` argument to a driver action, or as a `min` or `max` bound in `lager_driver.json` at install.
+- The box debug service answers a request with a non-integer or negative `Content-Length`, a body that is not UTF-8, or JSON that is not an object with a 400 instead of a 500. The Python service answers a negative `Content-Length`, and a malformed `PUT /nets/<name>` body, with a 400. A negative `Content-Length` no longer leaves the request waiting for the client to close the connection.
+- `lager ble` and `lager ble-sniffer --follow` refuse a Bluetooth address followed by a newline or one that is too long, on the CLI and on the box.
+- The box BLE `scan` and `info` actions and the BluFi `scan`, connect timeout and `wifi-scan` `scan_timeout` range-check to 0.1-300 seconds. A negative, NaN, infinite or oversized value is a 400, and an explicit 0 is refused instead of replaced by the default.
+- The box safety interlock refuses a NaN voltage or current setpoint (or a NaN `ovp`/`ocp` trip) on a net with a ceiling, and `PUT /nets/<name>/safety-limits` refuses a NaN, infinite or too-large ceiling.
+- `POST /net/command` refuses a NaN, infinite, non-numeric, list or object number with a 400 before the instrument is reached: e-load and solar setpoints, the `dac` set value, the gpio `wait_for_level` options, `arm` coordinates and the watt-meter and energy-analyzer `duration`. A negative watt-meter duration, gpio timeout or poll interval, and a gpio scan count below 1, are refused too.
+
+- **A malformed `/etc/lager/bench.json` no longer breaks net metadata or the
+  box MCP server's bench view.** A `bench.json` that is not UTF-8 or cannot be
+  read, or whose `net_overrides`, `dut_slots` or `interfaces` value is not a
+  list, is read as having none of those entries. Before, `PUT
+  /nets/<name>/metadata` saved the change and then answered 500, `GET` on that
+  route answered 500, and the MCP server dropped every saved net.
+
+- **One entry in `/etc/lager/saved_nets.json` that is not an object no longer
+  breaks every net lookup on the box.** The entry is skipped, and a file that
+  is not UTF-8 reads as empty. The next `PUT /nets/<name>/metadata` rewrites
+  the file, which drops the skipped entries from it.
+
+- **The box `/status` health probe no longer answers 500 on a damaged
+  `saved_nets.json`.** A file that is not UTF-8 or cannot be read, a top-level
+  object, or a non-object entry is skipped, and a net whose `tags` or
+  `test_hints` is a number is left out without dropping the nets after it.
+  `GET /box-metadata` reads a `box_metadata.json` that is not UTF-8 as no
+  description.
+
+- **The box `/lock`, `/lock/heartbeat` and `/unlock` routes no longer fail with
+  a server error on a malformed lock.** An infinite `ttl_seconds` falls back to
+  the default, a timestamp without a UTC offset is read as UTC, and a lock file
+  that is not UTF-8, or whose `ttl_seconds` is not a number or whose timestamps
+  are not strings, reads as no lock, the same as a file that does not parse.
+
+- **Run records refuse a value that ends in a newline.** A run ID, a
+  `lager.record_value` key, a label key, a `--passenv` name, a Git commit or a
+  file hash with one trailing newline passed the box's checks, so a run ID
+  could name a record file with a newline in it.
+
+- `lager gpi --wait-for` refuses a negative `--poll-interval`, and a `--scan-rate` or `--scans-per-read` below 1, as a usage error before anything is sent. A negative poll interval used to reach the box and fail there.
+- `lager defaults delete` (every subcommand) and `lager defaults delete-all` exit 7 when the confirmation prompt is answered "no", instead of 0. `lager logs clean` also exits 7 on a "no", instead of 1.
+- `lager uart` exits 4 when it cannot reach the box and 5 when the connection times out, as other commands do, instead of 1. `lager uart -i` on a system without a POSIX terminal shows the whole error with its fix, instead of only the headline, and no longer retries it as a connection failure.
+- Hex options (`lager scope` trigger `--address` and `--data`, the address in `lager debug flash --bin FILE,ADDR`) refuse a sign, an underscore or spaces. `--address -1` used to send -1 to the box, and `1_0` was read as `0x10`.
+- `lager spi write` and `lager spi transfer --data` split a run of hex into 16-bit and 32-bit words, as the help says. Only 8-bit words were split, so a run longer than one 16-bit or 32-bit word was refused as too wide. Hex data with a sign or an underscore is refused.
+- `lager python --download` keeps the run folder in the current directory. A `runId` in the box's record such as `../x` or an absolute path wrote the folder outside it; a `runId` that is not a plain name is now ignored.
+- `lager dut add-doc` and `lager dut edit` stop with an error when the box's `bench.json` is not valid JSON or not a JSON object. Before, they wrote back only the DUT block, which deleted every other key in the file.
+- `lager debug` reads an unusable debug net cache file as empty instead of ending with a traceback. A `~/.lager_cache` that cannot be created no longer stops every `lager` command at start-up.
+- `lager boxes lock` and `lager boxes unlock` no longer end with a traceback on a reply that is not JSON or has a null `lock`.
+- Lock messages name a GitLab CI holder correctly when the project path has a group, such as `group/project`, or the job name contains a colon.
+
+- **`lager gpo NET LEVEL --hold --json` prints one JSON object.** The note
+  that `--hold` has no effect now goes to stderr, so it does not follow the
+  JSON object on stdout.
+- `lager python` and `lager drivers install` leave a Python virtual env out of the upload when the command runs from outside the project directory or the env sits in a subdirectory. Before, the env was zipped and sent to the box unless it was at the top of a project run from that same directory. A folder whose name only starts with a venv's name, such as `venvdata/`, is no longer left out with it.
+- A `%` in a `.lager` value, such as a devenv command saved with `lager devenv add stamp 'date +%s'`, no longer makes `lager debug` stop with a traceback when it reads the project `.lager`. Values are now read literally, so `%%` and `%(name)s` also come back unchanged.
+- `lager wifi delete-connection` exits 7 when the confirmation prompt is answered "no", as other confirmations do, instead of exiting 0.
+- `lager wifi connect` and `delete-connection` count the SSID length in UTF-8 bytes, so an SSID over the 32-byte 802.11 limit is refused even when it has 32 or fewer characters.
+- `lager usb --json NET COMMAND` and `lager usb NET --json COMMAND` print JSON. The group's `--json` was ignored, and after the net name it failed with "No such command '--json'".
+- `lager boxes add` and `lager boxes edit` refuse an address with a newline inside it, such as `box\n.example.com`. The hostname check accepted a label that ended in a newline.
+
+- Numeric options and arguments that set a duration, timeout, frequency, level or setpoint refuse `nan` and `inf` before anything is sent to the box. Most are now a usage error (exit 2), including `lager supply` `--ocp`/`--ovp`, `lager solar`, `lager arm move`/`move-by`, `lager energy`, `lager watt`, `lager gpi`, `lager uart --duration`, `lager debug gdbserver --duration`, `lager blufi`, `lager usb cycle --off-time`, `lager dmm --nplc`/`--range`, `lager logic` triggers and cursors, `lager scope` triggers, stream config, zoom and cursors, and custom-driver float settings.
+- `lager battery` and `lager eload` setpoints refuse `nan` and `inf` with their usual out-of-range error (exit 1), and `lager scope scale`, `timebase` and `stream capture --duration` refuse `nan` with their range error instead of reaching the box or crashing.
+- `lager supply voltage` and `current` refuse a `nan` or infinite setpoint, and `lager ble scan --timeout` refuses `nan`, as usage errors.
+- `lager energy read`/`stats` and the `lager watt` read commands refuse a `--duration` of zero or less, which the box took and, on a PPK2, turned into negative energy and charge. `lager gpi --wait-for` refuses a negative `--timeout`, which ended in a traceback; `--timeout 0` still checks the level once.
+- `lager i2c` and `lager spi` refuse an infinite `--frequency` such as `inf` or `1e400` as a usage error instead of a traceback.
+- `lager i2c write` refuses empty DATA (`0x`), an empty `--data-file` or no data as a usage error (exit 2) instead of sending a zero-length write. `lager debug memrd` refuses a LENGTH of 0 or below before it contacts the box.
+- `lager.pause()` treats a `nan` or infinite timeout, from its argument or `LAGER_BREAKPOINT_TIMEOUT`, like any other invalid value and uses the default, instead of blocking forever.
+
+- The CLI reference now matches the commands on more pages:
+  - `blufi`: what each command prints, the empty-result messages and JSON mode.
+  - `defaults`: the `delete` prompt, the `Aborted!` line, exit code 7 on a "no", and that `LAGER_BOX` outranks the saved default box.
+  - `devenv` and `drivers`: prompts and defaults, printed messages, `show` and `--info` output, exit codes, and what `${PROJECT_ROOT}` means.
+  - `exec`: the `--user` and `--group` defaults, the `--env` and `--passenv` rules and the exit codes.
+  - `install` and `uninstall` with neither `--box` nor `--ip`.
+  - `lease`: more exit statuses and how signals reach COMMAND.
+  - `logs`: timeouts, and exit code 7 when `clean` is declined. `boxes delete`: its prompts.
+  - `python`: the detach output, the `--passenv` and `--download` errors, `--signal` names and Ctrl+C.
+  - `thermocouple`: the argument name and the net address in the example.
+  - `usb`: exit codes 1, 5 and 6.
+  - `watt`: the JSON shape of one reading, the `--duration` limits and the timeout.
+  - `webcam`: listing webcam nets with `lager webcam --box`.
+  - `dut edit`: the `$VISUAL` fallback.
+
+- The CLI reference pages for `lager supply`, `battery`, `spi`, `i2c`, `uart`, `logic`, `dac`, `adc`, `eload`, `defaults`, `energy`, `solar`, `gpo`, `gpi`, `webcam`, `ble`, `ble-sniffer`, `dmm`, `arm`, `binaries`, `boxes`, `terminal`, `hsm`, `hello`, `logs`, `nets` and `instruments` now match the commands: exit codes, value ranges, defaults, output text and `--json` shapes.
+- `lager nets state --json` is documented as the object `{"nets": [...]}`, not an array.
+- The `lager energy` page gives the real command timeout: `--duration` plus 30 seconds, at least 30 seconds, not 120 seconds.
+- The Rust `dmm` reference says a box older than 0.62.0 answers HTTP 404 (`Error::Box`) for the dmm role, not HTTP 501.
+
+- `lager nets add`, `add-batch`, `add-all` and the net TUI refuse an FTDI FT232H or FT2232H `gpio` net on an ACBUS pin (AC0-AC7, 8-15), and the box refuses one saved to it with `PUT /nets/<name>` and no longer offers those pins in a scan. The GPIO driver can drive only AD0-AD7, so such a net used to save and then fail at its first read or write; one already saved now fails with an error that names the pin and says to move it to an AD pin.
+
+- `scan_wifi()` in the Python API, and the `scan` action of the box's `POST /wifi/command`, report each network's real signal strength. `iwlist` writes the unit after a space (`Signal level=-40 dBm`), so every network read as strength 50 and the list was not sorted by signal. A relative level such as `60/100` is read too. The `nmcli` fallback asks for named terse fields instead of splitting its default table on whitespace, which put the rate, the in-use marker or part of an SSID with spaces in the wrong field. `lager wifi access-points` scans on the box host and is not affected.
+
+### Security
+
+- `POST /supply/command` and the supply TUI's `supply_command` Socket.IO event refuse a NaN or infinite `value`, `ocp` or `ovp` with an error. A NaN setpoint compared false against every hardware limit, so it skipped the limit check and reached the instrument.
+
+- `POST /unlock` takes only JSON `true` or `false` for `force` and answers 400 for anything else. The box read any truthy value as force, so the string `"false"` released another user's lock.
+
+- **The box `/download-file` endpoints judge a file by where it really is.** A symlink inside an allowed download root that points outside it is refused with a 403. An allowed root that is itself a symlink, for example one another account on the box created first under `/tmp`, is no longer trusted. The same check guards the files a run record keeps.
+
+- **The box oscilloscope daemon builds with serde_json 1.0.157.** Version 1.0.154 has two advisories: parsing a `Value` from untrusted input can overflow the stack (RUSTSEC-2026-0650), and deserializing a `RawValue` from a map skips JSON validation (RUSTSEC-2026-0649).
+
 ## [0.68.0] - 2026-12-02
 
 ### Added

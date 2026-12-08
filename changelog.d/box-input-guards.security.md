@@ -1,1 +1,0 @@
-- `POST /unlock` takes only JSON `true` or `false` for `force` and answers 400 for anything else. The box read any truthy value as force, so the string `"false"` released another user's lock.
