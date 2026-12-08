@@ -1,0 +1,137 @@
+---
+title: "Version 0.69.0"
+description: "December 7, 2026"
+---
+
+## <u>Upgrade Notes</u>
+
+- **`--json` output that was a JSON array is now one JSON object.** `lager nets
+  state --json` prints `{"nets": [...]}`, and `lager drivers list --json` prints
+  `{"drivers": [...]}`. `lager hsm NET objects --json` prints an object with an
+  `objects` list. Each `lager box-config <group> list --json` prints an object
+  named for its field, and `box-config audit --json` prints `{"entries": [...]}`.
+  A script must read the list from that field.
+
+- **More failures exit with the code that names them.** A usage mistake exits
+  2, and a box name, custom net or driver that is not found exits 3. A box image
+  without the feature exits 9. A missing instrument exits 3, and a box that
+  refuses the connection exits 4 everywhere. These exited 1 or 5 before. The
+  full table is in [Exit Codes](/source/reference/cli/overview#exit-codes).
+
+- **A declined confirmation exits 7 in more commands.** This now applies to
+  `lager defaults delete`, `defaults delete-all`, `logs clean`, `wifi
+  delete-connection` and `nets apply-power-up`. Before, most of them exited 0
+  or 1.
+
+- **`lager debug NET erase` always asks for confirmation.** `--quiet` and
+  `--json` no longer skip the question. Only `--yes` approves an erase. Where no
+  human can answer, the erase exits 8.
+
+- **A command that only reads no longer takes the box lock.** A read such as
+  `lager adc NET` stops with exit code 6 when another user holds the box, but
+  does not take the lock. A command that can change the bench takes the lock as
+  before.
+
+- **Update your boxes for audio nets.** `lager update` adds `alsa-utils` to the
+  Lager Box image, so the next update rebuilds the image. On a Mac Lager Box,
+  run `lager install` again so the host agent gets its audio package.
+
+## <u>Features</u>
+
+- **Audio nets check that a device makes noise, or stops.** An `audio` net
+  listens through the microphone of a Logitech BRIO, for a test such as "is the
+  motor vibrating". `lager audio NET level`, `noise-floor`, `detect`,
+  `wait-for-sound`, `wait-for-silence` and `record` report levels in dBFS,
+  optionally for one frequency band. A script uses `Net.get(name,
+  NetType.Audio)`. The same BRIO can back an `audio` net and a `webcam` net. See
+  [`lager audio`](/source/reference/cli/audio). Contributed by @cmfisher606.
+
+- **Every `lager scope` and `lager logic` command takes `--json`.** Before,
+  most of them gave JSON output only with `LAGER_OUTPUT=json`.
+
+- **The agent docs say what lager enforces.** Only `LAGER_READ_ONLY=1` stops a
+  command. The safety classes and the guide are advice that the agent reads. Set
+  `LAGER_READ_ONLY=1` for an agent that runs without a human.
+
+## <u>Bug Fixes</u>
+
+- **Commands broke the JSON output contract.** In JSON mode, every command now
+  prints one JSON object on success and nothing on stdout on failure. Each
+  stderr line is a JSON error or warning. This now includes `usb`, `scope NET
+  stream`, the net listings, `logic`, `uart --duration`, `gpo --hold` and many
+  other commands. A test runs every command in JSON mode and fails on a break.
+
+- **Bad requests made the Lager Box answer 500.** A request body that is not
+  JSON, or not a JSON object, now gets a 400 on each route. A NaN, infinite or
+  wrong-type number gets a 400 before it reaches an instrument. This covers
+  setpoints, safety limits, timeouts and arm coordinates.
+
+- **A damaged state file broke routes on the Lager Box.** A malformed
+  `bench.json`, `saved_nets.json`, `box_metadata.json` or lock file now reads
+  as empty. Before, net metadata, `/status` and the lock routes answered 500.
+
+- **The CLI accepted `nan`, `inf` and malformed hex.** Numeric options now
+  refuse `nan` and `inf` before the Lager Box is contacted. Hex options refuse a
+  sign, an underscore or spaces, so `--address -1` no longer reaches the box.
+
+- **`lager dut add-doc` and `dut edit` deleted the rest of `bench.json`.** When
+  the file was not a JSON object, they wrote back only the DUT block. They now
+  stop with an error.
+
+- **`lager python --download` wrote outside the current directory.** A run ID
+  such as `../x` placed the run folder elsewhere. Only a plain run ID is used
+  now.
+
+- **An FTDI gpio net on an ACBUS pin saved and then failed.** The GPIO driver
+  drives only AD0-AD7. `lager nets add` and the Lager Box now refuse a gpio net
+  on AC0-AC7. An existing one fails with an error that names the pin.
+
+- **The WiFi scan reported every network at strength 50.** `scan_wifi()` and
+  the box WiFi scan now read the real signal level and sort by it.
+
+- **More CLI fixes.** `lager spi` splits hex runs into 16-bit and 32-bit words.
+  `lager i2c write` refuses empty data. A `%` in a `.lager` value no longer
+  stops `lager debug`. `lager.pause()` no longer waits forever on a NaN
+  timeout. The CLI reference pages now match the commands.
+
+## <u>Security</u>
+
+- **`/download-file` judges a file by its real path.** A symlink that points
+  outside an allowed download folder gets a 403. A download folder that is
+  itself a symlink is no longer trusted.
+
+- **`POST /unlock` accepts only `true` or `false` for `force`.** Before, the
+  Lager Box read any truthy value as force, so the string `"false"` released
+  another user's lock.
+
+- **A NaN supply setpoint skipped the hardware limit check.** The supply
+  command now refuses a NaN or infinite `value`, `ocp` or `ovp`.
+
+- **The oscilloscope daemon uses serde_json 1.0.157.** Version 1.0.154 has two
+  advisories, RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
+## <u>Known Limitations</u>
+
+- Audio thresholds depend on the microphone gain and the room noise. Set them
+  for each bench.
+- Audio nets need this version on the Lager Box too.
+
+## <u>Installation</u>
+
+To install this version:
+
+```bash
+pip install lager-cli==0.69.0
+```
+
+To upgrade from a previous version:
+
+```bash
+pip install --upgrade lager-cli==0.69.0
+```
+
+Then update your boxes:
+
+```bash
+lager update --box <box-name>
+```

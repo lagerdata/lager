@@ -52,13 +52,13 @@ number.
 
 | Job (status context) | Path | Tests |
 |---|---|---:|
-| `unit (cli)` | `test/unit/cli/` | 4685 (+2 xfailed) |
-| `unit (box)` | `test/unit/box/` | 6334 (+17 skipped) |
+| `unit (cli)` | `test/unit/cli/` | 5673 (+2 xfailed) |
+| `unit (box)` | `test/unit/box/` | 6619 (+17 skipped) |
 | `unit (measurement)` | `test/unit/measurement/` | 105 |
-| `unit (blufi)` | `test/unit/blufi/` | 89 |
-| `unit (mcp)` | `test/mcp/unit/` | 420 |
-| `unit (root)` | `test/unit/test_*.py`, `test/unit/tools/` | 279 (+1 skipped) |
-| | **Total gated** | **11912** |
+| `unit (blufi)` | `test/unit/blufi/` | 91 |
+| `unit (mcp)` | `test/mcp/unit/` | 431 |
+| `unit (root)` | `test/unit/test_*.py`, `test/unit/tools/` | 358 (+1 skipped) |
+| | **Total gated** | **13277** |
 
 Each suite gets its own job, because the suites need incompatible `sys.modules` states for the
 name `lager`. Each suite's `conftest.py` sets up `sys.modules` before its first import of `lager`.
@@ -505,9 +505,9 @@ test/
     └── test_utils.py     # Python test helpers
 ```
 
-### Local Unit Tests (`test/unit/` -- 397 files)
+### Local Unit Tests (`test/unit/` -- 439 files)
 
-#### Box Unit Tests (`test/unit/box/` -- 218 files)
+#### Box Unit Tests (`test/unit/box/` -- 229 files)
 
 `conftest.py` in this directory imports the real `lager` package once, before any test module is
 imported. It also stubs the two third-party modules that are neither guarded nor installed
@@ -745,7 +745,7 @@ imported. It also stubs the two third-party modules that are neither guarded nor
 | `test_scope_ui_stream.py` | The web scope's credit-paced stream and pushed state: one credit returned for each frame received, only the newest frame kept for drawing, extra credit for a slow round trip, every control following the daemon's state except a field being edited, and an unplug dropping the live session so a replug can Start without a stop first, taking the last trace off the plot, and resetting the header's trigger status, sample rate and points |
 | `test_usb_scanner_picoscope.py` | PicoScope discovery in `usb_scanner.py`: every Pico Technology product ID is recognized, and the channel count comes from the device rather than from a static table |
 
-#### CLI Unit Tests (`test/unit/cli/` -- 153 files)
+#### CLI Unit Tests (`test/unit/cli/` -- 173 files)
 
 | File | What it tests |
 |------|---------------|
@@ -939,7 +939,7 @@ imported. It also stubs the two third-party modules that are neither guarded nor
 | `test_blufi_unit.py` | BluFi protocol parsing (696-line pytest suite) |
 | `test_blufi_scan.py` | `BlufiClient.scan()` BLE advertisement presence checks |
 
-#### Tools Unit Tests (`test/unit/tools/` -- 12 files)
+#### Tools Unit Tests (`test/unit/tools/` -- 20 files)
 
 These tests cover the scripts in `tools/`. The `unit (root)` job runs them.
 
@@ -966,7 +966,7 @@ These tests cover the scripts in `tools/`. The `unit (root)` job runs them.
 | `test_pdf_pages.py` | `tools/pdf_pages.py`: PNG and text extraction (skips without pymupdf, which is AGPL) |
 | `test_run_pip_audit.py` | `tools/run_pip_audit.sh` against a fake `pip-audit`: every ID in the ignore file becomes an `--ignore-vuln`, comments and blank lines are dropped, an empty file passes none, and an ID on a last line with no trailing newline is still passed |
 
-#### Root Unit Tests (`test/unit/test_*.py` -- 8 files)
+#### Root Unit Tests (`test/unit/test_*.py` -- 11 files)
 
 | File | What it tests |
 |------|---------------|
@@ -1012,7 +1012,7 @@ These tests cover the scripts in `tools/`. The `unit (root)` job runs them.
 |------|---------------|
 | `test_agent_loop.py` | End-to-end agent workflow on an in-process bench (no box): discovery, suitability, `lager python` execution, verify. Run by `mcp-extra`. |
 
-### Python API Tests (`test/api/` -- 87 files)
+### Python API Tests (`test/api/` -- 88 files)
 
 These are **standalone scripts, not pytest** (see `test/CONVENTIONS.md`): each defines `main()`
 and runs on a box via `lager python`. None of them run in the PR gate.
