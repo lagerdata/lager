@@ -35,7 +35,9 @@ def _run_command_local(section, path, cmd_to_run, mount, extra_args, debug, inte
     mount_dir = section.get('mount_dir')
     working_dir = mount_dir
     repo_root_relative_path = section.get('repo_root_relative_path')
-    shell = section.get('shell', '/bin/bash')  # Default to /bin/bash if not specified
+    # `or`, not a .get default: an explicit empty shell (`lager devenv create --shell ''`
+    # writes one) would reach `docker run` as an empty command.
+    shell = section.get('shell') or '/bin/bash'
 
     if debug:
         click.echo(f'Command: {full_command}', err=True)

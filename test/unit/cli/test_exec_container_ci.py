@@ -222,6 +222,22 @@ def test_shell_defaults_when_the_config_does_not_give_one(tmp_path, monkeypatch,
     assert argv[0] == '/bin/bash'
 
 
+@pytest.mark.parametrize('shell_value', [None, ''], ids=['absent', 'empty'])
+def test_docker_path_shell_defaults_when_the_config_does_not_give_one(
+        tmp_path, monkeypatch, shell_value):
+    """The Docker path read section.get('shell', '/bin/bash'), so an explicit empty
+    shell reached `docker run IMAGE "" -c CMD` as an empty command."""
+    cfg = {'image': 'example/img', 'mount_dir': '/app', 'cmd.build': 'make all'}
+    if shell_value is not None:
+        cfg['shell'] = shell_value
+    result, argv, _ = _run_exec(
+        tmp_path, monkeypatch, ['build'], HOST_SHAPED_ENVS['developer machine'], cfg)
+
+    assert result.exit_code == 0
+    assert argv[0] == 'docker'
+    assert argv[-3:] == ['/bin/bash', '-c', 'make all']
+
+
 def test_raw_command_also_runs_in_place(tmp_path, monkeypatch):
     """`--command` takes the same path as a saved command name."""
     result, argv, _ = _run_exec(

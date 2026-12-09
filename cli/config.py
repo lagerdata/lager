@@ -37,6 +37,11 @@ def _json_to_configparser(json_data):
     if 'LAGER' not in config:
         config.add_section('LAGER')
 
+    # A .lager whose top level is not a JSON object (a list, a string) holds no
+    # sections; read it as empty rather than crash on .get().
+    if not isinstance(json_data, dict):
+        return config
+
     # Convert DEFAULTS section if it exists in JSON (or legacy LAGER)
     defaults_data = json_data.get('DEFAULTS') or json_data.get('LAGER')
     if defaults_data and isinstance(defaults_data, dict):
@@ -45,7 +50,7 @@ def _json_to_configparser(json_data):
 
     # Convert DEVENV section if it exists (check both DEVENV and legacy 'devenv')
     devenv_data = json_data.get('DEVENV') or json_data.get('devenv')
-    if devenv_data:
+    if devenv_data and isinstance(devenv_data, dict):
         if DEVENV_SECTION_NAME not in config:
             config.add_section(DEVENV_SECTION_NAME)
         for key, value in devenv_data.items():
@@ -53,7 +58,7 @@ def _json_to_configparser(json_data):
 
     # Convert DEBUG section if it exists (check both DEBUG and legacy 'debug')
     debug_data = json_data.get('DEBUG') or json_data.get('debug')
-    if debug_data:
+    if debug_data and isinstance(debug_data, dict):
         if DEBUG_SECTION_NAME not in config:
             config.add_section(DEBUG_SECTION_NAME)
         for key, value in debug_data.items():
@@ -226,6 +231,8 @@ def write_config_file(config, path=None):
                 existing_json = json.load(f)
             except json.JSONDecodeError:
                 existing_json = {}
+        if not isinstance(existing_json, dict):
+            existing_json = {}
 
     # Convert config to JSON while preserving existing fields
     json_data = _configparser_to_json(config, existing_json)
@@ -237,7 +244,8 @@ def write_config_file(config, path=None):
 def read_lager_json(path=None):
     """
         Read .lager JSON file directly.
-        Returns empty dict if file doesn't exist or isn't valid JSON.
+        Returns empty dict if file doesn't exist, isn't valid JSON, or its
+        top level is not a JSON object.
     """
     if path is None:
         path = find_devenv_config_path()
@@ -247,9 +255,11 @@ def read_lager_json(path=None):
 
     try:
         with open(path, 'r') as f:
-            return json.load(f)
+            data = json.load(f)
     except (json.JSONDecodeError, IOError):
         return {}
+    # Callers treat the result as a dict; a non-object top level reads as empty.
+    return data if isinstance(data, dict) else {}
 
 def write_lager_json(data, path=None):
     """
@@ -337,6 +347,21 @@ def get_devenv_json():
             raw=e,
         )
 
+    # Callers index data['DEVENV'] and call .get() on it, so a top level or a
+    # DEVENV value that is not a JSON object must stop here, not as a traceback.
+    if not isinstance(data, dict):
+        raise LagerError(
+            f'The config file {config_path} is not a JSON object.',
+            cause=f'Its top level is a {type(data).__name__}; .lager files hold a JSON object ({{...}}).',
+            fixes=[f'Open {config_path} and wrap its settings in {{ }}.'],
+        )
+    if 'DEVENV' in data and not isinstance(data['DEVENV'], dict):
+        raise LagerError(
+            f'The DEVENV entry in {config_path} is not a JSON object.',
+            cause=f'DEVENV is a {type(data["DEVENV"]).__name__}; it must hold key/value settings ({{...}}).',
+            fixes=[f'Fix DEVENV in {config_path}, or remove it and run `lager devenv create`.'],
+        )
+
     return config_path, data
 
 def get_includes_from_config(config_path=None):
@@ -367,6 +392,9 @@ def get_includes_from_config(config_path=None):
         with open(config_path, 'r') as f:
             json_data = json.load(f)
 
+        if not isinstance(json_data, dict):
+            return {}
+
         # Get includes section (support both 'includes' and 'INCLUDES')
         includes_data = json_data.get('includes') or json_data.get('INCLUDES')
 
@@ -375,6 +403,10 @@ def get_includes_from_config(config_path=None):
             config_dir = os.path.dirname(os.path.abspath(config_path))
 
             for dest_path, source_path in includes_data.items():
+                # A non-string source (null, a number, a list) names no path;
+                # skip it rather than crash in os.path.
+                if not isinstance(source_path, str):
+                    continue
                 # If source_path is relative, resolve it relative to config file
                 if not os.path.isabs(source_path):
                     abs_source = os.path.abspath(os.path.join(config_dir, source_path))

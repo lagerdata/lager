@@ -104,6 +104,22 @@ class JsonToConfigParserTests(ConfigTestCase):
         c = cfg._json_to_configparser({'DEFAULTS': 'not-a-dict'})
         self.assertEqual(dict(c.items('LAGER')), {})
 
+    def test_non_object_root_reads_as_empty(self):
+        """A .lager of ["x"] made every command that reads defaults traceback."""
+        for root in (['x'], 'x', 5, None):
+            with self.subTest(root=root):
+                c = cfg._json_to_configparser(root)
+                self.assertEqual(c.sections(), ['LAGER'])
+                self.assertEqual(dict(c.items('LAGER')), {})
+
+    def test_non_dict_devenv_and_debug_are_ignored_not_fatal(self):
+        for key in ('DEVENV', 'devenv', 'DEBUG', 'debug'):
+            for value in ('x', ['a'], 5):
+                with self.subTest(key=key, value=value):
+                    c = cfg._json_to_configparser({key: value})
+                    self.assertFalse(c.has_section(cfg.DEVENV_SECTION_NAME))
+                    self.assertFalse(c.has_section(cfg.DEBUG_SECTION_NAME))
+
     def test_absent_optional_sections_are_not_created(self):
         c = cfg._json_to_configparser({'DEFAULTS': {'box': 'b'}})
         self.assertFalse(c.has_section(cfg.DEVENV_SECTION_NAME))
@@ -207,6 +223,11 @@ class ReadLagerJsonTests(ConfigTestCase):
             f.write('{not json')
         self.assertEqual(cfg.read_lager_json(p), {})
 
+    def test_non_object_root_is_an_empty_dict(self):
+        """Callers index the result and assign keys into it."""
+        p = self.write_json(['DEVENV'])
+        self.assertEqual(cfg.read_lager_json(p), {})
+
     def test_none_path_with_no_project_config_is_empty(self):
         with mock.patch.object(cfg, 'find_devenv_config_path', return_value=None):
             self.assertEqual(cfg.read_lager_json(), {})
@@ -243,6 +264,15 @@ class WriteLagerJsonTests(ConfigTestCase):
         self.assertEqual(on_disk['CUSTOM'], {'k': 'v'})
 
 
+    def test_write_config_file_over_a_non_object_root(self):
+        """`lager defaults add` on a .lager of ["x"] crashed in the merge."""
+        p = self.write_json(['x'])
+        parser = cfg.read_config_file(p)
+        parser.set('LAGER', 'box', 'b')
+        cfg.write_config_file(parser, p)
+        self.assertEqual(cfg.read_lager_json(p), {'DEFAULTS': {'box': 'b'}})
+
+
 class ReadConfigFileTests(ConfigTestCase):
 
     def test_missing_file_gives_an_empty_lager_section(self):
@@ -267,6 +297,43 @@ class ReadConfigFileTests(ConfigTestCase):
         b = self.write_json({'DEFAULTS': {'box': 'b'}}, '.lager2')
         self.assertEqual(cfg.read_config_file(a).get('LAGER', 'box'), 'a')
         self.assertEqual(cfg.read_config_file(b).get('LAGER', 'box'), 'b')
+
+
+    def test_non_object_root_reads_as_empty(self):
+        p = self.write_json(['x'])
+        c = cfg.read_config_file(p)
+        self.assertEqual(c.sections(), ['LAGER'])
+
+
+class GetDevenvJsonTests(ConfigTestCase):
+    """Callers index data['DEVENV'] and .get() on it: a bad shape is a LagerError."""
+
+    def _get(self, data):
+        p = self.write_json(data)
+        with mock.patch.object(cfg, 'find_devenv_config_path', return_value=p):
+            return cfg.get_devenv_json()
+
+    def test_object_is_returned(self):
+        path, data = self._get({'DEVENV': {'image': 'i'}})
+        self.assertEqual(data, {'DEVENV': {'image': 'i'}})
+        self.assertTrue(path.endswith('.lager'))
+
+    def test_non_object_root_raises_lager_error(self):
+        for root in (['DEVENV'], 'DEVENV', 5):
+            with self.subTest(root=root):
+                with self.assertRaises(LagerError) as caught:
+                    self._get(root)
+                self.assertIn('not a JSON object', caught.exception.problem)
+
+    def test_non_object_devenv_raises_lager_error(self):
+        with self.assertRaises(LagerError) as caught:
+            self._get({'DEVENV': 'x'})
+        self.assertIn('DEVENV', caught.exception.problem)
+
+    def test_missing_devenv_is_left_to_callers(self):
+        """Callers print their own `lager devenv create` hint for this case."""
+        _, data = self._get({'DEFAULTS': {}})
+        self.assertNotIn('DEVENV', data)
 
 
 class ExpandDevenvPathTests(ConfigTestCase):

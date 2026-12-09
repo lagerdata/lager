@@ -683,7 +683,12 @@ def _parse_since(since_str: str):
     n = int(m.group(1))
     unit = m.group(2)
     secs = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit] * n
-    return _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=secs)
+    try:
+        return _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=secs)
+    except OverflowError:
+        # A duration reaching back past year 1 (e.g. `1000000d`) cannot be
+        # represented; it covers every entry, so use the earliest datetime.
+        return _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)
 
 
 def _entry_timestamp(entry: dict):
@@ -697,9 +702,14 @@ def _entry_timestamp(entry: dict):
     if ts.endswith("Z"):
         ts = ts[:-1] + "+00:00"
     try:
-        return _dt.datetime.fromisoformat(ts)
+        parsed = _dt.datetime.fromisoformat(ts)
     except (ValueError, TypeError):
         return None
+    # An entry with no offset cannot be compared with the aware --since
+    # cutoff (TypeError); box_config records UTC, so read it as UTC.
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+    return parsed
 
 
 @box_config.command(
@@ -708,7 +718,7 @@ def _entry_timestamp(entry: dict):
 )
 @click.option("--box", help="Lager Box name or IP")
 @click.option(
-    "--tail", "tail_n", type=int, default=20,
+    "--tail", "tail_n", type=click.IntRange(min=0), default=20,
     help="Number of most-recent entries to fetch from the box (default 20; 0 for all).",
 )
 @click.option(
@@ -729,6 +739,9 @@ def audit_cmd(
     verb_filter: Optional[str],
     as_json: bool,
 ) -> None:
+    # Parse --since first, so a bad value is a usage error before any box
+    # traffic.
+    cutoff = _parse_since(since) if since else None
     resolved = _resolve_box(ctx, box)
     # Fetch the tail from the box, then filter host-side. The audit log is
     # small enough that doing this client-side is cheaper than expanding
@@ -736,8 +749,7 @@ def audit_cmd(
     raw = _run_box_config_py(ctx, resolved, verbs.AUDIT_TAIL, str(tail_n))
     payload = _parse_response(raw, ctx) or {}
     entries = payload.get("entries", [])
-    if since:
-        cutoff = _parse_since(since)
+    if cutoff is not None:
         entries = [
             e for e in entries
             if (t := _entry_timestamp(e)) is not None and t >= cutoff

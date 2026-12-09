@@ -300,3 +300,13 @@ def test_terminal_leaves_a_project_login_mount_alone(tmp_path, monkeypatch):
     assert [v for v in _values_for(argv, '-v') if v.endswith(':/lager/.lager_gateway_auth')] == [
         f'{tmp_path}/.lager_gateway_auth:/lager/.lager_gateway_auth']
     assert _values_for(argv, '--env') == ['LAGER_GATEWAY_AUTH_FILE=/lager/.lager_gateway_auth']
+
+
+def test_attach_shell_defaults_when_the_config_shell_is_empty(tmp_path, monkeypatch):
+    """`--attach` read devenv_config.get('shell', '/bin/bash'), so an explicit empty
+    shell in .lager reached `docker exec -it NAME ""` as an empty command."""
+    cfg = dict(BASE_CFG, shell='')
+    result, argv = _run_terminal(tmp_path, monkeypatch, ['--attach', 'dev1'], cfg)
+
+    assert result.exit_code == 0, result.output
+    assert argv == ['docker', 'exec', '-it', 'dev1', '/bin/bash']
