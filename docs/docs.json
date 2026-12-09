@@ -249,7 +249,8 @@
                   "source/reference/rust/scope",
                   "source/reference/rust/adc",
                   "source/reference/rust/thermocouple",
-                  "source/reference/rust/dmm"
+                  "source/reference/rust/dmm",
+                  "source/reference/rust/audio"
                 ]
               },
               {
@@ -780,7 +781,8 @@
                   "source/zh/reference/rust/scope",
                   "source/zh/reference/rust/adc",
                   "source/zh/reference/rust/thermocouple",
-                  "source/zh/reference/rust/dmm"
+                  "source/zh/reference/rust/dmm",
+                  "source/zh/reference/rust/audio"
                 ]
               },
               {

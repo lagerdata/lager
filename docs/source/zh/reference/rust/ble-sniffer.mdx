@@ -135,7 +135,7 @@ assert!(cap.job.packets > 0, "no Bluetooth LE packets captured");
 
 - `Error::Box`（HTTP 400）：某个选项类型错误或超出范围，或两个选项冲突。此时不会访问嗅探器。
 - `Error::Box`（HTTP 409）：另一次抓包占用着嗅探器。
-- `Error::Box`（HTTP 502）：嗅探器不在 USB 上，或没有启动。作业在之后失败且没有记录任何包时，以 HTTP 500 返回。
+- `Error::Box`（HTTP 502）：嗅探器不在 USB 上，或没有启动。作业在之后失败且没有记录任何包时，同样以 HTTP 502 返回。lager-net 0.16 之前，它以 HTTP 500 返回。
 - `Error::Timeout`：作业在其时长之后 30 秒内、并且在 `stop()` 之后仍未结束。
 
 如果作业在其时长之后 30 秒内没有结束，`capture()` 会发送 `stop()` 并再等待 10 秒。删除失败时，`deleted` 为 false，调用仍然成功。Box 会在一天后删除旧的抓包。
