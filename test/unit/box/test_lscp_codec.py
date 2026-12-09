@@ -136,6 +136,18 @@ class TestDerivedValues:
         assert volts[1] == pytest.approx(5 * 0.0025 - 0.25)
         assert volts[3] == pytest.approx(-0.25)
 
+    def test_a_missing_sample_is_nan_not_the_bottom_of_the_range(self):
+        frame = lscp.decode(RUST_FIXTURE)
+
+        # Channel B's first sample is the NO_SAMPLE marker; scaled, it would
+        # read as -32768 * 0.0025 - 0.25 = -82.17 V.
+        assert frame.counts("B")[0] == lscp.NO_SAMPLE
+        volts = frame.volts("B")
+        assert np.isnan(volts[0])
+        assert not np.isnan(volts[1:]).any()
+        # Channel A holds full-scale counts (+-32767 range) and no marker.
+        assert not np.isnan(frame.volts("A")).any()
+
     def test_counts_is_a_view_not_a_copy(self):
         frame = lscp.decode(RUST_FIXTURE)
         # A view shares the decoded buffer; a copy would not.
@@ -186,6 +198,13 @@ class TestRejectsMalformedFrames:
         with pytest.raises(lscp.LscpError, match="unsupported LSCP version 99"):
             lscp.decode(bytes(corrupted))
 
+    def test_rejects_truncated_channel_descriptors(self):
+        # The header says two channels, but the second descriptor is cut
+        # off: an LscpError, not a struct.error from reading past the end.
+        cut = lscp.HEADER_SIZE + lscp.CHANNEL_DESC_SIZE + 4
+        with pytest.raises(lscp.LscpError, match=f"need {cut + 12} bytes, got {cut}"):
+            lscp.decode(RUST_FIXTURE[:cut])
+
     def test_rejects_truncated_payload(self):
         with pytest.raises(lscp.LscpError, match="length mismatch"):
             lscp.decode(RUST_FIXTURE[:-4])
@@ -194,6 +213,35 @@ class TestRejectsMalformedFrames:
         frame = lscp.decode(RUST_FIXTURE)
         with pytest.raises(lscp.LscpError, match="no such channel"):
             frame.counts("Z")
+
+
+class TestPeekSeq:
+    """peek_seq lets the daemon client skip broadcast frames undecoded, so it
+    must apply the same header checks as decode()."""
+
+    def test_reads_the_sequence_number(self):
+        assert lscp.peek_seq(RUST_FIXTURE) == 7
+
+    def test_needs_only_the_header(self):
+        frame = _sample_frame()
+        frame.seq = 0xDEADBEEF
+        assert lscp.peek_seq(lscp.encode(frame)[:lscp.HEADER_SIZE]) == 0xDEADBEEF
+
+    def test_rejects_short_header(self):
+        with pytest.raises(lscp.LscpError, match="too short"):
+            lscp.peek_seq(RUST_FIXTURE[:lscp.HEADER_SIZE - 1])
+
+    def test_rejects_bad_magic(self):
+        corrupted = bytearray(RUST_FIXTURE)
+        corrupted[0] = ord("X")
+        with pytest.raises(lscp.LscpError, match="bad magic"):
+            lscp.peek_seq(bytes(corrupted))
+
+    def test_rejects_future_version(self):
+        corrupted = bytearray(RUST_FIXTURE)
+        corrupted[4:6] = struct.pack("<H", 99)
+        with pytest.raises(lscp.LscpError, match="unsupported LSCP version 99"):
+            lscp.peek_seq(bytes(corrupted))
 
 
 class TestSizeGuarantee:
