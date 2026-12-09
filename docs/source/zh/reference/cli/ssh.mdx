@@ -161,3 +161,6 @@ sudo ufw status verbose
 - 带 `COMMAND` 时，在 Box 上运行它，并以该命令的退出码退出
 - 该会话作为子进程运行，因此 Lager 的清理钩子仍会触发
 - 未指定 `--box` 时使用默认 Lager Box
+- 运行 `COMMAND` 时按 `Ctrl-C`，`lager ssh` 以退出码 130 退出。在交互式会话中，`Ctrl-C` 会发送给 Box 上的 shell
+- 如果未安装 `ssh` 客户端，命令会打印适合您平台的安装提示并以退出码 1 退出
+- 对于安装在您运行该命令的这台 Mac 上的 [Mac Box](/source/getting-started/setting-up-a-mac-box)，`lager ssh` 会启动本地 shell，而不是通过 SSH 连接。该 shell 是您的 `$SHELL`，或 `/bin/sh`

@@ -1,0 +1,3 @@
+- The CLI reference now describes the JSON output of `audio`, `router` and `whoami`, and the `--json` net listings of `adc`, `gpi` and `thermocouple`. It also covers the `--json` flag of `logic` and `scope`, and the listing columns of `custom`.
+- The `diagnose` reference page now gives the `--type` rule, the USB fields, the exit codes and the 404 note. The `ssh` page covers `Ctrl-C`, a missing `ssh` client and a local Mac box.
+- The `login` reference page notes that you can give one credential and get a prompt for the other. The Chinese CLI reference pages match.

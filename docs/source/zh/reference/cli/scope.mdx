@@ -58,6 +58,8 @@ lager scope picoscope1 timebase 0.001 --box my-lager-box  # the scope net
 
 每条命令也都接受 `--box`。通道、采集控制、`autoscale`、`measure` 和 `cursor` 命令还接受 `--mcu MCU`，除 `holdoff` 以外的各种触发类型也接受。没有任何 `lager scope` 命令使用它的值。
 
+除不带子命令的 `trigger` 和 `display` 外，每条命令也都接受 `--json`。这两个命令请使用 `lager --output json`。对于会打印 `[OK]` 行的命令，`--json` 会改为输出一个 JSON 对象，包含 `netname`、`action` 以及 Box 返回的键。
+
 ## 命令
 
 | 命令 | 说明 | 硬件 |

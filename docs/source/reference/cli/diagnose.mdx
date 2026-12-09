@@ -24,7 +24,7 @@ lager diagnose NET [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address (uses the default box if omitted) |
-| `--type ROLE` | Net role. Defaults to `auto`, which looks up the net's role from the box's saved nets. Pass an explicit role (`battery`, `power-supply`, `scope`, `debug`, `usb`, `adc`, …) to override, or to diagnose a net that isn't saved. A `debug` net routes to the [J-Link path](#debug-nets-j-link). |
+| `--type ROLE` | Net role. Defaults to `auto`, which looks up the net's role from the box's saved nets. Pass an explicit role (`battery`, `power-supply`, `scope`, `debug`, `usb`, `adc`, …) to pick the entry with that role when the box has more than one net of this name. The net must be saved on the box. If no entry has that role, the command warns on stderr and uses the net's own role. A `debug` net routes to the [J-Link path](#debug-nets-j-link). Run `lager diagnose --help` for the full list of roles. |
 
 `NET` is the name of the net to diagnose (e.g. `battery1`, `supply1`).
 
@@ -54,7 +54,8 @@ From `GET /diagnose/usb` on box port 9000. Reports:
 - `enumerated` — does the device show up on the host's USB bus?
 - `sysfs` — kernel sysfs path (e.g. `/sys/bus/usb/devices/1-4`).
 - `device` — `/dev/bus/usb/BBB/DDD` path used by `lsof`/`fuser`.
-- `usbtmc` — whether the `usbtmc` kernel module is loaded (and therefore racing
+- `usb-tmc class` — whether the device reports the USB-TMC class (`yes`, `no`, or `—` when the box does not say).
+- `usbtmc kmod` — whether the `usbtmc` kernel module is loaded (and therefore racing
   libusb for interface 0).
 - `lsof` — `command(pid)` list of processes holding the USB device file.
 - `dmesg tail` — last few USB / usbtmc kernel messages.
@@ -248,10 +249,23 @@ The verdicts, in order (first match wins):
 
 ---
 
+## Exit codes
+
+The classification does not change the exit code: a `REACHABLE` net and a wedged net both exit 0. The command exits non-zero only when it cannot run the diagnosis:
+
+| Exit code | Meaning |
+|-----------|---------|
+| `3` | The net is not saved on the box |
+| `4` | The box refused the connection on port 9000 |
+| `5` | The box did not answer the net lookup within 5 seconds |
+| `1` | The net has no address to diagnose, or the box's net list could not be read |
+
+---
+
 ## Backwards compatibility
 
-Against a pre-0.20 box, each endpoint returns 404. The CLI then notes that the
-section is unavailable, because the box can be on a lager < 0.20 image. The
+Against an older box, an endpoint that the box does not serve returns 404. The CLI then notes that the
+section is unavailable and tells you to update the box. The
 remaining sections still run — `lager diagnose` is useful against an older box,
 just less informative.
 

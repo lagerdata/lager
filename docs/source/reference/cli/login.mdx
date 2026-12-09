@@ -57,7 +57,7 @@ command stops with a usage error.
 ### Non-interactive sign-in
 
 Both credentials can be supplied as options instead of being prompted for,
-which is what you want in a CI job:
+which is what you want in a CI job. You can give just one of them: Lager prompts for the other one.
 
 | Option | Description |
 | --- | --- |
@@ -145,12 +145,11 @@ When something looks off, `lager whoami` is the first thing to run:
 lager whoami
 ```
 
-It shows four things:
+For each server, it shows three things:
 
-- which servers you are signed in to
+- which server you are signed in to
 - who you are signed in as
-- whether each session still works
-- which gated boxes the CLI saw
+- whether the session still works
 
 That separates three problems at a glance: "not signed in", "signed in as the
 wrong account", and "signed in but no access".
@@ -164,6 +163,13 @@ The access token lapses every few minutes and renews by itself. After it lapses,
 | `expired` | The auth server refused the renewal, so the session is over. | Run the `lager login <url>` it prints. |
 | `could not check` | The auth server did not answer, or answered with an error. | Try again later. If a box asks you to sign in, run `lager login <url>`. |
 | `not used` | `LAGER_GATEWAY_TOKEN` is set, so commands send that token instead. | Nothing, unless you meant to use your own sign-in. |
+
+With `--output json` (or `LAGER_OUTPUT=json`), the command prints one object. It has
+`signed_in` (true or false) and `servers`, a list. Each server has `url`, `email`,
+`boxes` (the IP addresses of the boxes that the CLI saw behind that server) and
+`session`. Only the JSON output lists the boxes. `session` is `active`, `expired`
+or `unchecked`. `unchecked` is `could not check` in the table. When
+`LAGER_GATEWAY_TOKEN` is set, `session` is `pinned`.
 
 ## Common messages and what they mean
 
