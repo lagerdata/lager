@@ -41,11 +41,11 @@ lager install-wheel dist/mypackage-0.1.0-py3-none-any.whl
 
 ## 工作原理
 
-1. **在本地校验**该文件：它必须存在、以 `.whl` 结尾、可读，并且不超过 Box 的上传大小限制。
+1. **在本地校验**该文件：它必须存在、以 `.whl` 结尾、可读，并且不超过 20 MB（20,000,000 字节）。
 2. **获取 Box 锁**，在整个安装过程中持有。因为安装会在 Box 容器内运行 `pip install`，该锁可以防止并发的 `lager python` 测试在 Python/导入状态上与它竞争。请参阅
    [Box 锁定](/source/zh/reference/cli/locking)。
 3. **卸载**该软件包此前安装的任何版本（尽力而为）。
-4. 用 `pip install --force-reinstall` **安装**上传的 wheel。
+4. 用 `pip install --force-reinstall` **安装**上传的 wheel。如果卸载和安装步骤运行超过 300 秒，Box 会将其终止。上传和等待 Box 锁的时间不计入该限制。
 
 ```
 Installing mypackage-0.1.0-py3-none-any.whl on my-lager-box...

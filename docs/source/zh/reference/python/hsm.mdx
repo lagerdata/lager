@@ -71,8 +71,8 @@ print(key['id'], key['public_key_pem'])
 | `object_id` | `int` | 0 到 65535。`0` 表示由 HSM 选择 ID |
 | `algorithm` | `str` | `ec-p256`、`ec-p384`、`ec-p521`、`ec-k256`、`ed25519`、`rsa2048`、`rsa3072` 或 `rsa4096` |
 | `label` | `str` | 对象标签 |
-| `domains` | `sequence[int]` | 密钥所属的域 |
-| `capabilities` | `sequence[str]` | 密钥的能力。默认值是该算法对应的签名能力 |
+| `domains` | `sequence[int]` | 密钥所属的域，每个取值 1 到 16。至少需要一个 |
+| `capabilities` | `sequence[str]` | 密钥的能力，例如 `sign-ecdsa`。默认值是该算法对应的签名能力：`sign-ecdsa`、`sign-eddsa`，RSA 为 `sign-pkcs` 加 `sign-pss` |
 
 **返回：** 包含 `id` 和 `public_key_pem` 的 `dict`
 
@@ -99,6 +99,30 @@ signature = hsm.sign(0x0101, b'firmware digest', 'ecdsa-sha256', password=passwo
 **返回：** `list[dict]`，每项包含 `id`、`type`、`label`、`algorithm`、`domains`、`capabilities`、`size` 和 `sequence`。`get_object_info()` 返回一个这样的 dict。
 
 `type` 和 `object_type` 取值为 `asymmetric-key`、`authentication-key`、`opaque`、`wrap-key`、`hmac-key`、`template` 或 `otp-aead-key`。
+
+### `echo(data)`
+
+向 HSM 发送 `data`，并读回相同的字节。此方法无需登录，可用来测试 USB 连接。
+
+**返回：** `bytes`
+
+### `blink(seconds=5, *, auth_key_id=1, password)`
+
+让 HSM 的 LED 闪烁 `seconds` 秒，取值 0 到 255。可用它在工作台上找到对应的设备。
+
+**返回：** `None`
+
+### `get_object_info(object_id, object_type='asymmetric-key', *, auth_key_id=1, password)`
+
+**返回：** `dict`，格式与 `list_objects()` 的一项相同。
+
+### `get_public_key(object_id, *, auth_key_id=1, password)`
+
+**返回：** `str` - 所存非对称密钥的公钥，PEM 格式
+
+### `delete_object(object_id, object_type='asymmetric-key', *, auth_key_id=1, password)`
+
+从 HSM 删除一个对象。**返回：** `None`
 
 ### `reset(*, auth_key_id=1, password)`
 

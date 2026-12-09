@@ -76,8 +76,8 @@ print(key['id'], key['public_key_pem'])
 | `object_id` | `int` | 0 to 65535. `0` lets the HSM choose an ID |
 | `algorithm` | `str` | `ec-p256`, `ec-p384`, `ec-p521`, `ec-k256`, `ed25519`, `rsa2048`, `rsa3072` or `rsa4096` |
 | `label` | `str` | Object label |
-| `domains` | `sequence[int]` | Domains the key belongs to |
-| `capabilities` | `sequence[str]` | Capabilities of the key. The default is the signing capability for the algorithm |
+| `domains` | `sequence[int]` | Domains the key belongs to, each 1 to 16. At least one is required |
+| `capabilities` | `sequence[str]` | Capabilities of the key, for example `sign-ecdsa`. The default is the signing capability for the algorithm: `sign-ecdsa`, `sign-eddsa`, or `sign-pkcs` with `sign-pss` for RSA |
 
 **Returns:** `dict` with `id` and `public_key_pem`
 
@@ -108,6 +108,30 @@ Import an unencrypted PEM private key. **Returns:** `int` - The object ID
 
 `type` and `object_type` take `asymmetric-key`, `authentication-key`, `opaque`, `wrap-key`,
 `hmac-key`, `template` or `otp-aead-key`.
+
+### `echo(data)`
+
+Send `data` to the HSM and read the same bytes back. This needs no login, so use it to test the USB link.
+
+**Returns:** `bytes`
+
+### `blink(seconds=5, *, auth_key_id=1, password)`
+
+Blink the LED of the HSM for `seconds`, from 0 to 255. Use it to find the right device on a bench.
+
+**Returns:** `None`
+
+### `get_object_info(object_id, object_type='asymmetric-key', *, auth_key_id=1, password)`
+
+**Returns:** `dict`, in the same format as one item of `list_objects()`.
+
+### `get_public_key(object_id, *, auth_key_id=1, password)`
+
+**Returns:** `str` - The public key of the stored asymmetric key, as PEM
+
+### `delete_object(object_id, object_type='asymmetric-key', *, auth_key_id=1, password)`
+
+Delete one object from the HSM. **Returns:** `None`
 
 ### `reset(*, auth_key_id=1, password)`
 

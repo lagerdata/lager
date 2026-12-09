@@ -1,0 +1,4 @@
+- The Python HSM reference now has Method Reference sections for `echo`, `blink`, `get_object_info`, `get_public_key` and `delete_object`. It also gives the 1 to 16 domain range and the default key capabilities.
+- The `install-wheel` reference page states the 20 MB wheel size limit. It also says the box stops the uninstall and install steps after 300 seconds.
+- The `energy` reference page states that `read --duration` and `stats --duration` take a finite value greater than 0, and exit with code 2 otherwise.
+- The supply examples in the interacting-with-nets guide pass `--yes`. The guide says when a missing `--yes` exits with code 8. The Chinese pages match.

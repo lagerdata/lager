@@ -33,10 +33,10 @@ With defaults set, you can run commands more concisely (e.g., `lager supply volt
 
 Power supply Nets can be controlled using the `lager supply` command.
 
-Set voltage and protection thresholds (note: this does **not** enable output):
+Set voltage and protection thresholds (note: this does **not** enable output). Setting a voltage, `enable` and `disable` each ask for confirmation. `--yes` skips the prompt, so pass it in scripts and CI jobs. Without `--yes`, the command exits with code 8 in JSON mode or with `LAGER_NONINTERACTIVE=1` set. Otherwise it reads the answer from stdin, and exits with code 8 if stdin closes first. See [Confirmations](/source/reference/cli/overview#confirmations):
 
 ```bash
-lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --box my-lager-box
+lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --yes --box my-lager-box
 ```
 
 <Note>
@@ -46,13 +46,13 @@ lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --box my-lager-box
 Enable the output:
 
 ```bash
-lager supply POWER enable --box my-lager-box
+lager supply POWER enable --yes --box my-lager-box
 ```
 
 Disable the output:
 
 ```bash
-lager supply POWER disable --box my-lager-box
+lager supply POWER disable --yes --box my-lager-box
 ```
 
 ---
