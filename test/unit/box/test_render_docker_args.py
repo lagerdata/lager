@@ -261,6 +261,33 @@ class SoftFailBehavior(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_non_utf8_config_writes_empty_file_rc1(self):
+        # Not UTF-8 means not JSON; json.load raises UnicodeDecodeError for
+        # it. The renderer must still fail closed with empty arrays rather
+        # than exit on a traceback and leave the previous render in place.
+        d = tempfile.mkdtemp(prefix="lager-render-test-")
+        try:
+            config_path = os.path.join(d, "box_config.json")
+            out_path = os.path.join(d, "out.sh")
+            with open(config_path, "wb") as f:
+                f.write(b'{"version": 1, "env": {"K": "\xff"}}')
+            with open(out_path, "w") as f:
+                f.write("BOX_CONFIG_MOUNTS=(-v /stale:/stale)\n")
+            proc = subprocess.run(
+                ["python3", _RENDERER, config_path, out_path],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("invalid JSON", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            with open(out_path) as f:
+                body = f.read()
+            self.assertIn("BOX_CONFIG_MOUNTS=()", body)
+            self.assertNotIn("/stale", body)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_validation_failure_writes_empty_file_rc1(self):
         # migrate_raw rejects version > SCHEMA_VERSION ahead of validate, so
         # the error message comes from there. Either path counts — what

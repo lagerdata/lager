@@ -14,6 +14,7 @@ Covered:
   - a resume marker unblocks pause() and the coordination files are cleaned up
   - pause() auto-resumes after its timeout
   - breakpoint.json carries the caller location + label
+  - a failed breakpoint.json write stops the interactive console and removes the file
 """
 
 from __future__ import annotations
@@ -262,4 +263,42 @@ def test_interactive_console_evaluates_script_state(monkeypatch):
     finally:
         if conn is not None:
             conn.close()
+        console.stop()
+
+
+def test_failed_state_write_stops_console_and_removes_state(tmp_path, monkeypatch):
+    """A label json cannot encode makes the breakpoint.json write fail after
+    the interactive console is already listening. pause() reports the error
+    and lets the script continue, so the console must be shut down and the
+    half-written breakpoint.json removed: otherwise the script's namespace
+    stays served on a socket for the rest of the run, and the status endpoint
+    reads a truncated file."""
+    monkeypatch.setattr(bp, "PROCESS_DIR_BASE", str(tmp_path))
+    monkeypatch.setattr(bp, "CONSOLE_PORT_RANGE", range(8411, 8421))
+    monkeypatch.setenv("LAGER_PROCESS_ID", PID)
+
+    started = []
+    real_start = bp._SocketConsole.start
+
+    def tracking_start(self):
+        started.append(self)
+        return real_start(self)
+
+    monkeypatch.setattr(bp._SocketConsole, "start", tracking_start)
+
+    bp.pause(object(), timeout=0.1, interactive=True)  # label is not JSON
+
+    assert len(started) == 1
+    console = started[0]
+    assert console.port is not None, "console failed to bind a port"
+    try:
+        assert console._stop.is_set(), "console left serving after a failed pause"
+        # The serve thread notices the closed listener within its 0.5s accept
+        # poll; once it has exited, nothing is listening on the port.
+        console._thread.join(timeout=5)
+        assert not console._thread.is_alive()
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", console.port), timeout=1).close()
+        assert not (tmp_path / PID / "breakpoint.json").exists()
+    finally:
         console.stop()

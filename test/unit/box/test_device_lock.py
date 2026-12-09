@@ -345,5 +345,64 @@ class HolderIdentityInErrorTests(unittest.TestCase):
         mgr.release_lock(self.address)
 
 
+class PidRecordFailureTests(unittest.TestCase):
+    """The PID written after a successful flock is diagnostics only. When that
+    write fails (full or read-only TMPDIR), the OSError used to be caught by
+    the ``except OSError`` meant for a busy flock: the poll loop re-took its
+    own lock until the timeout, then raised DeviceLockError naming "another
+    process", and left a closed file registered in ``lock_handles`` so every
+    later acquire in this process returned True without locking anything."""
+
+    def setUp(self):
+        self.subdir = f'lager_test_locks_pidfail_{os.getpid()}_{id(self)}'
+        self.address = 'USB0::0xDEAD::0xBEEF::PIDFAIL::INSTR'
+
+    def tearDown(self):
+        lock_dir = os.path.join(tempfile.gettempdir(), self.subdir)
+        if os.path.isdir(lock_dir):
+            for f in os.listdir(lock_dir):
+                try:
+                    os.unlink(os.path.join(lock_dir, f))
+                except OSError:
+                    pass
+            try:
+                os.rmdir(lock_dir)
+            except OSError:
+                pass
+
+    def test_pid_write_failure_still_takes_the_lock(self):
+        from unittest import mock
+        import lager.util.device_lock as dl
+
+        real_fdopen = os.fdopen
+
+        class _FullDisk:
+            def __init__(self, f):
+                self._f = f
+
+            def __getattr__(self, name):
+                return getattr(self._f, name)
+
+            def write(self, _data):
+                raise OSError(28, 'No space left on device')
+
+        mgr = DeviceLockManager(lock_subdir=self.subdir)
+        with mock.patch.object(dl.os, 'fdopen',
+                               lambda fd, mode: _FullDisk(real_fdopen(fd, mode))):
+            start = time.monotonic()
+            self.assertTrue(mgr.acquire_lock(self.address, timeout=1.0))
+            # Uncontended: no spinning until the timeout.
+            self.assertLess(time.monotonic() - start, 0.5)
+
+        self.assertIn(self.address, mgr.lock_handles)
+        self.assertFalse(mgr.lock_handles[self.address].closed)
+        try:
+            other = DeviceLockManager(lock_subdir=self.subdir)
+            with self.assertRaises(DeviceLockError):
+                other.acquire_lock(self.address, timeout=0.2)
+        finally:
+            mgr.release_lock(self.address)
+
+
 if __name__ == '__main__':
     unittest.main()

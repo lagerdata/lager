@@ -865,8 +865,19 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
         stdout_is_stderr = is_truthy_string(fields.get('stdout_is_stderr', b'true'))
         timeout_val = get_field_value(fields.get('timeout', b'300'))
         if isinstance(timeout_val, bytes):
-            timeout_val = timeout_val.decode()
-        timeout = int(timeout_val)
+            timeout_val = timeout_val.decode('utf-8', errors='replace')
+        # A timeout that is not a non-negative integer is a client error: int()
+        # used to raise into do_POST's catch-all (a 500), and a negative value
+        # reached /usr/bin/timeout, which rejects it, so the job died at once
+        # with exit 125 and no word about why.
+        try:
+            timeout = int(timeout_val)
+        except (TypeError, ValueError):
+            timeout = None
+        if timeout is None or timeout < 0:
+            self.send_error_response(
+                400, f"timeout must be a non-negative integer, got {timeout_val!r}")
+            return
 
         # Get script/module files
         script_file = fields.get('script')

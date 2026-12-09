@@ -21,7 +21,7 @@ caused a full round of confused smoke failures before we noticed.
 
 Lock state file: ``/etc/lager/lock.json``
 
-Schema (all fields optional except ``locked``):
+Schema (all fields optional except ``locked`` and ``user``):
 
     {
         "locked":         true,
@@ -149,10 +149,11 @@ class FileGuard:
 def _read_lock_raw() -> Optional[Dict[str, Any]]:
     """Read raw lock JSON from disk, or ``None`` if missing/invalid.
 
-    A record whose ``ttl_seconds`` is not null or a number, or whose
+    A record whose ``user`` is missing, empty or not a string, one whose
+    ``ttl_seconds`` is not null or a number, or one whose
     ``last_heartbeat`` / ``locked_at`` is not a string, is invalid in the
-    same sense as a file that does not parse: comparing it would raise on
-    every lock route, so it reads as no lock.
+    same sense as a file that does not parse: no route can compare or name
+    its holder, so it reads as no lock.
     """
     try:
         with open(LOCK_FILE, 'r') as f:
@@ -161,6 +162,13 @@ def _read_lock_raw() -> Optional[Dict[str, Any]]:
         # ValueError covers JSONDecodeError and UnicodeDecodeError.
         return None
     if not isinstance(data, dict) or not data.get('locked'):
+        return None
+    user = data.get('user')
+    if not isinstance(user, str) or not user:
+        # Every route compares or names the holder when it refuses. A missing
+        # holder raised KeyError there; a null, empty or non-string one made
+        # every call refuse until a forced unlock.
+        logger.warning('lock file has no usable user %r; ignoring it', user)
         return None
     ttl = data.get('ttl_seconds')
     if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, (int, float))):

@@ -158,7 +158,9 @@ def _render(argv: list) -> int:
     except FileNotFoundError:
         _atomic_write(out_path, _empty_body())
         return 0
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        # Bytes that are not UTF-8 are not JSON either (RFC 8259 section 8.1);
+        # json.load raises UnicodeDecodeError for them, not JSONDecodeError.
         print(f"box_config.json: invalid JSON: {e}", file=sys.stderr)
         _atomic_write(out_path, _empty_body())
         return 1
