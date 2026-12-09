@@ -52,6 +52,28 @@ def test_encode_escapes_flag_and_escape_bytes():
     assert encoded[1:5] == b"\x7d\x5e\x7d\x5d"
 
 
+def test_crc_bytes_are_escaped_like_payload_bytes():
+    # CRC of b"\x22\x00" is 0x7D8B: its first byte is the escape byte, so it
+    # must go on the wire as 7D 5D or the decoder reads a corrupted CRC.
+    assert calcCRC(b"\x22\x00") == bytearray(b"\x7d\x8b")
+    encoded = HDLC._encode(b"\x22\x00")
+    assert encoded == b"\x7e\x22\x00\x7d\x5d\x8b\x7e"
+    assert _decode(encoded) == ([b"\x22\x00"], [])
+
+
+def test_bytes_before_the_opening_flag_are_ignored():
+    frames, errors = _decode(b"\x01\x02noise" + HDLC._encode(b"lager"))
+    assert frames == [b"lager"]
+    assert errors == []
+
+
+def test_repeated_flags_are_idle_fill_not_empty_frames():
+    encoded = b"\x7e\x7e\x7e" + HDLC._encode(b"lager") + HDLC._encode(b"box")
+    frames, errors = _decode(encoded)
+    assert frames == [b"lager", b"box"]
+    assert errors == []
+
+
 def test_corrupted_crc_reports_an_error_frame():
     encoded = bytearray(HDLC._encode(b"lager"))
     encoded[-2] ^= 0x01  # flip one bit of the last CRC byte (0x6C, not escaped)

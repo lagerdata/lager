@@ -83,6 +83,26 @@ def test_supply_setpoint_above_its_own_ovp_is_refused(lager, power):
     assert power.posts == []
 
 
+def test_supply_current_above_its_own_ocp_is_refused(lager, power):
+    result = lager("supply", "supply1", "current", "0.5", "--ocp", "0.4", "--yes")
+    assert result.exit_code != 0
+    assert "OCP limit (0.4A) cannot be less than current setpoint (0.5A)" in result.output
+    assert power.posts == []
+
+
+@pytest.mark.parametrize("argv, params", [
+    (["voltage", "3.3", "--ovp", "3.3", "--yes"],
+     {"netname": "supply1", "value": 3.3, "ocp": None, "ovp": 3.3}),
+    (["current", "0.5", "--ocp", "0.5", "--yes"],
+     {"netname": "supply1", "value": 0.5, "ocp": 0.5, "ovp": None}),
+])
+def test_supply_protection_limit_equal_to_setpoint_is_sent(lager, power, argv, params):
+    # The limit may not be below the setpoint; equal to it is allowed.
+    result = lager("supply", "supply1", *argv)
+    assert result.exit_code == 0, result.output
+    assert _supply(power) == {"netname": "supply1", "action": argv[0], "params": params}
+
+
 def test_supply_negative_setpoint_is_not_taken_as_a_value(lager, power):
     result = lager("supply", "supply1", "voltage", "-1", "--yes")
     assert result.exit_code == 2
