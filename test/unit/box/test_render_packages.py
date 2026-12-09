@@ -86,6 +86,29 @@ class RendersOwnField(unittest.TestCase):
                 self.assertIn("rendered from", body)  # header still written
 
 
+    def test_non_utf8_config_fails_cleanly_rc1(self):
+        # Not UTF-8 means not JSON; json.load raises UnicodeDecodeError for
+        # it. Each renderer must report it as invalid JSON, not a traceback.
+        for renderer, _, _ in _RENDERERS:
+            with self.subTest(renderer=renderer):
+                d = tempfile.mkdtemp(prefix="lager-render-pkg-")
+                try:
+                    config_path = os.path.join(d, "box_config.json")
+                    with open(config_path, "wb") as f:
+                        f.write(b'{"version": 1, "env": {"K": "\xff"}}')
+                    proc = subprocess.run(
+                        ["python3", os.path.join(_RENDER_DIR, renderer),
+                         config_path, os.path.join(d, "out.txt")],
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn("invalid JSON", proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+                finally:
+                    shutil.rmtree(d, ignore_errors=True)
+
+
 class UdevRulesIgnored(unittest.TestCase):
     """Regression guard for the 0.23.0 udev_rules field: it is host-side only
     and must not influence any package-requirements file."""

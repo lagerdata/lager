@@ -499,7 +499,9 @@ def read_applied_snapshot(path: str = APPLIED_CONFIG_PATH) -> Optional["BoxConfi
     try:
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        # UnicodeDecodeError: a snapshot whose bytes are not UTF-8 is corrupt
+        # too, and json.load does not report it as a JSONDecodeError.
         return None
     try:
         return BoxConfig.from_dict(raw)

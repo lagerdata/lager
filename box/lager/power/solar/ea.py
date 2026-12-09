@@ -688,11 +688,11 @@ class EA(SolarNet):
                 self._current_irradiance = value
                 return str(value)
                 
-            except Exception:
-                # Fall back to stored value if available
-                if hasattr(self, '_current_irradiance'):
-                    return str(self._current_irradiance)
-                return str(value)
+            except Exception as exc:
+                # Returning a value here would report a set that did not
+                # happen as a success.
+                raise SolarBackendError(
+                    f"Failed to set irradiance to {value} W/m^2: {exc}") from exc
 
     def mpp_current(self) -> str:
         """Return the current at the maximum-power point (A)."""
@@ -816,8 +816,11 @@ class EA(SolarNet):
                 
                 return f"{value:.2f}"
                 
-            except Exception:
-                return self.resistance()  # Return current resistance on failure
+            except Exception as exc:
+                # Returning the read-back resistance here would report a set
+                # that did not happen as a success.
+                raise SolarBackendError(
+                    f"Failed to set resistance to {value} Ohm: {exc}") from exc
 
     # Alias panel_resistance to resistance for compatibility
     def panel_resistance(self) -> str:

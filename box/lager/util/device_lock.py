@@ -137,29 +137,46 @@ class DeviceLockManager:
             lock_file = os.fdopen(fd, 'r+')
 
             def _record_pid() -> None:
-                lock_file.seek(0)
-                lock_file.truncate()
-                lock_file.write(f'{os.getpid()}\n')
-                lock_file.flush()
+                # The PID is diagnostics for a contender's error message; the
+                # flock is the lock. A failed write (full or read-only TMPDIR)
+                # must not undo the acquire, and it must happen outside the
+                # flock try blocks below: an OSError raised there was read as
+                # "lock busy", so the loop re-took its own lock until the
+                # timeout, then reported another process as the holder.
+                try:
+                    lock_file.seek(0)
+                    lock_file.truncate()
+                    lock_file.write(f'{os.getpid()}\n')
+                    lock_file.flush()
+                except (OSError, ValueError) as e:
+                    # OSError: the write itself failed. ValueError: the file
+                    # object refused the operation (closed file).
+                    logger.warning(
+                        f'Could not record pid in lock file for {address}: {e}')
 
             # Non-blocking attempt first — common case.
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.lock_handles[address] = lock_file
+                locked = True
+            except (IOError, OSError):
+                locked = False
+            if locked:
                 _record_pid()
                 return True
-            except (IOError, OSError):
-                pass
 
             # Poll with a small sleep until timeout.
             while (time.time() - start) < timeout:
                 try:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     self.lock_handles[address] = lock_file
+                    locked = True
+                except (IOError, OSError):
+                    locked = False
+                if locked:
                     _record_pid()
                     return True
-                except (IOError, OSError):
-                    time.sleep(0.05)
+                time.sleep(0.05)
 
             # Timed out. Read back the PID the holder recorded so the error can
             # name it. This is diagnostics, NOT a stale-lock steal.

@@ -240,6 +240,15 @@ class AppliedSnapshot(unittest.TestCase):
                 f.write("not valid json")
             self.assertIsNone(cfg.read_applied_snapshot(path))
 
+    def test_non_utf8_snapshot_returns_none(self):
+        # Bytes that are not UTF-8 make json.load raise UnicodeDecodeError,
+        # not JSONDecodeError; that is a corrupt snapshot all the same.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bad.json")
+            with open(path, "wb") as f:
+                f.write(b'{"version": 1, "env": {"K": "\xff"}}')
+            self.assertIsNone(cfg.read_applied_snapshot(path))
+
 
 class ValidateEnv(unittest.TestCase):
     def test_env_must_be_object(self):

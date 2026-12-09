@@ -348,6 +348,22 @@ class TestTTL:
         path.write_text(json.dumps(data))
         self._assert_every_route_reads_no_lock(lock_state)
 
+    @pytest.mark.parametrize("holder", ["absent", None, "", 5])
+    def test_lock_without_a_holder_reads_as_no_lock(self, lock_state, holder):
+        # Only a missing user key raised KeyError when the 409/403 message
+        # named the holder. A null holder made every call refuse with
+        # "locked by None" until a forced unlock; an empty or non-string one
+        # names no one either.
+        lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
+        path = lock_state._test_lock_file
+        data = json.loads(path.read_text())
+        if holder == "absent":
+            data.pop("user")
+        else:
+            data["user"] = holder
+        path.write_text(json.dumps(data))
+        self._assert_every_route_reads_no_lock(lock_state)
+
     def test_expired_lock_lets_new_holder_acquire(self, lock_state):
         lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
         self._stale_heartbeat(lock_state, seconds_ago=300)

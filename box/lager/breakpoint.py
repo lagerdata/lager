@@ -297,10 +297,13 @@ def _run_breakpoint(process_id, label, timeout, interactive):
         'pid': os.getpid(),
         'console_port': console_port,
     }
-    with open(state_path, 'w') as f:
-        json.dump(state, f)
 
     try:
+        # Inside the try: the console is already listening, and a write that
+        # fails (a label json cannot encode, a full disk) must still stop it
+        # and remove the partly written file.
+        with open(state_path, 'w') as f:
+            json.dump(state, f)
         _emit_banner(process_id, label, display_file, lineno, timeout, console_port)
         _wait(resume_path, timeout)
     finally:
