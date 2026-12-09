@@ -278,7 +278,7 @@ jobs:
       # point, and a handler after `except Exception` never runs.
       - name: No broad handler swallows its own ctx.exit()
         if: always()
-        run: python tools/check_control_flow_handlers.py cli/commands
+        run: python tools/check_control_flow_handlers.py cli
         shell: bash
 
       # Imports the CLI and compares it against docs/: dangling nav entries,
@@ -439,6 +439,12 @@ jobs:
       # Omit the test files themselves and the vendored trees: measuring how
       # well the tests cover the tests inflates the denominator by ~5000
       # statements and tells you nothing.
+      #
+      # --sort=cover lists modules in ascending order of coverage, so the cap
+      # keeps the FIRST 40 rows (after the two header lines), the TOTAL line
+      # (/^TOTAL /), and any other line not ending in "%", such as the
+      # separator above TOTAL and the skipped-files note. `tail` here kept the best-covered rows and dropped the lowest-covered.
+      # awk reads every line, so the pipe never closes early under pipefail.
       - name: Report
         if: always()
         run: |
@@ -449,7 +455,8 @@ jobs:
             echo 'Lowest-covered first. Reporting only -- there is no threshold.'
             echo
             echo '```'
-            python -m coverage report --omit="$OMIT" --skip-covered --sort=cover | tail -40
+            python -m coverage report --omit="$OMIT" --skip-covered --sort=cover \
+              | awk 'NR <= 42 || /^TOTAL / || !/%$/'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash

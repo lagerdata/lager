@@ -40,7 +40,7 @@ import pathlib
 import sys
 
 CONTROL_FLOW = {'Exit', 'Abort'}
-DEFAULT_ROOTS = ['cli/commands']
+DEFAULT_ROOTS = ['cli']
 
 
 def _names(node):
@@ -68,12 +68,19 @@ def is_broad(handler):
     return handler.type is None or bool(BROAD & set(_names(handler.type)))
 
 
+def _is_context(node):
+    """True for a click context receiver: a local named `ctx`, or a call to
+    `get_current_context()` (bare or as `click.get_current_context()`)."""
+    if isinstance(node, ast.Name):
+        return node.id == 'ctx'
+    return isinstance(node, ast.Call) and _names(node.func) == ['get_current_context']
+
+
 def _kind(node):
     """'Exit'/'Abort' if `node` raises click control flow, else None."""
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr in ('exit', 'abort')
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == 'ctx'):
+            and _is_context(node.func.value)):
         return 'Exit' if node.func.attr == 'exit' else 'Abort'
     if isinstance(node, ast.Raise) and node.exc is not None:
         exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
@@ -122,6 +129,15 @@ def main():
     ap.add_argument('roots', nargs='*', default=DEFAULT_ROOTS,
                     help=f'directories to scan (default: {" ".join(DEFAULT_ROOTS)})')
     args = ap.parse_args()
+
+    # Path.rglob() yields nothing for a missing path or a file, so without
+    # this a mistyped root -- or the default run from outside the repo root --
+    # scanned no files and reported OK.
+    missing = [r for r in args.roots if not pathlib.Path(r).is_dir()]
+    if missing:
+        for r in missing:
+            print(f'error: {r} is not a directory', file=sys.stderr)
+        return 2
 
     found = findings(args.roots)
     if not found:

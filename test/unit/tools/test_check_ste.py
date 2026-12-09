@@ -78,3 +78,36 @@ def test_unfiltered_update_baseline_rewrites_from_the_whole_tree(
     assert _main(monkeypatch, '--update-baseline') == 0
     assert json.loads(fake_tree.read_text()) == BASELINE
     assert _main(monkeypatch) == 0
+
+
+# The abbreviation mask hides the period of `e.g.`, `vs.`, `St.` and the rest
+# so that the splitter does not end a sentence there. It used to match those
+# strings anywhere, also at the end of a longer word (`devs.` contains `vs.`),
+# so the period that ended such a word was hidden and two sentences were
+# counted as one.
+@pytest.mark.parametrize('text', [
+    'Ask the devs. Then run the tests again.',
+    'Set up the envs. Then run the tests again.',
+    'Read the ToDr. Then run the tests again.',
+    'Open the BeSt. Then run the tests again.',
+])
+def test_abbreviation_inside_a_word_does_not_hide_a_sentence_end(text):
+    sentences = [s for _, s in tool.split_sentences(text)]
+    assert sentences == [text.split('. ', 1)[0] + '.', 'Then run the tests again.']
+
+
+@pytest.mark.parametrize('text', [
+    'Use a box, e.g. the bench box, for this test.',
+    'Compare A vs. B on the bench.',
+    'See (cf. the guide) for this test.',
+])
+def test_a_real_abbreviation_still_does_not_end_a_sentence(text):
+    assert [s for _, s in tool.split_sentences(text)] == [text]
+
+
+# `1)` starts a list item as surely as `1.` does: the paragraph splitter
+# already treats both as a new item. The marker strip only knew `1.`, so a
+# `1)` item kept its marker and counted it as a word against the length cap.
+@pytest.mark.parametrize('marker', ['-', '*', '+', '1.', '1)', '12)'])
+def test_every_list_marker_is_stripped(marker):
+    assert tool.clean_inline(f'{marker} Run the test.') == 'Run the test.'
