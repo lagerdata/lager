@@ -33,10 +33,10 @@ lager defaults add --uart-net UART_0
 
 电源 Net 用 `lager supply` 命令控制。
 
-设置电压和保护阈值（注意：这条命令**不会**打开输出）：
+设置电压和保护阈值（注意：这条命令**不会**打开输出）。设置电压、`enable` 和 `disable` 都会先请求确认。`--yes` 可跳过确认提示，因此在脚本和 CI 任务中请加上它。如果没有 `--yes`，在 JSON 模式下或设置了 `LAGER_NONINTERACTIVE=1` 时，命令以退出码 8 退出。其他情况下，命令从 stdin 读取回答；如果 stdin 在回答之前关闭，则以退出码 8 退出。请参阅[确认](/source/zh/reference/cli/overview#确认)：
 
 ```bash
-lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --box my-lager-box
+lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --yes --box my-lager-box
 ```
 
 <Note>
@@ -46,13 +46,13 @@ lager supply POWER voltage 5 --ovp 5.1 --ocp 0.5 --box my-lager-box
 打开输出：
 
 ```bash
-lager supply POWER enable --box my-lager-box
+lager supply POWER enable --yes --box my-lager-box
 ```
 
 关闭输出：
 
 ```bash
-lager supply POWER disable --box my-lager-box
+lager supply POWER disable --yes --box my-lager-box
 ```
 
 ---

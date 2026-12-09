@@ -36,7 +36,7 @@ lager energy --box my-lager-box
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `--duration FLOAT` | 积分时长，单位秒（默认 10.0） |
+| `--duration FLOAT` | 积分时长，单位秒（默认 10.0）。该值必须是有限数且大于 0：`0` 和负数会被拒绝，退出码为 2 |
 | `--json` | 输出程序可读的 JSON 对象，而不是格式化文本 |
 | `--help` | 显示帮助信息并退出 |
 
@@ -75,7 +75,7 @@ lager energy POWER_METER read --box my-lager-box --duration 60
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `--duration FLOAT` | 测量时长，单位秒（默认 1.0） |
+| `--duration FLOAT` | 测量时长，单位秒（默认 1.0）。该值必须是有限数且大于 0：`0` 和负数会被拒绝，退出码为 2 |
 | `--json` | 输出程序可读的 JSON 对象，而不是格式化文本 |
 | `--help` | 显示帮助信息并退出 |
 

@@ -46,13 +46,15 @@ lager install-wheel dist/mypackage-0.1.0-py3-none-any.whl
 ## How It Works
 
 1. **Validates** the file locally: it must exist, end in `.whl`, be readable, and
-   be within the box upload size limit.
+   be at most 20 MB (20,000,000 bytes).
 2. **Acquires the box lock** for the duration of the install. Because the install
    runs `pip install` inside the box container, the lock prevents a concurrent
    `lager python` test from racing on Python/import state. See
    [Box Locking](/source/reference/cli/locking).
 3. **Uninstalls** any previously installed version of the package (best effort).
 4. **Installs** the uploaded wheel with `pip install --force-reinstall`.
+   The box stops the uninstall and install steps if they run longer than 300
+   seconds. The upload and the wait for the box lock do not count toward that limit.
 
 ```
 Installing mypackage-0.1.0-py3-none-any.whl on my-lager-box...

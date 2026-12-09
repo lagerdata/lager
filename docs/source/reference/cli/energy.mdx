@@ -36,7 +36,7 @@ Integrate current and power over a configurable duration. Returns energy in joul
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `--duration FLOAT` | Integration duration in seconds (default: 10.0) |
+| `--duration FLOAT` | Integration duration in seconds (default: 10.0). The value must be finite and greater than 0: `0` and a negative number are refused with exit code 2 |
 | `--json` | Emit a machine-readable JSON object instead of formatted text |
 | `--help` | Show help message and exit |
 
@@ -75,7 +75,7 @@ Compute mean, minimum, maximum, and standard deviation for current, voltage, and
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `--duration FLOAT` | Measurement duration in seconds (default: 1.0) |
+| `--duration FLOAT` | Measurement duration in seconds (default: 1.0). The value must be finite and greater than 0: `0` and a negative number are refused with exit code 2 |
 | `--json` | Emit a machine-readable JSON object instead of formatted text |
 | `--help` | Show help message and exit |
 
