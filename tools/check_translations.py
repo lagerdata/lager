@@ -493,6 +493,7 @@ def main() -> int:
         path = Path(args.record).resolve()
         rel = path.relative_to(SOURCE)
         lang = rel.parts[0] if rel.parts[0] in LANGUAGES else None
+        stamped = 0
         for target in ([lang] if lang else LANGUAGES):
             english = to_english(path, target) if lang else path
             if not english.exists():
@@ -504,6 +505,12 @@ def main() -> int:
                     return 1
                 continue
             record(manifest, english, target)
+            stamped += 1
+        if not stamped:
+            # An English page with no translation in any language: nothing was
+            # stamped, so saying "recorded" would hide a wrong path.
+            print(f'no translation of {path} in any language', file=sys.stderr)
+            return 1
         save_manifest(manifest)
         print(f'recorded {args.record}')
         return 0

@@ -14,7 +14,7 @@ those apart.
 Two layers here:
   1. The behaviour, end to end through CliRunner, on the call site that was
      reported.
-  2. The shape, across cli/commands/, via tools/check_control_flow_handlers.py
+  2. The shape, across cli/, via tools/check_control_flow_handlers.py
      -- and a check that the checker itself still detects the bad shapes,
      because a static check that cannot fail is worse than none.
 """
@@ -23,6 +23,7 @@ import importlib
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from unittest import mock
@@ -150,9 +151,9 @@ class AManagedBoxNeedsNoLagerKey(unittest.TestCase):
 class NoBroadHandlerSwallowsControlFlow(unittest.TestCase):
     """The shape, not the one call site -- see the checker's module docstring."""
 
-    def test_cli_commands_is_clean(self):
+    def test_cli_is_clean(self):
         proc = subprocess.run(
-            [sys.executable, CHECKER, 'cli/commands'],
+            [sys.executable, CHECKER, 'cli'],
             cwd=REPO_ROOT, capture_output=True, text=True)
         self.assertEqual(
             proc.returncode, 0,
@@ -204,6 +205,35 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                 except Exception:
                     ctx.exit(1)
             """, True),
+        # The receiver need not be a local named `ctx`: cli/status.py and
+        # cli/commands/development/devenv.py exit through the current context.
+        'current_context_exit': ("""
+            import click
+            def f():
+                try:
+                    click.get_current_context().exit(2)
+                except Exception:
+                    click.get_current_context().exit(1)
+            """, True),
+        'current_context_abort_bare_name': ("""
+            from click import get_current_context
+            def f():
+                try:
+                    get_current_context().abort()
+                except Exception:
+                    pass
+            """, True),
+        'current_context_exit_reraised': ("""
+            import click
+            from click.exceptions import Abort, Exit
+            def f():
+                try:
+                    click.get_current_context().exit(2)
+                except (Exit, Abort):
+                    raise
+                except Exception:
+                    click.get_current_context().exit(1)
+            """, False),
         'runtime_error': ("""
             def f(ctx):
                 try:
@@ -310,6 +340,30 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                         self.assertEqual(proc.returncode, 0,
                                          f'{name} is a false positive:\n'
                                          f'{proc.stdout}{proc.stderr}')
+
+    def test_a_root_that_is_not_a_directory_is_an_error(self):
+        # Path.rglob() on a missing path yields nothing, so a mistyped root,
+        # a file, or the default 'cli' run from outside the repo
+        # root scanned zero files and still printed OK with exit 0.
+        with tempfile.TemporaryDirectory() as tmp:
+            a_file = os.path.join(tmp, 'probe.py')
+            with open(a_file, 'w') as fh:
+                fh.write('x = 1\n')
+            for root in (os.path.join(tmp, 'missing'), a_file):
+                with self.subTest(root=root):
+                    proc = subprocess.run(
+                        [sys.executable, CHECKER, root],
+                        capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, 2,
+                                     f'{proc.stdout}{proc.stderr}')
+                    self.assertNotIn('OK', proc.stdout)
+                    self.assertIn('not a directory', proc.stderr)
+
+    def test_the_default_root_outside_the_repo_root_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run([sys.executable, CHECKER],
+                                  cwd=tmp, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2, f'{proc.stdout}{proc.stderr}')
 
 
 if __name__ == '__main__':

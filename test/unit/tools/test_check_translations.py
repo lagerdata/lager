@@ -1,7 +1,7 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the --reflow and --completeness modes of tools/check_translations.py."""
+"""Unit tests for the --reflow, --completeness and --record modes of tools/check_translations.py."""
 
 import importlib.util
 from pathlib import Path
@@ -89,3 +89,29 @@ def test_completeness_reports_a_dropped_list_item_code_block(tmp_path, monkeypat
     failures = mod.completeness()
     assert len(failures) == 1
     assert "code fences: en 1 vs zh 0" in failures[0]
+
+
+def _run_record(mod, monkeypatch, tmp_path, target):
+    monkeypatch.setattr(mod, "MANIFEST", tmp_path / "translations.json")
+    monkeypatch.setattr("sys.argv", ["check_translations.py", "--record", str(target)])
+    return mod.main()
+
+
+def test_record_fails_for_an_english_page_with_no_translation(tmp_path, monkeypatch, capsys):
+    mod = _load(tmp_path, monkeypatch)
+    english = tmp_path / "page.mdx"
+    english.write_text("# Page\n")
+    assert _run_record(mod, monkeypatch, tmp_path, english) == 1
+    out = capsys.readouterr()
+    assert "recorded" not in out.out
+    assert "no translation" in out.err
+    assert not (tmp_path / "translations.json").exists()
+
+
+def test_record_stamps_an_english_page_that_has_a_translation(tmp_path, monkeypatch, capsys):
+    mod = _load(tmp_path, monkeypatch)
+    english = tmp_path / "page.mdx"
+    english.write_text("# Page\n")
+    (tmp_path / "zh" / "page.mdx").write_text("# 页面\n")
+    assert _run_record(mod, monkeypatch, tmp_path, english) == 0
+    assert "page.mdx" in mod.load_manifest()["zh"]

@@ -230,10 +230,14 @@ _PASSIVE = re.compile(
 _ABBREV = ['e.g.', 'i.e.', 'etc.', 'vs.', 'cf.', 'approx.', 'Inc.', 'Ltd.', 'Dr.', 'St.']
 
 
+# Only a whole word: a plain substring match also hid the period that ends
+# `devs.` (it contains `vs.`) or `envs.`, and joined two sentences into one.
+_ABBREV_RE = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, _ABBREV)) + r')')
+
+
 def _mask(text: str) -> str:
     """Hide periods that do not end sentences, so the splitter cannot see them."""
-    for abbrev in _ABBREV:
-        text = text.replace(abbrev, abbrev.replace('.', '\x00'))
+    text = _ABBREV_RE.sub(lambda m: m.group(0).replace('.', '\x00'), text)
     # Versions and decimals: v0.43.0, 3.3, 192.168.1.100
     return re.sub(r'(?<=\d)\.(?=\d)', '\x00', text)
 
@@ -361,7 +365,7 @@ def clean_inline(line: str) -> str:
     line = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', line)        # images
     line = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', line)     # links (trap 3)
     line = re.sub(r'<[^<>]{0,120}>', ' ', line)              # inline MDX tags
-    line = re.sub(r'^([-*+]|\d+\.)\s+', '', line)            # list marker
+    line = re.sub(r'^([-*+]|\d+[.)])\s+', '', line)          # list marker
     line = re.sub(r'\*\*|__|(?<!\w)[*_](?!\w)', '', line)    # emphasis
     return line.strip()
 

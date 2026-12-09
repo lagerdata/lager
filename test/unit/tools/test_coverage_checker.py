@@ -325,6 +325,31 @@ class TestModes:
         text = md.read_text()
         assert '| 4 |' in text and '**4**' in text and '-- 1 file)' in text
 
+    def test_counts_fix_rewrites_the_drifted_row_when_another_row_has_the_same_cell(
+            self, fake_repo, monkeypatch):
+        # Two suites whose table cells read the same. Only the second one
+        # drifted, so only its row may change; the first must keep its number.
+        md = fake_repo(['test_a.py'], ['test_a.py'], passed=3)
+        md.write_text(md.read_text().replace(
+            '| `unit (cli)` | `test/unit/cli/` | 3 |\n',
+            '| `unit (cli)` | `test/unit/cli/` | 3 |\n'
+            '| `unit (blufi)` | `test/unit/blufi/` | 3 |\n').replace(
+            '**3**', '**6**'))
+        monkeypatch.setattr(checker, 'SUITES', {
+            'unit (cli)': ['test/unit/cli/'],
+            'unit (blufi)': ['test/unit/blufi/'],
+        })
+        monkeypatch.setattr(
+            checker, 'run_suite',
+            lambda paths: counts(4 if paths == ['test/unit/blufi/'] else 3))
+        assert checker.main(['--counts', '--fix']) == 0
+        text = md.read_text()
+        assert '| `unit (cli)` | `test/unit/cli/` | 3 |' in text
+        assert '| `unit (blufi)` | `test/unit/blufi/` | 4 |' in text
+        assert '**7**' in text
+        # The rewritten table now passes the check it was rewritten for.
+        assert checker.main(['--counts']) == 0
+
 
 # --- .mintignore coverage (#530) -------------------------------------------
 #

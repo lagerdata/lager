@@ -439,12 +439,11 @@ def main(argv: list[str] | None = None) -> int:
         print('\nCOVERAGE.md inventory tables match disk.')
         return 0
 
-    claimed, cells, claimed_total = {}, {}, None
+    claimed, claimed_total = {}, None
     for line in text.splitlines():
         m = ROW.match(line)
         if m and m.group(1) in SUITES:
             claimed[m.group(1)] = parse_cell(m.group(3))
-            cells[m.group(1)] = m.group(3)
         t = TOTAL_ROW.match(line)
         if t:
             claimed_total = int(t.group(1))
@@ -483,10 +482,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.fix:
-        new = text
-        for name in bad:
-            new = new.replace(f'| {cells[name]} |',
-                              f'| {render_cell(actual[name])} |', 1)
+        # Rewrite the cell inside the drifted suite's own row. A text replace
+        # of the old cell hits the first row that reads the same, which is
+        # another suite's whenever two suites claim the same count.
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            m = ROW.match(line.rstrip('\n'))
+            if m and m.group(1) in bad:
+                lines[i] = (line[:m.start(3)] + render_cell(actual[m.group(1)])
+                            + line[m.end(3):])
+        new = ''.join(lines)
         if not total_ok:
             new = re.sub(r'\*\*Total gated\*\* \| \*\*\d+\*\*',
                          f'**Total gated** | **{actual_total}**', new)
