@@ -26,6 +26,7 @@ from ...core.param_types import FINITE_FLOAT
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
+    group_box,
     resolve_box_locked,
     list_nets_by_role,
     display_nets_table,
@@ -204,7 +205,8 @@ def _run_usb_action(ctx, box, action: str, off_time: float | None = None,
                     as_json: bool = False) -> None:
     """Shared body for the enable/disable/toggle/state/cycle/recover subcommands."""
     netname = require_netname(ctx, "usb")
-    resolved_box = resolve_box_locked(ctx, box, 'usb')
+    # The subcommand's --box, else the group's (`lager usb --box B NET ...`).
+    resolved_box = resolve_box_locked(ctx, group_box(ctx, box), 'usb')
 
     # Validate net exists before invoking remote command
     if _validate_usb_net(ctx, resolved_box, netname) is None:

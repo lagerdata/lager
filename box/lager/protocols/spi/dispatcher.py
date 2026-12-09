@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from lager.dispatchers import helpers
 from lager.exceptions import SPIBackendError
+from lager.protocols.spi.spi_base import check_word_count
 from lager.util.ftdi_url import is_ftdi_instrument
 
 if TYPE_CHECKING:
@@ -613,6 +614,7 @@ def read(
         output_format: Output format - "hex", "bytes", or "json"
         overrides: Optional configuration overrides
     """
+    check_word_count(n_words)
     with _driver_for_call(netname, overrides) as drv:
         result = drv.read(n_words, fill=fill, keep_cs=keep_cs)
         # Word size in force for this transfer (stored config + overrides)
@@ -680,6 +682,7 @@ def transfer(
         data = []
 
     # Pad or truncate to match n_words
+    check_word_count(n_words)
     if len(data) < n_words:
         data = data + [fill] * (n_words - len(data))
     elif len(data) > n_words:

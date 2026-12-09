@@ -524,7 +524,7 @@ spi.net_examples = [
 
 
 @spi.command()
-@click.argument("NUM_WORDS", type=int)
+@click.argument("NUM_WORDS", type=click.IntRange(min=0))
 @click.pass_context
 @click.option('--box', required=False, help="Lager Box name or IP")
 @click.option('--mode', type=click.Choice(["0", "1", "2", "3"]), default=None,
@@ -622,7 +622,7 @@ def transfer(ctx, num_words, box, mode, bit_order, frequency, cs_active, keep_cs
 
 
 @spi.command()
-@click.argument("NUM_WORDS", type=int)
+@click.argument("NUM_WORDS", type=click.IntRange(min=0))
 @click.pass_context
 @click.option('--box', required=False, help="Lager Box name or IP")
 @click.option('--mode', type=click.Choice(["0", "1", "2", "3"]), default=None,

@@ -16,6 +16,17 @@ multi-byte words correctly.
 from __future__ import annotations
 
 
+def _word_count(n_words) -> int:
+    # A negative count is not an empty transfer: [fill] * -2 is [] and
+    # data[:-2] drops the last two words, so either one would put a
+    # different transaction on the wire than the caller asked for and
+    # still report success.
+    n = int(n_words)
+    if n < 0:
+        raise ValueError(f"n_words must not be negative: {n}")
+    return n
+
+
 class SPIHardwareAdapter:
     def __init__(self, netname: str) -> None:
         self._netname = netname
@@ -36,8 +47,9 @@ class SPIHardwareAdapter:
 
     def read(self, n_words, fill=0xFF, keep_cs=False, overrides=None) -> dict:
         from lager.protocols.spi import dispatcher as _disp
+        n = _word_count(n_words)
         with _disp._driver_for_call(self._netname, overrides) as drv:
-            result = drv.read(int(n_words), fill=int(fill),
+            result = drv.read(n, fill=int(fill),
                               keep_cs=bool(keep_cs))
             return self._result(drv, result)
 
@@ -52,7 +64,7 @@ class SPIHardwareAdapter:
                  overrides=None) -> dict:
         from lager.protocols.spi import dispatcher as _disp
         buf = [int(b) for b in (data or [])]
-        n = int(n_words) if n_words is not None else len(buf)
+        n = _word_count(n_words) if n_words is not None else len(buf)
         if len(buf) < n:
             buf = buf + [int(fill)] * (n - len(buf))
         elif len(buf) > n:

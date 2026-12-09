@@ -13,6 +13,7 @@ from ...core.param_types import FINITE_FLOAT
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
+    group_box,
     resolve_box_locked,
     validate_net,
     display_nets,
@@ -29,7 +30,8 @@ def _require_netname(ctx) -> str:
 
 
 def _resolve_box(ctx, box):
-    return resolve_box_locked(ctx, box, 'logic')
+    # The subcommand's --box, else the group's (`lager logic --box B NET ...`).
+    return resolve_box_locked(ctx, group_box(ctx, box), 'logic')
 
 
 def _validate_logic_net(ctx, box_ip: str, netname: str) -> bool:

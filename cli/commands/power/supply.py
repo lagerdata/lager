@@ -30,6 +30,7 @@ from ...core.net_helpers import (
     box_command_error,
     require_netname,
     resolve_box,
+    group_box,
     resolve_box_locked,
     validate_net_exists,
     display_nets,
@@ -156,6 +157,11 @@ def _run_backend(ctx, box, action: str, *, as_json: bool = False, **params):
     raise SystemExit(1)
 
 
+def _locked_box(ctx, box):
+    """Resolve and lock the target box: the subcommand's --box, else the group's."""
+    return resolve_box_locked(ctx, group_box(ctx, box), 'supply')
+
+
 # ---------- CLI ----------
 
 @click.group(cls=NetGroup, invoke_without_command=True)
@@ -195,7 +201,7 @@ supply.net_examples = [
 @click.option("--yes", is_flag=True, default=False, help="Confirm the action without prompting")
 def voltage(ctx, box, value, ocp, ovp, yes):
     """Set (or read) voltage in volts (V)"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
 
     # Validate net exists BEFORE prompting for confirmation
@@ -231,7 +237,7 @@ def voltage(ctx, box, value, ocp, ovp, yes):
 @click.option("--yes", is_flag=True, default=False, help="Confirm the action without prompting")
 def current(ctx, box, value, ocp, ovp, yes):
     """Set (or read) current in amps (A)"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
 
     # Validate net exists BEFORE prompting for confirmation
@@ -264,7 +270,7 @@ def current(ctx, box, value, ocp, ovp, yes):
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 def disable(ctx, box, yes):
     """Disable supply output"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     # Check the net before asking, so a missing net exits 3 rather than
     # asking a question about a net that is not there.
@@ -280,7 +286,7 @@ def disable(ctx, box, yes):
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 def enable(ctx, box, yes):
     """Enable supply output"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     # Check the net before asking, so a missing net exits 3 rather than
     # asking a question about a net that is not there.
@@ -297,7 +303,7 @@ def enable(ctx, box, yes):
               help='Print the state as one JSON object.')
 def state(ctx, box, as_json):
     """Read power state"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     _run_backend(ctx, resolved_box, action="state", netname=netname, as_json=as_json)
 
@@ -309,7 +315,7 @@ def set_mode(ctx, box):
     """
         Set power supply mode
     """
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     _run_backend(ctx, resolved_box, action="set_mode", netname=netname)
 
@@ -319,7 +325,7 @@ def set_mode(ctx, box):
 @click.option("--box", required=False, help="Lager Box name or IP")
 def clear_ovp(ctx, box):
     """Clear over-voltage protection trip condition"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     _run_backend(ctx, resolved_box, action="clear_ovp", netname=netname)
 
@@ -329,7 +335,7 @@ def clear_ovp(ctx, box):
 @click.option("--box", required=False, help="Lager Box name or IP")
 def clear_ocp(ctx, box):
     """Clear over-current protection trip condition"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
     _run_backend(ctx, resolved_box, action="clear_ocp", netname=netname)
 
@@ -339,7 +345,7 @@ def clear_ocp(ctx, box):
 @click.option("--box", required=False, help="Lager Box name or IP")
 def tui(ctx, box):
     """Launch interactive supply control TUI"""
-    resolved_box = resolve_box_locked(ctx, box, 'supply')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "supply")
 
     # Must be the RESOLVED box: validate_net_exists lists nets over

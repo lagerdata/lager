@@ -12,6 +12,7 @@ regexes; the cost is one extra SSH round-trip on a typo, which is cheap.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -24,10 +25,10 @@ def normalize_for_pypi(pkg: str) -> str:
     """Strip extras + version specs to get the bare distribution name."""
     name = pkg.split("@", 1)[0]
     name = name.split("[", 1)[0]
-    for sep in ("==", ">=", "<=", "!=", "~=", ">", "<"):
-        if sep in name:
-            name = name.split(sep, 1)[0]
-            break
+    # Cut at the first specifier character, wherever it is: with several
+    # clauses ("pkg<3,>=2") checking the operators in a fixed order would
+    # cut at a later clause and leave "pkg<3," as the name.
+    name = re.split(r"[<>=!~]", name, maxsplit=1)[0]
     return name.strip()
 
 
