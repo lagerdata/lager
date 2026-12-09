@@ -1,0 +1,183 @@
+---
+title: Audio
+description: 在 Rust 中通过麦克风 Net 监听
+---
+
+通过麦克风 Net 监听，检查设备是否发出声音，或是否停止发声。例如电机的嗡嗡声、蜂鸣器的鸣响，或风扇停转。麦克风是 Box 上 Logitech BRIO 摄像头里的那一个。音频 Net 需要 Box 软件 0.69.0 或更高版本，以及 lager-net 0.15 或更高版本。
+
+## 句柄
+
+```rust
+use lager::{LagerBox, Threshold};
+
+let lager = LagerBox::from_env()?;
+let mic = lager.audio("brio-mic");
+```
+
+`AsyncLagerBox::audio()` 返回 `AsyncAudio`，方法相同，均为 `async fn`。
+
+## 方法
+
+| 方法 | 说明 |
+|--------|-------------|
+| `name()` | 该句柄所指向的 Net 名称 |
+| `level(duration, band)` | 监听并返回各项电平和主导频率 |
+| `noise_floor(duration, band)` | 空闲电平，单位 dBFS，用作基线 |
+| `noise_floor_report(duration, band)` | 空闲电平，并附带采集详情 |
+| `is_sound_present(duration, band, threshold)` | 电平是否高于阈值 |
+| `detect(duration, band, threshold)` | 与 `is_sound_present` 相同，并附带测量值 |
+| `wait_for_sound(timeout, band, threshold)` | 电平超过阈值所需的秒数 |
+| `wait_for_silence(timeout, band, threshold)` | 电平降到阈值或以下所需的秒数 |
+| `wait_for_sound_report()`、`wait_for_silence_report()` | 等待调用，并附带各项电平 |
+| `record(duration)` | 录制单声道 48 kHz 的 WAV 文件，并返回其字节 |
+
+`duration` 和 `timeout` 以秒为单位，类型为 `f64`。`band` 的类型为 `Option<(f64, f64)>`。
+
+## 电平、频段和阈值
+
+电平以 dBFS 表示，以 16 位满量程为基准。满量程正弦波的读数约为 -3 dBFS RMS。静音读数为 -120 dBFS。
+
+`band` 为 `Some((low_hz, high_hz))` 时只测量一个频率范围。电机的嗡嗡声在改变房间整体电平之前，就会先在它的频段中显现。*检测电平*在给出频段时是该频段的电平，不给时是整体 RMS 电平。`noise_floor` 与和它比较的检查要使用同一个频段。
+
+`Threshold` 规定多大的电平算作声音：
+
+| 构造函数 | 算作声音的条件 |
+|---|---|
+| `Threshold::absolute(dbfs)` | 检测电平高于 `dbfs` |
+| `Threshold::over_baseline(floor)` | 检测电平比 `floor` 高出 10 dB 以上 |
+| `Threshold::over_baseline_by(floor, margin_db)` | 检测电平比 `floor` 高出 `margin_db` 以上 |
+
+没有默认阈值，因为合适的阈值取决于实验台。请在设备空闲时测量 `noise_floor`，再要求声音比它高出一个余量。
+
+## 类型
+
+```rust
+pub struct AudioLevel {
+    pub rms_dbfs: f64,
+    pub peak_dbfs: f64,
+    pub dominant_hz: Option<f64>,       // None for silence
+    pub band_hz: Option<(f64, f64)>,    // the band, when one was given
+    pub band_dbfs: Option<f64>,         // the level inside the band
+    pub duration_s: f64,
+    pub sample_rate: u32,
+    pub card: String,                   // the ALSA sound card the box used
+}
+
+pub struct NoiseFloor {
+    pub level_dbfs: f64,
+    pub band_hz: Option<(f64, f64)>,
+    pub duration_s: f64,
+    pub card: String,
+}
+
+pub struct AudioDetection {
+    pub present: bool,
+    pub level_dbfs: f64,
+    pub threshold_dbfs: f64,
+    pub band_hz: Option<(f64, f64)>,
+    pub dominant_hz: Option<f64>,
+    pub duration_s: f64,
+    pub card: String,
+}
+
+pub struct AudioWait {
+    pub met: bool,
+    pub after_s: Option<f64>,      // None when the timeout passed first
+    pub level_dbfs: Option<f64>,
+    pub threshold_dbfs: f64,
+    pub waited_s: Option<f64>,     // seconds spent, when the condition was not met
+    pub card: String,
+}
+
+pub struct AudioRecording {
+    pub wav: Vec<u8>,
+    pub duration_s: f64,
+    pub sample_rate: u32,
+    pub card: String,
+}
+```
+
+这些结构体是 `#[non_exhaustive]`。请读取它们的字段，但不要自己构造它们。
+
+## 方法参考
+
+### `level(duration: f64, band: Option<(f64, f64)>) -> Result<AudioLevel>`
+
+监听 `duration` 秒，范围 0.1 到 60。结果包含 RMS 电平、峰值电平和最强的频率。给出 `band` 时，最强的频率在该频段内取值，并且会设置 `band_dbfs`。
+
+### `noise_floor(duration: f64, band: Option<(f64, f64)>) -> Result<f64>`
+
+检测电平，单位 dBFS。请在设备空闲时调用，并把结果交给 `Threshold`。`noise_floor_report()` 在 `NoiseFloor` 中返回同一个电平。
+
+### `is_sound_present(duration, band, threshold) -> Result<bool>` 和 `detect(duration, band, threshold) -> Result<AudioDetection>`
+
+监听一次，并把检测电平与 `threshold` 比较。`detect` 还会返回测量值。请把它放进失败消息。
+
+```rust
+let band = Some((150.0, 300.0));
+let floor = mic.noise_floor(1.0, band)?;   // motor off
+
+motor_on()?;
+let d = mic.detect(1.0, band, Threshold::over_baseline(floor))?;
+assert!(d.present, "motor not audible: {d:?}");
+```
+
+### `wait_for_sound(timeout, band, threshold) -> Result<Option<f64>>` 和 `wait_for_silence(timeout, band, threshold) -> Result<Option<f64>>`
+
+以四分之一秒为窗口监听，直到某个窗口满足条件。`timeout` 为 0.1 到 60 秒。`wait_for_sound` 在某个窗口高于阈值时停止。`wait_for_silence` 在某个窗口等于或低于阈值时停止。
+
+**返回：** 从开始监听到第一个满足条件的窗口开始时的秒数。超时先到时结果为 `None`。超时不是错误。
+
+`wait_for_sound_report()` 和 `wait_for_silence_report()` 返回 `AudioWait`，而不是秒数。
+
+### `record(duration: f64) -> Result<AudioRecording>`
+
+录制 `duration` 秒，范围 0.1 到 30。`wav` 包含一个完整的单声道 48 kHz WAV 文件。
+
+```rust
+let rec = mic.record(3.0)?;
+std::fs::write("target/buzzer.wav", &rec.wav).expect("write the recording");
+```
+
+## 超时和重试
+
+每个调用的预算是它的监听时间再加 30 秒。多出的时间用于声卡的启动和采集的开头，采集的开头会被 Box 丢弃。
+
+网关重启后，客户端会重试 `level`、`noise_floor`、`detect` 和 `record`，因为它们只是监听。客户端不会重试等待调用。第二次等待会重新开始计时，可能会漏掉第一次等待期间出现的声音。
+
+## 错误
+
+- `Error::Box`，HTTP 400：时长或超时超出范围，或者频段不满足 `0 <= low < high <= 24000`。消息会给出原因。
+- `Error::Box`，HTTP 502：声卡不存在或被占用，或者它拒绝 48 kHz 单声道采集。
+- `Error::Box`，HTTP 404：该 Net 不存在。早于 0.69.0 的 Box 无法保存音频 Net，因此也会这样回应。
+
+Box 提供音频 Net 时，会在 `status().capabilities.net_command_roles` 中列出 `audio`。
+
+## 示例
+
+```rust
+use lager::{LagerBox, Threshold};
+
+#[test]
+fn the_motor_hums_and_stops() -> lager::Result<()> {
+    let lager = LagerBox::from_env()?;
+    let mic = lager.audio("brio-mic");
+    let band = Some((150.0, 300.0));   // the motor hum
+
+    let floor = mic.noise_floor(1.0, band)?;
+    let threshold = Threshold::over_baseline_by(floor, 10.0);
+
+    lager.gpio("motor_en").output_high()?;
+    assert!(mic.wait_for_sound(3.0, band, threshold)?.is_some(), "motor never audible");
+
+    lager.gpio("motor_en").output_low()?;
+    assert!(mic.wait_for_silence(3.0, band, threshold)?.is_some(), "motor still audible");
+    Ok(())
+}
+```
+
+## 注意事项
+
+- 一个麦克风同一时间只能进行一次采集。脚本、CLI 和 crate 共用这个麦克风。
+- 请在运行测试的那台 Box 上测量阈值。每台 Box 的麦克风增益都不同。
+- Python 脚本通过 [`Net.get(name, type=NetType.Audio)`](/source/zh/reference/python/audio) 使用同一个 Net。

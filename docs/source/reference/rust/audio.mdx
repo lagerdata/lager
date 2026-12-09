@@ -1,0 +1,210 @@
+---
+title: Audio
+description: Listen through a microphone net from Rust
+---
+
+Listen through a microphone net, and check that a device makes noise or stops making it.
+Examples are a motor that hums, a buzzer that beeps, or a fan that stops. The microphone
+is the one in a Logitech BRIO camera on the box. An audio net requires box software
+0.69.0 or later and lager-net 0.15 or later.
+
+## Handle
+
+```rust
+use lager::{LagerBox, Threshold};
+
+let lager = LagerBox::from_env()?;
+let mic = lager.audio("brio-mic");
+```
+
+`AsyncLagerBox::audio()` returns `AsyncAudio`, with the same methods as `async fn`.
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| `name()` | The net name this handle addresses |
+| `level(duration, band)` | Listen, and return the levels and the dominant frequency |
+| `noise_floor(duration, band)` | The idle level in dBFS, to use as a baseline |
+| `noise_floor_report(duration, band)` | The idle level, with the capture details |
+| `is_sound_present(duration, band, threshold)` | Whether the level is over the threshold |
+| `detect(duration, band, threshold)` | Like `is_sound_present`, with the measurement |
+| `wait_for_sound(timeout, band, threshold)` | Seconds until the level goes over the threshold |
+| `wait_for_silence(timeout, band, threshold)` | Seconds until the level drops to the threshold or below |
+| `wait_for_sound_report()`, `wait_for_silence_report()` | The waits, with the levels |
+| `record(duration)` | Record a mono 48 kHz WAV file, and return its bytes |
+
+`duration` and `timeout` are seconds, as `f64`. `band` is `Option<(f64, f64)>`.
+
+## Levels, bands and thresholds
+
+Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads
+about -3 dBFS RMS. Silence reads -120 dBFS.
+
+A `band` of `Some((low_hz, high_hz))` measures one frequency range. A motor hum shows in
+its band before it changes the overall level of the room. The *detection level* is the
+level of that band when you give one, and the overall RMS level when you do not. Use the
+same band for `noise_floor` and for the checks that compare with it.
+
+A `Threshold` states the level that counts as sound:
+
+| Constructor | Sound is |
+|---|---|
+| `Threshold::absolute(dbfs)` | A detection level over `dbfs` |
+| `Threshold::over_baseline(floor)` | A detection level more than 10 dB over `floor` |
+| `Threshold::over_baseline_by(floor, margin_db)` | A detection level more than `margin_db` over `floor` |
+
+There is no default threshold, because the correct one depends on the bench. Measure
+`noise_floor` with the device idle, and ask for sound a margin above it.
+
+## Types
+
+```rust
+pub struct AudioLevel {
+    pub rms_dbfs: f64,
+    pub peak_dbfs: f64,
+    pub dominant_hz: Option<f64>,       // None for silence
+    pub band_hz: Option<(f64, f64)>,    // the band, when one was given
+    pub band_dbfs: Option<f64>,         // the level inside the band
+    pub duration_s: f64,
+    pub sample_rate: u32,
+    pub card: String,                   // the ALSA sound card the box used
+}
+
+pub struct NoiseFloor {
+    pub level_dbfs: f64,
+    pub band_hz: Option<(f64, f64)>,
+    pub duration_s: f64,
+    pub card: String,
+}
+
+pub struct AudioDetection {
+    pub present: bool,
+    pub level_dbfs: f64,
+    pub threshold_dbfs: f64,
+    pub band_hz: Option<(f64, f64)>,
+    pub dominant_hz: Option<f64>,
+    pub duration_s: f64,
+    pub card: String,
+}
+
+pub struct AudioWait {
+    pub met: bool,
+    pub after_s: Option<f64>,      // None when the timeout passed first
+    pub level_dbfs: Option<f64>,
+    pub threshold_dbfs: f64,
+    pub waited_s: Option<f64>,     // seconds spent, when the condition was not met
+    pub card: String,
+}
+
+pub struct AudioRecording {
+    pub wav: Vec<u8>,
+    pub duration_s: f64,
+    pub sample_rate: u32,
+    pub card: String,
+}
+```
+
+The structs are `#[non_exhaustive]`. Read their fields, but do not build them yourself.
+
+## Method Reference
+
+### `level(duration: f64, band: Option<(f64, f64)>) -> Result<AudioLevel>`
+
+Listen for `duration` seconds, from 0.1 to 60. The result has the RMS and peak levels and
+the strongest frequency. With a `band`, the strongest frequency is inside the band, and
+`band_dbfs` is set.
+
+### `noise_floor(duration: f64, band: Option<(f64, f64)>) -> Result<f64>`
+
+The detection level in dBFS. Call it with the device idle, and give the result to a
+`Threshold`. `noise_floor_report()` returns the same level in a `NoiseFloor`.
+
+### `is_sound_present(duration, band, threshold) -> Result<bool>` and `detect(duration, band, threshold) -> Result<AudioDetection>`
+
+Listen once, and compare the detection level with `threshold`. `detect` returns the
+measurement too. Put it in a failure message.
+
+```rust
+let band = Some((150.0, 300.0));
+let floor = mic.noise_floor(1.0, band)?;   // motor off
+
+motor_on()?;
+let d = mic.detect(1.0, band, Threshold::over_baseline(floor))?;
+assert!(d.present, "motor not audible: {d:?}");
+```
+
+### `wait_for_sound(timeout, band, threshold) -> Result<Option<f64>>` and `wait_for_silence(timeout, band, threshold) -> Result<Option<f64>>`
+
+Listen in quarter-second windows until one window meets the condition. `timeout` is 0.1
+to 60 seconds. `wait_for_sound` stops at a window over the threshold. `wait_for_silence`
+stops at a window at or under it.
+
+**Returns:** the seconds from the start of the listen to the start of the first window
+that meets the condition. The result is `None` when the timeout passes first. A timeout
+is not an error.
+
+`wait_for_sound_report()` and `wait_for_silence_report()` return an `AudioWait` in place
+of the seconds.
+
+### `record(duration: f64) -> Result<AudioRecording>`
+
+Record `duration` seconds, from 0.1 to 30. `wav` holds a complete mono 48 kHz WAV file.
+
+```rust
+let rec = mic.record(3.0)?;
+std::fs::write("target/buzzer.wav", &rec.wav).expect("write the recording");
+```
+
+## Timeouts and retries
+
+Each call gets a budget of its listen time plus 30 seconds. The extra time covers the
+start of the sound card and the start of the capture, which the box discards.
+
+The client retries `level`, `noise_floor`, `detect` and `record` after a gateway restart,
+because they only listen. It does not retry the waits. A second wait starts its clock
+again, and it can miss a sound that came during the first wait.
+
+## Errors
+
+- `Error::Box` with HTTP 400: a duration or timeout out of range, or a band that is not
+  `0 <= low < high <= 24000`. The message gives the reason.
+- `Error::Box` with HTTP 502: the sound card is absent or busy, or it refuses 48 kHz mono
+  capture.
+- `Error::Box` with HTTP 404: the net does not exist. A box older than 0.69.0 cannot hold
+  an audio net, so it answers this way too.
+
+The box lists `audio` in `status().capabilities.net_command_roles` when it serves audio
+nets.
+
+## Example
+
+```rust
+use lager::{LagerBox, Threshold};
+
+#[test]
+fn the_motor_hums_and_stops() -> lager::Result<()> {
+    let lager = LagerBox::from_env()?;
+    let mic = lager.audio("brio-mic");
+    let band = Some((150.0, 300.0));   // the motor hum
+
+    let floor = mic.noise_floor(1.0, band)?;
+    let threshold = Threshold::over_baseline_by(floor, 10.0);
+
+    lager.gpio("motor_en").output_high()?;
+    assert!(mic.wait_for_sound(3.0, band, threshold)?.is_some(), "motor never audible");
+
+    lager.gpio("motor_en").output_low()?;
+    assert!(mic.wait_for_silence(3.0, band, threshold)?.is_some(), "motor still audible");
+    Ok(())
+}
+```
+
+## Notes
+
+- One capture runs on a microphone at a time. A script, the CLI and the crate share the
+  microphone.
+- Measure thresholds on the box that runs the test. The microphone gain is different on
+  each box.
+- Python scripts use the same net through
+  [`Net.get(name, type=NetType.Audio)`](/source/reference/python/audio).

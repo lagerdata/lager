@@ -135,7 +135,7 @@ assert!(cap.job.packets > 0, "no Bluetooth LE packets captured");
 
 - `Error::Box` (HTTP 400): an option has the wrong type or is out of range, or two options conflict. The sniffer is not touched.
 - `Error::Box` (HTTP 409): another capture holds the sniffer.
-- `Error::Box` (HTTP 502): the sniffer is not on USB, or it did not start. A job that fails later with nothing recorded comes back as HTTP 500.
+- `Error::Box` (HTTP 502): the sniffer is not on USB, or it did not start. A job that fails later with nothing recorded comes back as HTTP 502 too. Before lager-net 0.16, it came back as HTTP 500.
 - `Error::Timeout`: the job did not end within 30 s after its duration and a `stop()`.
 
 If the job does not end within 30 s after its duration, `capture()` sends `stop()` and waits 10 s more. When the delete fails, `deleted` is false and the call still succeeds. The box deletes an old capture after a day.

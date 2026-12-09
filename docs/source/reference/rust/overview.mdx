@@ -12,7 +12,7 @@ The crate is a pure HTTP/JSON client of the Lager Box API. It covers:
 - power supplies, battery simulators, e-loads and solar simulators
 - GPIO, ADC, DAC, thermocouples, bench multimeters, watt meters and energy analyzers
 - SPI, I2C, USB hub ports, robot arms, webcams and routers
-- oscilloscopes and YubiHSM 2 HSMs
+- oscilloscopes, microphones and YubiHSM 2 HSMs
 - nets that a custom driver on the box runs
 - streaming UART
 - the box-level capabilities: its own BLE adapter, WiFi interface, and BluFi
@@ -36,7 +36,7 @@ Add the crate to your firmware project's dev-dependencies:
 ```toml
 # Cargo.toml
 [dev-dependencies]
-lager = { package = "lager-net", version = "0.14" }
+lager = { package = "lager-net", version = "0.16" }
 ```
 
 The crate requires Rust **1.75** or newer and builds on edition 2021.
@@ -88,7 +88,7 @@ Both clients execute the exact same request builders and response parsers,
 so the two transports cannot drift apart.
 
 ```toml
-lager = { package = "lager-net", version = "0.14", features = ["async"] }
+lager = { package = "lager-net", version = "0.16", features = ["async"] }
 ```
 
 ## Errors
@@ -152,6 +152,7 @@ Logic-analyzer nets are not on the box HTTP API yet. The work list is in the cra
 - [ADC](/source/reference/rust/adc)
 - [Thermocouple](/source/reference/rust/thermocouple)
 - [DMM](/source/reference/rust/dmm)
+- [Audio](/source/reference/rust/audio)
 
 ### I/O and communication
 

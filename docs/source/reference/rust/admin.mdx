@@ -15,7 +15,7 @@ These calls are behind the `admin` feature, which adds no dependency:
 
 ```toml
 [dev-dependencies]
-lager = { package = "lager-net", version = "0.14", features = ["admin"] }
+lager = { package = "lager-net", version = "0.16", features = ["admin"] }
 ```
 
 ## Handle
@@ -48,6 +48,8 @@ admin.save_net(&NetRecord::new("supply1", "power-supply", "Rigol_DP832").pin(1))
 | `rename_net()` | Save a record in place of another name | `lager nets rename` |
 | `delete_net()` | Delete a net, or only its record with one role | `lager nets delete` |
 | `delete_all_nets()` | Delete every saved net | `lager nets delete-all` |
+| `set_power_up()` | Declare or clear the level a gpio pin takes at power-up | `lager nets set-power-up` |
+| `power_up_plan()`, `apply_power_up()` | Compare the declared levels with each LabJack, or write them | `lager nets apply-power-up` |
 | `net_metadata()`, `set_net_metadata()` | Read and change a net's purpose, notes, tags, DUT connection and test hints | `lager nets describe` |
 | `box_metadata()`, `set_box_metadata()` | Read and replace the box description | |
 | `instruments()` | List the instruments the box sees | `lager instruments` |
@@ -107,6 +109,56 @@ deletes every record with that name. An unknown net is `Error::Box` with HTTP 40
   `delete_all_nets()` deletes every saved net on the box, and it cannot be undone. If you
   need to restore them, read `nets()` first.
 </Warning>
+
+## Power-up levels
+
+A LabJack sets its pins when it powers up, before any test runs. A gpio net on a LabJack
+T7 or U3 can declare the level that its pin takes then. The box stores the declared
+level with the net. `apply_power_up()` writes it to the LabJack. These calls require box
+software 0.66.0 or later.
+
+### `set_power_up(net: &str, level: Option<PowerUpLevel>) -> Result<PowerUpSet>`
+
+Declare `PowerUpLevel::Low` or `PowerUpLevel::High` for the net, or clear it with
+`None`. This call only records the level. The LabJack does not change until
+`apply_power_up()`. A clear leaves the configuration that the LabJack already stores.
+A net that is not a LabJack T7 or U3 gpio net is `Error::Box` with HTTP 400.
+
+`NetRecord::power_up(level)` declares the level on a record for `save_net()`.
+`NetRecord::declared_power_up()` reads it back.
+
+### `power_up_plan() -> Result<PowerUpReport>`
+
+Compare the configuration that each LabJack stores with the declared levels. This call
+changes nothing.
+
+### `apply_power_up(allow_undeclared: bool) -> Result<PowerUpReport>`
+
+Write the declared levels to each LabJack whose configuration is different. The call
+drives each declared pin to its level immediately, and it writes the LabJack flash. The
+box refuses a T7 that has outputs with no declared level, unless `allow_undeclared` is
+`true`. The call can take up to 2 minutes.
+
+<Warning>
+  Before you call `apply_power_up()`, make sure that each declared pin can safely go to
+  its level now. The call drives the pins immediately, not only at the next power-up.
+</Warning>
+
+A LabJack that the box cannot reach or write does not fail the call. Its entry in
+`devices` has `error` set, and `in_sync` is `false`. Always read `in_sync`:
+
+```rust
+use lager::PowerUpLevel;
+
+admin.set_power_up("dut_reset", Some(PowerUpLevel::High))?;
+let report = admin.apply_power_up(false)?;
+for dev in report.devices.iter().filter(|d| d.error.is_some()) {
+    eprintln!("{}: {}", dev.device_id, dev.error.as_deref().unwrap_or(""));
+}
+assert!(report.in_sync, "a LabJack does not match its declared power-up levels");
+```
+
+`status().capabilities.net_power_up` is `true` on a box that serves these calls.
 
 ## Metadata
 
@@ -293,6 +345,7 @@ net, is `Error::Box` with the box's message.
 | `net_metadata()`, `set_net_metadata()` | 0.46.0 |
 | `bench_manifest()` | 0.50.0 |
 | The driver calls | 0.59.0; a driver's Python packages, 0.60.0 |
+| `set_power_up()`, `power_up_plan()`, `apply_power_up()` | 0.66.0 |
 
 ## Example: build the bench in CI, then test
 
