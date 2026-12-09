@@ -6,8 +6,9 @@
 #
 # The Rust crate is a client of this API, and nothing told it when a release
 # added to it: it fell sixteen releases behind (box 0.44.0 to 0.59.0) before
-# anyone noticed. This reports; it decides nothing and blocks nothing. Whether
-# the crate picks a change up is a person's call, and MISSING_ENDPOINTS.md in
+# anyone noticed. This reports and decides nothing. It never blocks a release,
+# but the job fails when its search for an existing issue fails. Whether the
+# crate picks a change up is a person's call, and MISSING_ENDPOINTS.md in
 # lager-rs records what is in its scope.
 #
 # tools/box_api_surface.py does the reading and the diffing, and documents what
@@ -101,9 +102,12 @@ jobs:
             exit 0
           fi
           title="Box API changes in lager $TAG"
+          # `|| true` covers grep's no-match only. Around the whole pipeline it
+          # also hid a failed `gh issue list`, and the step then opened a
+          # duplicate issue on a re-run.
           existing=$(gh issue list -R lagerdata/lager-rs --state all \
             --search "\"$title\" in:title" --json title --jq '.[].title' \
-            | grep -x -F "$title" || true)
+            | { grep -x -F "$title" || true; })
           if [ -n "$existing" ]; then
             echo "::notice::lager-rs already has an issue titled '$title'"
             exit 0

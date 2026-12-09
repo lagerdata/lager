@@ -85,6 +85,8 @@ for ((i = 1; i <= attempts; i++)); do
             echo "::notice title=Box lock held by someone else::Box ${box} is locked by ${holder}. It is not a run of this repository, so it was left in place."
             exit 0
         fi
+        # Our lock is still there, so an earlier release did not take.
+        released=""
         if "$lager_bin" boxes unlock --box "$box" --force >/dev/null 2>&1; then
             released="$holder"
             # Confirm on the next pass, without waiting.
@@ -96,11 +98,25 @@ for ((i = 1; i <= attempts; i++)); do
     fi
 done
 
-# An unlock on the last attempt has not been confirmed yet.
-if [ -n "$released" ] && out=$(probe) \
-        && ! printf '%s\n' "$out" | grep -q "is locked by"; then
-    echo "Released the box lock on ${box} held by ${released}."
-    exit 0
+# A release no probe has confirmed yet: an unlock on the last attempt, or one
+# the box stopped answering after. Read the answer as the loop does: someone
+# else's lock is theirs to keep, and a box that does not answer has not shown
+# that the lock is still held.
+unconfirmed=0
+if [ -n "$released" ]; then
+    if out=$(probe); then
+        holder=$(printf '%s\n' "$out" | grep -o "is locked by [^;]*" | head -1 | sed 's/^is locked by //')
+        if [ -z "$holder" ]; then
+            echo "Released the box lock on ${box} held by ${released}."
+            exit 0
+        fi
+        if ! printf '%s\n' "$out" | grep -qF "$ours_prefix"; then
+            echo "::notice title=Box lock held by someone else::Box ${box} is locked by ${holder}. It is not a run of this repository, so it was left in place."
+            exit 0
+        fi
+    else
+        unconfirmed=1
+    fi
 fi
 
 level="warning"
@@ -109,6 +125,8 @@ if [ "$strict" = "1" ]; then
 fi
 if [ "$answered" -eq 0 ]; then
     echo "::${level} title=Box lock state unknown::Box ${box} did not answer after ${attempts} attempts, so a lock this run took can still be held. Once the box is back: lager boxes unlock --box ${box} --force"
+elif [ "$unconfirmed" -eq 1 ]; then
+    echo "::${level} title=Box lock release unconfirmed::Box ${box} accepted the release of the lock held by ${released}, then stopped answering, so the lock can still be held. Once the box is back: lager boxes unlock --box ${box} --force"
 else
     echo "::${level} title=Box lock still held::Box ${box} is still locked by ${holder} after ${attempts} attempts. It blocks the next run, including a re-run of this one. To clear it: lager boxes unlock --box ${box} --force"
 fi

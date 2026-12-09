@@ -508,9 +508,12 @@ def scan():
     by_file: dict[str, list[Violation]] = {}
 
     for rel, path in markdown_targets():
+        # The repository-relative path, not the absolute one: a checkout
+        # under a directory named like a procedural one (~/getting-started/)
+        # would otherwise hold every page to the procedural caps.
         cap = (CAP_PROCEDURAL
-               if set(path.parts) & PROCEDURAL_DIRS else CAP_DESCRIPTIVE)
-        procedural = bool(set(path.parts) & PROCEDURAL_DIRS)
+               if set(Path(rel).parts) & PROCEDURAL_DIRS else CAP_DESCRIPTIVE)
+        procedural = bool(set(Path(rel).parts) & PROCEDURAL_DIRS)
         para_cap = PARA_PROCEDURAL if procedural else PARA_DESCRIPTIVE
         found = []
         for first, paragraph, line_map in prose_paragraphs(path.read_text(),
