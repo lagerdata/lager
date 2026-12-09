@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import List, Dict, Any, Optional
 
 from lager.exceptions import SPIBackendError
+from lager.protocols.spi.spi_base import check_word_count
 
 
 class SPINet:
@@ -127,6 +128,7 @@ class SPINet:
             # Read with custom fill byte
             data = spi.read(n_words=4, fill=0x00)
         """
+        check_word_count(n_words)
         drv = self._get_driver()
         result = drv.read(n_words, fill=fill, keep_cs=keep_cs)
 
@@ -200,6 +202,7 @@ class SPINet:
         if data is None:
             data = []
 
+        check_word_count(n_words)
         if len(data) < n_words:
             data = data + [fill] * (n_words - len(data))
         elif len(data) > n_words:

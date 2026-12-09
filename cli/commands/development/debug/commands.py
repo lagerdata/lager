@@ -633,7 +633,7 @@ def _debug(ctx, box):
               help='Bi-directional RTT: forward stdin to the target\'s RTT down-channel '
                    'while streaming the up-channel to stdout (requires --rtt or --rtt-reset). '
                    'Pipeable: lager debug NET gdbserver --rtt --interactive 2>/dev/null | defmt-print -e app.elf')
-@click.option('--rtt-channel', type=int, default=0, show_default=True,
+@click.option('--rtt-channel', type=click.IntRange(min=0), default=0, show_default=True,
               help='RTT channel to stream (up and down)')
 @click.option('--reset', is_flag=True, default=False,
               help='Reset the device after starting GDB server')

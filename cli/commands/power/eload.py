@@ -25,6 +25,7 @@ from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
+    group_box,
     resolve_box_locked,
     display_nets,
     post_net_command,
@@ -129,6 +130,11 @@ def _print_eload_state(state: dict) -> None:
             f"  Power Setting: {state['power_setting']:.3f} W", fg="green")
 
 
+def _locked_box(ctx, box):
+    """Resolve and lock the target box: the subcommand's --box, else the group's."""
+    return resolve_box_locked(ctx, group_box(ctx, box), 'eload')
+
+
 def _run_eload(ctx, box_ip, netname, mode, value, as_json=False):
     """Drive an e-load mode via the box's :9000 /net/command endpoint.
 
@@ -198,7 +204,7 @@ def _mode_options(func):
 def cc(ctx, value, box, as_json):
     """Set (or read) constant current mode in amps (A)"""
     _validate_eload_value(ctx, "cc", value)
-    resolved_box = resolve_box_locked(ctx, box, 'eload')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     _run_eload(ctx, resolved_box, netname, "cc", value, as_json)
 
@@ -210,7 +216,7 @@ def cc(ctx, value, box, as_json):
 def cv(ctx, value, box, as_json):
     """Set (or read) constant voltage mode in volts (V)"""
     _validate_eload_value(ctx, "cv", value)
-    resolved_box = resolve_box_locked(ctx, box, 'eload')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     _run_eload(ctx, resolved_box, netname, "cv", value, as_json)
 
@@ -222,7 +228,7 @@ def cv(ctx, value, box, as_json):
 def cr(ctx, value, box, as_json):
     """Set (or read) constant resistance mode in ohms"""
     _validate_eload_value(ctx, "cr", value)
-    resolved_box = resolve_box_locked(ctx, box, 'eload')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     _run_eload(ctx, resolved_box, netname, "cr", value, as_json)
 
@@ -234,7 +240,7 @@ def cr(ctx, value, box, as_json):
 def cp(ctx, value, box, as_json):
     """Set (or read) constant power mode in watts (W)"""
     _validate_eload_value(ctx, "cp", value)
-    resolved_box = resolve_box_locked(ctx, box, 'eload')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     _run_eload(ctx, resolved_box, netname, "cp", value, as_json)
 
@@ -246,7 +252,7 @@ def cp(ctx, value, box, as_json):
 @click.pass_context
 def state(ctx, box, as_json):
     """Display electronic load state"""
-    resolved_box = resolve_box_locked(ctx, box, 'eload')
+    resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     result = post_net_command(ctx, resolved_box, netname, "state",
                               role="eload", quiet=True)

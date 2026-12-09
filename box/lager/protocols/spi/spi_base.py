@@ -16,6 +16,17 @@ from typing import List, Optional
 from lager.exceptions import SPIBackendError
 
 
+def check_word_count(n_words: int) -> None:
+    """Refuse a negative SPI word count before anything reaches a driver.
+
+    ``data[:n]`` with a negative count drops the last words and
+    ``[fill] * n`` is an empty transfer, so either would put a different
+    transaction on the wire than the caller asked for and still succeed.
+    """
+    if n_words < 0:
+        raise SPIBackendError(f"n_words must not be negative: {n_words}")
+
+
 class SPIBase(ABC):
     """
     Abstract base class for SPI communication drivers.

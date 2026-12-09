@@ -196,6 +196,12 @@ def test_bare_lager_without_terminal_dependencies_shows_help(lager, monkeypatch)
     ("requests[socks]~=2.31", "requests"),
     ("pkg @ https://example.com/pkg.whl", "pkg"),
     ("  spaced  ", "spaced"),
+    # Several clauses: the name ends at the first operator, not at
+    # whichever operator happens to be checked first.
+    ("requests<3,>=2", "requests"),
+    ("requests!=2.0,>=2", "requests"),
+    ("requests~=2.31,!=2.31.1", "requests"),
+    ("requests>2,<=3", "requests"),
 ])
 def test_normalize_for_pypi(spec, name):
     assert pipv.normalize_for_pypi(spec) == name
@@ -255,6 +261,15 @@ def test_a_bare_specifier_has_no_name_to_check(monkeypatch):
     invalid, network = pipv.validate_on_pypi(["==1.0"])
     assert invalid == [("==1.0", "could not extract package name")]
     assert network == []
+
+
+def test_a_multi_clause_spec_is_looked_up_by_its_bare_name(monkeypatch):
+    # The box accepts "requests<3,>=2"; the PyPI check must not reject it
+    # by looking up "requests<3," and getting a 404.
+    monkeypatch.setattr(pipv.urllib.request, "urlopen", _urlopen_by_name({
+        "requests": 200,
+    }))
+    assert pipv.validate_on_pypi(["requests<3,>=2"]) == ([], [])
 
 
 def test_the_lookup_url_and_user_agent(monkeypatch):

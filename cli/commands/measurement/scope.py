@@ -22,6 +22,7 @@ from ...core.utils import StreamDatatypes, normalize_exit_code
 from ...core.net_helpers import (
     require_netname,
     resolve_box,
+    group_box,
     resolve_box_locked,
     run_net_py,
     validate_net,
@@ -110,7 +111,8 @@ def _require_netname(ctx) -> str:
 
 
 def _resolve_box(ctx, box):
-    return resolve_box_locked(ctx, box, 'scope')
+    # The subcommand's --box, else the group's (`lager scope --box B NET ...`).
+    return resolve_box_locked(ctx, group_box(ctx, box), 'scope')
 
 
 def _validate_scope_net(ctx, box_ip: str, netname: str) -> dict | None:

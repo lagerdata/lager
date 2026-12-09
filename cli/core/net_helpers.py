@@ -78,6 +78,27 @@ def resolve_box(ctx: click.Context, box: str | None, *, read_only: bool = False)
     return resolve_and_validate_box(ctx, box, read_only=read_only)
 
 
+def group_box(ctx: click.Context, box: str | None) -> str | None:
+    """The box a subcommand targets: its own ``--box``, else its group's.
+
+    A net group such as ``lager supply --box B NET enable`` takes ``--box``
+    before the net name, but the subcommand reads only its own ``--box``.
+    Without this fallback the group's box served the net listing alone and
+    the subcommand acted on the default box. The nearest enclosing group
+    that was given a ``--box`` wins, so a nested group (``lager scope --box B
+    NET measure vpp``) reaches it too. None still means the default box.
+    """
+    if box is not None:
+        return box
+    parent = ctx.parent
+    while parent is not None:
+        value = parent.params.get("box")
+        if value is not None:
+            return value
+        parent = parent.parent
+    return None
+
+
 def is_read_call(ctx: click.Context) -> bool:
     """Whether the command ``ctx`` runs only reads, by its safety class.
 
