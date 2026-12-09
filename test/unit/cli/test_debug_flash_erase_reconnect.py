@@ -1123,13 +1123,21 @@ class TestEraseRangeFlags:
          "outside the DA1469x QSPI XIP window"),
         (["--erase-start", "0xFFFFF000", "--erase-size", "8K"], JLINK_NET,
          "32-bit address space"),
-        (["--erase-start=-1", "--erase-size", "1M"], JLINK_NET, "must not be negative"),
-    ], ids=["start-only", "size-only", "below-window", "past-window", "past-4gib", "negative"])
+    ], ids=["start-only", "size-only", "below-window", "past-window", "past-4gib"])
     def test_a_bad_range_is_refused_before_any_box_traffic(self, args, net, message):
         client = FakeClient()
         result = run_erase(client, ["--box", "mybox", "--yes", *args], net=net)
         assert result.exit_code == 1, result.output
         assert message in result.output
+        assert client.calls == []
+
+    def test_a_negative_start_is_a_usage_error_before_any_box_traffic(self):
+        # The ADDR type refuses a sign, so this stops at option parsing.
+        client = FakeClient()
+        result = run_erase(client, ["--box", "mybox", "--yes",
+                                    "--erase-start=-1", "--erase-size", "1M"], net=JLINK_NET)
+        assert result.exit_code == 2, result.output  # exit_codes.USAGE
+        assert "-1 is not a valid integer" in result.output
         assert client.calls == []
 
     def test_a_bad_range_is_refused_by_flash_too(self, hexfile):

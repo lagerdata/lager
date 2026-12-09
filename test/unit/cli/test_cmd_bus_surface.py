@@ -85,7 +85,8 @@ def test_i2c_write_splits_a_hex_string_into_bytes(lager, bus):
                                            "overrides": None}
 
 
-@pytest.mark.parametrize("data", ["0a 03", "0a,03", "0x0a 0x03"])
+@pytest.mark.parametrize("data", ["0a 03", "0a,03", "0x0a 0x03", "0a:03", "0a-03",
+                                  "0a, 03"])
 def test_i2c_write_accepts_separated_bytes(lager, bus, data):
     result = lager("i2c", "i2c1", "write", data, "--address", "0x48")
     assert result.exit_code == 0, result.output
@@ -100,6 +101,13 @@ def test_i2c_write_pads_an_odd_length_hex_string_on_the_left(lager, bus, data, s
     result = lager("i2c", "i2c1", "write", data, "--address", "0x48")
     assert result.exit_code == 0, result.output
     assert _net_command(bus)["params"]["data"] == sent
+
+
+def test_i2c_write_accepts_0xff_as_a_separated_byte(lager, bus):
+    # 0xFF is the largest byte: the range check must refuse only what is wider.
+    result = lager("i2c", "i2c1", "write", "00 0xff", "--address", "0x48")
+    assert result.exit_code == 0, result.output
+    assert _net_command(bus)["params"]["data"] == [0x00, 0xFF]
 
 
 def test_i2c_write_refuses_a_separated_value_wider_than_a_byte(lager, bus):
@@ -165,6 +173,24 @@ def test_i2c_write_refuses_bad_hex(lager, bus):
     result = lager("i2c", "i2c1", "write", "zz", "--address", "0x48")
     assert result.exit_code == 2
     assert "Invalid hex value 'zz'" in result.output
+    assert bus.posts == []
+
+
+@pytest.mark.parametrize("data", ["+5", "1_2 03", "+a,0b", "0x0x12 03"])
+def test_i2c_write_refuses_data_that_is_not_hex_digits(lager, bus, data):
+    # int(x, 16) also takes a sign and underscores: "+5" was sent as 0x05
+    # and "1_2" as 0x12, as `lager spi` already refuses.
+    result = lager("i2c", "i2c1", "write", data, "--address", "0x48")
+    assert result.exit_code == 2, result.output
+    assert "Invalid hex value" in result.output
+    assert bus.posts == []
+
+
+@pytest.mark.parametrize("address", ["0x+48", "0x4_8", "0x0x48"])
+def test_i2c_address_refuses_a_sign_or_underscore_after_0x(lager, bus, address):
+    result = lager("i2c", "i2c1", "read", "1", "--address", address)
+    assert result.exit_code == 2, result.output
+    assert "Invalid I2C address" in result.output
     assert bus.posts == []
 
 
@@ -337,6 +363,15 @@ def test_spi_fill_refuses_bare_hex_digits(lager, bus):
     result = lager("spi", "spi1", "read", "2", "--fill", "ff")
     assert result.exit_code == 2
     assert "0x prefix" in result.output
+    assert bus.posts == []
+
+
+@pytest.mark.parametrize("fill", ["0x-1", "0x+f", "0x0x10", "0x1_0", "0x"])
+def test_spi_fill_refuses_a_sign_underscore_or_second_prefix_after_0x(lager, bus, fill):
+    # int(x, 16) after the 0x took "-1" as -1, "0x10" as 16 and "1_0" as 16.
+    result = lager("spi", "spi1", "read", "2", "--fill", fill)
+    assert result.exit_code == 2, result.output
+    assert "Invalid fill value" in result.output
     assert bus.posts == []
 
 

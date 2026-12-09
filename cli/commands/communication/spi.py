@@ -142,17 +142,6 @@ def _parse_frequency(freq_str: str) -> int:
     return result
 
 
-def _hex_int(text: str) -> int:
-    """Hex digits only, after the caller has removed any ``0x`` prefix.
-
-    ``int()`` also takes a sign, underscores and surrounding whitespace, so
-    "0x1_2" would be sent as 0x12 and a run would split around the "_".
-    """
-    if text[:2].lower() == '0x':
-        raise ValueError(text)
-    return parse_hex_digits(text)
-
-
 def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
     """
     Parse hex data string into list of values.
@@ -205,7 +194,7 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
                 part = part[2:]
 
             try:
-                value = _hex_int(part)
+                value = parse_hex_digits(part, allow_prefix=False)
                 if max_value is not None and value > max_value:
                     raise click.BadParameter(
                         f"Hex value '0x{part}' exceeds {word_size}-bit range "
@@ -231,7 +220,7 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
             # e.g., 0x1FF (511) should be rejected for 8-bit word size even though
             # it pads to "01FF" and splits into valid-looking bytes [0x01, 0xFF].
             try:
-                full_value = _hex_int(data_str)
+                full_value = parse_hex_digits(data_str, allow_prefix=False)
             except ValueError:
                 raise click.BadParameter(
                     f"Invalid hex value '{raw_str}'. Use hex format (e.g., '9f', '01')"
@@ -252,7 +241,7 @@ def _parse_hex_data(data_str: str, word_size: int = None) -> List[int]:
         else:
             # Word size unknown: treat the whole string as one value
             try:
-                value = _hex_int(data_str)
+                value = parse_hex_digits(data_str, allow_prefix=False)
                 if max_value is not None and value > max_value:
                     raise click.BadParameter(
                         f"Hex value '0x{data_str}' exceeds {word_size}-bit range "
@@ -279,7 +268,7 @@ def _parse_fill_byte(fill_str: str) -> int:
 
     try:
         if fill_str.startswith('0x'):
-            value = int(fill_str[2:], 16)
+            value = parse_hex_digits(fill_str[2:], allow_prefix=False)
         elif fill_str.isdigit():
             value = int(fill_str, 10)
         else:

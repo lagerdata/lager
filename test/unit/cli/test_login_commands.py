@@ -286,6 +286,17 @@ class WhoamiTests(LoginCommandTestCase):
         for leak in ('accessToken', 'Bearer', 'eyJ'):
             self.assertNotIn(leak, result.output)
 
+    def test_help_claims_only_what_the_text_output_prints(self):
+        """The text output has no expiry time and no box list; boxes appear
+        only in JSON output, and the help must say so rather than promise them."""
+        result = self.invoke([self._entry(boxes=['bench-box'])])
+        self.assertNotIn('bench-box', result.output)
+        help_text = ' '.join(self.runner.invoke(login_mod.whoami, ['--help']).output.split())
+        self.assertNotIn('when each session expires', help_text)
+        self.assertNotIn('gated by each', help_text)
+        self.assertIn('whether each session still works', help_text)
+        self.assertIn('--output json', help_text)
+
 
 if __name__ == '__main__':
     unittest.main()

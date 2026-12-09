@@ -54,6 +54,7 @@ from cli.core.param_types import (
     parse_can_data,
     parse_can2,
     parse_canfd,
+    parse_hex_digits,
 )
 
 
@@ -97,8 +98,41 @@ class MemoryAddressTypeTests(unittest.TestCase):
         with self.assertRaises(click.BadParameter):
             convert(MemoryAddressType(), '')
 
+    def test_negative_is_rejected(self):
+        """int(x, 10) takes a sign, so `lager debug memrd -- -16 8` sent
+        start address -16 to the box; memrd checks only the upper bound."""
+        with self.assertRaises(click.BadParameter):
+            convert(MemoryAddressType(), '-16')
+
+    def test_sign_and_underscore_are_rejected(self):
+        """int() also took '+16', '1_000', '0x1_0' and '0x_10'."""
+        for value in ('+16', '1_000', '0x1_0', '0x_10', '0x'):
+            with self.subTest(value=value), self.assertRaises(click.BadParameter):
+                convert(MemoryAddressType(), value)
+
     def test_repr_is_the_metavar(self):
         self.assertEqual(repr(MemoryAddressType()), 'ADDR')
+
+
+class ParseHexDigitsTests(unittest.TestCase):
+    """The one hex-digit parser behind the hex options and `lager i2c`/`spi`."""
+
+    def test_prefix_is_optional_by_default(self):
+        self.assertEqual(parse_hex_digits('0x1F'), 0x1F)
+        self.assertEqual(parse_hex_digits('1f'), 0x1F)
+
+    def test_without_prefix_bare_digits_only(self):
+        self.assertEqual(parse_hex_digits('1f', allow_prefix=False), 0x1F)
+        for text in ('0x10', '0X10', '0x0x10'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_hex_digits(text, allow_prefix=False)
+
+    def test_sign_underscore_space_and_empty_are_refused(self):
+        for allow in (True, False):
+            for text in ('-1', '+1', '1_0', ' 1', '1 ', '', '0x'):
+                with self.subTest(text=text, allow_prefix=allow):
+                    with self.assertRaises(ValueError):
+                        parse_hex_digits(text, allow_prefix=allow)
 
 
 class HexParamTypeTests(unittest.TestCase):
@@ -173,6 +207,20 @@ class ByteSizeTypeTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(click.BadParameter):
                     convert(ByteSizeType(), text)
+
+    def test_hex_sign_and_underscore_are_rejected(self):
+        """int(text, 16) read `0x1_0` as 16 and `0x-1` as -1 (then refused
+        only for being negative); `0x0x10` must not parse either."""
+        for text in ('0x1_0', '0x_10', '0x-10', '0x+10', '0x0x10', '0x 10'):
+            with self.subTest(text=text):
+                with self.assertRaises(click.BadParameter) as caught:
+                    convert(ByteSizeType(), text)
+                self.assertIn('not a valid hex integer', str(caught.exception))
+
+    def test_non_ascii_digits_are_a_usage_error(self):
+        """'\u00b2'.isdigit() is true, but int() refuses it with a ValueError."""
+        with self.assertRaises(click.BadParameter):
+            convert(ByteSizeType(), '\u00b2')
 
     def test_repr_is_the_metavar(self):
         self.assertEqual(repr(ByteSizeType()), 'BYTES')

@@ -73,34 +73,38 @@ class FiniteFloatRange(click.FloatRange):
 
 class MemoryAddressType(click.ParamType):
     """
-        Memory address integer parameter
+        Memory address integer parameter: decimal digits, or hex digits after
+        ``0x``. A sign or an underscore is refused, so no negative address
+        reaches the box.
     """
     name = 'memory address'
 
     def convert(self, value, param, ctx):
         value = value.strip().lower()
-        if value.lower().startswith('0x'):
+        if value.startswith('0x'):
             try:
-                return int(value, 16)
+                return parse_hex_digits(value)
             except ValueError:
                 self.fail(f"{value} is not a valid hex integer", param, ctx)
 
-        try:
-            return int(value, 10)
-        except ValueError:
+        if not re.fullmatch(r'[0-9]+', value):
             self.fail(f"{value} is not a valid integer", param, ctx)
+        return int(value, 10)
 
     def __repr__(self):
         return 'ADDR'
 
-def parse_hex_digits(text):
+def parse_hex_digits(text, allow_prefix=True):
     """Hex digits with an optional ``0x`` prefix, as a non-negative int.
 
     ``int(text, 16)`` also takes a sign, underscores and surrounding
     whitespace, so "-1" became -1 and "1_0" became 0x10. Raises ValueError
     for anything but ``[0x]`` followed by hex digits.
+
+    With ``allow_prefix=False`` the text must be bare hex digits, for a caller
+    that has already removed one ``0x``: a second prefix ("0x0x10") is refused.
     """
-    digits = text[2:] if text[:2].lower() == '0x' else text
+    digits = text[2:] if allow_prefix and text[:2].lower() == '0x' else text
     if not re.fullmatch(r'[0-9a-fA-F]+', digits):
         raise ValueError(text)
     return int(digits, 16)
@@ -128,7 +132,8 @@ class HexParamType(click.ParamType):
 class ByteSizeType(click.ParamType):
     """
         Byte count parameter: decimal, ``0x`` hex, or decimal with a ``K`` or
-        ``M`` suffix (1024-based, so ``2M`` is 2097152). Never zero.
+        ``M`` suffix (1024-based, so ``2M`` is 2097152). Never zero. A sign or
+        an underscore is refused.
     """
     name = 'byte size'
 
@@ -148,10 +153,12 @@ class ByteSizeType(click.ParamType):
         text = value.strip().lower()
         if text.startswith('0x'):
             try:
-                return int(text, 16)
+                return parse_hex_digits(text)
             except ValueError:
                 self.fail(f"{value} is not a valid hex integer", param, ctx)
-        if text.isdigit():
+        # ASCII digits only: str.isdigit() is also true for '²', which int()
+        # then refuses with a ValueError instead of a usage error.
+        if re.fullmatch(r'[0-9]+', text):
             return int(text, 10)
         match = self._SUFFIXED.match(text)
         if not match:

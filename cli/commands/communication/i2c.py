@@ -23,6 +23,7 @@ import click
 from texttable import Texttable
 
 from ...core.net_group import NetGroupHelpMixin
+from ...core.param_types import parse_hex_digits
 from ...core.net_helpers import resolve_box, resolve_box_locked, fetch_nets, post_net_command
 from ...context import get_default_net
 from ...errors import net_not_specified_error
@@ -135,13 +136,11 @@ def _parse_hex_data(data_str: str) -> List[int]:
 
         result = []
         for part in parts:
-            if part.lower().startswith('0x'):
-                part = part[2:]
             try:
-                value = int(part, 16)
+                value = parse_hex_digits(part)
                 if value > 0xFF:
                     raise click.BadParameter(
-                        f"Hex value '0x{part}' exceeds byte range (max 0xFF)"
+                        f"Hex value '{part}' exceeds byte range (max 0xFF)"
                     )
                 result.append(value)
             except ValueError:
@@ -162,7 +161,7 @@ def _parse_hex_data(data_str: str) -> List[int]:
         result = []
         for pair in pairs:
             try:
-                value = int(pair, 16)
+                value = parse_hex_digits(pair, allow_prefix=False)
                 result.append(value)
             except ValueError:
                 raise click.BadParameter(
@@ -174,7 +173,7 @@ def _parse_hex_data(data_str: str) -> List[int]:
 def _parse_int_0x_hex(text: str) -> int:
     """Parse an integer: hex with a ``0x`` prefix, decimal otherwise."""
     if text.startswith('0x'):
-        return int(text[2:], 16)
+        return parse_hex_digits(text[2:], allow_prefix=False)
     if not text.isdigit():
         raise ValueError(text)
     return int(text, 10)

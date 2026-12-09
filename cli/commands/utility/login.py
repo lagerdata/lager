@@ -102,9 +102,10 @@ def _session_line(url, pinned):
 def whoami():
     """Show your access-gateway sign-in status.
 
-    Reports which auth servers you're signed in to, as whom, when each
-    session expires, and which boxes are known to be gated by each — the
-    first thing to check when a box reports an authorization problem.
+    Reports which auth servers you're signed in to, as whom, and whether
+    each session still works -- the first thing to check when a box reports
+    an authorization problem. With `lager --output json`, each server also
+    lists the gated boxes the CLI has seen behind it.
     """
     status = gateway_auth.auth_status()
     from ...output import echo_json, errors_as_json, emit

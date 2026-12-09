@@ -207,7 +207,9 @@ def terminal(ctx, mount, user, group, name, detach, port, entrypoint, network, p
     devenv_config = data['DEVENV']
 
     if attach_container:
-        shell_cmd = shell or devenv_config.get('shell', '/bin/bash')
+        # `or`, not a .get default: an explicit empty config shell would reach
+        # `docker exec` as an empty command.
+        shell_cmd = shell or devenv_config.get('shell') or '/bin/bash'
         attach_args = ['docker', 'exec', '-it', attach_container, shell_cmd]
         try:
             proc = subprocess.run(attach_args, check=False)
