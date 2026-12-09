@@ -102,13 +102,20 @@ case "$mode" in
         title=$1
         body_file=$2
         [ -f "$body_file" ] || { echo "no such body file: $body_file" >&2; exit 2; }
-        existing=$(open_issues | head -1)
+        # The whole list, then its first line -- never `open_issues | head -1`.
+        # head exits after one line, and a gh still writing the next number
+        # dies of SIGPIPE; under pipefail that fails the assignment and
+        # `set -e` aborts before any alert is filed. Two or more open issues
+        # is exactly the duplicate case this script has to absorb.
+        numbers=$(open_issues)
+        existing=${numbers%%$'\n'*}
         if [ -z "$existing" ]; then
             # An empty read may be lag, not absence: a writer that created
             # the issue seconds ago is invisible to the list endpoints for a
             # few seconds (see header). Re-check once before creating.
             sleep "$RECHECK_SECONDS"
-            existing=$(open_issues | head -1)
+            numbers=$(open_issues)
+            existing=${numbers%%$'\n'*}
         fi
         if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GH_REPO" --body-file "$body_file"

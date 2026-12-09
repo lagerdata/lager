@@ -77,6 +77,17 @@ def test_structure_counts_a_fence_indented_inside_a_list_item(tmp_path, monkeypa
     assert counts["bullets"] == 0
 
 
+def test_fenced_line_with_an_info_string_does_not_close_an_open_block(tmp_path, monkeypatch):
+    # A closing fence may be followed only by spaces (CommonMark); "```bash"
+    # inside an open block is content, not the end of the block.
+    mod = _load(tmp_path, monkeypatch)
+    lines = ["```markdown", "```bash", "- not a bullet", "```", "", "- a bullet"]
+    inside, opened, unbalanced = mod.fenced(lines)
+    assert inside == [True, True, True, True, False, False]
+    assert opened == 1
+    assert not unbalanced
+
+
 def test_completeness_reports_a_dropped_list_item_code_block(tmp_path, monkeypatch):
     mod = _load(tmp_path, monkeypatch)
     monkeypatch.setattr(mod, "DOCS", tmp_path)

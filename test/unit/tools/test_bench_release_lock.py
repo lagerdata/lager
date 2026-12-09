@@ -158,6 +158,32 @@ def test_an_unlock_on_the_last_attempt_is_still_confirmed(fake_lager):
     assert "::warning" not in proc.stdout
 
 
+@pytest.mark.parametrize("attempts", ["1", "4"])
+def test_another_lock_after_the_release_is_left_alone_on_any_attempt(fake_lager, attempts):
+    """Someone else takes the box between the release and its confirmation.
+    The confirming probe after the loop must read that the way the loop does:
+    a notice naming the new holder, not a 'still held' naming this run."""
+    fake, calls = fake_lager("hello:ours", "unlock:ok", "hello:theirs")
+    proc = _run(fake, attempts=attempts)
+    assert proc.returncode == 0
+    assert "::notice title=Box lock held by someone else::" in proc.stdout
+    assert THEIRS in proc.stdout
+    assert "still held" not in proc.stdout
+    assert _calls(calls).count("boxes-unlock") == 1
+
+
+@pytest.mark.parametrize("attempts", ["1", "4"])
+def test_a_box_that_stops_answering_after_the_release_is_not_called_locked(fake_lager, attempts):
+    """The unlock succeeded and the box then stopped answering. Nothing
+    showed the lock is still there, so the report must not say it is."""
+    fake, _calls_file = fake_lager("hello:ours", "unlock:ok", "hello:down")
+    proc = _run(fake, attempts=attempts)
+    assert proc.returncode == 0
+    assert "still held" not in proc.stdout
+    assert "::warning title=Box lock release unconfirmed::" in proc.stdout
+    assert "lager boxes unlock --box MASTER --force" in proc.stdout
+
+
 def test_someone_elses_lock_is_left_alone(fake_lager):
     """A person working on the bench must not have the box forced from them."""
     fake, calls = fake_lager("hello:theirs")
@@ -202,6 +228,18 @@ class TestStrictMode:
         proc = _run(fake, strict=True)
         assert proc.returncode == 0
         assert "boxes-unlock" not in _calls(calls)
+
+    def test_someone_elses_lock_after_the_last_release_still_passes(self, fake_lager):
+        fake, _calls_file = fake_lager("hello:ours", "unlock:ok", "hello:theirs")
+        proc = _run(fake, attempts="1", strict=True)
+        assert proc.returncode == 0
+        assert "::error" not in proc.stdout
+
+    def test_a_release_the_box_never_confirms_fails(self, fake_lager):
+        fake, _calls_file = fake_lager("hello:ours", "unlock:ok", "hello:down")
+        proc = _run(fake, strict=True)
+        assert proc.returncode == 1
+        assert "::error title=Box lock release unconfirmed::" in proc.stdout
 
 
 def _bench_job_steps(wf):

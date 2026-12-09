@@ -399,6 +399,22 @@ def test_an_anchored_glob_does_not_cross_a_directory():
     assert not _covered('source/reference/cli/overview.mdx', '/source/*.mdx')
 
 
+def test_a_slash_in_the_middle_anchors_a_rule():
+    """gitignore rules: a separator anywhere but the end anchors the rule.
+
+    `reference/notes.md` excludes docs/reference/notes.md only. Matched with
+    Path.match, which anchors at the right, it also covered
+    source/reference/notes.md -- a page Mintlify publishes -- so the unlisted
+    check passed it as excluded.
+    """
+    assert _covered('reference/notes.md', 'reference/notes.md')
+    assert not _covered('source/reference/notes.md', 'reference/notes.md')
+    assert _covered('reference/cli/a.md', 'reference/cli/')
+    assert not _covered('source/reference/cli/overview.mdx', 'reference/cli/')
+    # No middle slash: still matches at any depth, as gitignore does.
+    assert _covered('source/getting-started/STYLE.md', 'STYLE.md')
+
+
 def test_an_anchored_double_star_is_not_understood():
     """`**` crosses directories under gitignore rules; matching it one component
     at a time would cover only some depths. Reported as not covering, so the

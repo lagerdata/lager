@@ -111,3 +111,33 @@ def test_a_real_abbreviation_still_does_not_end_a_sentence(text):
 @pytest.mark.parametrize('marker', ['-', '*', '+', '1.', '1)', '12)'])
 def test_every_list_marker_is_stripped(marker):
     assert tool.clean_inline(f'{marker} Run the test.') == 'Run the test.'
+
+
+# Whether a page is procedural (the tighter sentence cap) is a property of
+# where it sits in the repository. scan() read it from the ABSOLUTE path, so a
+# checkout under any directory named `getting-started` held every page to the
+# procedural cap, and the same tree passed or failed depending on where it
+# was cloned.
+# 22 words: over the procedural cap of 20, under the descriptive cap of 25.
+LONG_SENTENCE = ('Run the command on the box and read the result on the screen '
+                 'before you start the next part of the test.')
+
+
+@pytest.mark.parametrize('parent', ['getting-started', 'work'])
+def test_the_checkout_location_does_not_make_a_page_procedural(
+        tmp_path, monkeypatch, parent):
+    assert len(LONG_SENTENCE.split()) == 22
+    repo = tmp_path / parent / 'lager'
+    source = repo / 'docs' / 'source'
+    (source / 'reference').mkdir(parents=True)
+    (source / 'getting-started').mkdir(parents=True)
+    (source / 'reference' / 'page.mdx').write_text(LONG_SENTENCE + '\n')
+    (source / 'getting-started' / 'page.mdx').write_text(LONG_SENTENCE + '\n')
+    monkeypatch.setattr(tool, 'REPO', repo)
+    monkeypatch.setattr(tool, 'SOURCE', source)
+    monkeypatch.setattr(tool, 'ROOT_PROSE', [])
+
+    found = {rel: [v.rule for v in vs] for rel, vs in tool.scan().items()}
+
+    assert 'length' in found.get('docs/source/getting-started/page.mdx', [])
+    assert 'length' not in found.get('docs/source/reference/page.mdx', [])

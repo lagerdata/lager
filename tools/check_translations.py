@@ -269,7 +269,10 @@ def fenced(lines: list[str]) -> tuple[list[bool], int, bool]:
                 opened += 1
             continue
         inside[i] = True
-        if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+        # A closing fence carries no info string: "```bash" inside an open
+        # block is content, not its end.
+        if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                and not line[match.end():].strip()):
             fence = None
     return inside, opened, fence is not None
 

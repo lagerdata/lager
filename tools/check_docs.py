@@ -198,10 +198,11 @@ def mintignore_patterns():
 def _covered_by(rel, pattern):
     """Whether `rel` (a path under docs/) is excluded by one .mintignore rule.
 
-    Deliberately simple: a leading slash anchors the rule to docs/, a trailing
-    slash means a directory, and anything else is an exact path or a glob. A
-    rule this does not understand is reported as NOT covering the file, so the
-    result is a page named for review rather than one silently exempted.
+    Deliberately simple: a leading slash, or one in the middle, anchors the
+    rule to docs/ (as in gitignore), a trailing slash means a directory, and
+    anything else is an exact path or a glob. A rule this does not understand
+    is reported as NOT covering the file, so the result is a page named for
+    review rather than one silently exempted.
 
     The leading slash is the load-bearing part. Unanchored, `reference/` also
     matches docs/source/reference/ -- the published CLI, Python, Rust and MCP
@@ -213,7 +214,10 @@ def _covered_by(rel, pattern):
     if pattern.startswith('/'):
         anchored, pattern = True, pattern[1:]
     else:
-        anchored = False
+        # gitignore rules: a slash in the middle anchors a rule as surely as a
+        # leading one. `reference/notes.md` means docs/reference/notes.md, not
+        # also docs/source/reference/notes.md, which Mintlify still publishes.
+        anchored = '/' in pattern.rstrip('/')
     if pattern.endswith('/'):
         if anchored:
             return text.startswith(pattern)
