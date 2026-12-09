@@ -178,6 +178,7 @@ echo "Voltage OK: $VOLTAGE V"
 ## Notes
 
 - Results are returned in volts with 6 decimal places
+- When the command lists the nets, `--json` prints the list as one JSON object, `{"nets": [...]}`, with the box's own record for each ADC net. With no ADC nets, the list is empty
 - The LabJack T7 and the USB-202 support bipolar measurement (+/-10 V range)
 - On a LabJack U3, only `AIN0`-`AIN3` of a U3-HV are bipolar
 - ADC nets must be configured before use with `lager nets add <name> adc <channel> <address>`

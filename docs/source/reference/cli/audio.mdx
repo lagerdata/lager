@@ -36,7 +36,7 @@ With no arguments, the command lists the audio nets on the box.
 | `--threshold-dbfs DB` | `detect`, `wait-for-*` | Absolute threshold in dBFS |
 | `--baseline-dbfs DB` | `detect`, `wait-for-*` | Idle level from `noise-floor`. The threshold is this plus `--margin-db` |
 | `--margin-db DB` | `detect`, `wait-for-*` | How far over `--baseline-dbfs` counts as sound. Default 10 |
-| `--out FILE` | `record` | File to write. Default `NETNAME.wav` |
+| `--out FILE` | `record` | File to write. Default `NETNAME.wav` in the current directory |
 | `--box TEXT` | all | Lager Box name or IP address |
 | `--json` | all | Emit a JSON object instead of formatted text |
 
@@ -63,7 +63,7 @@ $ echo $?
 0
 ```
 
-With `--json`, each command prints one object with `netname`, `action` and the box's `value`.
+With `--json`, each command except `record` prints one object with `netname`, `action`, and the box's `message` and `value`. `record` writes the WAV file and prints `netname`, `action`, `path`, `bytes`, `duration_s` and `sample_rate`.
 
 ## Test a vibration motor
 

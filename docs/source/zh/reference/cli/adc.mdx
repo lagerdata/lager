@@ -179,6 +179,7 @@ echo "Voltage OK: $VOLTAGE V"
 ## 说明
 
 - 结果以伏特返回，保留 6 位小数
+- 命令列出 Net 时，`--json` 会把列表以一个 JSON 对象 `{"nets": [...]}` 打印，其中包含 Box 上每个 ADC Net 的原始记录。没有 ADC Net 时，列表为空
 - LabJack T7 和 USB-202 支持双极性测量（+/-10 V 量程）
 - 在 LabJack U3 上，只有 U3-HV 的 `AIN0`-`AIN3` 是双极性的
 - 使用之前必须先用 `lager nets add <name> adc <channel> <address>` 配置 ADC Net

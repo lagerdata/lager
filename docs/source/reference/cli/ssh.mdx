@@ -185,3 +185,6 @@ sudo ufw status verbose
 - With a `COMMAND`, runs it on the box and exits with the command's exit code
 - The session runs as a child process so Lager's cleanup hooks still fire
 - Default Lager Box is used if `--box` not specified
+- If you press `Ctrl-C` while a `COMMAND` runs, `lager ssh` exits with code 130. In an interactive session, `Ctrl-C` goes to the shell on the box
+- If the `ssh` client is not installed, the command prints install hints for your platform and exits 1
+- For a [Mac box](/source/getting-started/setting-up-a-mac-box) installed on the Mac you run the command on, `lager ssh` starts a local shell instead of SSH. The shell is your `$SHELL`, or `/bin/sh`

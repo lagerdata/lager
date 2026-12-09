@@ -39,7 +39,7 @@ lager login https://your-control-plane.example.com --no-browser
 
 ### 非交互式登录
 
-两项凭据都可以作为选项传入，而不必等待提示，这正是 CI 作业所需要的：
+两项凭据都可以作为选项传入，而不必等待提示，这正是 CI 作业所需要的。也可以只给出其中一项，另一项仍会提示输入：
 
 | 选项 | 说明 |
 | --- | --- |
@@ -108,12 +108,11 @@ docker run -v ~/.lager_gateway_auth:/root/.lager_gateway_auth ...
 lager whoami
 ```
 
-它显示四项内容：
+对每个服务器，它显示三项内容：
 
-- 您已登录哪些服务器
+- 您已登录哪个服务器
 - 您以什么身份登录
-- 每个会话是否仍然有效
-- CLI 看到了哪些受控 Box
+- 会话是否仍然有效
 
 这样一眼就能区分三种问题："未登录"、"登录的账户不对"，以及"已登录但没有权限"。
 
@@ -125,6 +124,8 @@ lager whoami
 | `expired` | 认证服务器拒绝了续期，会话已结束。 | 运行它打印出的 `lager login <url>`。 |
 | `could not check` | 认证服务器没有响应，或返回了错误。 | 稍后重试。如果 Box 要求您登录，请运行 `lager login <url>`。 |
 | `not used` | 已设置 `LAGER_GATEWAY_TOKEN`，命令会改为发送该令牌。 | 无需操作，除非您本想使用自己的登录会话。 |
+
+使用 `--output json`（或 `LAGER_OUTPUT=json`）时，该命令打印一个对象。它包含 `signed_in`（true 或 false）和 `servers`（列表）。每个服务器包含 `url`、`email`、`boxes`（CLI 在该服务器之后看到的 Box 的 IP 地址）和 `session`。只有 JSON 输出会列出 Box。`session` 的值是 `active`、`expired` 或 `unchecked`，其中 `unchecked` 即上表中的 `could not check`。设置了 `LAGER_GATEWAY_TOKEN` 时，`session` 为 `pinned`。
 
 ## 常见提示及其含义
 

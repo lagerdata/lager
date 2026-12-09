@@ -23,6 +23,8 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 | `--mcu MCU` | Accepted by every subcommand for older scripts. The box ignores it |
 | `--help` | Show help message and exit |
 
+Every subcommand also accepts `--json`. It prints the result as one JSON object instead of the `[OK]` line. The object has `netname`, `action` and the keys the box returns.
+
 ## Commands
 
 | Command | Description |

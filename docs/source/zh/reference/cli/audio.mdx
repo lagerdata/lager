@@ -36,7 +36,7 @@ lager audio [NETNAME] SUBCOMMAND [OPTIONS]
 | `--threshold-dbfs DB` | `detect`、`wait-for-*` | 以 dBFS 表示的绝对阈值 |
 | `--baseline-dbfs DB` | `detect`、`wait-for-*` | 来自 `noise-floor` 的空闲电平。阈值等于该值加上 `--margin-db` |
 | `--margin-db DB` | `detect`、`wait-for-*` | 高出 `--baseline-dbfs` 多少算作有声音。默认 10 |
-| `--out FILE` | `record` | 要写入的文件。默认 `NETNAME.wav` |
+| `--out FILE` | `record` | 要写入的文件。默认为当前目录下的 `NETNAME.wav` |
 | `--box TEXT` | 全部 | Lager Box 名称或 IP 地址 |
 | `--json` | 全部 | 输出 JSON 对象，而不是格式化文本 |
 
@@ -63,7 +63,7 @@ $ echo $?
 0
 ```
 
-使用 `--json` 时，每个命令输出一个对象，包含 `netname`、`action` 和 Box 返回的 `value`。
+使用 `--json` 时，除 `record` 外，每个命令输出一个对象，包含 `netname`、`action`，以及 Box 返回的 `message` 和 `value`。`record` 会写入 WAV 文件，并输出 `netname`、`action`、`path`、`bytes`、`duration_s` 和 `sample_rate`。
 
 ## 测试振动马达
 

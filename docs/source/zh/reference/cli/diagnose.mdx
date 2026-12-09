@@ -19,7 +19,7 @@ lager diagnose NET [OPTIONS]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址（省略时使用默认 Box） |
-| `--type ROLE` | Net 角色。默认为 `auto`，即从 Box 已保存的 Net 中查出该 Net 的角色。传入明确的角色（`battery`、`power-supply`、`scope`、`debug`、`usb`、`adc` 等）可以覆盖它，也可以用来诊断尚未保存的 Net。`debug` Net 会走 [J-Link 路径](#调试-net（j-link）)。 |
+| `--type ROLE` | Net 角色。默认为 `auto`，即从 Box 已保存的 Net 中查出该 Net 的角色。当 Box 上有多个同名 Net 时，传入明确的角色（`battery`、`power-supply`、`scope`、`debug`、`usb`、`adc` 等）可以选中该角色的条目。Net 必须已保存在 Box 上；如果没有任何条目具有该角色，命令会在 stderr 给出警告并使用该 Net 自身的角色。完整角色列表见 `lager diagnose --help`。`debug` Net 会走 [J-Link 路径](#调试-net（j-link）)。 |
 
 `NET` 是要诊断的 Net 名称（例如 `battery1`、`supply1`）。
 
@@ -48,7 +48,8 @@ lager diagnose battery1 --box my-lager-box --type battery
 - `enumerated` —— 该设备是否出现在主机的 USB 总线上？
 - `sysfs` —— 内核 sysfs 路径（例如 `/sys/bus/usb/devices/1-4`）。
 - `device` —— `lsof`/`fuser` 使用的 `/dev/bus/usb/BBB/DDD` 路径。
-- `usbtmc` —— `usbtmc` 内核模块是否已加载（如果已加载，它会与 libusb 争抢接口 0）。
+- `usb-tmc class` —— 设备是否报告 USB-TMC 类（`yes`、`no`，Box 未提供时为 `—`）。
+- `usbtmc kmod` —— `usbtmc` 内核模块是否已加载（如果已加载，它会与 libusb 争抢接口 0）。
 - `lsof` —— 持有该 USB 设备文件的进程列表，形式为 `command(pid)`。
 - `dmesg tail` —— 最后几条 USB / usbtmc 内核消息。
 
@@ -223,9 +224,22 @@ or the vendor unlock flow).
 
 ---
 
+## 退出码
+
+分类结果不会改变退出码：`REACHABLE` 的 Net 和卡死的 Net 都以 0 退出。只有无法执行诊断时才返回非零：
+
+| 退出码 | 含义 |
+|-----------|---------|
+| `3` | Box 上没有保存该 Net |
+| `4` | Box 拒绝了 9000 端口的连接 |
+| `5` | Box 在 5 秒内没有响应 Net 查询 |
+| `1` | 该 Net 没有可诊断的地址，或无法读取 Box 的 Net 列表 |
+
+---
+
 ## 向后兼容
 
-对 0.20 之前的 Box，每个端点都返回 404。此时 CLI 会说明该节不可用，因为那台 Box 可能运行着 lager < 0.20 的镜像。其余各节仍会运行 ——
+对较旧的 Box，如果某个端点不被该 Box 提供，会返回 404。此时 CLI 会说明该节不可用，并提示更新 Box。其余各节仍会运行 ——
 `lager diagnose` 对较旧的 Box 依然有用，只是信息少一些。
 
 ---

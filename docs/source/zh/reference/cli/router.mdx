@@ -22,6 +22,8 @@ lager router COMMAND [ARGS] [OPTIONS]
 
 每个子命令都接受 `--box BOX`（Lager Box 名称或 IP，省略时使用默认 Box）。大多数子命令作用于一个 `NETNAME` —— 之前用 `add-net` 注册的路由器 Net 名称。
 
+除 `add-net` 外，每个命令都把 Box 回复中的 `value` 以缩进的 JSON 打印出来。使用 `lager --output json` 或 `LAGER_OUTPUT=json` 时，输出一个紧凑对象，包含 `netname`、`action` 和 `value`。
+
 ## 命令
 
 | 命令 | 说明 |

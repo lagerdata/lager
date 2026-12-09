@@ -26,6 +26,8 @@ Every subcommand accepts `--box BOX` (Lager Box name or IP; uses the default box
 omitted). Most operate on a `NETNAME` — the name of a router net previously
 registered with `add-net`.
 
+Every command except `add-net` prints the `value` of the box's reply as indented JSON. With `lager --output json` or `LAGER_OUTPUT=json`, it prints one compact object with `netname`, `action` and `value`.
+
 ## Commands
 
 | Command | Description |

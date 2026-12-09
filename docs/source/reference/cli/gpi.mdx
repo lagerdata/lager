@@ -201,3 +201,4 @@ lager gpi BUTTON --wait-for high --timeout 60 --box my-lager-box && echo "Button
 - `--wait-for` blocks the process until the target level is detected or the timeout expires
 - `--scan-rate` and `--scans-per-read` only apply to LabJack T7 streaming; they are ignored by other drivers
 - `--poll-interval` applies to non-streaming drivers (LabJack U3, USB-202, Aardvark, FTDI, YKUSH3); ignored by LabJack T7
+- When the command lists the nets, `--json` prints the list as one JSON object, `{"nets": [...]}`, with the box's own record for each GPIO net. With no GPIO nets, the list is empty

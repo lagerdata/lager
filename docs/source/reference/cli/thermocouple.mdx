@@ -105,4 +105,5 @@ Where:
 - Results are returned in degrees Celsius (°C)
 - Only works with nets of type `thermocouple`
 - If no net is specified and no default is set, lists available thermocouple nets
+- When the command lists the nets, `--json` prints the list as one JSON object, `{"nets": [...]}`, with the box's own record for each thermocouple net. With no thermocouple nets, the list is empty
 - Default net can be set with `lager defaults add --thermocouple-net`

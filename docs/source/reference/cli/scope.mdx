@@ -58,6 +58,8 @@ Boxes from before scope nets had only channel nets, saved with the role `scope`.
 
 Every command also accepts `--box`. The channel, capture-control, `autoscale`, `measure` and `cursor` commands also accept `--mcu MCU`, and so do the trigger types other than `holdoff`. No `lager scope` command uses its value.
 
+Every command also accepts `--json`, except `trigger` and `display` with no subcommand. For those two, use `lager --output json`. Where a command prints an `[OK]` line, `--json` prints one JSON object instead. The object has `netname`, `action` and the keys the box returns.
+
 ## Commands
 
 | Command | Description | Hardware |

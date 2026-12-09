@@ -23,6 +23,8 @@ lager logic [OPTIONS] NET_NAME COMMAND [ARGS]...
 | `--mcu MCU` | 每个子命令都为兼容旧脚本而接受它。Box 会忽略它 |
 | `--help` | 显示帮助信息并退出 |
 
+每个子命令还接受 `--json`。它会把 Box 的结果输出为一个 JSON 对象，包含 `netname`、`action` 以及 Box 返回的键，而不是 `[OK]` 行。
+
 ## 命令
 
 | 命令 | 说明 |
