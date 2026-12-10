@@ -24,6 +24,7 @@ lager update [OPTIONS]
 | `--no-pull` | Never pull a pre-built image; always build on the box |
 | `--skip-picoscope` | Do not install the PicoTech SDK on a box that has none |
 | `--fork OWNER/REPO` | Deploy `--version` from a public GitHub fork (e.g. `octocat/lager`) instead of `lagerdata/lager`. Requires `--version`. See [Deploying from a fork](#deploying-from-a-fork). |
+| `--firewall-allow CIDR` | Box on a remote Mac only, repeatable. Write and load the pf firewall anchor with these networks, replacing any earlier list. Without it, an update loads that Mac's anchor again if it has one and adds none. See [A Box on a remote Mac](/source/reference/cli/install#a-box-on-a-remote-mac). A usage error for a Linux Box |
 | `--verbose` / `-v` | Show detailed output (default shows progress bar) |
 
 <Note>
@@ -317,6 +318,11 @@ added by hand. On the default `lagernet` network, these rules do not filter the
 ports that the container publishes. See
 [`lager install`](/source/reference/cli/install) and the Security Model section
 of [SECURITY.md](https://github.com/lagerdata/lager/blob/main/SECURITY.md#security-model).
+
+A Box on a remote Mac has a pf anchor only when `lager install --firewall-allow`
+added one. `lager update` loads that anchor again and never adds one.
+`lager update --firewall-allow` writes the anchor with the networks you give. See
+[A Box on a remote Mac](/source/reference/cli/install#a-box-on-a-remote-mac).
 
 ---
 

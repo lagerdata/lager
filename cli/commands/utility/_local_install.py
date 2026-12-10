@@ -26,6 +26,7 @@ LINUX_ONLY_INSTALL_OPTIONS = (
     ("user", "--user", "this Mac's Box is installed as you, not over SSH"),
     ("skip_firewall", "--skip-firewall", "the installer configures no firewall on a Mac"),
     ("corporate_vpn", "--corporate-vpn", "the installer configures no firewall on a Mac"),
+    ("firewall_allow", "--firewall-allow", "the Box on this Mac is published on loopback only"),
     ("skip_verify", "--skip-verify", "the install always waits for the Box to answer"),
     ("pull", "--pull", "a Mac always uses the pre-built image"),
     ("no_pull", "--no-pull", "a Mac always uses the pre-built image"),
@@ -42,15 +43,55 @@ def ignored_options(ctx, options=LINUX_ONLY_INSTALL_OPTIONS):
             if name in ctx.params and ctx.get_parameter_source(name) in typed]
 
 
-def is_local_target(ip, platform=None):
-    """True when ``ip`` names this machine and it is a Mac.
+def _local_install_recorded():
+    from ...deployment import macos_box
+    return macos_box.local_install_recorded()
 
-    A Box saved at a loopback address on a Mac is the one installed on that
-    Mac, so `--box <its name>` must not be sent over SSH to a Linux script.
-    Off macOS this is always False: a loopback address there keeps going
-    over SSH exactly as before.
+
+def is_local_target(ip, platform=None, recorded=None):
+    """True when ``ip`` names the Box installed on this Mac.
+
+    A loopback address on a Mac counts only when this Mac holds a local
+    install record (see ``macos_box.local_install_recorded``), so that
+    `--box <its name>` is not sent over SSH to a Linux script. A loopback
+    address with no such record is :func:`forwarded_loopback`. Off macOS
+    this is always False: a loopback address there keeps going over SSH
+    exactly as before.
     """
-    return (platform or sys.platform) == "darwin" and ip in LOOPBACK_ADDRESSES
+    if (platform or sys.platform) != "darwin" or ip not in LOOPBACK_ADDRESSES:
+        return False
+    return bool((recorded or _local_install_recorded)())
+
+
+def forwarded_loopback(ip, platform=None, recorded=None):
+    """True for a loopback address on a Mac with no Box installed on it.
+
+    Such a Box is reached through a port forward (``ssh -L``, for example).
+    Its saved record has no SSH port, so SSH to that address would reach
+    this Mac's own SSH server, never the Box: every SSH-based operation on
+    it is refused (:func:`forwarded_loopback_error`). HTTP commands go
+    through the forward as before. Off macOS this is always False.
+    """
+    if (platform or sys.platform) != "darwin" or ip not in LOOPBACK_ADDRESSES:
+        return False
+    return not (recorded or _local_install_recorded)()
+
+
+def forwarded_loopback_message(ip):
+    return (f"No Lager Box is installed on this Mac, so the Box at {ip} is reached "
+            "through a port forward. Over SSH, that address reaches this Mac, not "
+            "the Box. Manage that Box by its real address.")
+
+
+def forwarded_loopback_error(ip, command, exit_code=1):
+    """The refusal for `lager <command>` on a :func:`forwarded_loopback` Box."""
+    return LagerError(
+        f"`lager {command}` cannot reach the Box at {ip} over SSH.",
+        cause=forwarded_loopback_message(ip),
+        fixes=[f"Run it against the Box's own address: lager {command} --ip <address>",
+               ("To install a Box on this Mac instead, run `lager install` with "
+                "no --box or --ip.")],
+        exit_code=exit_code)
 
 
 def _unsupported(system):

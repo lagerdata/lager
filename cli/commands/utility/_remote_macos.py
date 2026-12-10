@@ -191,6 +191,76 @@ def run_remote(ssh_host, identity_args, arguments, run=None):
     return outcome
 
 
+def _allowed_text(allowed):
+    from ...deployment import macos_box
+    if allowed is None:
+        return "the Mac itself, its containers, and the networks the anchor already allows"
+    networks = [network for network in allowed if network != macos_box.PF_CONTAINER_NETWORK]
+    if not networks:
+        return "the Mac itself and its containers"
+    return "the Mac itself, its containers, and " + ", ".join(networks)
+
+
+def apply_mac_firewall(ssh_host, identity_args, allowed=None, run=None):
+    """Write, load and persist the pf anchor that restricts the Box's ports.
+
+    ``allowed``: the networks (`--firewall-allow`) the anchor lets in, besides
+    loopback and the container network. None loads the anchor file already
+    on the Mac as it is. True only when the rules are loaded and this Mac's
+    pf.conf evaluates them; only then does it say the ports are limited. A
+    failure is reported, not fatal: the Box is installed either way, and the
+    warning says plainly that its ports are then unfiltered.
+    """
+    from ...deployment import macos_box
+    click.echo("Loading a pf firewall anchor for the Box's ports...")
+    ruleset = None if allowed is None else macos_box.render_pf_anchor(allowed)
+    command = macos_box.pf_apply_command(ruleset)
+    status = getattr(_ssh(ssh_host, identity_args, command, tty=True, run=run),
+                     "returncode", 1)
+    ports = ", ".join(str(host) for host, _container in macos_box.PUBLISHED_PORTS)
+    if status == 0:
+        click.echo(f"The Box's ports ({ports}) are limited by a pf firewall anchor to "
+                   f"{_allowed_text(allowed)}. A launchd job loads it again at every boot.")
+        return True
+    if status == macos_box.PF_NOT_REFERENCED_STATUS:
+        click.secho(f"The pf firewall anchor is loaded, but that Mac's /etc/pf.conf has "
+                    f"no `{macos_box.PF_ANCHOR_REFERENCE}` line, so pf never evaluates it. "
+                    f"The Box's ports ({ports}) are reachable from any machine on that "
+                    "Mac's network until that line is added back.", fg='yellow')
+        return False
+    click.secho("The pf firewall anchor did not load, so the Box's ports are "
+                "reachable from any machine on that Mac's network.", fg='yellow')
+    return False
+
+
+def mac_firewall_installed(ssh_host, identity_args, run=None):
+    """True or False when the Mac answers; None when it cannot be asked."""
+    from ...deployment import macos_box
+    try:
+        result = _ssh(ssh_host, [*identity_args, "-o", "ConnectTimeout=10"],
+                      macos_box.pf_installed_command(), run=run,
+                      stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    status = getattr(result, "returncode", 255)
+    if status == 0:
+        return True
+    if status == 1:
+        return False
+    return None
+
+
+def remove_mac_firewall(ssh_host, identity_args, run=None):
+    """Flush the pf anchor and remove its file and boot job, when present."""
+    from ...deployment import macos_box
+    result = _ssh(ssh_host, identity_args, macos_box.pf_remove_command(), tty=True, run=run)
+    if getattr(result, "returncode", 1) != 0:
+        click.secho(f"The pf firewall anchor was not removed. On the Mac, run: "
+                    f"{macos_box.pf_remove_command()}", fg='yellow')
+        return False
+    return True
+
+
 def mac_sudo_needs_a_terminal(ssh_host, identity_args, isatty=None, run=None) -> bool:
     """True when the install will need the Mac's password and cannot ask.
 
@@ -217,7 +287,15 @@ def mac_sudo_needs_a_terminal(ssh_host, identity_args, isatty=None, run=None) ->
 
 def install_remote_macos(ctx, *, ssh_host, ip, user, box, identity_args, version, yes,
                          fork=None, skip_jlink=False, skip_picoscope=False, update=False,
-                         version_defaulted=True):
+                         version_defaulted=True, firewall_allow=(),
+                         keep_firewall=False, firewall_unknown=False):
+    """Install (or, with ``update``, reinstall) the Box on a remote Mac.
+
+    Firewall: ``firewall_allow`` (`--firewall-allow`) writes a pf anchor that
+    lets in only loopback, the container network and those networks.
+    ``keep_firewall`` loads the anchor file the Mac already has. With
+    neither, pf is left alone and the ports stay open to the Mac's network.
+    """
     if fork:
         raise click.UsageError("--fork is not supported for a Box on a Mac yet.")
     from ... import __version__ as cli_version
@@ -246,17 +324,33 @@ def install_remote_macos(ctx, *, ssh_host, ip, user, box, identity_args, version
     click.echo("This sets up a background agent for the instruments plugged "
                "into that Mac and a container for the Box. The Mac's password "
                f"is asked for once, if {macos_box.ETC_DIR} does not exist there yet.")
-    # A Box reached from other machines listens on every interface. A Linux
-    # Box is installed with a firewall in front of those ports; a Mac is not,
-    # so say plainly that anyone on that Mac's network can reach the Box.
+    # A Box reached from other machines listens on every interface. With no
+    # pf anchor in front of those ports, say plainly that anyone on that Mac's
+    # network can reach the Box. Whether an anchor took effect is reported
+    # only after it is loaded (apply_mac_firewall).
     ports = ", ".join(str(host) for host, _container in macos_box.PUBLISHED_PORTS)
-    click.secho(f"The Box's ports ({ports}) will be reachable from any machine on "
-                f"{ip}'s network, with no firewall in front of them. Install on a "
-                "trusted network only.", fg='yellow')
+    allowed = macos_box.validate_allowed_sources(firewall_allow) if firewall_allow else None
+    if allowed:
+        click.echo(f"After the install, a pf firewall anchor is loaded to limit the "
+                   f"Box's ports ({ports}) to {_allowed_text(allowed)}.")
+    elif keep_firewall:
+        click.echo(f"After the install, that Mac's pf firewall anchor is loaded again "
+                   f"for the Box's ports ({ports}).")
+    elif firewall_unknown:
+        click.secho("The CLI cannot check that Mac for a pf firewall anchor, so any "
+                    "anchor it has stays as it is.", fg='yellow')
+    else:
+        click.secho(f"The Box's ports ({ports}) will be reachable from any machine on "
+                    f"{ip}'s network, with no firewall in front of them. Install on a "
+                    "trusted network only, or pass --firewall-allow <CIDR> to limit "
+                    "them to the networks you name.", fg='yellow')
     from ._local_install import LINUX_ONLY_INSTALL_OPTIONS, ignored_options
-    # --user is the SSH user here, so it is not ignored.
+    # --user is the SSH user here, so it is not ignored; --skip-firewall
+    # matches a remote Mac's default (no pf anchor); --firewall-allow is
+    # honoured on a remote Mac.
+    honoured = ("user", "skip_firewall", "firewall_allow")
     for flag, why in ignored_options(ctx, [option for option in LINUX_ONLY_INSTALL_OPTIONS
-                                           if option[0] != "user"]):
+                                           if option[0] not in honoured]):
         click.secho(f"Ignoring {flag}: {why}.", fg='yellow')
     if not yes and not click.confirm("Continue?", default=True):
         click.secho("Installation cancelled.", fg='yellow')
@@ -277,6 +371,10 @@ def install_remote_macos(ctx, *, ssh_host, ip, user, box, identity_args, version
         shipped = ship_source(checkout, ssh_host, identity_args)
         arguments += f" --source {shipped_dir(shipped)}"
     outcome = run_remote(ssh_host, identity_args, arguments)
+    if allowed:
+        apply_mac_firewall(ssh_host, identity_args, allowed)
+    elif keep_firewall:
+        apply_mac_firewall(ssh_host, identity_args)
     if shipped is not None:
         prune_shipped(ssh_host, identity_args, shipped)
 
@@ -323,7 +421,8 @@ def uninstall_remote_macos(ctx, *, ip, user, purge_config, yes, dry_run,
                            keep_docker_images=False):
     click.echo(f"This removes from the Mac at {ip}: the Box container"
                + ("" if keep_docker_images else ", the Box images")
-               + ", the host agent and its launchd job.")
+               + ", the host agent and its launchd job, and the pf firewall anchor "
+               "and its boot job when present.")
     click.echo("Everything in /etc/lager on it is removed too, after a copy is "
                "left in that user's home directory." if purge_config
                else "/etc/lager on it (saved nets, Box configuration) is kept.")
@@ -338,6 +437,8 @@ def uninstall_remote_macos(ctx, *, ip, user, purge_config, yes, dry_run,
     run_remote(ssh_host, identity_args,
                "uninstall" + (" --purge-config" if purge_config else "")
                + (" --keep-images" if keep_docker_images else ""))
+    # After the container is gone, so its ports are never open in between.
+    remove_mac_firewall(ssh_host, identity_args)
     name = get_box_name_by_ip(ip)
     if name and (yes or click.confirm(
             f"Remove '{name}' from local .lager configuration?", default=True)):
@@ -345,8 +446,15 @@ def uninstall_remote_macos(ctx, *, ip, user, purge_config, yes, dry_run,
     click.secho("Uninstall complete.", fg='green', bold=True)
 
 
-def update_remote_macos(ctx, *, ip, user, version, yes, check=False, fork=None):
-    """`lager update` for a Box on a Mac: the install, run again."""
+def update_remote_macos(ctx, *, ip, user, version, yes, check=False, fork=None,
+                        firewall_allow=()):
+    """`lager update` for a Box on a Mac: the install, run again.
+
+    The pf anchor is left as it is: its file is loaded again when the Mac
+    already has it, and none is added when it does not, so an update never
+    cuts off machines that reach the Box over the LAN. ``firewall_allow``
+    (`lager update --firewall-allow`) writes it with those networks instead.
+    """
     if check:
         click.echo("`lager update --check` is not available for a Box on a Mac "
                    "yet. Run `lager update` to bring it to this CLI's version.")
@@ -354,7 +462,11 @@ def update_remote_macos(ctx, *, ip, user, version, yes, check=False, fork=None):
     from .update import default_box_version
 
     ssh_host, identity_args = _connect(ip, user)
+    installed = None if firewall_allow else mac_firewall_installed(ssh_host, identity_args)
     install_remote_macos(ctx, ssh_host=ssh_host, ip=ip, user=user,
                          box=get_box_name_by_ip(ip), identity_args=identity_args,
                          version=version or default_box_version(), yes=yes, fork=fork,
-                         update=True, version_defaulted=not version)
+                         update=True, version_defaulted=not version,
+                         firewall_allow=firewall_allow,
+                         keep_firewall=installed is True,
+                         firewall_unknown=not firewall_allow and installed is None)

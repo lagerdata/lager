@@ -133,7 +133,11 @@ def ssh(ctx, box, command):
 
     # The Box on this Mac is this machine: a local shell, not SSH. None for
     # every other Box, which keeps the command built above.
-    from ._macos_target import local_shell_argv
+    from ._macos_target import forwarded_refusal, local_shell_argv
+    forwarded = forwarded_refusal(resolved_box)
+    if forwarded is not None:
+        click.secho(f'Error: {forwarded}', fg='red', err=True)
+        ctx.exit(1)
     ssh_cmd = local_shell_argv(resolved_box, command) or ssh_cmd
 
     try:

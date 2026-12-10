@@ -51,6 +51,8 @@ BOX_NAME_FILE = os.path.join(ETC_DIR, "box-name")
 # The optional pieces the last install left out ("jlink", "picoscope"), so
 # that `lager update`, which installs again, leaves them out too.
 SKIP_FILE = os.path.join(ETC_DIR, "install-skips")
+# Written by the host agent once it listens: where it can be reached.
+ENDPOINT_FILE = os.path.join(ETC_DIR, "host_agent.json")
 SKIPPABLE = ("jlink", "picoscope")
 # A Box on a Mac runs a published image, and images are published per release.
 # A branch or a commit runs its own Box code on the image of the release it
@@ -94,6 +96,151 @@ PYTHON_SERVICE_PORT = 8301
 # through these or lives on the host already.
 PUBLISHED_PORTS = ((9000, 9000), (PYTHON_SERVICE_PORT, 5000), (8100, 8100),
                    (8765, 8765), (8085, 8085))
+
+# A Box on a Mac is published on every interface. With `--firewall-allow`,
+# pf filters its ports: loopback, the container network and the networks the
+# user names stay open, everything else is blocked.
+# The anchor lives under com.apple/, which the stock /etc/pf.conf already
+# evaluates ("anchor \"com.apple/*\""), so pf.conf itself is never edited.
+PF_ANCHOR = "com.apple/250.LagerBox"
+PF_ANCHOR_FILE = "/etc/pf.anchors/com.lagerdata.box"
+# pf starts disabled at boot, and an anchor loaded with pfctl lives only in
+# the kernel. A launchd daemon loads the anchor again and enables pf at every
+# boot, once the stock /etc/pf.conf (which macOS loads at boot) is in place.
+PF_BOOT_LABEL = "com.lagerdata.box.pf"
+PF_BOOT_PLIST = f"/Library/LaunchDaemons/{PF_BOOT_LABEL}.plist"
+# What pf.conf must contain for the anchor to be evaluated at all.
+PF_ANCHOR_REFERENCE = 'anchor "com.apple/*"'
+# The apply command's exit status when the anchor is loaded but this Mac's
+# pf.conf does not evaluate it (a custom pf.conf with no com.apple/* anchor).
+PF_NOT_REFERENCED_STATUS = 10
+# Docker Desktop's default VM subnet, which is where the container's traffic
+# to the host agent comes from. Always allowed while the anchor is loaded.
+PF_CONTAINER_NETWORK = "192.168.65.0/24"
+
+
+def validate_allowed_sources(sources) -> list[str]:
+    """Normalise each source to a network string, or raise ValueError.
+
+    Only literal IPv4/IPv6 addresses or networks are accepted, so nothing a
+    caller passes can add pf syntax or shell syntax to the ruleset.
+    """
+    import ipaddress
+    networks = []
+    for source in sources:
+        if not isinstance(source, str) or source != source.strip() or not source:
+            raise ValueError(f"not an IP address or network: {source!r}")
+        try:
+            network = ipaddress.ip_network(source, strict=False)
+        except ValueError:
+            raise ValueError(f"not an IP address or network: {source!r}") from None
+        networks.append(str(network))
+    return networks
+
+
+def render_pf_anchor(allowed_sources, ports=None) -> str:
+    """The pf rules that keep the Box's published ports off untrusted networks.
+
+    Loopback, ``PF_CONTAINER_NETWORK`` and ``allowed_sources`` pass; every
+    other source is blocked.
+    """
+    if ports is None:
+        ports = [host for host, _container in PUBLISHED_PORTS]
+    ports = [int(port) for port in ports]
+    if not ports or any(not 0 < port < 65536 for port in ports):
+        raise ValueError(f"bad port list: {ports!r}")
+    networks = []
+    for network in validate_allowed_sources([PF_CONTAINER_NETWORK, *allowed_sources]):
+        if network not in networks:
+            networks.append(network)
+    port_list = "{ " + ", ".join(str(port) for port in ports) + " }"
+    lines = ["# Written by lager install. Restricts the Lager Box's ports.",
+             f"pass in quick on lo0 proto tcp to any port {port_list}"]
+    lines.append(f"pass in quick proto tcp from {{ {', '.join(networks)} }} "
+                 f"to any port {port_list}")
+    lines.append(f"block drop in quick proto tcp to any port {port_list}")
+    return "\n".join(lines) + "\n"
+
+
+def _pf_referenced_test(pfctl: str = "pfctl", grep: str = "grep") -> str:
+    """A shell test that succeeds when the main ruleset evaluates com.apple/*."""
+    import shlex
+    return f"{pfctl} -sr 2>/dev/null | {grep} -qF {shlex.quote(PF_ANCHOR_REFERENCE)}"
+
+
+def pf_boot_script(wait_s: int = 60) -> str:
+    """What the boot daemon runs: wait for pf.conf, load the anchor, enable pf.
+
+    macOS loads /etc/pf.conf at boot from its own launchd job, in no fixed
+    order with this one, so the anchor is loaded only once the main ruleset
+    evaluates com.apple/* (or after ``wait_s`` seconds, whichever is first).
+    """
+    import shlex
+    referenced = _pf_referenced_test("/sbin/pfctl", "/usr/bin/grep")
+    return (f"i=0; while [ $i -lt {int(wait_s)} ] && ! {referenced}; do "
+            "sleep 1; i=$((i+1)); done; "
+            f"/sbin/pfctl -q -a {shlex.quote(PF_ANCHOR)} -f {shlex.quote(PF_ANCHOR_FILE)} "
+            "&& /sbin/pfctl -q -E 2>/dev/null")
+
+
+def pf_boot_plist() -> bytes:
+    """The LaunchDaemon that restores the anchor and enables pf at boot."""
+    return plistlib.dumps({
+        "Label": PF_BOOT_LABEL,
+        "ProgramArguments": ["/bin/sh", "-c", pf_boot_script()],
+        "RunAtLoad": True,
+    })
+
+
+def pf_apply_command(ruleset=None) -> str:
+    """One remote shell command that writes, loads and persists the anchor.
+
+    With ``ruleset`` None, the anchor file already on the Mac is loaded as it
+    is (`lager update` keeping the networks an earlier install allowed).
+
+    Exit status 0: the rules are loaded, pf is enabled and pf.conf evaluates
+    the anchor. ``PF_NOT_REFERENCED_STATUS``: loaded and enabled, but this
+    Mac's pf.conf has no ``anchor "com.apple/*"``, so the rules do nothing.
+    Anything else: the rules were not loaded. The boot daemon is written only
+    after the rules load. Every interpolated value is quoted; `pfctl -E` only
+    takes a reference on pf, so rules other software has loaded are left alone.
+    """
+    import shlex
+    anchor_file = shlex.quote(PF_ANCHOR_FILE)
+    boot_plist = shlex.quote(PF_BOOT_PLIST)
+    plist = pf_boot_plist().decode()
+    write = ("" if ruleset is None else
+             f"printf %s {shlex.quote(ruleset)} | sudo tee {anchor_file} >/dev/null"
+             f" && sudo chown root:wheel {anchor_file} && sudo chmod 644 {anchor_file}"
+             " && ")
+    return (f"{write}sudo pfctl -q -a {shlex.quote(PF_ANCHOR)} -f {anchor_file}"
+            " && sudo pfctl -q -E 2>/dev/null"
+            f" && printf %s {shlex.quote(plist)} | sudo tee {boot_plist} >/dev/null"
+            f" && sudo chown root:wheel {boot_plist} && sudo chmod 644 {boot_plist}"
+            f" && {{ sudo {_pf_referenced_test()} || exit {PF_NOT_REFERENCED_STATUS}; }}")
+
+
+def pf_installed_command() -> str:
+    """A remote test that succeeds when a Lager pf anchor is installed."""
+    import shlex
+    return f"test -e {shlex.quote(PF_ANCHOR_FILE)}"
+
+
+def pf_remove_command() -> str:
+    """Flush the anchor and remove its file and boot daemon; nothing if absent.
+
+    sudo is asked for only when something is there to remove. pf itself is
+    left enabled: other software may rely on it, and with the anchor gone the
+    Box's rules no longer apply.
+    """
+    import shlex
+    anchor_file = shlex.quote(PF_ANCHOR_FILE)
+    boot_plist = shlex.quote(PF_BOOT_PLIST)
+    return (f"if [ -e {anchor_file} ] || [ -e {boot_plist} ]; then "
+            f"sudo launchctl bootout system/{PF_BOOT_LABEL} 2>/dev/null; "
+            f"sudo pfctl -q -a {shlex.quote(PF_ANCHOR)} -F all 2>/dev/null; "
+            f"sudo rm -f {anchor_file} {boot_plist}; fi")
+
 
 # What the agent's Python needs to run the Box's hardware code natively.
 # Versions are the ones the port was verified with on Apple silicon.
@@ -1069,7 +1216,7 @@ def start_agent(layout: Layout, source: Path, run: Run = _run,
     layout.log_dir.mkdir(parents=True, exist_ok=True)
     layout.plist.parent.mkdir(parents=True, exist_ok=True)
     stop_agent(layout, run)
-    endpoint = os.path.join(ETC_DIR, "host_agent.json")
+    endpoint = ENDPOINT_FILE
     layout.plist.write_bytes(launch_agent_plist(layout, source))
     result = None
     # bootout returns before launchd has finished removing the old job.
@@ -1297,6 +1444,24 @@ def remembered_box_name() -> Optional[str]:
             return fh.read().strip() or None
     except OSError:
         return None
+
+
+def local_install_recorded(layout: Layout | None = None) -> bool:
+    """True when this machine holds the record of a Box installed on it.
+
+    The record is what an install leaves behind: the host agent's endpoint
+    file or the saved Box name in ``/etc/lager``, or the agent's launchd job.
+    A loopback address alone is not enough, because an SSH local port
+    forward also answers on loopback for a Box on another machine.
+    """
+    layout = layout or Layout()
+    for path in (ENDPOINT_FILE, BOX_NAME_FILE, layout.plist):
+        try:
+            if os.path.isfile(path):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def remembered_skips() -> List[str]:

@@ -328,7 +328,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## install
 
-- `lager install` · **admin** -- Install lager box code onto a new box. Options: `--box`, `--corporate-vpn`, `--fork`, `--ip`, `--no-pull`, `--pull`, `--skip-firewall`, `--skip-jlink`, `--skip-picoscope`, `--skip-verify`, `--timeout`, `--user`, `--version`, `--yes`.
+- `lager install` · **admin** -- Install lager box code onto a new box. Options: `--box`, `--corporate-vpn`, `--firewall-allow`, `--fork`, `--ip`, `--no-pull`, `--pull`, `--skip-firewall`, `--skip-jlink`, `--skip-picoscope`, `--skip-verify`, `--timeout`, `--user`, `--version`, `--yes`.
 
 ## install-wheel
 
@@ -539,7 +539,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## update
 
-- `lager update` · **admin** -- Update box code from GitHub repository. Options: `--box`, `--check`, `--force`, `--fork`, `--no-pull`, `--pull`, `--skip-picoscope`, `--verbose`, `--version`, `--yes`.
+- `lager update` · **admin** -- Update box code from GitHub repository. Options: `--box`, `--check`, `--firewall-allow`, `--force`, `--fork`, `--no-pull`, `--pull`, `--skip-picoscope`, `--verbose`, `--version`, `--yes`.
 
 ## usb
 

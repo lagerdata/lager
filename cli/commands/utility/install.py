@@ -29,6 +29,7 @@ from ...box_storage import (
     install_lock_ttl_seconds,
 )
 from ...core.ssh_utils import host_in_known_hosts
+from ...core.param_types import NetworkParamType
 from ...errors import ssh_error, LagerError
 from ..box._host_ops import (
     BOXCFG_SUDOERS_MARKER,
@@ -362,6 +363,7 @@ def _record_install_state(runner, ssh_host, *, version, cli_version, fork=None):
 @click.option("--skip-jlink", is_flag=True, help="Skip J-Link installation")
 @click.option("--skip-picoscope", is_flag=True, help="Skip PicoScope 7 SDK installation")
 @click.option("--skip-firewall", is_flag=True, help="Skip UFW firewall configuration")
+@click.option("--firewall-allow", "firewall_allow", multiple=True, type=NetworkParamType(), help="Box on a remote Mac only, repeatable: load a pf firewall anchor so that only loopback, Docker Desktop's VM network and this network (CIDR) reach the Box's ports. Without it, those ports are open to the Mac's network. An error for a Linux Box (use --corporate-vpn)")
 @click.option("--skip-verify", is_flag=True, help="Skip post-deployment verification")
 @click.option("--corporate-vpn", default=None, help="Corporate VPN interface name (e.g., tun0)")
 @click.option("--yes", is_flag=True, help="Skip confirmation prompts")
@@ -369,12 +371,14 @@ def _record_install_state(runner, ssh_host, *, version, cli_version, fork=None):
 @click.option("--no-pull", "no_pull", is_flag=True, help="Never use a pre-built image; always build on the box")
 @click.option("--timeout", type=click.IntRange(min=0), default=None, help="Max seconds for the deploy step, which includes the container build (0=no timeout). Defaults to LAGER_INSTALL_TIMEOUT, or 1800. Raise it on slow hardware -- an emulated guest or a throttled VM can exceed the default on a healthy build.")
 @click.option("--fork", metavar="OWNER/REPO", default=None, help="Deploy --version from a public GitHub fork (e.g. octocat/lager) instead of lagerdata/lager. Requires --version; always builds on the box. The box checkout keeps lagerdata/lager as origin, so a later `lager update` without --fork goes back to it")
-def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewall, skip_verify, corporate_vpn, yes, pull, no_pull, timeout, fork):
+def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewall, firewall_allow, skip_verify, corporate_vpn, yes, pull, no_pull, timeout, fork):
     """
     Install lager box code onto a new box
     """
     if pull and no_pull:
         raise click.UsageError('--pull and --no-pull are mutually exclusive')
+    if skip_firewall and firewall_allow:
+        raise click.UsageError('--skip-firewall and --firewall-allow are mutually exclusive')
 
     # No --version: the release tag matching this CLI (see default_box_version).
     version_defaulted = not version
@@ -452,9 +456,17 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             click.echo(line, err=True)
         ctx.exit(1)
 
-    # A loopback address on a Mac is the Box installed on that Mac. False on
-    # every other platform, where the SSH path below is unchanged.
-    from ._local_install import is_local_target
+    # A loopback address on a Mac that holds a local install record is the
+    # Box installed on that Mac. Any other loopback address on a Mac is a port
+    # forward, which SSH cannot reach: refused. False on every other
+    # platform, where the SSH path below is unchanged.
+    from ._local_install import (
+        forwarded_loopback,
+        forwarded_loopback_error,
+        is_local_target,
+    )
+    if forwarded_loopback(ip):
+        raise forwarded_loopback_error(ip, "install")
     if is_local_target(ip):
         from ._local_install import install_locally
         install_locally(ctx, version=version, version_defaulted=version_defaulted,
@@ -617,8 +629,17 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
                              identity_args=ssh_identity_args(identity),
                              version=version, yes=yes, fork=fork,
                              skip_jlink=skip_jlink, skip_picoscope=skip_picoscope,
-                             version_defaulted=version_defaulted)
+                             version_defaulted=version_defaulted,
+                             firewall_allow=firewall_allow)
         return
+
+    # A Linux Box's firewall is the UFW setup below; it has no CIDR allow
+    # list. Refused before the deploy starts, not ignored.
+    if firewall_allow:
+        raise click.UsageError(
+            '--firewall-allow applies only to a Box on a remote Mac. On a Linux '
+            'Box, `lager install` sets up a UFW firewall; to let a VPN reach it, '
+            'pass --corporate-vpn <interface>.')
 
     # The deploy's step 2 needs the box's sudo password, and sudo reads it
     # from a terminal. Without one (a pipe, CI, an agent's shell) the install

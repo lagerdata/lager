@@ -454,9 +454,17 @@ def uninstall(ctx, box, ip, user, purge_config, include_control_plane, keep_conf
             click.echo(line, err=True)
         ctx.exit(1)
 
-    # A loopback address on a Mac is the Box installed on that Mac. False on
-    # every other platform, where the SSH path below is unchanged.
-    from ._local_install import is_local_target
+    # A loopback address on a Mac that holds a local install record is the
+    # Box installed on that Mac. Any other loopback address on a Mac is a port
+    # forward, which SSH cannot reach: refused. False on every other
+    # platform, where the SSH path below is unchanged.
+    from ._local_install import (
+        forwarded_loopback,
+        forwarded_loopback_error,
+        is_local_target,
+    )
+    if forwarded_loopback(ip):
+        raise forwarded_loopback_error(ip, "uninstall")
     if is_local_target(ip):
         from ._local_install import uninstall_locally
         uninstall_locally(ctx, purge_config=purge_config, yes=yes, dry_run=dry_run,

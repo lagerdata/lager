@@ -28,6 +28,7 @@ from ...box_storage import (
     resolve_and_validate_box,
 )
 from ...context import get_default_box
+from ...core.param_types import NetworkParamType
 from ...core.utils import looks_like_release_tag
 from ...core.ssh_utils import get_ssh_connection_pool
 from ..box._host_ops import (
@@ -2047,7 +2048,8 @@ def _undetermined_exit_code(check):
 
 
 def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
-                  pull=False, no_pull=False, skip_picoscope=False, fork=None):
+                  pull=False, no_pull=False, skip_picoscope=False, fork=None,
+                  firewall_allow=()):
     """Core update logic behind `lager update`.
 
     Not a Click command itself — the thin Click wrapper at the bottom of this
@@ -2141,12 +2143,27 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             ctx.exit(2)
         raise
 
-    # A loopback address on a Mac is the Box installed on that Mac. False on
-    # every other platform, where everything below is unchanged.
-    from ._local_install import is_local_target, update_locally
+    # A loopback address on a Mac that holds a local install record is the
+    # Box installed on that Mac; any other loopback address on a Mac is a
+    # port forward (refused below). False on every other platform, where
+    # everything below is unchanged.
+    from ._local_install import (
+        forwarded_loopback,
+        forwarded_loopback_error,
+        is_local_target,
+        update_locally,
+    )
     if is_local_target(resolved_box):
+        if firewall_allow:
+            click.secho('Ignoring --firewall-allow: the Box on this Mac is published on '
+                        'loopback only.', fg='yellow')
         update_locally(ctx, version=version, yes=yes, check=check, fork=fork)
         return
+    # A loopback Box with no install on this Mac is reached through a port
+    # forward; SSH to its address would reach this Mac, not the Box.
+    # Under --check, 1 means "this Box needs an update", so this exits 2.
+    if forwarded_loopback(resolved_box):
+        raise forwarded_loopback_error(resolved_box, 'update', exit_code=2 if check else 1)
 
     # The stored user for a saved name, else the one saved for this IP (an
     # IP or the default box never matches a name), else 'lagerdata'.
@@ -2159,8 +2176,17 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     if saved_macos_box(resolved_box):
         from ._remote_macos import update_remote_macos
         update_remote_macos(ctx, ip=resolved_box, user=username, version=version,
-                            yes=yes, check=check, fork=fork)
+                            yes=yes, check=check, fork=fork,
+                            firewall_allow=firewall_allow)
         return
+    # Refused before anything runs. A Mac with no saved record is found only
+    # by the probe further down, so it is refused here too: `lager install`
+    # saves the record.
+    if firewall_allow:
+        raise click.UsageError(
+            "--firewall-allow applies only to a Box saved as a remote Mac (by "
+            "`lager install`). A Linux Box's UFW firewall is set up by "
+            "`lager install` (see --corporate-vpn).")
 
     ssh_host = f'{username}@{resolved_box}'
 
@@ -4948,6 +4974,7 @@ def _update_options(fn):
         click.option('--no-pull', is_flag=True, help='Never pull a pre-built image; always build on the box'),
         click.option('--skip-picoscope', is_flag=True, help='Do not install the PicoTech SDK on a box that has none'),
         click.option('--fork', metavar='OWNER/REPO', default=None, help='Deploy --version from a public GitHub fork (e.g. octocat/lager) instead of lagerdata/lager. Requires --version; always builds on the box. The box goes back to lagerdata on the next update without --fork'),
+        click.option('--firewall-allow', 'firewall_allow', multiple=True, type=NetworkParamType(), help="Box on a remote Mac only, repeatable: write and load a pf firewall anchor so that only loopback, Docker Desktop's VM network and this network (CIDR) reach the Box's ports, replacing any earlier list. Without it, an update loads that Mac's anchor again if it has one and adds none. An error for a Linux Box"),
     ]):
         fn = opt(fn)
     return fn
@@ -4957,7 +4984,7 @@ def _update_options(fn):
 @click.pass_context
 @_update_options
 def update(ctx, box, yes, version, verbose, check, force, pull, no_pull,
-           skip_picoscope, fork):
+           skip_picoscope, fork, firewall_allow):
     """Update box code from GitHub repository"""
     if pull and no_pull:
         raise click.UsageError('--pull and --no-pull are mutually exclusive')
@@ -4970,4 +4997,5 @@ def update(ctx, box, yes, version, verbose, check, force, pull, no_pull,
         ctx,
         box=box, yes=yes, version=version, verbose=verbose, check=check, force=force,
         pull=pull, no_pull=no_pull, skip_picoscope=skip_picoscope, fork=fork,
+        firewall_allow=firewall_allow,
     )

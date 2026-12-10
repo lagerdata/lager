@@ -27,6 +27,13 @@ def lager_home(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def installed_here():
+    # The Box on this Mac: its install record is present.
+    with mock.patch("cli.deployment.macos_box.local_install_recorded", return_value=True):
+        yield
+
+
 def _on(platform):
     return mock.patch.object(_local_install.sys, "platform", platform)
 
@@ -131,3 +138,47 @@ def test_lager_ssh_is_a_local_shell_only_for_the_box_on_this_mac(lager_home):
         assert _macos_target.local_shell_argv("10.0.0.5", ("ls",)) is None
     with _on("linux"):
         assert _macos_target.local_shell_argv("127.0.0.1", ("ls",)) is None
+
+
+@pytest.fixture
+def no_install_here():
+    # A Mac with no Box installed on it: loopback is a port forward.
+    with mock.patch("cli.deployment.macos_box.local_install_recorded", return_value=False):
+        yield
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "localhost", "::1"])
+def test_a_forwarded_loopback_box_is_refused_before_any_ssh(lager_home, no_install_here,
+                                                            address):
+    runner = mock.Mock()
+    with _on("darwin"), mock.patch.object(subprocess, "run") as ran:
+        rc, out, err = _macos_target.run(address, "uname -s", runner=runner)
+        assert (rc, out) == (_macos_target.REFUSED_STATUS, "")
+        assert "reached through a port forward" in err
+        assert "real address" in err
+        assert _ssh.default_ssh_runner(address, "uname -s")[0] == \
+            _macos_target.REFUSED_STATUS
+    runner.assert_not_called()
+    ran.assert_not_called()
+
+
+def test_off_a_mac_loopback_is_still_left_to_ssh(lager_home, no_install_here):
+    with _on("linux"):
+        assert _macos_target.forwarded_refusal("127.0.0.1") is None
+        assert _macos_target.run("127.0.0.1", "uname -s") is None
+
+
+def test_lager_ssh_to_a_forwarded_loopback_box_is_refused(lager_home, no_install_here):
+    import importlib
+
+    from click.testing import CliRunner
+    ssh_module = importlib.import_module("cli.commands.box.ssh")
+    box_storage.add_box("forwarded", "127.0.0.1", version="1.0.0")
+    with _on("darwin"), \
+            mock.patch.object(subprocess, "call") as called, \
+            mock.patch.object(ssh_module, "auto_lock_around_command") as locked:
+        result = CliRunner().invoke(ssh_module.ssh, ["--box", "forwarded"], obj={})
+    assert result.exit_code == 1, result.output
+    assert "reached through a port forward" in result.output
+    called.assert_not_called()
+    locked.assert_not_called()

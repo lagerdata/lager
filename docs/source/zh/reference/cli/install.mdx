@@ -21,7 +21,8 @@ lager install [OPTIONS]
 | `--version TEXT` | 字符串 | 本 CLI 的发布标签 | 要部署的 Box 版本：发布标签（例如 `v0.15.0`）、git 分支，或完整的 40 位提交 SHA |
 | `--skip-jlink` | 标志 | | 跳过 J-Link 安装 |
 | `--skip-picoscope` | 标志 | | 跳过 PicoScope 7 SDK 安装 |
-| `--skip-firewall` | 标志 | | 跳过 UFW 防火墙配置 |
+| `--skip-firewall` | 标志 | | 跳过 UFW 防火墙配置。与 `--firewall-allow` 同时使用是用法错误 |
+| `--firewall-allow CIDR` | 字符串，可重复 | | 仅适用于远程 Mac 上的 Box。加载 pf 防火墙锚点，使只有这台 Mac 本身、Docker Desktop 的虚拟机网络和所列网络能访问 Box 的端口。请参阅[远程 Mac 上的 Box](#远程-mac-上的-box)。对 Linux Box 使用是用法错误：请改用 `--corporate-vpn` |
 | `--skip-verify` | 标志 | | 跳过部署后的验证 |
 | `--corporate-vpn TEXT` | 字符串 | | 用于防火墙规则的企业 VPN 接口名称（例如 `tun0`） |
 | `--yes` | 标志 | | 跳过确认提示 |
@@ -38,6 +39,20 @@ lager install [OPTIONS]
 - 在 Mac 上，会在这台 Mac 上安装 Box。此处不支持 `--fork`。`--version` 指定分支或提交时，会在其所基于的发布版本的已发布镜像上运行。
 - 在 Linux 上，命令以当前用户（或 `--user`）通过 SSH 连接到本机的回环地址，然后执行常规安装，并输出 `No --box or --ip: installing onto this machine, over SSH as <user>@127.0.0.1.`。本机需要运行 SSH 服务器。如果 22 端口没有响应，命令会停止，并给出安装 SSH 服务器的命令。
 - 在其他系统上，命令会报错停止，提示尚不支持在该系统上安装。
+
+在 Mac 上，保存在 `127.0.0.1`、`localhost` 或 `::1` 的 Box 只有在这台 Mac 上装有 Box 时，才是这台 Mac 上的 Box。没有这样的安装时，该地址是指向别处 Box 的端口转发。此时 `lager install`、`lager update`、`lager uninstall` 和 `lager ssh` 会报错停止，因为通过 SSH 连接该地址到达的是这台 Mac 本身。请使用 Box 的真实地址运行它们。只使用 Box HTTP 端口的命令（例如 `lager hello`）仍可通过转发工作。
+
+## 远程 Mac 上的 Box
+
+`lager install --ip <mac>` 会在该 Mac 的所有网络接口上发布 Box 的端口（9000、8301、8100、8765 和 8085）。默认情况下它不设置防火墙，并会警告该 Mac 所在网络上的任何机器都能访问 Box。
+
+要限制这些端口，请为每个允许访问 Box 的网络各给出一次 `--firewall-allow`。使用 CIDR 格式，IPv4 或 IPv6 均可。例如，给出办公室局域网（`192.168.1.0/24`），或 Tailscale tailnet（`100.64.0.0/10`）。不是 CIDR 的地址是用法错误。
+
+随后安装会从 `/etc/pf.anchors/com.lagerdata.box` 加载 pf 锚点 `com.apple/250.LagerBox` 并启用 pf。该锚点还允许这台 Mac 本身和 Docker Desktop 的虚拟机网络（`192.168.65.0/24`）。一个 launchd 任务（`com.lagerdata.box.pf`）会在每次启动时重新加载它。
+
+- 请包含每台针对此 Box 运行 `lager` 的机器所在的网络。所列网络之外的机器无法访问 Box。
+- 容器从 `192.168.65.0/24` 访问主机代理。如果 Docker Desktop 使用其他虚拟机子网，锚点会阻止这些流量。
+- `lager update` 保留该 Mac 已有的锚点，且不会添加新锚点。`lager update --firewall-allow` 会替换它。`lager uninstall` 会移除它。
 
 ## Box 镜像
 
@@ -133,6 +148,9 @@ lager install --ip 192.168.1.100 --user pi --version staging
 
 # Install with corporate VPN firewall support
 lager install --ip 192.168.1.100 --corporate-vpn tun0
+
+# Install on a remote Mac, Box ports limited to the office LAN and a Tailscale tailnet
+lager install --ip 192.168.1.50 --user me --firewall-allow 192.168.1.0/24 --firewall-allow 100.64.0.0/10
 
 # Skip optional components
 lager install --ip 192.168.1.100 --skip-jlink --skip-picoscope --skip-firewall

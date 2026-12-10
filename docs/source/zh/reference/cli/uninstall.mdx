@@ -27,7 +27,7 @@ lager uninstall [OPTIONS]
 | `--dry-run` | 标志 | | 列出该命令会移除哪些内容，不做任何更改。 |
 | `--help` | | | 显示帮助信息并退出 |
 
-请提供 `--box` 或 `--ip`，不能同时提供。两者都不提供时，在 Mac 上运行会移除这台 Mac 上的 Box；在其他系统上，命令以退出码 1 退出并输出 `Error: Either --box or --ip is required`。要卸载您当前登录的 Linux 机器上的 Box，请传入 `--ip 127.0.0.1`。`--keep-config` 与 `--purge-config` 同时使用是错误，不带 `--purge-config` 使用 `--include-control-plane` 也是错误。
+请提供 `--box` 或 `--ip`，不能同时提供。两者都不提供时，在 Mac 上运行会移除这台 Mac 上的 Box；在其他系统上，命令以退出码 1 退出并输出 `Error: Either --box or --ip is required`。要卸载您当前登录的 Linux 机器上的 Box，请传入 `--ip 127.0.0.1`。在远程 Mac 上，卸载还会移除 pf 防火墙锚点及其开机任务。`--keep-config` 与 `--purge-config` 同时使用是错误，不带 `--purge-config` 使用 `--include-control-plane` 也是错误。
 
 ## 会移除哪些内容
 

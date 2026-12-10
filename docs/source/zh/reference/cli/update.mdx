@@ -24,6 +24,7 @@ lager update [OPTIONS]
 | `--no-pull` | 从不拉取预构建镜像；始终在 Box 上构建 |
 | `--skip-picoscope` | 不在没有 PicoTech SDK 的 Box 上安装它 |
 | `--fork OWNER/REPO` | 从公开的 GitHub fork（例如 `octocat/lager`）而不是 `lagerdata/lager` 部署 `--version`。必须同时指定 `--version`。请参阅[从 fork 部署](#从-fork-部署)。 |
+| `--firewall-allow CIDR` | 仅适用于远程 Mac 上的 Box，可重复。用这些网络写入并加载 pf 防火墙锚点，替换之前的列表。不带此选项时，如果该 Mac 已有锚点，更新会重新加载它，但不会添加新的锚点。请参阅[远程 Mac 上的 Box](/source/zh/reference/cli/install#远程-mac-上的-box)。对 Linux Box 使用是用法错误 |
 | `--verbose` / `-v` | 显示详细输出（默认显示进度条） |
 
 <Note>
@@ -259,6 +260,8 @@ ssh -t <user>@<box-ip> 'sudo /usr/local/lib/lager/secure_box_firewall.sh'
 [`lager install`](/source/zh/reference/cli/install) 以及
 [SECURITY.md](https://github.com/lagerdata/lager/blob/main/SECURITY.md#security-model)
 的 Security Model 部分。
+
+只有当 `lager install --firewall-allow` 添加了 pf 锚点时，远程 Mac 上的 Box 才有该锚点。`lager update` 会重新加载该锚点，但从不添加锚点。`lager update --firewall-allow` 会用您给出的网络写入该锚点。请参阅[远程 Mac 上的 Box](/source/zh/reference/cli/install#远程-mac-上的-box)。
 
 ---
 
