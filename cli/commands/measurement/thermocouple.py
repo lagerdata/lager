@@ -17,6 +17,7 @@ from ...core.net_helpers import (
     resolve_box_locked,
     display_nets,
     post_net_command,
+    reading_float,
     validate_net_exists,
 )
 
@@ -51,7 +52,7 @@ def thermocouple(ctx, box, netname, as_json):
 
     result = post_net_command(ctx, box_ip, netname, "read", role="thermocouple",
                               quiet=True)
-    temperature = float(result.get("value"))
+    temperature = reading_float(result.get("value"), netname, "temperature")
 
     if as_json:
         click.echo(json.dumps({

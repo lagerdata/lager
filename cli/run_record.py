@@ -38,7 +38,9 @@ RECORD_SUFFIX = '.lager-run.json'
 # minute: room for a busy box hashing large outputs, not an open-ended wait.
 FETCH_ATTEMPTS = 6
 
-_LABEL_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
+# `\Z`, not `$`: `$` also matches before a trailing newline, and the box's
+# own key check (box/lager/python/run_record.py) drops such a key.
+_LABEL_KEY_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z')
 MAX_LABELS = 32
 MAX_LABEL_VALUE = 4096
 

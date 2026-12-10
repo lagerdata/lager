@@ -22,6 +22,7 @@ from ...core.net_helpers import (
     list_nets_by_role,
     display_nets_table,
     post_net_command,
+    reading_float,
     split_value_from_net,
     validate_net_exists,
 )
@@ -116,7 +117,7 @@ def dac(ctx, box, netname, voltage, as_json):
         voltage_float = _parse_voltage(voltage)
         result = post_net_command(ctx, box_ip, netname, "set", role="dac",
                                   quiet=True, value=voltage_float)
-        value = float(result.get("value"))
+        value = reading_float(result.get("value"), netname, "voltage")
         if as_json:
             click.echo(json.dumps({
                 "netname": netname, "action": "set", "voltage": value,
@@ -125,7 +126,7 @@ def dac(ctx, box, netname, voltage, as_json):
             click.secho(f"DAC '{netname}' set to {value:.6f} V", fg="green")
     else:
         result = post_net_command(ctx, box_ip, netname, "read", role="dac", quiet=True)
-        value = float(result.get("value"))
+        value = reading_float(result.get("value"), netname, "voltage")
         if as_json:
             click.echo(json.dumps({
                 "netname": netname, "action": "read", "voltage": value,

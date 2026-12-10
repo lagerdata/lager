@@ -10,6 +10,7 @@ from collections import defaultdict
 from ...sort_utils import natural_sort_key
 from ._device_identity import ambiguous_addresses, describe_ambiguity
 from dataclasses import dataclass, field
+from urllib.parse import quote as _quote
 from typing import Callable
 
 import click
@@ -236,7 +237,7 @@ def _merge_net_metadata(records: list, name: str, role: str,
 
 def _save_net_http(dut: str, record: dict, old_name: str | None = None) -> None:
     """PUT /nets/<name> — create or replace a net (rename when old_name given)."""
-    _box_http(dut, "PUT", f"/nets/{old_name or record.get('name')}",
+    _box_http(dut, "PUT", f"/nets/{_quote(str(old_name or record.get('name')), safe='')}",
               json_body=record)
     _forget_cached_debug_nets(dut)
 
@@ -1472,7 +1473,7 @@ class ConfirmDelete(Screen):
 
         # Delete this net over the box HTTP API (off the UI thread)
         def work() -> dict:
-            _box_http(app.dut, "DELETE", f"/nets/{self.net.net}",
+            _box_http(app.dut, "DELETE", f"/nets/{_quote(self.net.net, safe='')}",
                       params={"role": self.net.type})
             _forget_cached_debug_nets(app.dut)
             return {"saved": app._fetch_saved_records()}

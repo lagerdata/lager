@@ -18,10 +18,10 @@ from texttable import Texttable
 
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_group import NetCommand, HiddenArgument
-from ...core.net_helpers import resolve_box, resolve_box_locked
+from ...core.net_helpers import json_object, resolve_box, resolve_box_locked
 from ...core.param_types import FiniteFloatRange
 from ...context import get_default_net
-from ...errors import net_not_specified_error
+from ...errors import die, net_not_specified_error
 
 UART_ROLE = "uart"
 
@@ -132,24 +132,29 @@ def _fetch_uart_sessions(ctx: click.Context, box_ip: str):
 
     Returns (sessions, supported). ``supported`` is False when the box predates
     the endpoint, so callers can say "this box is too old" instead of reporting
-    an empty list as "nothing is holding your net".
+    an empty list as "nothing is holding your net". Any other failure exits 1:
+    an empty list would read as "no UART sessions are active".
     """
     from ...gateway_auth import auth_headers_for_box
     from ...box_storage import _check_gateway
+    problem = f"The box at {box_ip}:9000 did not return its UART sessions"
     try:
         resp = requests.get(f'http://{box_ip}:9000/uart/sessions', timeout=10,
                             headers=auth_headers_for_box(box_ip))
         resp = _check_gateway(resp, box_ip)
-        if resp.status_code in (404, 405):
-            return [], False
-        if resp.status_code == 200:
-            return resp.json().get('sessions', []), True
-        click.echo(f"Error: Box returned status {resp.status_code}", err=True)
-        return [], True
-    except (requests.RequestException, json.JSONDecodeError) as e:
-        click.echo(f"Error: The box at {box_ip}:9000 did not return its UART "
-                   f"sessions: {e}", err=True)
-        return [], True
+    except requests.RequestException as e:
+        die(problem, cause=str(e))
+    if resp.status_code in (404, 405):
+        return [], False
+    body = json_object(resp)
+    if resp.status_code != 200:
+        error = (body or {}).get('error')
+        die(problem, cause=f"The box answered HTTP {resp.status_code}"
+                           + (f": {error}" if error else "."))
+    sessions = body.get('sessions', []) if body is not None else None
+    if not isinstance(sessions, list):
+        die(problem, cause="The reply is not a JSON object with a list of sessions.")
+    return sessions, True
 
 
 def _names_released_sessions(resp) -> bool:

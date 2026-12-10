@@ -22,6 +22,7 @@ from ...core.net_helpers import (
     list_nets_by_role,
     display_nets_table,
     post_net_command,
+    reading_float,
     validate_net_exists,
 )
 
@@ -57,7 +58,7 @@ def adc(ctx, box, netname, as_json):
         return
 
     result = post_net_command(ctx, box_ip, netname, "read", role="adc", quiet=True)
-    voltage = float(result.get("value"))
+    voltage = reading_float(result.get("value"), netname, "voltage")
 
     if as_json:
         click.echo(json.dumps({"netname": netname, "voltage": voltage}))

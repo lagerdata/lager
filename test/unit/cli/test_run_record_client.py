@@ -69,6 +69,12 @@ class TestLabels:
         with pytest.raises(click.BadParameter):
             crr.parse_labels([f'k{i}=v' for i in range(crr.MAX_LABELS + 1)])
 
+    def test_key_with_trailing_newline_rejected(self):
+        # `$` matches before a final newline; the box's key pattern ends in
+        # `\Z` and drops such a key, so the CLI must refuse it up front.
+        with pytest.raises(click.BadParameter):
+            crr.parse_labels(['suite\n=v'])
+
 
 class TestLogHasher:
     def test_frames_hash_as_the_box_writes_them(self):

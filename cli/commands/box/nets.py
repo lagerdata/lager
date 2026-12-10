@@ -19,6 +19,7 @@ import click
 from ...output import json_flag_default
 from texttable import Texttable
 import shutil
+from urllib.parse import quote as _quote
 
 from ...context import get_default_box
 from ...core.net_group import NetGroupHelpMixin
@@ -139,7 +140,8 @@ def _save_net_http(ctx: click.Context, box_ip: str, record: dict,
     """
     record = {k: v for k, v in record.items() if k != "live_path"}
     _box_request(ctx, box_ip, "PUT",
-                 f"/nets/{old_name or record.get('name')}", json_body=record)
+                 f"/nets/{_quote(str(old_name or record.get('name')), safe='')}",
+                 json_body=record)
     _forget_cached_debug_nets(box_ip)
 
 
@@ -1317,7 +1319,7 @@ def delete_cmd(
         click.secho("Aborted.", fg="yellow")
         return
 
-    _box_request(ctx, resolved_box, "DELETE", f"/nets/{name}",
+    _box_request(ctx, resolved_box, "DELETE", f"/nets/{_quote(name, safe='')}",
                  params={"role": match[0].get("role", net_type)})
     _forget_cached_debug_nets(resolved_box)
     click.secho(f"Deleted '{name}' ({net_type}) on box {resolved_box}.", fg="green")
@@ -1604,7 +1606,7 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
 
     value = None if level == "none" else level
     for name in names:
-        _box_request(ctx, resolved_box, "PUT", f"/nets/{name}/power-up",
+        _box_request(ctx, resolved_box, "PUT", f"/nets/{_quote(name, safe='')}/power-up",
                      json_body={"power_up": value})
         if value:
             click.secho(f"'{name}' powers up {value.upper()}.", fg="green")
