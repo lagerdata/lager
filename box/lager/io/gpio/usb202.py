@@ -136,12 +136,24 @@ class USB202GPIO(GPIOBase):
 
     def _load_cache_from_file(self) -> dict:
         """Load cache from file. Returns empty dict if file doesn't exist or is invalid."""
+        import ast
         import json
         try:
             with open(self._CACHE_FILE, 'r') as f:
                 cache = json.load(f)
-                # Convert string keys back to tuples
-                return {eval(k): v for k, v in cache.items()}
+                # Convert string keys back to tuples. literal_eval, never
+                # eval: the file sits at a fixed path in /tmp, so any local
+                # user can write it, and eval would run whatever key they put
+                # there inside the box process.
+                result = {}
+                for k, v in cache.items():
+                    try:
+                        key = ast.literal_eval(k)
+                    except Exception:
+                        continue
+                    if isinstance(key, tuple):
+                        result[key] = v
+                return result
         except (FileNotFoundError, json.JSONDecodeError, Exception):
             return {}
 
@@ -269,13 +281,17 @@ class USB202GPIO(GPIOBase):
 
         finally:
             # Always disconnect and release device
+            # Separate tries: a disconnect() that raises (unit unplugged
+            # mid-operation) must not skip release() and leak the handle.
             try:
-                if daq_device:
-                    _debug("Disconnecting from USB-202")
-                    daq_device.disconnect()
-                    daq_device.release()
+                _debug("Disconnecting from USB-202")
+                daq_device.disconnect()
             except Exception as e:
-                _debug(f"Error during cleanup: {e}")
+                _debug(f"Error during disconnect: {e}")
+            try:
+                daq_device.release()
+            except Exception as e:
+                _debug(f"Error during release: {e}")
 
     def output(self, level: int | str) -> None:
         """
@@ -334,10 +350,14 @@ class USB202GPIO(GPIOBase):
 
         finally:
             # Always disconnect and release device
+            # Separate tries: a disconnect() that raises (unit unplugged
+            # mid-operation) must not skip release() and leak the handle.
             try:
-                if daq_device:
-                    _debug("Disconnecting from USB-202")
-                    daq_device.disconnect()
-                    daq_device.release()
+                _debug("Disconnecting from USB-202")
+                daq_device.disconnect()
             except Exception as e:
-                _debug(f"Error during cleanup: {e}")
+                _debug(f"Error during disconnect: {e}")
+            try:
+                daq_device.release()
+            except Exception as e:
+                _debug(f"Error during release: {e}")

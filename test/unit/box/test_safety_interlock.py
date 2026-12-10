@@ -270,6 +270,57 @@ class DriverMethodNameTests(unittest.TestCase):
                 safety.check('sink', 'set_current', [9.0], {})
         self.assertEqual(ctx.exception.limit_kind, 'max_current')
 
+    def test_eload_keyword_setpoint_is_guarded(self):
+        """set_current(current=9.0) is the same call as set_current(9.0)."""
+        load = {
+            'name': 'sink', 'role': 'eload', 'instrument': 'Rigol_DL3021',
+            'safety_limits': {'max_current': 2.0, 'max_voltage': 5.0},
+        }
+        with _use_nets(load):
+            safety.check('sink', 'set_current', [], {'current': 1.5})
+            with self.assertRaises(safety.SafetyViolation) as ctx:
+                safety.check('sink', 'set_current', [], {'current': 9.0})
+            self.assertEqual(ctx.exception.limit_kind, 'max_current')
+            with self.assertRaises(safety.SafetyViolation) as ctx:
+                safety.check('sink', 'set_voltage', [], {'voltage': 24.0})
+            self.assertEqual(ctx.exception.limit_kind, 'max_voltage')
+
+    def test_driver_setpoint_methods_are_guarded(self):
+        """Every driver method that sets a level takes the ceiling, not only
+        the one the dispatcher happens to call: /invoke accepts any method.
+        The eload driver's current()/voltage(), the Keysight supply's
+        set_voltage()/set_current(), and the Keithley battery's
+        set_ovp()/set_ocp() all program the instrument."""
+        load = {
+            'name': 'sink', 'role': 'eload', 'instrument': 'Rigol_DL3021',
+            'safety_limits': {'max_current': 2.0, 'max_voltage': 5.0},
+        }
+        supply = {
+            'name': 'rail', 'role': 'power-supply', 'instrument': 'Keysight_E36313A',
+            'safety_limits': {'max_current': 2.0, 'max_voltage': 5.0},
+        }
+        cell = {
+            'name': 'cell', 'role': 'battery', 'instrument': 'Keithley_2281S',
+            'safety_limits': {'max_current': 2.0, 'max_voltage': 5.0},
+        }
+        cases = [
+            ('sink', 'current', [9.0], {}, 'max_current'),
+            ('sink', 'voltage', [], {'value': 24.0}, 'max_voltage'),
+            ('rail', 'set_voltage', [24.0], {}, 'max_voltage'),
+            ('rail', 'set_current', [], {'current': 9.0}, 'max_current'),
+            ('cell', 'set_ovp', [24.0], {}, 'max_voltage'),
+            ('cell', 'set_ocp', [], {'value': 9.0}, 'max_current'),
+        ]
+        with _use_nets(load, supply, cell):
+            for net, method, args, kwargs, kind in cases:
+                safety.reset_rate_state()
+                with self.assertRaises(safety.SafetyViolation, msg=(net, method)) as ctx:
+                    safety.check(net, method, args, kwargs)
+                self.assertEqual(ctx.exception.limit_kind, kind, msg=(net, method))
+            # A read (no setpoint) still passes.
+            safety.check('sink', 'current', [], {})
+            safety.check('rail', 'set_voltage', [3.3], {})
+
     def test_solar_role_declares_no_ceiling(self):
         """The solar driver surface is irradiance, resistance, and MPP
         readbacks -- there is no voltage or current setpoint for a ceiling to

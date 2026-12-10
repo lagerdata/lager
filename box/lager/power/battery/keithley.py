@@ -696,14 +696,32 @@ class KeithleyBattery(BatteryNet):
 
     # ----- setters with tolerant writes / clamping -----
 
+    @staticmethod
+    def _setpoint(value, what: str) -> float:
+        """A setpoint as a finite float, or BatteryBackendError.
+
+        NaN compares false against every bound, so without this check a NaN
+        setpoint would pass each range check below and be written to the
+        instrument, whose -222 (out of range) reply the set writes ignore.
+        """
+        import math
+        try:
+            v = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise BatteryBackendError(f"{what} must be a number, got: {value!r}")
+        if not math.isfinite(v):
+            raise BatteryBackendError(f"{what} must be a finite number, got: {value!r}")
+        return v
+
     def set_voc(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0:
+        v = self._setpoint(value, "VOC")
+        if v < 0:
             raise BatteryBackendError("Voltage cannot be negative")
-        if float(value) > 60.0:  # Reasonable max voltage for battery simulation
+        if v > 60.0:  # Reasonable max voltage for battery simulation
             raise BatteryBackendError("VOC voltage exceeds reasonable maximum (60.0V)")
-        self._set_with_output_management(f":BATT:SIM:VOC {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:VOC {v}", ignore_codes=(-222,))
         # Longer delay to allow instrument to process and settle the VOC value
         # In dynamic mode with battery model, VOC may be constrained by model parameters
         time.sleep(0.25)
@@ -711,35 +729,39 @@ class KeithleyBattery(BatteryNet):
     def set_volt_full(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0:
+        v = self._setpoint(value, "Full voltage")
+        if v < 0:
             raise BatteryBackendError("Voltage cannot be negative")
-        self._set_with_output_management(f":BATT:SIM:VOC:FULL {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:VOC:FULL {v}", ignore_codes=(-222,))
         time.sleep(0.15)
 
     def set_volt_empty(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0:
+        v = self._setpoint(value, "Empty voltage")
+        if v < 0:
             raise BatteryBackendError("Voltage cannot be negative")
-        self._set_with_output_management(f":BATT:SIM:VOC:EMPT {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:VOC:EMPT {v}", ignore_codes=(-222,))
         time.sleep(0.15)
 
     def set_capacity(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) <= 0:
+        v = self._setpoint(value, "Capacity")
+        if v <= 0:
             raise BatteryBackendError("Capacity must be positive")
-        self._set_with_output_management(f":BATT:SIM:CAP:LIM {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:CAP:LIM {v}", ignore_codes=(-222,))
         time.sleep(0.05)
 
     def set_current_limit(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0.001:  # Minimum practical current limit
+        v = self._setpoint(value, "Current limit")
+        if v < 0.001:  # Minimum practical current limit
             raise BatteryBackendError("Current limit must be at least 1mA (0.001A)")
-        if float(value) > 6.0:  # 2281S-20-6 max current
+        if v > 6.0:  # 2281S-20-6 max current
             raise BatteryBackendError("Current limit exceeds instrument maximum (6.0A)")
-        self._set_with_output_management(f":BATT:SIM:CURR:LIM {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:CURR:LIM {v}", ignore_codes=(-222,))
         time.sleep(0.05)
 
     def set_esr(self, value: float | None) -> None:
@@ -754,7 +776,7 @@ class KeithleyBattery(BatteryNet):
         """
         if value is None:
             return
-        v = float(value)
+        v = self._setpoint(value, "ESR offset")
         if v < -100.0 or v > 100.0:
             raise BatteryBackendError("ESR offset out of range (must be -100 to 100 Ω)")
         self._set_with_output_management(f":BATT:SIM:RES:OFFS {v}", ignore_codes=(-222,))
@@ -773,19 +795,21 @@ class KeithleyBattery(BatteryNet):
     def set_ovp(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0:
+        v = self._setpoint(value, "OVP limit")
+        if v < 0:
             raise BatteryBackendError("Voltage cannot be negative")
-        self._set_with_output_management(f":BATT:SIM:TVOL:PROT {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:TVOL:PROT {v}", ignore_codes=(-222,))
         time.sleep(0.05)
 
     def set_ocp(self, value: float | None) -> None:
         if value is None:
             return
-        if float(value) < 0.001:  # Minimum practical current limit
+        v = self._setpoint(value, "OCP limit")
+        if v < 0.001:  # Minimum practical current limit
             raise BatteryBackendError("OCP limit must be at least 1mA (0.001A)")
-        if float(value) > OCP_MAX_A:
+        if v > OCP_MAX_A:
             raise BatteryBackendError(f"OCP limit exceeds instrument maximum ({OCP_MAX_A}A)")
-        self._set_with_output_management(f":BATT:SIM:CURR:PROT {value}", ignore_codes=(-222,))
+        self._set_with_output_management(f":BATT:SIM:CURR:PROT {v}", ignore_codes=(-222,))
         time.sleep(0.05)
 
     def clear_ovp(self) -> None:
@@ -815,7 +839,8 @@ class KeithleyBattery(BatteryNet):
     def set_soc(self, value: float | None) -> None:
         if value is None:
             return
-        p = int(round(float(value)))
+        v = self._setpoint(value, "SOC")
+        p = int(round(v))
         if p < 0 or p > 100:
             raise BatteryBackendError("SOC must be between 0 and 100%")
         self._ensure_batt_mode()

@@ -12,6 +12,16 @@ effective config to the live driver and runs scan/read/write/transfer.
 from __future__ import annotations
 
 
+def _byte_count(num_bytes) -> int:
+    # A negative count is not an empty read: the Aardvark driver sizes its
+    # receive buffer with it and slices range(num_bytes), so -1 runs an
+    # address-only transaction and reports success with no data.
+    n = int(num_bytes)
+    if n < 0:
+        raise ValueError(f"num_bytes must not be negative: {n}")
+    return n
+
+
 class I2CHardwareAdapter:
     def __init__(self, netname: str) -> None:
         self._netname = netname
@@ -38,8 +48,9 @@ class I2CHardwareAdapter:
 
     def read(self, address, num_bytes, overrides=None) -> list:
         from lager.protocols.i2c import dispatcher as _disp
+        n = _byte_count(num_bytes)
         with _disp._driver_for_call(self._netname, overrides) as drv:
-            return [int(b) for b in drv.read(int(address), int(num_bytes))]
+            return [int(b) for b in drv.read(int(address), n)]
 
     def write(self, address, data, overrides=None) -> None:
         from lager.protocols.i2c import dispatcher as _disp
@@ -48,9 +59,10 @@ class I2CHardwareAdapter:
 
     def write_read(self, address, data, num_bytes, overrides=None) -> list:
         from lager.protocols.i2c import dispatcher as _disp
+        n = _byte_count(num_bytes)
         with _disp._driver_for_call(self._netname, overrides) as drv:
             return [int(b) for b in drv.write_read(
-                int(address), [int(b) for b in (data or [])], int(num_bytes))]
+                int(address), [int(b) for b in (data or [])], n)]
 
 
 def create_device(net_info, **_):
