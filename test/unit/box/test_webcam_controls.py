@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """
 Unit tests for box/lager/automation/webcam/controls.py: the camera modes and
-controls read from v4l2-ctl, and the pan, zoom and orientation the streamer
-applies to each frame.
+controls read from v4l2-ctl, the pan, zoom and orientation the streamer
+applies to each frame, one-step view requests, and the stills cut from a
+frame (their options, coordinate grid and rendering).
 
 The module is loaded from its file, as the streamer loads it, so nothing
 from the lager package is imported. v4l2-ctl is replaced by canned output

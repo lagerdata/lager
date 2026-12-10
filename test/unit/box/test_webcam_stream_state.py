@@ -13,6 +13,12 @@ the `lager` package (and its hardware-only imports). Covered:
   - the generated streamer script still compiles (its f-string doubles
     every brace, so an edit that gets one wrong only fails on the box)
     and serves ``/snapshot``
+  - the generated server run in this process: the viewer page, the camera
+    controls, ``/api/view`` and ``/api/view/set``, and the stills that
+    ``/snapshot`` makes
+  - the capture thread run against a stand-in camera: a snapshot waits for
+    a frame that shows the view as it is, a full-resolution still leaves
+    the stream in its own mode, and a thread that ended is started again
 """
 
 import importlib.util

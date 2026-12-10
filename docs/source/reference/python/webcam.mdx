@@ -184,14 +184,13 @@ with open('bench.jpg', 'wb') as f:
 The frame comes from the stream's own capture, so it never competes with the
 stream, or a browser watching it, for the camera.
 
-With no options, the frame is the picture that the viewer page shows. A
-snapshot always shows the view as it is now. After `set_view()`, it waits for
-a frame that shows the change.
+With no options, the frame is the picture that the viewer page shows. After
+`set_view()`, it waits for a frame that shows the change.
 
 `region` (or `center` with `zoom`), `max_size`, `grid` and `full_res` make a
 different picture. They do not change the stream. A `region` keeps the
-camera's own pixels. The stream's zoom scales its part up to the stream size,
-which adds no detail.
+camera's own pixels. The stream's zoom does not: it scales its part up to the
+stream size, which adds no detail.
 
 ```python
 # A close look at one part, with all the detail the camera has
@@ -209,13 +208,13 @@ print(webcam.last_frame['width'], webcam.last_frame['height'])
 | `max_size` | `int` | Scale the picture down to this many pixels on its longer side |
 | `grid` | `bool` | Draw a coordinate grid on the picture. Each line has its fraction next to it. Not with `raw` |
 | `fresh` | `bool` | Wait for a frame that the camera took after the call. Use it after a change to the device |
-| `full_res` | `bool` | Take the frame in the camera's largest mode with the shape of the stream's mode. The stream stops for 2 to 4 seconds, and then continues in its own mode |
+| `full_res` | `bool` | Take the frame in the camera's largest mode that has the aspect ratio of the stream's mode. The stream stops for 2 to 4 seconds, and then continues in its own mode |
 
 **Returns:** `bytes` - the JPEG
 
-After each call, `last_frame` describes the picture: `width`, `height`, the
-`region` that it shows, the `source` size that the part came from, and `scale`.
-It also has the frame's `seq` and its `age` in seconds. `last_frame` is `None`
+After each call, `last_frame` describes the picture. It has the fields of the
+CLI's [`frame` object](/source/reference/cli/webcam#json-output): `width`,
+`height`, `region`, `source`, `scale`, `seq` and `age`. `last_frame` is `None`
 when an older stream sent the frame.
 
 **Raises:** `ValueError` for a region or a size that cannot be used.
