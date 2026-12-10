@@ -20,7 +20,7 @@ import click
 from ...context import get_default_box, get_default_net
 from ...core.net_group import NetGroupHelpMixin
 from ...core.net_helpers import list_nets_by_role, post_net_command
-from ...core.param_types import FINITE_FLOAT, FiniteFloatRange, parse_finite
+from ...core.param_types import FINITE_FLOAT, FiniteFloatRange, FiniteFloats
 
 # The box saves webcam nets with role "webcam" (NetType.from_role); the CLI
 # historically filtered on "camera", so listing never matched anything.
@@ -32,31 +32,10 @@ WEBCAM_TIMEOUT = 30
 WEBCAM_STILL_TIMEOUT = 45
 
 
-class _Numbers(click.ParamType):
-    """A fixed count of finite numbers separated by commas, such as ``0.59,0.41``."""
-
-    def __init__(self, *names):
-        self.names = names
-        self.name = ",".join(names)
-
-    def get_metavar(self, param, ctx=None):
-        return self.name
-
-    def convert(self, value, param, ctx):
-        if isinstance(value, tuple):
-            return value
-        parts = str(value).split(",")
-        if len(parts) != len(self.names):
-            self.fail(f"{value!r} is not {self.name}.", param, ctx)
-        try:
-            return tuple(parse_finite(part.strip()) for part in parts)
-        except ValueError:
-            self.fail(f"{value!r} is not {self.name} as finite numbers.", param, ctx)
-
-
-POINT = _Numbers("X", "Y")
-MOVE = _Numbers("DX", "DY")
-REGION = _Numbers("X1", "Y1", "X2", "Y2")
+# Positions on the picture, as fractions of it.
+POINT = FiniteFloats("X", "Y")
+MOVE = FiniteFloats("DX", "DY")
+REGION = FiniteFloats("X1", "Y1", "X2", "Y2")
 
 
 def _get_box_ip_address(ctx: click.Context, box: str = None) -> str:
@@ -612,6 +591,14 @@ def _span(region):
             f"y {region['y1']:g} to {region['y2']:g}")
 
 
+def _view_line(view):
+    """'zoom 4x, center 0.59,0.41, rotation 90, flipped left to right'."""
+    return (f"zoom {view['zoom']:g}x, center {view['x']:g},{view['y']:g}, "
+            f"rotation {view['rotate']}"
+            + (", flipped left to right" if view.get("flip_h") else "")
+            + (", flipped top to bottom" if view.get("flip_v") else ""))
+
+
 @click.command(name="snapshot")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
@@ -742,7 +729,7 @@ def webcam_status(ctx, box):
         click.secho(f"{net_name}: streaming on port {data['port']} ({data['video_device']})"
                     + (f", {origin}" if origin else ""), fg="green")
         stream = data["stream"]
-        if stream is None:
+        if stream is None or stream.get("zoom") is None:
             click.echo("  This stream does not report its view. Update the box, "
                        "then stop the stream and start it again.")
             return
@@ -752,19 +739,15 @@ def webcam_status(ctx, box):
                    f"{mode.get('width')}x{mode.get('height')} at {mode.get('fps')} fps")
         click.echo(f"  Frames: {stream.get('fps')} fps measured, newest "
                    + ("not yet delivered" if age is None else f"{age} s old"))
-        click.echo(f"  View: zoom {stream.get('zoom'):g}x, center "
-                   f"{stream.get('x'):g},{stream.get('y'):g}, rotation {stream.get('rotate')}"
-                   + (", flipped left to right" if stream.get("flip_h") else "")
-                   + (", flipped top to bottom" if stream.get("flip_v") else ""))
+        click.echo(f"  View: {_view_line(stream)}")
         if isinstance(stream.get("region"), dict):
             click.echo(f"  Showing: {_span(stream['region'])} of the picture")
         if stream.get("mode_error"):
             click.secho(f"  {stream['mode_error']}", fg="yellow")
-        modes = stream.get("modes") or []
-        if modes:
-            largest = max(modes, key=lambda m: m.get("width", 0) * m.get("height", 0))
-            click.echo(f"  Largest mode: {largest.get('width')}x{largest.get('height')} "
-                       "(snapshot --full-res uses it)")
+        full_res = stream.get("full_res")
+        if full_res:
+            click.echo(f"  Full resolution: {full_res['width']}x{full_res['height']} "
+                       "(snapshot --full-res)")
 
     from ...output import emit
     emit(data, human)
@@ -839,15 +822,15 @@ def webcam_view(ctx, box, zoom, zoom_by, center, pan, region, rotate, flip_h, fl
 
     box_ip = _get_box_ip_address(ctx.parent, box)
     value = _post_webcam(ctx, box_ip, net_name, "view", **fields).get("value") or {}
+    if value.get("zoom") is None:
+        from ...errors import die
+        die("the box sent no view for this net.")
     data = {"netname": net_name}
     data.update(value)
     data.setdefault("clamped", [])
 
     def human(_):
-        click.echo(f"{net_name}: zoom {data.get('zoom'):g}x, center "
-                   f"{data.get('x'):g},{data.get('y'):g}, rotation {data.get('rotate')}"
-                   + (", flipped left to right" if data.get("flip_h") else "")
-                   + (", flipped top to bottom" if data.get("flip_v") else ""))
+        click.echo(f"{net_name}: {_view_line(data)}")
         if isinstance(data.get("region"), dict):
             size = (f" ({data['width']}x{data['height']} pixels)"
                     if data.get("width") else "")

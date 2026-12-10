@@ -378,6 +378,7 @@ from socketserver import ThreadingMixIn
 import sys
 import json
 import os
+import queue
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -406,8 +407,11 @@ _controls_spec = _importlib_util.spec_from_file_location("webcam_controls", "{co
 controls = _importlib_util.module_from_spec(_controls_spec)
 _controls_spec.loader.exec_module(controls)
 
-# Pan, rotation and flips, as controls.merge_view keeps them.
-view_lock = threading.Lock()
+# The view: pan, rotation and flips as controls.merge_view keeps them, the
+# zoom, and render_gen. One reentrant lock holds all three, so no reader
+# pairs the zoom of one change with the view of another; zoom_lock is the
+# same lock, under the name the zoom functions take it by.
+view_lock = threading.RLock()
 current_view = dict(controls.VIEW_DEFAULTS)
 
 # The capture size and rate. A change is handed to the capture thread in
@@ -418,14 +422,12 @@ current_mode = dict(controls.DEFAULT_MODE)
 requested_mode = None
 mode_error = None
 
-# Thread-safe zoom level
-zoom_lock = threading.Lock()
+zoom_lock = view_lock
 current_zoom = 1.0
 
 # Counts the changes to what a frame shows: the zoom, the view, the mode.
 # Each published frame carries the count it was made under, so a snapshot
 # can wait for a frame that shows the change it follows.
-gen_lock = threading.Lock()
 render_gen = 0
 # Held while a request reads the view, works out the new one and writes it,
 # so two changes at once cannot both start from the same view.
@@ -449,10 +451,10 @@ latest_jpeg = None
 # for /snapshot?raw=1. Encoded only when asked for.
 latest_raw = None
 frame_seq = 0
-# render_gen as it was when the newest frame was made, and the view that
-# frame shows, as controls.describe_view gives it.
+# render_gen as it was when the newest frame was made, and the render_state()
+# its JPEG was made with.
 latest_gen = 0
-latest_shown = None
+latest_state = None
 # Size of the newest frame and when it arrived, for /api/info. Under frame_lock.
 frame_width = None
 frame_height = None
@@ -463,21 +465,16 @@ raw_height = None
 capture_started = False
 capture_started_lock = threading.Lock()
 
-# A request for one frame in another mode (see take_still). A /snapshot
-# handler leaves the mode in still_job; the capture thread, the only owner of
-# the device, takes it and answers in still_done. still_serial lets one
-# handler ask at a time.
-still_cond = threading.Condition()
-still_job = None
-still_done = None
-still_serial = threading.Lock()
+# Requests for one frame in another mode, from /snapshot handlers to the
+# capture thread, the only owner of the device (see full_res_still).
+still_jobs = queue.Queue()
 # Frames read and dropped after the camera opens for a still, while its auto
 # exposure and white balance settle, and the longest that may take.
 STILL_SETTLE_FRAMES = 6
 STILL_SETTLE_SECONDS = 1.5
+# How long a handler waits for its still. The capture thread needs 2 to 4 s
+# for one; the rest is for stills asked for just before.
 STILL_TIMEOUT = 20.0
-# JPEG quality of a still made on request. The stream's own frames use 80.
-STILL_QUALITY = 95
 
 def load_zoom():
     """Load zoom level from the net's settings."""
@@ -490,11 +487,11 @@ def load_zoom():
 def bump_gen():
     """Note that the next frame will not look like the last (see render_gen)."""
     global render_gen
-    with gen_lock:
+    with view_lock:
         render_gen += 1
 
 def get_gen():
-    with gen_lock:
+    with view_lock:
         return render_gen
 
 def save_zoom(zoom_level):
@@ -690,10 +687,6 @@ def get_view():
     view["pan_x"], view["pan_y"] = controls.clamp_pan(get_zoom(), view["pan_x"], view["pan_y"])
     return view
 
-def get_pan():
-    view = stored_view()
-    return view["pan_x"], view["pan_y"]
-
 def set_view(update):
     global current_view
     with view_lock:
@@ -706,28 +699,21 @@ def set_view(update):
     bump_gen()
     return get_view()
 
-def stored_view():
-    with view_lock:
-        return dict(current_view)
-
 def apply_view(zoom, view):
     """Set the zoom and the view together. False if they could not be saved."""
     global current_zoom, current_view
     if not save_fields(zoom=zoom, view=view):
         return False
     with view_lock:
-        with zoom_lock:
-            current_view = dict(view)
-            current_zoom = zoom
-    bump_gen()
+        current_view = dict(view)
+        current_zoom = zoom
+        bump_gen()
     return True
 
 def render_state():
-    """(zoom, view) as one pair: never the zoom of one change with the view
-    of another."""
+    """(zoom, view) as one pair, as a frame is made with them."""
     with view_lock:
-        with zoom_lock:
-            return current_zoom, dict(current_view)
+        return current_zoom, dict(current_view)
 
 def view_state():
     """The zoom, the view and the picture's size, as /api/view reports them.
@@ -736,7 +722,7 @@ def view_state():
     now: the newest frame's own size is still the old way round for a moment
     after a quarter turn.
     """
-    state = controls.describe_view(get_zoom(), stored_view())
+    state = controls.describe_view(*render_state())
     with frame_lock:
         width, height, seq = raw_width, raw_height, frame_seq
         if width is None:
@@ -792,12 +778,10 @@ def startup():
 
 startup()
 
-def transform(frame, state=None):
-    """Rotate and mirror the frame, then crop it to the zoom and pan.
-
-    ``state`` is the render_state() to use, read here when not given.
-    """
-    zoom, view = state or render_state()
+def transform(frame, state):
+    """Rotate and mirror the frame, then crop it to the zoom and pan of
+    ``state``, a render_state()."""
+    zoom, view = state
     if view["rotate"] or view["flip_h"] or view["flip_v"]:
         frame = controls.orient(frame, view["rotate"], view["flip_h"], view["flip_v"], cv2=cv2)
     if zoom > 1.0:
@@ -884,11 +868,16 @@ def settled_frame(cap):
     return frame
 
 def reopen_camera(mode, tries=3):
-    """The device opened in ``mode``, tried again if it is not free yet."""
+    """The device opened in ``mode`` and delivering frames, or None.
+
+    Tried again when the device is not free yet, or opens and sends nothing.
+    """
     for _attempt in range(tries):
         cap = open_camera(mode)
         if cap is not None:
-            return cap
+            if first_frame(cap, 2.0) is not None:
+                return cap
+            cap.release()
         time.sleep(0.3)
     return None
 
@@ -915,42 +904,56 @@ def take_still(cap, mode, still_mode):
     apply_saved_controls()
     return cap, frame, error, taken
 
-def full_res_still():
-    """(frame, error, when it was read) for one frame in the camera's largest mode.
+class StillFailed(Exception):
+    """No full-resolution still could be taken. The message says why."""
 
-    All None when the stream already runs in that mode, or the camera lists
-    no modes: the stream's own frame is then the largest there is.
+def full_res_still():
+    """(frame, when it was read) for one frame in the camera's largest mode.
+
+    The largest of the stream's own shape, so a position on the still is the
+    same place as on the stream. None when the stream already runs in that
+    mode, or the camera lists none: the stream's own frame is then the
+    largest there is. Raises StillFailed when the camera does not deliver
+    the still.
     """
-    global still_job, still_done
-    best = controls.largest_mode(controls.list_modes(VIDEO_DEVICE))
     mode, _error = get_mode()
+    best = controls.largest_mode(controls.list_modes(VIDEO_DEVICE), like=mode)
     if best is None or best["width"] * best["height"] <= mode["width"] * mode["height"]:
-        return None, None, None
-    with still_serial:
-        deadline = time.time() + STILL_TIMEOUT
-        with still_cond:
-            still_done = None
-            still_job = best
-            while still_done is None:
-                remaining = deadline - time.time()
-                if remaining <= 0:
-                    break
-                still_cond.wait(timeout=remaining)
-            done, still_done, still_job = still_done, None, None
-    if done is None:
-        return None, "The camera delivered no full-resolution still in %d s." % STILL_TIMEOUT, None
-    return done
+        return None
+    job = dict(mode=best, answer=queue.Queue(maxsize=1), given_up=threading.Event())
+    still_jobs.put(job)
+    try:
+        frame, error, taken = job["answer"].get(timeout=STILL_TIMEOUT)
+    except queue.Empty:
+        # Tell the capture thread not to stop the stream for nobody.
+        job["given_up"].set()
+        raise StillFailed(
+            "The camera delivered no full-resolution still in %d s." % STILL_TIMEOUT) from None
+    if error:
+        raise StillFailed(error)
+    return frame, taken
+
+def waiting_stills():
+    """Take every still request off the queue; return those still waited for."""
+    jobs = []
+    try:
+        while True:
+            job = still_jobs.get_nowait()
+            if not job["given_up"].is_set():
+                jobs.append(job)
+    except queue.Empty:
+        return jobs
 
 def wait_for_frame(fresh=False, timeout=5.0):
     """The newest frame, once it shows the view as it is now.
 
-    Returns a dict (jpeg, raw, seq, at, width, height, shown), or None when
+    Returns a dict (jpeg, raw, seq, at, width, height, state), or None when
     no such frame came within ``timeout``. A frame made before the last
     zoom, pan, turn or mode change does not count, so a snapshot that
     follows one shows it. With ``fresh`` the frame must also be one the
     camera exposed after this call: two frames on, because the next may
-    already be on its way. ``shown`` is the view the JPEG was made with,
-    which can already differ from the view as it is when this returns.
+    already be on its way. ``state`` is the render_state() the JPEG was made
+    with, which the view can already have moved on from.
     """
     want_gen = get_gen()
     deadline = time.time() + timeout
@@ -962,61 +965,48 @@ def wait_for_frame(fresh=False, timeout=5.0):
                 return None
             frame_condition.wait(timeout=remaining)
         return dict(jpeg=latest_jpeg, raw=latest_raw, seq=frame_seq, at=last_frame_at,
-                    width=frame_width, height=frame_height, shown=latest_shown)
+                    width=frame_width, height=frame_height, state=latest_state)
 
-def draw_grid(image, region):
-    """Draw controls.grid_lines on a still, labeled along its top and left."""
-    height, width = image.shape[:2]
-    scale = max(0.4, max(width, height) / 1600.0)
-    thick = max(1, int(round(scale * 2)))
-    # Magenta: rare on a bench of green boards, black parts and wood.
-    color, edge = (255, 0, 255), (0, 0, 0)
-    pad = int(round(6 * scale)) + 2
-    for line in controls.grid_lines(region, width, height):
-        pos = line["pos"]
-        if line["axis"] == "x":
-            start, end = (pos, 0), (pos, height - 1)
-            at = (pos + pad, int(round(22 * scale)) + pad)
-        else:
-            start, end = (0, pos), (width - 1, pos)
-            at = (pad, pos - pad)
-        cv2.line(image, start, end, color, thick)
-        # Outlined, so a label reads on a light or a dark background.
-        cv2.putText(image, line["label"], at, cv2.FONT_HERSHEY_SIMPLEX, scale, edge,
-                    thick + 2, cv2.LINE_AA)
-        cv2.putText(image, line["label"], at, cv2.FONT_HERSHEY_SIMPLEX, scale, color,
-                    thick, cv2.LINE_AA)
-    return image
+def snapshot(options):
+    """(jpeg bytes, description) of the picture a /snapshot request asks for.
 
-def render_still(frame, region=None, max_size=None, grid=False, raw=False):
-    """(jpeg bytes, description) of a still cut from one camera frame.
-
-    ``region`` is the part of the oriented picture to keep, all of it when
-    None. The cut keeps the camera's own pixels: unlike the stream's zoom it
-    is never scaled back up, only down to ``max_size`` on its longer side.
-    ``raw`` leaves out the view's rotation and flips.
+    ``options`` is what controls.parse_still_query gives. With only ``fresh``
+    or nothing set, the answer is the stream's own JPEG. Any other option
+    makes a still from the camera's frame and leaves the stream's view alone.
+    (None, None) when no frame came to make it from; StillFailed when a
+    full-resolution still was asked for and not delivered.
     """
-    if not raw:
-        view = stored_view()
-        if view["rotate"] or view["flip_h"] or view["flip_v"]:
-            frame = controls.orient(frame, view["rotate"], view["flip_h"], view["flip_v"], cv2=cv2)
-    height, width = frame.shape[:2]
-    region = region or (0.0, 0.0, 1.0, 1.0)
-    x1, y1, x2, y2 = controls.region_box(width, height, region)
-    cut = frame if (x1, y1, x2, y2) == (0, 0, width, height) else frame[y1:y2, x1:x2]
-    out_w, out_h = controls.fit_size(x2 - x1, y2 - y1, max_size)
-    if (out_w, out_h) != (x2 - x1, y2 - y1):
-        cut = cv2.resize(cut, (out_w, out_h), interpolation=cv2.INTER_AREA)
-    if grid:
-        # A copy: the cut can be the capture thread's own frame.
-        cut = draw_grid(cut.copy(), region)
-    ok, encoded = cv2.imencode(".jpg", cut, [cv2.IMWRITE_JPEG_QUALITY, STILL_QUALITY])
-    if not ok:
-        return None, None
-    return encoded.tobytes(), dict(
-        width=out_w, height=out_h, region=controls.describe_region(region),
-        source=dict(width=width, height=height),
-        scale=round(out_w / float(x2 - x1), 4), grid=bool(grid), raw=bool(raw))
+    still = full_res_still() if options["full_res"] else None
+    if still is not None:
+        # Taken for this request, so outside the stream's numbering.
+        frame, taken = still
+        found = dict(raw=frame, seq=None, at=taken)
+    else:
+        found = wait_for_frame(options["fresh"])
+        if found is None:
+            return None, None
+    if any(options[name] for name in ("full_res", "raw", "region", "max_size", "grid")):
+        zoom, view = render_state()
+        region = options["region"]
+        if region is None and not options["raw"]:
+            # No region asked for: what the stream shows, cut from the frame
+            # at the camera's own pixels.
+            region = controls.view_region(zoom, view["pan_x"], view["pan_y"])
+        jpeg, described = controls.render_still(
+            found["raw"], cv2, view=None if options["raw"] else view, region=region,
+            max_size=options["max_size"], grid=options["grid"])
+        if jpeg is None:
+            return None, None
+    else:
+        # The stream's own JPEG, described by the view it was made with:
+        # the view can have changed since.
+        jpeg = found["jpeg"]
+        zoom, view = found["state"]
+        size = (found["width"], found["height"])
+        described = controls.describe_still(
+            *size, controls.view_region(zoom, view["pan_x"], view["pan_y"]), size, zoom)
+    described.update(seq=found["seq"], age=round(time.time() - found["at"], 3))
+    return jpeg, described
 
 def start_capture():
     """Start the single capture thread that fills the shared frame buffer.
@@ -1032,27 +1022,31 @@ def start_capture():
 
     def loop():
         global latest_jpeg, latest_raw, frame_seq, frame_width, frame_height, last_frame_at
-        global requested_mode, latest_gen, latest_shown, still_job, still_done
-        global raw_width, raw_height
-        mode, _error = get_mode()
-        cap = open_camera(mode)
-        if cap is None:
-            print("ERROR: Could not open video device {video_device}", file=sys.stderr)
-            return
-        apply_saved_controls()
+        global requested_mode, latest_gen, latest_state, raw_width, raw_height
+        global capture_started
+        cap = None
         try:
+            mode, _error = get_mode()
+            cap = open_camera(mode)
+            if cap is None:
+                print("ERROR: Could not open video device {video_device}", file=sys.stderr)
+                return
+            apply_saved_controls()
             while True:
                 # Read before anything that decides what this frame shows, so
                 # a change made while it is read or encoded leaves it marked
                 # as the older view.
                 gen = get_gen()
-                with still_cond:
-                    job, still_job = still_job, None
-                if job is not None:
-                    cap, still, error, taken = take_still(cap, mode, job)
-                    with still_cond:
-                        still_done = (still, error, taken)
-                        still_cond.notify_all()
+                jobs = waiting_stills()
+                if jobs:
+                    # One still answers every handler that waits: each asked
+                    # for the largest mode, and before the still was taken.
+                    answer = (None, "The camera failed while it took the still.", None)
+                    try:
+                        cap, *answer = take_still(cap, mode, jobs[0]["mode"])
+                    finally:
+                        for job in jobs:
+                            job["answer"].put(tuple(answer))
                     restart_fps_count()
                     if cap is None:
                         print("ERROR: Could not reopen video device {video_device}", file=sys.stderr)
@@ -1080,7 +1074,7 @@ def start_capture():
                     latest_jpeg = jpeg.tobytes()
                     latest_raw = raw
                     latest_gen = gen
-                    latest_shown = controls.describe_view(*state)
+                    latest_state = state
                     frame_seq += 1
                     frame_height, frame_width = frame.shape[:2]
                     raw_height, raw_width = raw.shape[:2]
@@ -1089,6 +1083,12 @@ def start_capture():
         finally:
             if cap is not None:
                 cap.release()
+            # This thread is over, and without it no frame comes. Let the
+            # next request for one start another: the camera may be back.
+            with capture_started_lock:
+                capture_started = False
+            for job in waiting_stills():
+                job["answer"].put((None, "The camera is not delivering frames.", None))
 
     threading.Thread(target=loop, daemon=True).start()
 
@@ -1130,24 +1130,6 @@ def send_text(handler, status, text):
     handler.end_headers()
     handler.wfile.write(body)
 
-def snapshot_options(path):
-    """A /snapshot request's options, or ValueError saying which is wrong."""
-    query = parse_qs(urlsplit(path).query)
-    options = dict((name, query.get(name, ["0"])[0] in ("1", "true"))
-                   for name in ("raw", "grid", "fresh", "full_res"))
-    options["region"] = controls.parse_region(query["region"][0]) if "region" in query else None
-    options["max_size"] = None
-    if "max" in query:
-        try:
-            options["max_size"] = int(query["max"][0])
-        except ValueError:
-            options["max_size"] = 0
-        if options["max_size"] < controls.MAX_SIZE_MIN:
-            raise ValueError("max must be a whole number of pixels, %d or more" % controls.MAX_SIZE_MIN)
-    if options["raw"] and (options["region"] or options["grid"]):
-        raise ValueError("raw is the camera's frame as delivered; it takes no region or grid")
-    return options
-
 class StreamingHandler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         """Handle HEAD requests"""
@@ -1167,7 +1149,7 @@ class StreamingHandler(BaseHTTPRequestHandler):
         if path_only == "/api/zoom/in":
             # Zoom in by 0.25x
             with view_update_lock:
-                success = save_zoom(min(4.0, get_zoom() + 0.25))
+                success = save_zoom(min(controls.ZOOM_MAX, get_zoom() + 0.25))
 
             response = {{"success": success, "zoom": get_zoom()}}
             json_response = json.dumps(response)
@@ -1181,7 +1163,7 @@ class StreamingHandler(BaseHTTPRequestHandler):
         elif path_only == "/api/zoom/out":
             # Zoom out by 0.25x
             with view_update_lock:
-                success = save_zoom(max(1.0, get_zoom() - 0.25))
+                success = save_zoom(max(controls.ZOOM_MIN, get_zoom() - 0.25))
 
             response = {{"success": success, "zoom": get_zoom()}}
             json_response = json.dumps(response)
@@ -1195,7 +1177,7 @@ class StreamingHandler(BaseHTTPRequestHandler):
         elif path_only == "/api/zoom/reset":
             # Reset zoom to 1.0, and the pan to the middle for the next zoom.
             with view_update_lock:
-                success = save_zoom(1.0)
+                success = save_zoom(controls.ZOOM_MIN)
                 set_view(dict(pan_x=0.5, pan_y=0.5))
 
             response = {{"success": success, "zoom": get_zoom()}}
@@ -1288,13 +1270,14 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 with view_update_lock:
                     zoom, view, clamped = controls.plan_view(*render_state(), data)
                     saved = apply_view(zoom, view)
+                    state = view_state()
             except ValueError as err:
                 send_json(self, dict(success=False, error=str(err)), 400)
                 return
             if not saved:
                 send_json(self, dict(success=False, error="The view could not be saved."), 500)
                 return
-            send_json(self, dict(view_state(), success=True, clamped=clamped))
+            send_json(self, dict(state, success=True, clamped=clamped))
 
         elif path_only == "/api/mode/set":
             data = read_json(self)
@@ -1435,7 +1418,7 @@ class StreamingHandler(BaseHTTPRequestHandler):
             # and leave the stream's view alone:
             #   region=x1,y1,x2,y2  that part of the picture, as fractions,
             #                       whatever the stream is zoomed to
-            #   max=N               scaled down to N pixels on the longer side
+            #   max_size=N          scaled down to N pixels on the longer side
             #   grid=1              a labeled coordinate grid drawn over it
             #   fresh=1             a frame exposed after this request
             #   full_res=1          one frame in the camera's largest mode;
@@ -1443,47 +1426,19 @@ class StreamingHandler(BaseHTTPRequestHandler):
             # X-Lager-Frame describes the answer as JSON: its size, the
             # region it shows, the frame's number and age.
             try:
-                options = snapshot_options(self.path)
+                options = controls.parse_still_query(parse_qs(urlsplit(self.path).query))
             except ValueError as err:
                 send_text(self, 400, str(err))
                 return
             start_capture()
-            still = None
-            if options["full_res"]:
-                still, error, taken = full_res_still()
-                if error:
-                    send_text(self, 503, error)
-                    return
-            # A still taken for this request is its own frame, outside the
-            # stream's numbering.
-            found = dict(seq=None, at=taken) if still is not None else wait_for_frame(options["fresh"])
-            jpeg_bytes, described = None, None
-            if found is not None:
-                seq, arrived = found["seq"], found["at"]
-                plain = not (options["raw"] or options["region"] or options["max_size"]
-                             or options["grid"] or options["full_res"])
-                if plain:
-                    # The stream's own JPEG, described by the view it was
-                    # made with: the view can have changed since.
-                    jpeg_bytes = found["jpeg"]
-                    shown = found["shown"] or controls.describe_view(*render_state())
-                    described = dict(
-                        width=found["width"], height=found["height"], region=shown["region"],
-                        source=dict(width=found["width"], height=found["height"]),
-                        scale=shown["zoom"], grid=False, raw=False)
-                else:
-                    source = found["raw"] if still is None else still
-                    region = options["region"]
-                    if region is None and not options["raw"]:
-                        # No region asked for: what the stream shows, cut
-                        # from the frame at the camera's own pixels.
-                        region = controls.view_region(get_zoom(), *get_pan())
-                    jpeg_bytes, described = (None, None) if source is None else render_still(
-                        source, region, options["max_size"], options["grid"], options["raw"])
+            try:
+                jpeg_bytes, described = snapshot(options)
+            except StillFailed as err:
+                send_text(self, 503, str(err))
+                return
             if jpeg_bytes is None:
                 send_text(self, 503, "No frame available")
             else:
-                described.update(seq=seq, age=None if arrived is None else round(time.time() - arrived, 3))
                 self.send_response(200)
                 self.send_header("Content-type", "image/jpeg")
                 self.send_header("Content-Length", str(len(jpeg_bytes)))
@@ -1543,10 +1498,6 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 # fps figure only updates every 30 frames and freezes with it.
                 "frame_age": None if last is None else round(time.time() - last, 2),
                 "view": get_view(),
-                # The part of the picture on screen, and the newest frame's
-                # number: what /api/view reports with them.
-                "region": controls.describe_view(get_zoom(), stored_view())["region"],
-                "seq": frame_seq,
                 "mode": get_mode()[0],
                 "mode_error": get_mode()[1],
             }}

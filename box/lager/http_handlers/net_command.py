@@ -949,9 +949,12 @@ def _webcam_stream_detail(base):
 
     The zoom, the center and region on screen, the orientation, the
     picture's size, the capture mode and the modes the camera offers, the
-    measured frame rate and the age of the newest frame. None for a stream
-    that predates /api/view, so a status still answers for it.
+    mode a full-resolution still is taken in, the measured frame rate and
+    the age of the newest frame. None for a stream that predates /api/view,
+    so a status still answers for it.
     """
+    from lager.automation.webcam import controls
+
     try:
         status, view = _webcam_json("GET", base + "/api/view")
         if status != 200:
@@ -965,28 +968,21 @@ def _webcam_stream_detail(base):
     detail.update({key: info.get(key) for key in (
         "model", "fps", "frame_age", "mode", "mode_error")})
     detail["modes"] = modes.get("modes") or []
+    mode = detail["mode"]
+    detail["full_res"] = (controls.largest_mode(detail["modes"], like=mode)
+                          if isinstance(mode, dict) else None)
     return detail
 
 
-def _webcam_view_text(view):
-    text = "Zoom %sx, center %s,%s" % (view.get("zoom"), view.get("x"), view.get("y"))
-    if view.get("clamped"):
-        text += " (clamped: %s)" % ", ".join(view["clamped"])
-    return text
+def _webcam_older_stream(netname, lacks):
+    """The error for a stream whose streamer predates what was asked of it.
 
-
-def _webcam_still_region(params):
-    """The region a snapshot asks for, from ``region`` or ``center`` and ``zoom``."""
-    from lager.automation.webcam import controls
-
-    center, zoom, region = params.get("center"), params.get("zoom"), params.get("region")
-    if center is None and zoom is None:
-        return region
-    if region is not None:
-        raise ValueError("give a region, or a center and a zoom, not both")
-    if not isinstance(center, (list, tuple)) or len(center) != 2 or zoom is None:
-        raise ValueError("a snapshot about a point needs center [x, y] and zoom")
-    return controls.centered_region(center[0], center[1], zoom)
+    A stream keeps the streamer it was started with, so one started before
+    a box update has to be started again to get the new one.
+    """
+    return DeviceError(
+        "The stream for net '%s' was started by an older box version that has "
+        "no %s — stop it and start it again" % (netname, lacks))
 
 
 def _webcam(netname, role, action, params):
@@ -1066,14 +1062,16 @@ def _webcam(netname, role, action, params):
         if status == 400:
             raise ValueError(view.get("error") or "the stream refused that view")
         if status == 404:
-            raise DeviceError(
-                "The stream for net '%s' was started by an older box version "
-                "that has no view control — stop it and start it again" % netname)
+            raise _webcam_older_stream(netname, "view control")
         if status != 200:
-            raise DeviceError("View request failed: streamer answered %s" % status)
+            raise DeviceError("View request failed: %s" % (
+                view.get("error") or "streamer answered %s" % status))
         for key in ("success", "seq"):
             view.pop(key, None)
-        return _ok(_webcam_view_text(view), view)
+        text = "Zoom %sx, center %s,%s" % (view.get("zoom"), view.get("x"), view.get("y"))
+        if view.get("clamped"):
+            text += " (clamped: %s)" % ", ".join(view["clamped"])
+        return _ok(text, view)
 
     if action == "snapshot":
         # One frame, fetched over loopback from the streamer and returned
@@ -1088,10 +1086,11 @@ def _webcam(netname, role, action, params):
         import requests
         from lager.automation.webcam import controls
 
-        query = controls.still_options(
-            region=_webcam_still_region(params), max_size=params.get("max_size"),
-            grid=bool(params.get("grid")), fresh=bool(params.get("fresh")),
-            full_res=bool(params.get("full_res")), raw=bool(params.get("raw")))
+        query = controls.still_query(
+            region=controls.still_region(
+                params.get("region"), params.get("center"), params.get("zoom")),
+            max_size=params.get("max_size"),
+            **{name: bool(params.get(name)) for name in controls.STILL_FLAGS})
         url = "%s/snapshot/%s" % (_webcam_stream_base(webcam_svc, netname, box_ip), netname)
         if query:
             url += "?" + urlencode(query)
@@ -1101,8 +1100,7 @@ def _webcam(netname, role, action, params):
         except requests.RequestException as e:
             raise DeviceError("Snapshot request failed: %s" % e)
         if resp.status_code != 200:
-            reason = resp.content.decode("utf-8", "replace").strip() \
-                if isinstance(resp.content, bytes) else ""
+            reason = resp.content.decode("utf-8", "replace").strip()
             if resp.status_code == 400:
                 raise ValueError(reason or "the stream refused that snapshot")
             raise DeviceError("Snapshot failed: streamer answered %s%s" % (
@@ -1111,10 +1109,14 @@ def _webcam(netname, role, action, params):
             frame = json.loads(resp.headers.get("X-Lager-Frame"))
         except (TypeError, ValueError):
             frame = None
+        if not isinstance(frame, dict):
+            frame = None
+            if controls.needs_still_support(query):
+                raise _webcam_older_stream(netname, "snapshot options")
         return _ok("Snapshot captured", {
             "jpeg_base64": base64.b64encode(resp.content).decode(),
             "bytes": len(resp.content),
-            "frame": frame if isinstance(frame, dict) else None,
+            "frame": frame,
         })
 
     raise UnknownAction(action)

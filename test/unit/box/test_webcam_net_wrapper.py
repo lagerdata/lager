@@ -203,7 +203,11 @@ class _Snapshots(BaseHTTPRequestHandler):
     def do_GET(self):
         type(self).paths.append(self.path)
         if self.path == '/api/view':
-            self._json(200, type(self).view)
+            if type(self).view is None:     # a streamer from before the view API
+                self.send_response(404)
+                self.end_headers()
+            else:
+                self._json(200, type(self).view)
             return
         if type(self).empty:
             self.send_response(503)
@@ -242,6 +246,7 @@ class _Snapshots(BaseHTTPRequestHandler):
 def stream(webcam):
     _Snapshots.empty, _Snapshots.paths = False, []
     _Snapshots.frame, _Snapshots.posted, _Snapshots.refusal = None, [], None
+    _Snapshots.view = {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'seq': 7}
     server = HTTPServer(('127.0.0.1', 0), _Snapshots)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # This test process stands in for the streamer, so the pid is alive.
@@ -293,11 +298,42 @@ def test_snapshot_options_reach_the_streamer_and_the_frame_is_described(stream):
     assert stream.last_frame is None
     stream.snapshot(region=(0.5, 0.5, 1, 1), max_size=1600, grid=True, fresh=True, full_res=True)
     assert _Snapshots.paths == [
-        '/snapshot?region=0.5%2C0.5%2C1%2C1&max=1600&grid=1&fresh=1&full_res=1']
+        '/snapshot?region=0.5%2C0.5%2C1.0%2C1.0&max_size=1600&grid=1&fresh=1&full_res=1']
     assert stream.last_frame == _Snapshots.frame
-    # An older stream sends no description.
+    # A point and a zoom are another way to give the region.
+    stream.snapshot(center=(0.75, 0.75), zoom=2)
+    assert _Snapshots.paths[-1] == '/snapshot?region=0.5%2C0.5%2C1.0%2C1.0'
+
+
+def test_a_stream_from_before_the_options_is_not_taken_for_one_that_has_them(stream):
+    # The older streamer sends no description, and for anything but ``raw``
+    # it sends the stream's own picture whatever was asked.
     _Snapshots.frame = None
+    assert stream.snapshot() == b'VIEW' and stream.last_frame is None
+    assert stream.snapshot(raw=True) == b'RAW'
+    with pytest.raises(RuntimeError, match='started by an older box version'):
+        stream.snapshot(region=(0, 0, 0.5, 0.5))
+    _Snapshots.view = None
+    with pytest.raises(RuntimeError, match='has no view control'):
+        stream.view()
+
+
+def test_numpy_numbers_are_taken_as_numbers(stream):
+    import numpy as np
+
+    _Snapshots.frame = {'width': 1}
+    stream.snapshot(region=np.array([0.5, 0.5, 1.0, 1.0], dtype=np.float64))
+    assert _Snapshots.paths[-1] == '/snapshot?region=0.5%2C0.5%2C1.0%2C1.0'
+    stream.set_view(x=np.float32(0.25), zoom=np.int64(2))
+    assert _Snapshots.posted[-1] == ('/api/view/set', {'x': 0.25, 'zoom': 2.0})
+
+
+def test_a_snapshot_that_fails_leaves_no_earlier_description(stream):
+    _Snapshots.frame = {'width': 640, 'height': 480}
     stream.snapshot()
+    _Snapshots.empty = True
+    with pytest.raises(RuntimeError):
+        stream.snapshot()
     assert stream.last_frame is None
 
 

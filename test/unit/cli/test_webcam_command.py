@@ -611,7 +611,8 @@ STREAM = {'zoom': 4.0, 'x': 0.59, 'y': 0.41, 'rotate': 90, 'flip_h': True, 'flip
           'width': 480, 'height': 640, 'model': 'Doc Cam', 'fps': 29.8, 'frame_age': 0.02,
           'mode': {'width': 640, 'height': 480, 'fps': 30}, 'mode_error': None,
           'modes': [{'width': 640, 'height': 480, 'fps': [30]},
-                    {'width': 3264, 'height': 2448, 'fps': [30, 15]}]}
+                    {'width': 3264, 'height': 2448, 'fps': [30, 15]}],
+          'full_res': {'width': 3264, 'height': 2448, 'fps': 15}}
 
 
 class TestStatus:
@@ -638,7 +639,7 @@ class TestStatus:
             '  Frames: 29.8 fps measured, newest 0.02 s old',
             '  View: zoom 4x, center 0.59,0.41, rotation 90, flipped left to right',
             '  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture',
-            '  Largest mode: 3264x2448 (snapshot --full-res uses it)',
+            '  Full resolution: 3264x2448 (snapshot --full-res)',
         ]
 
     def test_json_output(self, monkeypatch):
@@ -660,18 +661,62 @@ class TestStatus:
         result, output = _invoke(['cam1', 'status', '--box', 'bench'])
         assert json.loads(output) == {'netname': 'cam1', 'running': False}
 
-    def test_a_stream_that_does_not_report_its_view_still_answers(self):
+    @pytest.mark.parametrize('stream', [None, {}, {'zoom': None, 'fps': 30.0}])
+    def test_a_stream_that_does_not_report_its_view_still_answers(self, stream):
         # A box, or a stream started by one, from before the view was reported.
-        del self.value['stream']
+        self.value['stream'] = stream
         result, output = _invoke(['cam1', 'status', '--box', 'bench'])
         assert result.exit_code == 0, output
         assert 'streaming on port 8086' in output
         assert 'does not report its view' in output
 
+    def test_no_larger_mode_means_no_full_resolution_line(self):
+        self.value['stream']['full_res'] = None
+        _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert 'Full resolution' not in output
+
     def test_a_camera_that_has_not_delivered_yet(self):
         self.value['stream'].update(frame_age=None, fps=0.0)
         _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
         assert '  Frames: 0.0 fps measured, newest not yet delivered' in output
+
+
+def _box_webcam_controls():
+    """The box's webcam helper module, loaded from its file: the CLI cannot
+    import box code, so the limits it checks are copies."""
+    import importlib.util
+    from pathlib import Path
+    path = (Path(__file__).resolve().parents[3] / 'box' / 'lager' / 'automation'
+            / 'webcam' / 'controls.py')
+    spec = importlib.util.spec_from_file_location('box_webcam_controls', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _option(command, name):
+    return next(p for p in command.params if p.name == name)
+
+
+class TestLimitsAndTheBoxAgree:
+    def test_snapshot_limits_are_the_boxs(self):
+        box = _box_webcam_controls()
+        zoom = _option(webcam_mod.webcam_snapshot, 'zoom').type
+        assert (zoom.min, zoom.max) == (box.ZOOM_MIN, box.STILL_ZOOM_MAX)
+        assert _option(webcam_mod.webcam_snapshot, 'max_size').type.min == box.MAX_SIZE_MIN
+
+    def test_every_view_option_is_one_the_box_takes(self):
+        box = _box_webcam_controls()
+        sent = {'zoom', 'zoom_by', 'x', 'y', 'dx', 'dy', 'region', 'rotate', 'flip_h',
+                'flip_v', 'reset'}
+        assert sent == set(box.VIEW_FIELDS)
+
+    def test_every_view_option_counts_as_a_change(self):
+        # An option left out of this list would be classed as a read, and
+        # run under LAGER_READ_ONLY and without the box lock.
+        from cli.agent import safety
+        options = {p.name for p in webcam_mod.webcam_view.params} - {'box'}
+        assert set(safety.READS_WITHOUT['webcam view']) == options
 
 
 class TestUnknownCommand:

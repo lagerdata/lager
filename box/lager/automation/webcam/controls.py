@@ -17,6 +17,7 @@ viewer page shows only that.
 """
 
 import math
+import numbers
 import re
 import subprocess
 
@@ -62,8 +63,10 @@ ZOOM_MAX = 4.0
 # What a view request may carry (see plan_view).
 VIEW_FIELDS = ("zoom", "zoom_by", "x", "y", "dx", "dy", "region",
                "rotate", "flip_h", "flip_v", "reset")
-# A still's long edge, in pixels, is never scaled below this.
-MAX_SIZE_MIN = 16
+# Two positions closer than this are the same one. Just over half the
+# 0.0001 that describe_view reports in, so a view sent back as it was
+# reported is never said to be clamped.
+_SAME = 6e-5
 
 
 # --list-ctrls-menus is --list-ctrls plus the items under each menu control.
@@ -124,12 +127,18 @@ def list_modes(device, run=subprocess.run):
     return parse_modes(_v4l2(device, "--list-formats-ext", run=run))
 
 
-def largest_mode(modes):
+def largest_mode(modes, like=None):
     """The biggest size in ``list_modes`` output at its slowest frame rate, or None.
 
     The slowest rate, because this is for one still: it needs the least USB
-    bandwidth, and a camera exposes longer at it in poor light.
+    bandwidth, and a camera exposes longer at it in poor light. With
+    ``like``, a mode, only sizes of its shape count. A camera shows another
+    part of the scene at another aspect ratio, so a position on one picture
+    would be a different place on the other.
     """
+    if like is not None:
+        shape = like["width"] / like["height"]
+        modes = [m for m in modes if abs(m["width"] / m["height"] - shape) < 0.01 * shape]
     if not modes:
         return None
     best = max(modes, key=lambda m: (m["width"] * m["height"], m["width"]))
@@ -379,9 +388,11 @@ def merge_view(current, update):
     for key in ("pan_x", "pan_y"):
         if key in update:
             try:
-                view[key] = max(0.0, min(1.0, float(update[key])))
+                pan = float(update[key])
             except (TypeError, ValueError):
-                pass
+                continue
+            if not math.isnan(pan):     # NaN would pass the clamp as 1.0
+                view[key] = max(0.0, min(1.0, pan))
     if update.get("rotate") in ROTATIONS:
         view["rotate"] = update["rotate"]
     for key in ("flip_h", "flip_v"):
@@ -455,29 +466,40 @@ def reorient_pan(old, new):
 
 
 def _number(value, name):
-    """``value`` as a finite float, or ValueError naming the field."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """``value`` as a finite float, or ValueError naming the field.
+
+    Any real number, numpy's among them, but not a bool.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError(f"{name} must be a number")
-    if not math.isfinite(value):
+    try:
+        number = float(value)
+    except OverflowError:       # an int too large for a float
+        number = math.inf
+    if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite number")
-    return float(value)
+    return number
 
 
 def parse_region(value):
     """A region as (x1, y1, x2, y2) fractions of the picture, or ValueError.
 
-    Takes four numbers, in a list or a comma-separated string. Corners
+    Takes four numbers, in any sequence or a comma-separated string. Corners
     outside the picture are pulled to its edge.
     """
+    shape = "region must be four numbers: x1,y1,x2,y2"
     if isinstance(value, str):
-        parts = [part.strip() for part in value.split(",")]
         try:
-            value = [float(part) for part in parts]
+            value = [float(part) for part in value.split(",")]
         except ValueError as err:
-            raise ValueError("region must be four numbers: x1,y1,x2,y2") from err
-    if not isinstance(value, (list, tuple)) or len(value) != 4:
-        raise ValueError("region must be four numbers: x1,y1,x2,y2")
-    x1, y1, x2, y2 = (max(0.0, min(1.0, _number(n, "region"))) for n in value)
+            raise ValueError(shape) from err
+    try:
+        corners = list(value)
+    except TypeError as err:
+        raise ValueError(shape) from err
+    if len(corners) != 4:
+        raise ValueError(shape)
+    x1, y1, x2, y2 = (max(0.0, min(1.0, _number(n, "region"))) for n in corners)
     if x2 <= x1 or y2 <= y1:
         raise ValueError("region is empty: it needs x1 < x2 and y1 < y2, "
                          "as fractions of the picture from 0 to 1")
@@ -493,14 +515,31 @@ STILL_ZOOM_MAX = 32.0
 def centered_region(x, y, zoom):
     """The region ``zoom`` times closer about (x, y), kept inside the picture.
 
-    The same box the stream would show at that zoom and pan, for a still
-    that asks for it without moving the stream. ValueError for a point or a
-    zoom that is not a number, or a zoom outside 1..STILL_ZOOM_MAX.
+    What view_region gives for that zoom and pan, for a still that asks for
+    it without moving the stream. ValueError for a point or a zoom that is
+    not a number, or a zoom outside 1..STILL_ZOOM_MAX.
     """
     zoom = _number(zoom, "zoom")
     if not ZOOM_MIN <= zoom <= STILL_ZOOM_MAX:
         raise ValueError(f"zoom must be from {ZOOM_MIN:g} to {STILL_ZOOM_MAX:g}")
     return view_region(zoom, _number(x, "center x"), _number(y, "center y"))
+
+
+def still_region(region=None, center=None, zoom=None):
+    """The region a still asks for: ``region``, or ``zoom`` times closer
+    about ``center``. None when it asks for neither. ValueError when it asks
+    both ways, or gives only half of the second."""
+    if center is None and zoom is None:
+        return region
+    if region is not None:
+        raise ValueError("give a region, or a center and a zoom, not both")
+    try:
+        x, y = center
+    except (TypeError, ValueError):
+        zoom = None
+    if zoom is None:
+        raise ValueError("a still about a point needs a center (x, y) and a zoom")
+    return centered_region(x, y, zoom)
 
 
 def region_box(width, height, region):
@@ -510,6 +549,75 @@ def region_box(width, height, region):
     x2 = max(x1 + 1, min(width, int(round(region[2] * width))))
     y2 = max(y1 + 1, min(height, int(round(region[3] * height))))
     return x1, y1, x2, y2
+
+
+def _check_view_request(update):
+    """Refuse a request that is not a dict of VIEW_FIELDS, or that gives one
+    thing two ways."""
+    if not isinstance(update, dict):
+        raise ValueError("the view must be a JSON object")
+    unknown = sorted(set(update) - set(VIEW_FIELDS))
+    if unknown:
+        raise ValueError("unknown field(s): " + ", ".join(unknown)
+                         + "; use " + ", ".join(VIEW_FIELDS))
+    for a, b in (("zoom", "zoom_by"), ("x", "dx"), ("y", "dy")):
+        if a in update and b in update:
+            raise ValueError(f"give {a} or {b}, not both")
+    if "region" in update:
+        taken = [k for k in ("zoom", "zoom_by", "x", "y", "dx", "dy") if k in update]
+        if taken:
+            raise ValueError("region sets the zoom and the center; leave out "
+                             + ", ".join(taken))
+    if not isinstance(update.get("reset", False), bool):
+        raise ValueError("reset must be true or false")
+
+
+def _reoriented(view, update):
+    """``view`` turned and mirrored as the request asks, its pan following."""
+    turned = dict(view)
+    if "rotate" in update:
+        if isinstance(update["rotate"], bool) or update["rotate"] not in ROTATIONS:
+            raise ValueError("rotate must be 0, 90, 180 or 270")
+        turned["rotate"] = int(update["rotate"])
+    for key in ("flip_h", "flip_v"):
+        if key in update:
+            if not isinstance(update[key], bool):
+                raise ValueError(f"{key} must be true or false")
+            turned[key] = update[key]
+    return reorient_pan(view, turned)
+
+
+def _requested_zoom(zoom, update, region):
+    """The zoom the request asks for, before the limits are applied."""
+    if region is not None:
+        return 1.0 / max(region[2] - region[0], region[3] - region[1])
+    if "zoom" in update:
+        return _number(update["zoom"], "zoom")
+    if "zoom_by" in update:
+        factor = _number(update["zoom_by"], "zoom_by")
+        if factor <= 0:
+            raise ValueError("zoom_by must be greater than 0")
+        return zoom * factor
+    return zoom
+
+
+def _requested_center(update, region, shown, span):
+    """(x, y) the request asks for, with None for an axis it leaves alone.
+
+    ``shown`` is the center on screen and ``span`` the fraction of the
+    picture on screen, which is what a relative move is measured in.
+    """
+    if region is not None:
+        return (region[0] + region[2]) / 2, (region[1] + region[3]) / 2
+    wanted = []
+    for at, move, base in (("x", "dx", shown[0]), ("y", "dy", shown[1])):
+        if at in update:
+            wanted.append(_number(update[at], at))
+        elif move in update:
+            wanted.append(base + _number(update[move], move) * span)
+        else:
+            wanted.append(None)
+    return tuple(wanted)
 
 
 def plan_view(zoom, view, update):
@@ -531,85 +639,31 @@ def plan_view(zoom, view, update):
     was. Anything else that cannot be applied raises ValueError naming the
     field, and nothing changes.
 
-    The returned view holds the pan as it is shown, so the saved state is
-    what a viewer sees.
+    The request starts from what is on screen, and the returned view holds
+    the pan as it is shown. The saved pan can be one the zoom cannot reach
+    (the viewer page keeps it for its next zoom in), and a request that
+    followed it would move from a place nobody was shown.
     """
-    if not isinstance(update, dict):
-        raise ValueError("the view must be a JSON object")
-    unknown = sorted(set(update) - set(VIEW_FIELDS))
-    if unknown:
-        raise ValueError("unknown field(s): " + ", ".join(unknown)
-                         + "; use " + ", ".join(VIEW_FIELDS))
-    for a, b in (("zoom", "zoom_by"), ("x", "dx"), ("y", "dy")):
-        if a in update and b in update:
-            raise ValueError(f"give {a} or {b}, not both")
-    if "region" in update:
-        taken = [k for k in ("zoom", "zoom_by", "x", "y", "dx", "dy") if k in update]
-        if taken:
-            raise ValueError("region sets the zoom and the center; leave out "
-                             + ", ".join(taken))
-
+    _check_view_request(update)
     new = dict(VIEW_DEFAULTS)
     new.update(view or {})
-    clamped = []
-    reset = update.get("reset", False)
-    if not isinstance(reset, bool):
-        raise ValueError("reset must be true or false")
-    if reset:
+    if update.get("reset"):
         zoom, new["pan_x"], new["pan_y"] = ZOOM_MIN, 0.5, 0.5
-    # Start from what is on screen. The saved pan can be one the current
-    # zoom cannot reach (the viewer page keeps it for the next zoom in), and
-    # a request that followed it would move from a place nobody was shown.
     new["pan_x"], new["pan_y"] = clamp_pan(zoom, new["pan_x"], new["pan_y"])
+    new = _reoriented(new, update)
 
-    turned = dict(new)
-    if "rotate" in update:
-        if isinstance(update["rotate"], bool) or update["rotate"] not in ROTATIONS:
-            raise ValueError("rotate must be 0, 90, 180 or 270")
-        turned["rotate"] = int(update["rotate"])
-    for key in ("flip_h", "flip_v"):
-        if key in update:
-            if not isinstance(update[key], bool):
-                raise ValueError(f"{key} must be true or false")
-            turned[key] = update[key]
-    new = reorient_pan(new, turned)
-
-    wanted_zoom = zoom
-    wanted_x = wanted_y = None
-    if "region" in update:
-        x1, y1, x2, y2 = parse_region(update["region"])
-        wanted_zoom = 1.0 / max(x2 - x1, y2 - y1)
-        wanted_x, wanted_y = (x1 + x2) / 2, (y1 + y2) / 2
-    elif "zoom" in update:
-        wanted_zoom = _number(update["zoom"], "zoom")
-    elif "zoom_by" in update:
-        factor = _number(update["zoom_by"], "zoom_by")
-        if factor <= 0:
-            raise ValueError("zoom_by must be greater than 0")
-        wanted_zoom = zoom * factor
+    region = parse_region(update["region"]) if "region" in update else None
+    wanted_zoom = _requested_zoom(zoom, update, region)
     zoom = max(ZOOM_MIN, min(ZOOM_MAX, wanted_zoom))
-    if abs(zoom - wanted_zoom) > 1e-9:
-        clamped.append("zoom")
+    shown = clamp_pan(zoom, new["pan_x"], new["pan_y"])
+    wanted = _requested_center(update, region, shown, 1.0 / zoom)
+    center = clamp_pan(zoom, *(at if asked is None else asked
+                               for at, asked in zip(shown, wanted, strict=True)))
+    new["pan_x"], new["pan_y"] = center
 
-    # A relative move starts from the center as the new zoom shows it.
-    shown_x, shown_y = clamp_pan(zoom, new["pan_x"], new["pan_y"])
-    span = 1.0 / zoom
-    if "x" in update:
-        wanted_x = _number(update["x"], "x")
-    elif "dx" in update:
-        wanted_x = shown_x + _number(update["dx"], "dx") * span
-    if "y" in update:
-        wanted_y = _number(update["y"], "y")
-    elif "dy" in update:
-        wanted_y = shown_y + _number(update["dy"], "dy") * span
-    pan_x, pan_y = clamp_pan(zoom,
-                             shown_x if wanted_x is None else wanted_x,
-                             shown_y if wanted_y is None else wanted_y)
-    if wanted_x is not None and abs(pan_x - wanted_x) > 1e-9:
-        clamped.append("x")
-    if wanted_y is not None and abs(pan_y - wanted_y) > 1e-9:
-        clamped.append("y")
-    new["pan_x"], new["pan_y"] = pan_x, pan_y
+    clamped = ["zoom"] if abs(zoom - wanted_zoom) > _SAME else []
+    clamped += [name for name, at, asked in zip(("x", "y"), center, wanted, strict=True)
+                if asked is not None and abs(at - asked) > _SAME]
     return zoom, new, clamped
 
 
@@ -638,6 +692,13 @@ def describe_region(region):
 
 
 # ---------- stills ----------
+
+# A still's long edge, in pixels, is never scaled below this.
+MAX_SIZE_MIN = 16
+# JPEG quality of a still. The stream's own frames use 80.
+STILL_QUALITY = 95
+# A still's yes-or-no options, as /snapshot takes them in its query.
+STILL_FLAGS = ("raw", "grid", "fresh", "full_res")
 
 _GRID_STEPS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25)
 # The finest grid that still leaves this many pixels between lines, and no
@@ -692,26 +753,133 @@ def fit_size(width, height, max_size):
     return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
 
 
-def still_options(region=None, max_size=None, grid=False, fresh=False,
-                  full_res=False, raw=False):
-    """The query a still's options make for the streamer's /snapshot, checked.
+def check_still(region=None, max_size=None, grid=False, raw=False):
+    """A still's (region, max_size), checked, or ValueError saying what is wrong.
 
-    Returns {} for a plain snapshot. Raises ValueError for a region or size
-    that cannot be used, so a caller hears it before any request is made.
+    Every way to ask for a still comes through here: the Python API, the
+    box's command endpoint and the streamer's own /snapshot.
     """
-    query = {}
     if region is not None:
-        query["region"] = ",".join(f"{n:.6g}" for n in parse_region(region))
-    if max_size is not None:
-        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size < MAX_SIZE_MIN:
-            raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
-        query["max"] = str(max_size)
-    for key, on in (("grid", grid), ("fresh", fresh), ("full_res", full_res), ("raw", raw)):
-        if on:
-            query[key] = "1"
+        region = parse_region(region)
+    if max_size is not None and (isinstance(max_size, bool) or not isinstance(max_size, int)
+                                 or max_size < MAX_SIZE_MIN):
+        raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
     if raw and (region is not None or grid):
         raise ValueError("raw is the camera's frame as delivered; it takes no region or grid")
+    return region, max_size
+
+
+def still_query(region=None, max_size=None, grid=False, fresh=False,
+                full_res=False, raw=False):
+    """A still's options as the fields of a /snapshot query: {} for none.
+
+    ValueError for a region or size that cannot be used, so a caller hears
+    it before any request is made.
+    """
+    region, max_size = check_still(region, max_size, grid, raw)
+    query = {}
+    if region is not None:
+        # repr: the shortest text that reads back as the same number, so
+        # the streamer checks the region this function checked.
+        query["region"] = ",".join(repr(n) for n in region)
+    if max_size is not None:
+        query["max_size"] = str(max_size)
+    flags = dict(raw=raw, grid=grid, fresh=fresh, full_res=full_res)
+    query.update({name: "1" for name in STILL_FLAGS if flags[name]})
     return query
+
+
+def needs_still_support(query):
+    """Whether a still_query asks for more than a streamer from before
+    stills gives. That streamer knows ``raw`` and ignores the rest, so it
+    answers such a query with the wrong picture and no description."""
+    return bool(set(query) - {"raw"})
+
+
+def parse_still_query(query):
+    """The options in a /snapshot query, as ``urllib.parse.parse_qs`` gives it.
+
+    The reverse of still_query: a dict of ``region``, ``max_size`` and each of
+    STILL_FLAGS. ValueError for an option that cannot be used.
+    """
+    def first(name):
+        return query[name][0] if name in query else None
+
+    options = {name: first(name) in ("1", "true") for name in STILL_FLAGS}
+    max_size = first("max_size")
+    if max_size is not None:
+        try:
+            max_size = int(max_size)
+        except ValueError:
+            max_size = 0        # check_still refuses it, with the message
+    options["region"], options["max_size"] = check_still(
+        first("region"), max_size, options["grid"], options["raw"])
+    return options
+
+
+def describe_still(width, height, region, source_size, scale, grid=False, raw=False):
+    """What a still shows, as /snapshot reports it in X-Lager-Frame.
+
+    ``region`` is the part of the picture in it, ``source_size`` the
+    (width, height) of the whole picture it was cut from, and ``scale`` its
+    pixels per camera pixel: above 1 when the stream's zoom scaled it up.
+    """
+    return {"width": width, "height": height, "region": describe_region(region),
+            "source": {"width": source_size[0], "height": source_size[1]},
+            "scale": round(scale, 4), "grid": bool(grid), "raw": bool(raw)}
+
+
+def draw_grid(image, region, cv2):
+    """Draw grid_lines on a still of ``region``, labeled along its top and left."""
+    height, width = image.shape[:2]
+    scale = max(0.4, max(width, height) / 1600.0)
+    thick = max(1, int(round(scale * 2)))
+    # Magenta: rare on a bench of green boards, black parts and wood.
+    color, edge = (255, 0, 255), (0, 0, 0)
+    pad = int(round(6 * scale)) + 2
+    for line in grid_lines(region, width, height):
+        pos = line["pos"]
+        if line["axis"] == "x":
+            start, end = (pos, 0), (pos, height - 1)
+            at = (pos + pad, int(round(22 * scale)) + pad)
+        else:
+            start, end = (0, pos), (width - 1, pos)
+            at = (pad, pos - pad)
+        cv2.line(image, start, end, color, thick)
+        # Outlined, so a label reads on a light or a dark background.
+        cv2.putText(image, line["label"], at, cv2.FONT_HERSHEY_SIMPLEX, scale, edge,
+                    thick + 2, cv2.LINE_AA)
+        cv2.putText(image, line["label"], at, cv2.FONT_HERSHEY_SIMPLEX, scale, color,
+                    thick, cv2.LINE_AA)
+    return image
+
+
+def render_still(frame, cv2, view=None, region=None, max_size=None, grid=False):
+    """(jpeg bytes, description) of a still cut from one camera frame.
+
+    ``view`` gives the rotation and flips to apply first; None keeps the
+    frame as the camera delivered it. ``region`` is the part of the picture
+    to keep, all of it when None. The cut keeps the camera's own pixels:
+    unlike the stream's zoom it is never scaled back up, only down to
+    ``max_size`` on its longer side. (None, None) if the JPEG cannot be made.
+    """
+    if view is not None and (view["rotate"] or view["flip_h"] or view["flip_v"]):
+        frame = orient(frame, view["rotate"], view["flip_h"], view["flip_v"], cv2=cv2)
+    height, width = frame.shape[:2]
+    region = region or (0.0, 0.0, 1.0, 1.0)
+    x1, y1, x2, y2 = region_box(width, height, region)
+    still = frame if (x1, y1, x2, y2) == (0, 0, width, height) else frame[y1:y2, x1:x2]
+    out_w, out_h = fit_size(x2 - x1, y2 - y1, max_size)
+    if (out_w, out_h) != (x2 - x1, y2 - y1):
+        still = cv2.resize(still, (out_w, out_h), interpolation=cv2.INTER_AREA)
+    if grid:
+        # On a copy: ``still`` can be the frame the stream is also sending.
+        still = draw_grid(still.copy(), region, cv2)
+    ok, encoded = cv2.imencode(".jpg", still, [cv2.IMWRITE_JPEG_QUALITY, STILL_QUALITY])
+    if not ok:
+        return None, None
+    return encoded.tobytes(), describe_still(
+        out_w, out_h, region, (width, height), out_w / (x2 - x1), grid=grid, raw=view is None)
 
 
 def orient(frame, rotate, flip_h, flip_v, cv2=None):

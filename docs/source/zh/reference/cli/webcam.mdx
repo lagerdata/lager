@@ -71,12 +71,12 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
   Frames: 30.0 fps measured, newest 0.02 s old
   View: zoom 4x, center 0.59,0.41, rotation 0
   Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture
-  Largest mode: 3264x2448 (snapshot --full-res uses it)
+  Full resolution: 3264x2448 (snapshot --full-res)
 ```
 
 `Frames` 说明摄像头是否在出帧。如果最新一帧已经是许多秒之前的，说明摄像头停止了。`Showing` 是画面中正显示在屏幕上的部分，使用 `view` 和 `snapshot` 所接受的[坐标](#坐标)。
 
-如果该 Net 没有串流，命令会说明这一点并以 `0` 退出。设置 `LAGER_OUTPUT=json` 时，输出为一个对象。`running` 为 `true` 或 `false`。对于正在运行的串流，`stream` 包含视野、采集模式、帧率、距最新一帧的秒数以及摄像头提供的模式。
+如果该 Net 没有串流，命令会说明这一点并以 `0` 退出。设置 `LAGER_OUTPUT=json` 时，输出为一个对象。`running` 为 `true` 或 `false`。对于正在运行的串流，`stream` 包含视野、采集模式、帧率、距最新一帧的秒数以及摄像头提供的模式。其中的 `full_res` 是 `snapshot --full-res` 使用的模式。
 
 ### `snapshot`
 
@@ -112,6 +112,8 @@ lager webcam CAM1 snapshot --box my-lager-box --out frame.jpg
 用 `--region` 或 `--center` 保存的部分保留摄像头自身的像素。串流的变焦则不同：它把这一部分放大到串流尺寸，并不增加细节。在 640x480 下，4 倍变焦显示的是 160x120 个摄像头像素。
 
 需要细节时请使用 `--full-res`。Box 会以摄像头的最大模式打开它来采集一帧，然后把串流恢复到它自己的模式。在此期间串流会停止 2 到 4 秒。串流的模式不会改变。
+
+最大模式指的是与串流模式形状相同的最大模式。摄像头在不同的宽高比下显示实验台的不同部分。形状相同时，同一位置在串流和这一帧上是同一个地方。`status` 会显示这个模式。如果摄像头没有更大的模式，或者不列出它的模式，`--full-res` 得到的就是串流的分辨率。
 
 ```bash
 # The whole picture, with a grid to read positions from

@@ -27,6 +27,7 @@ import os
 import sys
 import types
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import MagicMock, patch
 
 
@@ -1089,6 +1090,24 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
         self.assertIn("stop it and start it again", r.get_json()["error"])
 
+    def test_webcam_view_failure_carries_the_streamers_reason(self):
+        with self._streamer(status=500, data={"success": False,
+                                              "error": "The view could not be saved."}):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view", "params": {"zoom": 2}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("The view could not be saved.", r.get_json()["error"])
+
+    def test_webcam_raw_snapshot_from_an_older_stream_is_not_refused(self):
+        # ``raw`` is older than the other options: every streamer has it.
+        resp = MagicMock(status_code=200, content=b"\xff\xd8raw", headers={})
+        with patch('requests.get', return_value=resp):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "snapshot", "params": {"raw": True}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 200)
+
     def test_webcam_view_without_stream_is_device_error(self):
         with self._streamer() as request:
             r, _ = self._run_webcam(
@@ -1125,6 +1144,9 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual((stream["fps"], stream["frame_age"], stream["model"]),
                          (29.8, 0.02, "Doc Cam"))
         self.assertEqual(stream["modes"], [{"width": 1920, "height": 1080, "fps": [30]}])
+        # The only larger mode is 16:9 and the stream is 4:3: no still of
+        # the stream's shape is larger than the stream.
+        self.assertIsNone(stream["full_res"])
         # The streamer's own bookkeeping is not passed on.
         self.assertNotIn("seq", stream)
         self.assertNotIn("net", stream)
@@ -1160,10 +1182,14 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         # A center and a zoom are the region the stream would show there. A
         # full-resolution still gets the longer timeout.
-        get.assert_called_once_with(
-            "http://127.0.0.1:8090/snapshot/cam1"
-            "?region=0.465%2C0.285%2C0.715%2C0.535&max=1600&grid=1&fresh=1&full_res=1",
-            timeout=30)
+        (url,), kwargs = get.call_args
+        self.assertEqual(kwargs, {"timeout": 30})
+        query = parse_qs(urlsplit(url).query)
+        self.assertEqual(urlsplit(url).path, "/snapshot/cam1")
+        for got, want in zip(query.pop("region")[0].split(","), (0.465, 0.285, 0.715, 0.535)):
+            self.assertAlmostEqual(float(got), want)
+        self.assertEqual(query, {"max_size": ["1600"], "grid": ["1"], "fresh": ["1"],
+                                 "full_res": ["1"]})
         self.assertEqual(r.get_json()["value"]["frame"], frame)
 
     def test_webcam_snapshot_from_an_older_stream_has_no_frame_description(self):
@@ -1174,10 +1200,20 @@ class TestNetCommandHandler(unittest.TestCase):
                 get_stream_info=MagicMock(return_value=self._CAM_INFO))
         self.assertIsNone(r.get_json()["value"]["frame"])
 
+    def test_webcam_snapshot_options_on_a_stream_from_an_older_box_say_to_restart_it(self):
+        # The older streamer ignores the options and sends its own picture.
+        resp = MagicMock(status_code=200, content=b"\xff\xd8jpeg", headers={})
+        with patch('requests.get', return_value=resp):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "snapshot", "params": {"grid": True}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("stop it and start it again", r.get_json()["error"])
+
     def test_webcam_snapshot_bad_option_is_400_before_any_request(self):
         for params, says in (
                 ({"region": [0.5, 0.5, 0.5, 0.9]}, "region is empty"),
-                ({"center": [0.5, 0.5]}, "center [x, y] and zoom"),
+                ({"center": [0.5, 0.5]}, "a center (x, y) and a zoom"),
                 ({"center": [0.5, 0.5], "zoom": 2, "region": [0, 0, 1, 1]}, "not both"),
                 ({"max_size": 2}, "max_size")):
             with self.subTest(params=params), patch('requests.get') as get:
