@@ -712,6 +712,36 @@ def test_a_zoom_that_is_not_a_number_does_not_zoom_to_the_limit(streamer):
         assert ns['get_zoom']() == 2.0
 
 
+def test_zooming_in_holds_what_the_view_reported(streamer):
+    _ns, base = streamer
+    # The viewer page's own pan call keeps a pan for its next zoom in.
+    _post(base + '/api/pan/set', {'x': 0.2, 'y': 0.8})
+    shown = json.loads(_get(base + '/api/view')[2])
+    assert (shown['x'], shown['y']) == (0.5, 0.5)
+    _status, body = _post(base + '/api/view/set', {'zoom': 2})
+    assert (body['x'], body['y']) == (0.5, 0.5)
+
+
+def test_view_changes_at_the_same_time_all_count(streamer):
+    import threading
+
+    ns, base = streamer
+    _post(base + '/api/view/set', {'zoom': 4, 'x': 0.3, 'y': 0.5})
+    answers = []
+    threads = [threading.Thread(
+        target=lambda: answers.append(_post(base + '/api/view/set', {'dx': 0.04})))
+        for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    # None failed to save, and none started from a view another had not
+    # finished writing: 20 moves of 0.04 of a quarter-wide screen.
+    assert [status for status, _body in answers] == [200] * 20
+    assert json.loads(_get(base + '/api/view')[2])['x'] == pytest.approx(0.5)
+    assert _record(ns)['view']['pan_x'] == pytest.approx(0.5)
+
+
 def test_a_turn_keeps_the_same_part_of_the_scene_in_view(streamer):
     _ns, base = streamer
     _post(base + '/api/view/set', {'zoom': 4, 'x': 0.875, 'y': 0.25})
@@ -1004,6 +1034,45 @@ def test_the_picture_size_follows_a_quarter_turn_at_once(live_streamer):
     assert status == 200 and (body['width'], body['height']) == (480, 640)
     _status, frame, _body = _still(base + '/snapshot')
     assert (frame['width'], frame['height']) == (480, 640)
+
+
+def test_a_snapshot_is_described_by_the_view_it_was_made_with(live_streamer):
+    import threading
+
+    ns, base, _opened = live_streamer
+    ns['cv2'].ROTATE_90_CLOCKWISE, ns['cv2'].ROTATE_180 = 1, 2
+    ns['cv2'].ROTATE_90_COUNTERCLOCKWISE = 3
+    ns['cv2'].rotate = lambda img, code: np.ascontiguousarray(np.rot90(img, -code))
+    stop = threading.Event()
+
+    def turn():
+        quarter = 0
+        while not stop.is_set():
+            quarter = 90 - quarter
+            _post(base + '/api/view/set', {'rotate': quarter})
+    turner = threading.Thread(target=turn)
+    turner.start()
+    try:
+        for _ in range(40):
+            _status, frame, body = _still(base + '/snapshot')
+            encoded = json.loads(body)
+            # The picture is upright or on its side as the turns go on; the
+            # description is always of the JPEG that came with it.
+            assert (frame['width'], frame['height']) == (encoded['width'], encoded['height'])
+    finally:
+        stop.set()
+        turner.join()
+
+
+def test_the_frame_rate_is_not_measured_across_a_still(streamer):
+    ns, _base = streamer
+    import time
+    ns['current_fps'], ns['frame_count'], ns['fps_start_time'] = 30.0, 29, time.time() - 3.0
+    ns['restart_fps_count']()
+    ns['update_fps']()
+    # One more frame would have closed a 30-frame count that held the
+    # 3 s the capture stood still, and reported 10 fps.
+    assert ns['get_fps']() == 30.0
 
 
 def test_a_fresh_snapshot_is_two_frames_on(live_streamer):

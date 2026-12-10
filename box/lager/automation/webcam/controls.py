@@ -557,6 +557,10 @@ def plan_view(zoom, view, update):
         raise ValueError("reset must be true or false")
     if reset:
         zoom, new["pan_x"], new["pan_y"] = ZOOM_MIN, 0.5, 0.5
+    # Start from what is on screen. The saved pan can be one the current
+    # zoom cannot reach (the viewer page keeps it for the next zoom in), and
+    # a request that followed it would move from a place nobody was shown.
+    new["pan_x"], new["pan_y"] = clamp_pan(zoom, new["pan_x"], new["pan_y"])
 
     turned = dict(new)
     if "rotate" in update:
@@ -587,7 +591,7 @@ def plan_view(zoom, view, update):
     if abs(zoom - wanted_zoom) > 1e-9:
         clamped.append("zoom")
 
-    # A relative move starts from what is on screen at the new zoom.
+    # A relative move starts from the center as the new zoom shows it.
     shown_x, shown_y = clamp_pan(zoom, new["pan_x"], new["pan_y"])
     span = 1.0 / zoom
     if "x" in update:

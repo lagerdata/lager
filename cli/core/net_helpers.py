@@ -454,6 +454,7 @@ def post_net_command(
     role: str | None = None,
     quiet: bool = False,
     http_timeout: float | None = _NET_HTTP_TIMEOUT,
+    unknown_means_old_box: bool = False,
     **params: Any,
 ) -> dict:
     """Drive a net via the box's warm HTTP endpoint (POST :9000/net/command).
@@ -482,6 +483,11 @@ def post_net_command(
             aborts a healthy request with ReadTimeout. None disables the client
             timeout. (Named ``http_timeout`` because ``timeout`` is a valid
             action param, e.g. gpio wait_for_level.)
+        unknown_means_old_box: If True, a box that does not know ``action``
+            is reported as too old for the command (exit NOT_SUPPORTED, with
+            the update to run) and not as a usage error. Only for an action
+            name the CLI itself chose: where the user types the action, as
+            for a custom driver, an unknown one is their mistake.
         **params: Action parameters forwarded verbatim under ``params``.
 
     Returns:
@@ -551,6 +557,14 @@ def post_net_command(
         die(str(error), exit_code=exit_codes.NOT_FOUND,
             cause="The instrument of this net is not on the box's USB bus, or does not answer.",
             fixes=[f"lager instruments --box {box_addr}", f"lager nets --box {box_addr}"])
+    if (unknown_means_old_box and resp.status_code == 400
+            and str(error).startswith(f"Unknown action '{action}' for ")):
+        die(
+            f"this box does not have the '{action}' command for this net. "
+            f"It runs an older lager version than this CLI.",
+            exit_code=exit_codes.NOT_SUPPORTED,
+            fixes=[f"lager update --box {box_addr}"],
+        )
     if resp.status_code == 501:
         die(
             f"{error}. This box image does not support the "

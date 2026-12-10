@@ -488,6 +488,14 @@ class TestSnapshotOptions:
         assert 'lager update --box bench' in output
         assert not out.exists()
 
+    def test_a_folder_that_does_not_exist_is_found_before_the_box_is_asked(self, tmp_path):
+        out = tmp_path / 'missing' / 'f.jpg'
+        result, output = _invoke(['cam1', 'snapshot', '--box', 'bench', '--full-res',
+                                  '--out', str(out)])
+        assert result.exit_code == 2
+        assert f'The folder for --out does not exist: {tmp_path / "missing"}' in output
+        self.post.assert_not_called()
+
     @pytest.mark.parametrize('args,says', [
         (['--center', '0.5,0.5'], '--center and --zoom go together'),
         (['--zoom', '2'], '--center and --zoom go together'),
@@ -522,7 +530,7 @@ class TestView:
 
     def _fields(self):
         kwargs = dict(self.post.call_args.kwargs)
-        for name in ('role', 'quiet', 'http_timeout', 'box_ip'):
+        for name in ('role', 'quiet', 'http_timeout', 'box_ip', 'unknown_means_old_box'):
             kwargs.pop(name)
         return kwargs
 
@@ -565,11 +573,23 @@ class TestView:
 
     @pytest.mark.parametrize('args', [
         ['--zoom', 'nan'], ['--zoom', 'abc'], ['--center', '0.5'], ['--rotate', '45'],
-        ['--pan', 'left,0'],
+        ['--pan', 'left,0'], ['--zoom-by', '0'], ['--zoom-by', '-2'],
     ])
     def test_a_bad_value_is_a_usage_error_and_nothing_is_sent(self, args):
         result, _output = _invoke(['cam1', 'view', '--box', 'bench'] + args)
         assert result.exit_code == 2
+        self.post.assert_not_called()
+
+    @pytest.mark.parametrize('args,says', [
+        (['--zoom', '2', '--zoom-by', '2'], 'Give --zoom or --zoom-by, not both.'),
+        (['--center', '0.5,0.5', '--pan', '0.1,0'], 'Give --center or --pan, not both.'),
+        (['--region', '0,0,0.5,0.5', '--zoom', '2', '--pan', '0.1,0'],
+         'Do not give --zoom or --pan with it.'),
+    ])
+    def test_options_that_exclude_each_other_are_named_as_typed(self, args, says):
+        result, output = _invoke(['cam1', 'view', '--box', 'bench'] + args)
+        assert result.exit_code == 2
+        assert says in output
         self.post.assert_not_called()
 
     @pytest.mark.parametrize('args,cls', [
@@ -661,3 +681,52 @@ class TestUnknownCommand:
         assert "No such command 'zoom'" in output
         assert 'snapshot, start, status, stop, view' in output
         assert "'cam1'" not in output
+
+
+class TestAnOlderBox:
+    """A box from before a webcam command answers that it does not know it."""
+
+    def _run(self, args, error):
+        resp = mock.MagicMock(status_code=400)
+        resp.json.return_value = {'success': False, 'error': error}
+        with mock.patch('requests.post', return_value=resp), \
+                mock.patch('cli.gateway_auth.auth_headers_for_box', return_value={}), \
+                mock.patch('cli.box_storage._check_gateway', side_effect=lambda r, ip: r), \
+                mock.patch.object(webcam_mod, '_get_box_ip_address', return_value='10.0.0.5'):
+            return _invoke(args)
+
+    def test_it_is_not_supported_with_the_update_to_run(self):
+        result, output = self._run(['cam1', 'view', '--zoom', '2', '--box', 'bench'],
+                                   "Unknown action 'view' for webcam")
+        assert result.exit_code == exit_codes.NOT_SUPPORTED
+        assert "this box does not have the 'view' command for this net" in output
+        assert 'lager update --box 10.0.0.5' in output
+
+    def test_any_other_refusal_is_still_a_usage_error(self):
+        result, output = self._run(['cam1', 'view', '--zoom', '2', '--box', 'bench'],
+                                   'zoom must be a number')
+        assert result.exit_code == exit_codes.USAGE
+        assert 'zoom must be a number' in output
+        assert 'lager update' not in output
+
+
+def test_an_unknown_action_is_a_usage_error_unless_the_caller_chose_the_name():
+    # `lager custom NET ACTION` sends what the user typed: an action the
+    # driver lacks is their mistake, not an old box.
+    import click
+    from cli.core import net_helpers
+
+    resp = mock.MagicMock(status_code=400)
+    resp.json.return_value = {'success': False, 'error': "Unknown action 'blink' for led"}
+
+    @click.command()
+    @click.pass_context
+    def cmd(ctx):
+        net_helpers.post_net_command(ctx, '192.0.2.4', 'led1', 'blink')
+
+    with mock.patch('requests.post', return_value=resp), \
+            mock.patch('cli.gateway_auth.auth_headers_for_box', return_value={}), \
+            mock.patch('cli.box_storage._check_gateway', side_effect=lambda r, ip: r):
+        result = CliRunner().invoke(cmd, [])
+    assert result.exit_code == exit_codes.USAGE
+    assert "Unknown action 'blink' for led" in result.output
