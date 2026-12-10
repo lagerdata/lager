@@ -180,9 +180,9 @@ with open('bench.jpg', 'wb') as f:
 
 这一帧取自串流自己的采集，因此不会与串流或正在查看它的浏览器争用摄像头。
 
-不带选项时，这一帧就是查看页面显示的画面。snapshot 始终显示当前的视野。在 `set_view()` 之后，它会等待一帧体现该更改的画面。
+不带选项时，这一帧就是查看页面显示的画面。在 `set_view()` 之后，它会等待一帧体现该更改的画面。
 
-`region`（或 `center` 配合 `zoom`）、`max_size`、`grid` 和 `full_res` 得到的是另一幅画面，它们不会更改串流。`region` 保留摄像头自身的像素。串流的变焦则把这一部分放大到串流尺寸，并不增加细节。
+`region`（或 `center` 配合 `zoom`）、`max_size`、`grid` 和 `full_res` 得到的是另一幅画面，它们不会更改串流。`region` 保留摄像头自身的像素。串流的变焦则不然：它把这一部分放大到串流尺寸，并不增加细节。
 
 ```python
 # A close look at one part, with all the detail the camera has
@@ -200,11 +200,11 @@ print(webcam.last_frame['width'], webcam.last_frame['height'])
 | `max_size` | `int` | 把画面缩小到长边为这么多像素 |
 | `grid` | `bool` | 在画面上绘制坐标网格，每条线旁标有它的比例。不能与 `raw` 同用 |
 | `fresh` | `bool` | 等待摄像头在调用之后拍摄的一帧。在更改了设备之后使用 |
-| `full_res` | `bool` | 以摄像头中与串流模式形状相同的最大模式采集这一帧。串流会停止 2 到 4 秒，然后以它自己的模式继续 |
+| `full_res` | `bool` | 以摄像头中与串流模式宽高比相同的最大模式采集这一帧。串流会停止 2 到 4 秒，然后以它自己的模式继续 |
 
 **返回：** `bytes` - 该 JPEG
 
-每次调用之后，`last_frame` 描述这幅画面：`width`、`height`、它显示的 `region`、这一部分所来自的 `source` 尺寸，以及 `scale`。其中还有该帧的 `seq` 和以秒计的 `age`。如果该帧来自较旧的串流，`last_frame` 为 `None`。
+每次调用之后，`last_frame` 描述这幅画面。它包含 CLI 的 [`frame` 对象](/source/zh/reference/cli/webcam#json-输出)的各个字段：`width`、`height`、`region`、`source`、`scale`、`seq` 和 `age`。如果该帧来自较旧的串流，`last_frame` 为 `None`。
 
 **异常：** region 或尺寸无法使用时抛出 `ValueError`。串流已停止，或 5 秒内没有帧时抛出 `RuntimeError`。对由较旧的 Box 启动的串流使用这些选项时也会抛出 `RuntimeError`：请停止该串流并重新启动它
 

@@ -1050,8 +1050,8 @@ def _webcam(netname, role, action, params):
 
     if action == "view":
         # Read the stream's zoom, pan and orientation, or with any field of
-        # controls.VIEW_FIELDS change them in one step. Everything but the
-        # box_ip every webcam call carries goes to the streamer, which
+        # controls.VIEW_FIELDS change them in one step. Every param but
+        # box_ip, which each webcam call carries, goes to the streamer. It
         # refuses a field it does not know.
         base = _webcam_stream_base(webcam_svc, netname, box_ip)
         fields = {k: v for k, v in params.items() if k != "box_ip"}

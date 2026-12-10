@@ -1,11 +1,11 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 """
-Unit tests for the webcam net's frame and control methods
+Unit tests for the webcam net's frame, view and control methods
 (box/lager/automation/webcam/webcam_net_wrapper.py).
 
-``snapshot`` and ``frame`` read the running stream's own ``/snapshot`` over
-127.0.0.1, served here by a stand-in HTTP server. The control methods run
+``snapshot``, ``frame``, ``view`` and ``set_view`` talk to the running
+stream's own server over 127.0.0.1, here a stand-in. The control methods run
 v4l2-ctl through ``controls.py``; each test loads a fresh copy of that module
 under a fake v4l2-ctl and puts it in the wrapper's place. Settings go to a
 temp state directory, never /etc/lager.

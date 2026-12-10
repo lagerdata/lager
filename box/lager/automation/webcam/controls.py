@@ -3,13 +3,14 @@
 """
 lager.automation.webcam.controls
 
-Camera modes, camera controls and the picture transforms the webcam
-streamer applies, as plain functions.
+Camera modes, camera controls, the picture transforms the webcam streamer
+applies and the stills it cuts from a frame, as plain functions.
 
 The streamer (the script ``service.py`` generates for each stream) loads this
 file by path rather than importing the ``lager`` package, so it must stay
 standalone: the standard library and numpy only, never ``lager`` or cv2.
-That also keeps it testable without a camera.
+A function that needs cv2 takes it as an argument. That also keeps the
+module testable without a camera.
 
 Cameras differ a great deal -- some have no exposure control, some call it
 by another name -- so everything here reports what the camera has, and the
@@ -63,9 +64,9 @@ ZOOM_MAX = 4.0
 # What a view request may carry (see plan_view).
 VIEW_FIELDS = ("zoom", "zoom_by", "x", "y", "dx", "dy", "region",
                "rotate", "flip_h", "flip_v", "reset")
-# Two positions closer than this are the same one. Just over half the
-# 0.0001 that describe_view reports in, so a view sent back as it was
-# reported is never said to be clamped.
+# Two positions closer than this are the same. Just over half the 0.0001
+# that describe_view rounds to, so a reported view sent back is never said
+# to be clamped.
 _SAME = 6e-5
 
 
@@ -131,10 +132,11 @@ def largest_mode(modes, like=None):
     """The biggest size in ``list_modes`` output at its slowest frame rate, or None.
 
     The slowest rate, because this is for one still: it needs the least USB
-    bandwidth, and a camera exposes longer at it in poor light. With
-    ``like``, a mode, only sizes of its shape count. A camera shows another
-    part of the scene at another aspect ratio, so a position on one picture
-    would be a different place on the other.
+    bandwidth, and a camera exposes longer at it in poor light.
+
+    With ``like``, a mode, only sizes of its aspect ratio count. A camera
+    shows another part of the scene at another ratio, so a position on one
+    picture would be a different place on the other.
     """
     if like is not None:
         shape = like["width"] / like["height"]
@@ -506,18 +508,16 @@ def parse_region(value):
     return x1, y1, x2, y2
 
 
-# The closest a still may zoom about a point. Past the stream's ZOOM_MAX: a
-# still is cut from the frame and never scaled back up, so a closer cut costs
-# nothing but its own pixels.
+# The closest a still may zoom about a point. More than the stream's
+# ZOOM_MAX, because a still is cut from the frame and never scaled back up.
 STILL_ZOOM_MAX = 32.0
 
 
 def centered_region(x, y, zoom):
     """The region ``zoom`` times closer about (x, y), kept inside the picture.
 
-    What view_region gives for that zoom and pan, for a still that asks for
-    it without moving the stream. ValueError for a point or a zoom that is
-    not a number, or a zoom outside 1..STILL_ZOOM_MAX.
+    ValueError for a point or a zoom that is not a number, or a zoom outside
+    1..STILL_ZOOM_MAX.
     """
     zoom = _number(zoom, "zoom")
     if not ZOOM_MIN <= zoom <= STILL_ZOOM_MAX:
@@ -526,9 +526,12 @@ def centered_region(x, y, zoom):
 
 
 def still_region(region=None, center=None, zoom=None):
-    """The region a still asks for: ``region``, or ``zoom`` times closer
-    about ``center``. None when it asks for neither. ValueError when it asks
-    both ways, or gives only half of the second."""
+    """The region a still asks for, or None when it asks for none.
+
+    Either ``region`` itself, or the part ``zoom`` times closer about
+    ``center``, an (x, y). ValueError for both at once, or for a center
+    without a zoom or a zoom without a center.
+    """
     if center is None and zoom is None:
         return region
     if region is not None:
@@ -552,8 +555,8 @@ def region_box(width, height, region):
 
 
 def _check_view_request(update):
-    """Refuse a request that is not a dict of VIEW_FIELDS, or that gives one
-    thing two ways."""
+    """ValueError unless ``update`` is a dict of VIEW_FIELDS that gives
+    nothing two ways."""
     if not isinstance(update, dict):
         raise ValueError("the view must be a JSON object")
     unknown = sorted(set(update) - set(VIEW_FIELDS))
@@ -639,10 +642,10 @@ def plan_view(zoom, view, update):
     was. Anything else that cannot be applied raises ValueError naming the
     field, and nothing changes.
 
-    The request starts from what is on screen, and the returned view holds
-    the pan as it is shown. The saved pan can be one the zoom cannot reach
-    (the viewer page keeps it for its next zoom in), and a request that
-    followed it would move from a place nobody was shown.
+    The request starts from the pan on screen, and the returned view holds
+    the pan as shown. The saved pan can be one the zoom cannot reach, which
+    the viewer page keeps for its next zoom in; a request that started there
+    would move from a place nobody was shown.
     """
     _check_view_request(update)
     new = dict(VIEW_DEFAULTS)
@@ -701,9 +704,9 @@ STILL_QUALITY = 95
 STILL_FLAGS = ("raw", "grid", "fresh", "full_res")
 
 _GRID_STEPS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25)
-# The finest grid that still leaves this many pixels between lines, and no
-# more than this many spaces across the longer side. A finer one hides a
-# small still behind its own lines and labels.
+# A grid is the finest that leaves this many pixels between lines and no
+# more than this many spaces across the longer side. Finer, and a small
+# still is hidden by its own lines and labels.
 _GRID_MIN_GAP = 40
 _GRID_MAX_SPACES = 10
 
@@ -756,7 +759,7 @@ def fit_size(width, height, max_size):
 def check_still(region=None, max_size=None, grid=False, raw=False):
     """A still's (region, max_size), checked, or ValueError saying what is wrong.
 
-    Every way to ask for a still comes through here: the Python API, the
+    The one check for every way to ask for a still: the Python API, the
     box's command endpoint and the streamer's own /snapshot.
     """
     if region is not None:
@@ -790,17 +793,19 @@ def still_query(region=None, max_size=None, grid=False, fresh=False,
 
 
 def needs_still_support(query):
-    """Whether a still_query asks for more than a streamer from before
-    stills gives. That streamer knows ``raw`` and ignores the rest, so it
-    answers such a query with the wrong picture and no description."""
+    """Whether a still_query needs a streamer that has these options.
+
+    An older streamer knows only ``raw``. It ignores the rest, and answers
+    with the stream's own picture and no description.
+    """
     return bool(set(query) - {"raw"})
 
 
 def parse_still_query(query):
-    """The options in a /snapshot query, as ``urllib.parse.parse_qs`` gives it.
+    """The reverse of still_query, from what ``urllib.parse.parse_qs`` gives.
 
-    The reverse of still_query: a dict of ``region``, ``max_size`` and each of
-    STILL_FLAGS. ValueError for an option that cannot be used.
+    Returns a dict of ``region``, ``max_size`` and each of STILL_FLAGS.
+    ValueError for an option that cannot be used.
     """
     def first(name):
         return query[name][0] if name in query else None
@@ -859,9 +864,9 @@ def render_still(frame, cv2, view=None, region=None, max_size=None, grid=False):
 
     ``view`` gives the rotation and flips to apply first; None keeps the
     frame as the camera delivered it. ``region`` is the part of the picture
-    to keep, all of it when None. The cut keeps the camera's own pixels:
-    unlike the stream's zoom it is never scaled back up, only down to
-    ``max_size`` on its longer side. (None, None) if the JPEG cannot be made.
+    to keep, all of it when None. The cut keeps the camera's own pixels: it
+    is never scaled up, as the stream's zoom is, only down to ``max_size``
+    on its longer side. (None, None) if the JPEG cannot be made.
     """
     if view is not None and (view["rotate"] or view["flip_h"] or view["flip_v"]):
         frame = orient(frame, view["rotate"], view["flip_h"], view["flip_v"], cv2=cv2)

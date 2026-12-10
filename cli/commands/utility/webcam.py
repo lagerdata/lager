@@ -608,8 +608,8 @@ def _view_line(view):
                    "(0,0 is the top left, 1,1 the bottom right)")
 @click.option("--center", type=POINT,
               help="With --zoom: the point to zoom in on, as fractions of the picture")
-@click.option("--zoom", type=FiniteFloatRange(1, 32),
-              help="With --center: how far to zoom in on that point, 1 to 32")
+@click.option("--zoom", type=FiniteFloatRange(1, 32), metavar="N",
+              help="With --center: how many times closer to that point")
 @click.option("--full-res", is_flag=True,
               help="Take the frame at the camera's largest resolution. "
                    "The stream stops for 2 to 4 seconds")
@@ -643,8 +643,8 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
     if region is not None and center is not None:
         raise click.UsageError("Give --region, or --center with --zoom, not both.")
     if out_path and not os.path.isdir(os.path.dirname(os.path.abspath(out_path))):
-        # Found now, before the box is asked: a still at full resolution
-        # stops the stream to make a picture that could not be saved.
+        # Checked before the box is asked: a full-resolution still would
+        # stop the stream for a picture that cannot be saved.
         raise click.UsageError(
             f"The folder for --out does not exist: {os.path.dirname(os.path.abspath(out_path))}")
 
@@ -673,7 +673,7 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
     frame = value.get("frame")
     if options and not isinstance(frame, dict):
         # A box without these options ignores them and sends the stream's
-        # picture. Saving that would look like the picture that was asked for.
+        # picture. Saved, it would pass for the picture that was asked for.
         from ... import exit_codes
         die("this box does not support the snapshot options: it sent the "
             "stream's picture, which was not saved.",
@@ -788,8 +788,8 @@ def webcam_view(ctx, box, zoom, zoom_by, center, pan, region, rotate, flip_h, fl
     clamped. Any other bad value is an error, and nothing changes.
     """
     net_name = _require_net(ctx, "view", " --center 0.6,0.4 --zoom 4")
-    # The box refuses these too, in the names of its own fields. Refused
-    # here, the error names the options that were typed.
+    # The box refuses these too, by the names of its own fields. Refused
+    # here, the error names the options as typed.
     given = [name for name, value in (("--zoom", zoom), ("--zoom-by", zoom_by),
                                       ("--center", center), ("--pan", pan))
              if value is not None]

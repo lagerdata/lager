@@ -82,11 +82,18 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
 old means that the camera stopped. `Showing` is the part of the picture on
 screen, in the [coordinates](#coordinates) that `view` and `snapshot` take.
 
-If the net has no stream, the command says so and exits `0`. With
-`LAGER_OUTPUT=json` the output is one object. `running` is `true` or `false`.
-For a stream that runs, `stream` holds the view, the capture mode, the frame
-rate, the frame age and the modes that the camera offers. `full_res` in it is
-the mode that `snapshot --full-res` uses.
+If the net has no stream, the command says so and exits `0`.
+
+With `LAGER_OUTPUT=json` the output is one object. `running` is `true` or
+`false`. For a stream that runs, `stream` holds the fields of [`view`](#view)
+and these:
+
+| Field | Description |
+|-------|-------------|
+| `mode` | The capture size and frame rate |
+| `fps`, `frame_age` | The measured frame rate, and the age of the newest frame in seconds |
+| `modes` | The sizes and frame rates that the camera offers |
+| `full_res` | The mode that `snapshot --full-res` uses |
 
 ### `snapshot`
 
@@ -109,41 +116,45 @@ The stream must already be running. If it is not, the command exits `1` with
 
 The first snapshot after `start` can take up to 5 seconds, because the camera
 opens on the first request. If no frame arrives in that time, the error ends in
-`streamer answered 503 (No frame available)`. A box older than 0.47.0 does not
-have `snapshot`. The command then exits `9` and tells you to run `lager update`
-on that box.
+`streamer answered 503 (No frame available)`.
 
-With no other option, the frame is the picture that the stream shows. A
-snapshot always shows the view as it is now. If `view` changed the picture a
-moment before, the command waits for a frame that shows the change.
+With no other option, the frame is the picture that the stream shows, with its
+zoom and pan. After a `view` change, the command waits for a frame that shows
+the change.
 
-The options below save a different picture. They do not change the stream, so
-the people who watch it see no difference.
+#### A part of the picture
+
+These options save a different picture. They do not change the stream, so the
+people who watch it see no difference.
 
 | Option | Description |
 |--------|-------------|
-| `--region X1,Y1,X2,Y2` | Save only this part of the picture. The stream's own zoom does not matter |
+| `--region X1,Y1,X2,Y2` | Save only this part of the picture |
 | `--center X,Y` with `--zoom N` | Save the part that is `N` times closer around this point. `N` is 1 to 32 |
 | `--full-res` | Take the frame at the camera's largest resolution |
 | `--max-size PIXELS` | Scale the picture down to this many pixels on its longer side |
 | `--grid` | Draw a coordinate grid on the picture |
 | `--fresh` | Wait for a frame that the camera took after the command started |
 
-The positions are [coordinates](#coordinates): fractions of the picture.
+Positions are [coordinates](#coordinates): fractions of the whole picture. The
+zoom of the stream does not change them.
 
-A part saved with `--region` or `--center` keeps the camera's own pixels. The
-stream's zoom is different: it scales the part up to the stream size, which
-adds no detail. At 640x480, a 4x zoom shows 160x120 camera pixels.
+A saved part keeps the camera's own pixels. The stream's zoom does not. It
+scales the part up to the stream size, which adds no detail: at 640x480, a 4x
+zoom shows 160x120 camera pixels.
 
-Use `--full-res` when you need detail. The box opens the camera in its largest
+Use `--full-res` when you need detail. The box opens the camera in a larger
 mode for one frame, and then puts the stream back in its own mode. The stream
-stops for 2 to 4 seconds while that happens. The stream's mode does not change.
+stops for 2 to 4 seconds while that happens.
 
-The largest mode is the largest one with the shape of the stream's mode. A
-camera shows a different part of the bench at a different aspect ratio. With
-the same shape, a position is the same place on the stream and on the still.
-`status` shows this mode. If the camera has no larger mode, or does not list
-its modes, `--full-res` gives the resolution of the stream.
+The larger mode is the largest one that has the aspect ratio of the stream's
+mode. A position is then the same place on the stream and on the saved
+picture. `status` shows that mode. If the camera has no larger mode, or does
+not list its modes, `--full-res` gives the resolution of the stream.
+
+Use `--fresh` after a command that changes what the camera sees, such as a
+command that turns an LED on. Without it, the frame can be one that the camera
+took a moment before the change.
 
 ```bash
 # The whole picture, with a grid to read positions from
@@ -153,13 +164,10 @@ lager webcam CAM1 snapshot --grid --out bench.jpg --box my-lager-box
 lager webcam CAM1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --out part.jpg --box my-lager-box
 ```
 
-Use `--fresh` after a command that changes what the camera sees, such as a
-command that turns an LED on. Without it, the frame can be one that the camera
-took a moment before the change.
+#### JSON output
 
-The line that the command prints shows what you got:
-`Saved part.jpg (181034 bytes, 653x490, x 0.5 to 0.7, y 0.3 to 0.5)`.
-With `LAGER_OUTPUT=json` the output has a `frame` object:
+With `LAGER_OUTPUT=json` the output has the `path` and the size in `bytes` of
+the file, and a `frame` object:
 
 | Field | Description |
 |-------|-------------|
@@ -168,9 +176,6 @@ With `LAGER_OUTPUT=json` the output has a `frame` object:
 | `source` | Size in pixels of the whole picture that the part came from |
 | `scale` | Saved pixels for each camera pixel. More than 1 means that the stream's zoom scaled the picture up |
 | `seq`, `age` | The number of the frame in the stream, and its age in seconds. `seq` is `null` for a `--full-res` frame |
-
-If the box is too old for these options, the command exits `9` and saves
-nothing. Run `lager update` on that box.
 
 ### `view`
 
@@ -245,11 +250,6 @@ With `LAGER_OUTPUT=json` the output is one object:
 | `width`, `height` | Size of the picture in pixels |
 | `clamped` | The values that the box changed to fit. Empty when it changed none |
 
-If the box is too old to have `view`, the command exits `9` and tells you to
-run `lager update`. A stream that an older box started has no view control
-also after the update. The error tells you to stop the stream and start it
-again.
-
 ### Coordinates
 
 `view` and `snapshot` take positions as fractions of the picture. `0,0` is the
@@ -263,6 +263,17 @@ zoomed in. The picture is the frame after `--rotate` and the flips.
 fraction next to each line. Read a position from the grid and give it to
 `--center` or `--region`. The grid of a zoomed picture has finer lines, and
 their labels are still fractions of the whole picture.
+
+### Older boxes
+
+`view` and the options of `snapshot` need a box that has them. On an older
+box the command exits `9`, and the error tells you to run `lager update`.
+`snapshot` saves nothing in that case. `snapshot` itself needs box 0.47.0 or
+newer. `status` works on an older box, but does not show the view.
+
+A stream that started before a box update can still run the older software.
+If `view` or a `snapshot` option fails for that reason, the error tells you to
+stop the stream and start it again.
 
 ### `stop`
 

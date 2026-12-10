@@ -408,9 +408,9 @@ controls = _importlib_util.module_from_spec(_controls_spec)
 _controls_spec.loader.exec_module(controls)
 
 # The view: pan, rotation and flips as controls.merge_view keeps them, the
-# zoom, and render_gen. One reentrant lock holds all three, so no reader
-# pairs the zoom of one change with the view of another; zoom_lock is the
-# same lock, under the name the zoom functions take it by.
+# zoom, and render_gen. One reentrant lock guards all three, so no reader
+# pairs the zoom of one change with the view of another. zoom_lock is the
+# same lock, under the name the zoom functions use.
 view_lock = threading.RLock()
 current_view = dict(controls.VIEW_DEFAULTS)
 
@@ -430,7 +430,7 @@ current_zoom = 1.0
 # can wait for a frame that shows the change it follows.
 render_gen = 0
 # Held while a request reads the view, works out the new one and writes it,
-# so two changes at once cannot both start from the same view.
+# so two changes at once cannot start from the same view.
 view_update_lock = threading.Lock()
 
 # Thread-safe FPS tracking
@@ -472,8 +472,8 @@ still_jobs = queue.Queue()
 # exposure and white balance settle, and the longest that may take.
 STILL_SETTLE_FRAMES = 6
 STILL_SETTLE_SECONDS = 1.5
-# How long a handler waits for its still. The capture thread needs 2 to 4 s
-# for one; the rest is for stills asked for just before.
+# How long a handler waits for its still. One takes the capture thread 2 to
+# 4 s; the rest covers a still already under way.
 STILL_TIMEOUT = 20.0
 
 def load_zoom():
@@ -568,10 +568,10 @@ def get_fps():
         return current_fps
 
 def restart_fps_count():
-    """Start counting frames afresh, keeping the rate measured so far.
+    """Start the frame count again, keeping the rate measured so far.
 
-    For after the capture stood still on purpose: counted in, the gap
-    would report a healthy camera as a slow one.
+    For after the capture stopped on purpose: counted in, the gap would
+    report a healthy camera as a slow one.
     """
     global frame_count, fps_start_time
     with fps_lock:
@@ -718,9 +718,9 @@ def render_state():
 def view_state():
     """The zoom, the view and the picture's size, as /api/view reports them.
 
-    The size is worked out from the camera's frame and the rotation as it is
-    now: the newest frame's own size is still the old way round for a moment
-    after a quarter turn.
+    The size comes from the camera's frame and the rotation as it is now.
+    For a moment after a quarter turn, the newest frame is still the old
+    way round.
     """
     state = controls.describe_view(*render_state())
     with frame_lock:
@@ -910,9 +910,9 @@ class StillFailed(Exception):
 def full_res_still():
     """(frame, when it was read) for one frame in the camera's largest mode.
 
-    The largest of the stream's own shape, so a position on the still is the
-    same place as on the stream. None when the stream already runs in that
-    mode, or the camera lists none: the stream's own frame is then the
+    The largest of the stream's own aspect ratio, so a position on the still
+    is the same place as on the stream. None when the stream already runs in
+    that mode, or the camera lists none: the stream's own frame is then the
     largest there is. Raises StillFailed when the camera does not deliver
     the still.
     """
@@ -925,7 +925,7 @@ def full_res_still():
     try:
         frame, error, taken = job["answer"].get(timeout=STILL_TIMEOUT)
     except queue.Empty:
-        # Tell the capture thread not to stop the stream for nobody.
+        # The capture thread skips a still nobody waits for.
         job["given_up"].set()
         raise StillFailed(
             "The camera delivered no full-resolution still in %d s." % STILL_TIMEOUT) from None
@@ -953,7 +953,7 @@ def wait_for_frame(fresh=False, timeout=5.0):
     follows one shows it. With ``fresh`` the frame must also be one the
     camera exposed after this call: two frames on, because the next may
     already be on its way. ``state`` is the render_state() the JPEG was made
-    with, which the view can already have moved on from.
+    with; the view may have changed since.
     """
     want_gen = get_gen()
     deadline = time.time() + timeout
@@ -1083,8 +1083,8 @@ def start_capture():
         finally:
             if cap is not None:
                 cap.release()
-            # This thread is over, and without it no frame comes. Let the
-            # next request for one start another: the camera may be back.
+            # No frame comes without this thread. The next request for one
+            # starts another: the camera may be back by then.
             with capture_started_lock:
                 capture_started = False
             for job in waiting_stills():
@@ -1260,9 +1260,9 @@ class StreamingHandler(BaseHTTPRequestHandler):
 
         elif path_only == "/api/view/set":
             # Zoom, pan and orientation in one checked step, for a script or
-            # an assistant: see controls.plan_view for the fields. A value
-            # that cannot be applied is a 400 that says why, and one that
-            # had to be pulled into range is named in "clamped".
+            # an assistant. controls.plan_view has the fields. A value that
+            # cannot be applied is a 400 that says why; one that had to be
+            # pulled into range is named in "clamped".
             data = read_json_object(self)
             try:
                 if data is None:

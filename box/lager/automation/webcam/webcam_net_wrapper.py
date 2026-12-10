@@ -189,8 +189,8 @@ class WebcamNetWrapper:
             fresh: wait for a frame the camera exposed after this call, for
                 a look at what a change just made to the device did.
             full_res: take the frame in the camera's largest mode of the
-                stream's own shape. The stream delivers nothing for the 2 to
-                4 seconds that takes, and then goes on in its own mode.
+                stream's aspect ratio. The stream delivers nothing for the 2
+                to 4 seconds that takes, and then goes on in its own mode.
 
         Returns:
             bytes: the JPEG. ``last_frame`` then describes it: ``width``,
