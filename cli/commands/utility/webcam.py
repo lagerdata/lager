@@ -826,7 +826,12 @@ def webcam_status(ctx, box):
         age = stream.get("frame_age")
         click.echo(f"  Camera: {stream.get('model') or 'unknown'}, "
                    f"{mode.get('width')}x{mode.get('height')} at {mode.get('fps')} fps")
-        if age is not None:
+        if age is not None and stream.get("capturing") is False:
+            # Frames came, and the stream let the camera go: it stopped
+            # delivering, e.g. it was unplugged.
+            frames = (f"none for {age} s. The camera stopped delivering; the next "
+                      "snapshot or viewer looks for it again")
+        elif age is not None:
             frames = f"{stream.get('fps')} fps measured, newest {age} s old"
         elif stream.get("capturing"):
             frames = "none. The camera is open and delivers no frames"
@@ -835,6 +840,13 @@ def webcam_status(ctx, box):
             # first asked for.
             frames = "none yet. The camera opens for the first snapshot or viewer"
         click.echo(f"  Frames: {frames}")
+        access = stream.get("camera_access")
+        if access in ("waiting", "denied", "restricted"):
+            # macOS only: the stream's Python may not use the camera yet.
+            hint = ("answer the camera dialog on the Mac" if access == "waiting" else
+                    "allow it under System Settings > Privacy & Security > Camera")
+            click.secho(f"  Camera access: {access}. macOS has not let the stream use "
+                        f"the camera: {hint}", fg="yellow")
         click.echo(f"  View: {_view_line(stream)}")
         if isinstance(stream.get("region"), dict):
             click.echo(f"  Showing: {_span(stream['region'])} of the picture")

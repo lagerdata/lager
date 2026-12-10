@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import os
+from pathlib import Path
 import sys
 import types
 from unittest import mock
@@ -31,9 +33,9 @@ from unittest import mock
 import pytest
 from flask import Flask
 
-from lager.automation.webcam import service, webcam_net_wrapper
+from lager.automation.webcam import controls, service, webcam_net_wrapper
 from lager.devices import video_id
-from lager.host import darwin_webcam, webcam_rpc, worker
+from lager.host import darwin_camera, darwin_webcam, webcam_rpc, worker
 from lager.hostlink import auth, config, protocol, webcam_proxy
 
 BOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "box")
@@ -64,7 +66,7 @@ def private_state(tmp_path, monkeypatch):
 def restored():
     """Everything darwin_webcam.install changes, put back."""
     with mock.patch.dict(service.__dict__), mock.patch.dict(video_id.__dict__), \
-            mock.patch.dict(webcam_net_wrapper.__dict__), \
+            mock.patch.dict(webcam_net_wrapper.__dict__), mock.patch.dict(controls.BACKENDS), \
             mock.patch.object(service.WebcamService, "_is_process_alive",
                               service.WebcamService._is_process_alive):
         yield
@@ -111,6 +113,18 @@ class TestOpenCVOrder:
         assert [d["name"] for d in listed] == ["Muxed", "Logitech BRIO", "FaceTime HD Camera"]
         assert darwin_webcam.resolve("usb-port:1-2", "/dev/video0",
                                      lambda: listed) == "avfoundation:1"
+
+
+class TestUniqueIds:
+
+    def test_the_ids_are_in_opencv_index_order(self):
+        assert darwin_webcam.unique_ids(_list(BRIO, BUILT_IN)) == [
+            BRIO["unique_id"], BUILT_IN["unique_id"]]
+
+    def test_with_the_brio_unplugged_its_index_is_the_built_in_camera(self):
+        # Why a stream keeps the ID, not the index, to find its camera again.
+        assert darwin_webcam.unique_ids(_list(BRIO, BUILT_IN)).index(BRIO["unique_id"]) == 0
+        assert darwin_webcam.unique_ids(_list(BUILT_IN))[0] == BUILT_IN["unique_id"]
 
 
 class TestCameras:
@@ -246,6 +260,12 @@ class TestStreamScript:
         script, cmd = self._script(tmp_path, monkeypatch, "avfoundation:1")
         assert 'ThreadedHTTPServer(("127.0.0.1", 8086)' in script
         assert "cv2.CAP_AVFOUNDATION" in script
+        # The camera is found again by its unique ID, from this module's file.
+        assert str(Path(darwin_webcam.__file__).resolve()) in script
+        # The main thread runs a Cocoa run loop and the server runs beside it:
+        # without the run loop macOS never updates the process's camera list.
+        assert "NSRunLoop" in script
+        assert "threading.Thread(target=server.serve_forever, daemon=True).start()" in script
         assert cmd.startswith("nohup '/Users/me/Application Support/py' ")
         compile(script, "webcam_stream_8086.py", "exec")
 
@@ -477,3 +497,215 @@ class TestCommandRoute:
             resp, _ = self._post({"netname": "cam1", "action": "snapshot"}, fake, hostlink=True)
         assert resp.status_code == 200
         get.assert_called_once_with("http://host.docker.internal:8086/snapshot/cam1", timeout=8)
+
+
+# ---------- a Mac camera's modes, name and controls (darwin_camera) ----------
+
+class _FakeCmio:
+    """CoreMediaIO as the BRIO answered it on a Mac (2026-12-10), in memory.
+
+    Each control is [native value, (min, max), auto or None]. The BRIO's
+    white balance ("temp") has no range and ignores what is written to it.
+    """
+
+    def __init__(self):
+        self.objects = {
+            "brit": [128.0, (0.0, 255.0), None], "ctst": [128.0, (0.0, 255.0), None],
+            "satu": [128.0, (0.0, 255.0), None], "shrp": [128.0, (0.0, 255.0), None],
+            "gain": [0.0, (0.0, 255.0), True], "bklt": [1.0, (0.0, 1.0), None],
+            "xpsr": [156.0, (3.0, 2047.0), True], "fcus": [10.0, (0.0, 255.0), True],
+            "temp": [1.0, (0.0, 0.0), False], "pwfq": [2.0, (0.0, 0.0), None],
+            "zoom": [200.0, (100.0, 500.0), None],
+        }
+        self.writes = []
+
+    def controls(self, unique_id):
+        return {cls: cls for cls in self.objects} if unique_id == BRIO["unique_id"] else {}
+
+    def value(self, obj):
+        return self.objects[obj][0]
+
+    def value_range(self, obj):
+        return self.objects[obj][1]
+
+    def automatic(self, obj):
+        return self.objects[obj][2]
+
+    def set_value(self, obj, value):
+        self.writes.append((obj, "value", value))
+        if obj != "temp":
+            self.objects[obj][0] = value
+        return True
+
+    def set_automatic(self, obj, on):
+        self.writes.append((obj, "auto", on))
+        self.objects[obj][2] = on
+        return True
+
+
+def _mac_backend(cmio=None):
+    return darwin_camera.Backend(
+        lambda: [BRIO["unique_id"], BUILT_IN["unique_id"]], cmio=cmio or _FakeCmio(),
+        modes=lambda uid: darwin_camera.modes_from_sizes(
+            {(640, 480): {30, 120}, (3840, 2160): {30}, (800, 600): {30, 5}}),
+        name=lambda uid: "Logitech BRIO" if uid == BRIO["unique_id"] else "FaceTime HD Camera")
+
+
+class TestDarwinCamera:
+
+    def test_controls_read_as_v4l2_ctl_names_them(self):
+        found = _mac_backend().read_controls("avfoundation:0")
+        assert found["brightness"] == {"type": "int", "min": 0, "max": 255, "step": 1,
+                                       "value": 128, "inactive": False}
+        assert found["exposure_time_absolute"]["value"] == 156
+        # Auto on: the values it takes over are inactive, as v4l2-ctl says.
+        assert found["exposure_time_absolute"]["inactive"] is True
+        assert found["focus_absolute"]["inactive"] is True
+        assert found["auto_exposure"]["value"] == darwin_camera.EXPOSURE_AUTO
+        assert found["focus_automatic_continuous"]["value"] == 1
+        assert found["power_line_frequency"]["value"] == 2
+        assert found["power_line_frequency"]["menu"][1] == "50 Hz"
+        # No range to set it in: left out rather than offered and ignored.
+        assert "white_balance_temperature" not in found
+
+    def test_the_viewer_and_scripts_see_them_through_controls_py(self):
+        with mock.patch.dict(controls.BACKENDS, {"avfoundation:": _mac_backend()}):
+            described = controls.describe_controls("avfoundation:0")
+            assert described["exposure"]["auto"] is True
+            assert described["focus"]["min"] == 0 and described["focus"]["max"] == 255
+            assert described["power_line_frequency"]["options"][2] == {"value": 2, "label": "60 Hz"}
+            assert controls.camera_name("avfoundation:0") == "Logitech BRIO"
+            assert controls.camera_name("/dev/video0") is None
+
+    def test_a_manual_exposure_turns_the_auto_off_then_sets_the_value(self):
+        cmio = _FakeCmio()
+        with mock.patch.dict(controls.BACKENDS, {"avfoundation:": _mac_backend(cmio)}):
+            taken = controls.apply_controls("avfoundation:0",
+                                            {"exposure_auto": False, "exposure": 312, "focus_auto": True})
+        assert taken == {"exposure_auto": True, "focus_auto": True, "exposure": True}
+        assert cmio.writes == [("gain", "auto", False), ("xpsr", "auto", False),
+                               ("fcus", "auto", True), ("xpsr", "value", 312.0)]
+
+    def test_lock_controls_turns_every_auto_off_and_reads_back(self):
+        cmio = _FakeCmio()
+        with mock.patch.dict(controls.BACKENDS, {"avfoundation:": _mac_backend(cmio)}):
+            parsed = controls.read_controls("avfoundation:0")
+            wanted = controls.lock_values(parsed, {"exposure": 312, "brightness": 140})
+            controls.apply_controls("avfoundation:0", wanted)
+            report, ok = controls.compare(wanted, controls.read_values("avfoundation:0"))
+        assert ok, report
+        assert cmio.objects["xpsr"][2] is False and cmio.objects["fcus"][2] is False
+        assert cmio.objects["xpsr"][0] == 312.0 and cmio.objects["brit"][0] == 140.0
+
+    def test_gain_follows_the_exposure_switch_and_a_value_leaves_its_mode_alone(self):
+        cmio = _FakeCmio()
+        backend = _mac_backend(cmio)
+        assert backend.read_controls("avfoundation:0")["gain"]["inactive"] is True
+        assert backend.write_control("avfoundation:0", "gain", 20)
+        assert cmio.writes == [("gain", "value", 20.0)]
+        backend.write_control("avfoundation:0", "auto_exposure", darwin_camera.EXPOSURE_MANUAL)
+        assert cmio.objects["gain"][2] is False and cmio.objects["xpsr"][2] is False
+        assert backend.read_controls("avfoundation:0")["gain"]["inactive"] is False
+        backend.write_control("avfoundation:0", "auto_exposure", darwin_camera.EXPOSURE_AUTO)
+        assert cmio.objects["gain"][2] is True and cmio.objects["xpsr"][2] is True
+
+    def test_a_value_out_of_range_is_clamped_as_on_linux(self):
+        cmio = _FakeCmio()
+        with mock.patch.dict(controls.BACKENDS, {"avfoundation:": _mac_backend(cmio)}):
+            assert controls.set_control("avfoundation:0", "brightness", 999)
+        assert cmio.objects["brit"][0] == 255.0
+
+    def test_modes_are_largest_first_and_full_res_keeps_the_aspect(self):
+        modes = _mac_backend().list_modes("avfoundation:0")
+        assert modes[0] == {"width": 3840, "height": 2160, "fps": [30]}
+        assert modes[-1] == {"width": 640, "height": 480, "fps": [120, 30]}
+        assert controls.largest_mode(modes, like={"width": 640, "height": 480})["width"] == 800
+
+    def test_a_camera_that_is_not_there_has_nothing(self):
+        backend = _mac_backend()
+        assert backend.read_controls("avfoundation:1") == {}      # the built-in: no CMIO controls here
+        assert backend.read_controls("avfoundation:7") == {}
+        assert backend.list_modes("avfoundation:7") == []
+        assert backend.name("avfoundation:7") is None
+        assert backend.write_control("avfoundation:7", "brightness", 100) is False
+
+    def test_a_stream_pinned_to_its_camera_never_describes_another(self):
+        listed = [BRIO["unique_id"], BUILT_IN["unique_id"]]
+        backend = darwin_camera.Backend(
+            lambda: list(listed), cmio=_FakeCmio(), pinned=BRIO["unique_id"],
+            modes=lambda uid: [{"width": 640, "height": 480, "fps": [30]}],
+            name=lambda uid: "Logitech BRIO" if uid == BRIO["unique_id"] else "MacBook Pro Camera")
+        assert backend.name("avfoundation:0") == "Logitech BRIO"
+        listed[:] = [BUILT_IN["unique_id"]]   # unplugged: index 0 is the Mac's own camera
+        assert backend.name("avfoundation:0") is None
+        assert backend.list_modes("avfoundation:0") == []
+        assert backend.read_controls("avfoundation:0") == {}
+        assert backend.write_control("avfoundation:0", "brightness", 99) is False
+        listed[:] = [BUILT_IN["unique_id"], BRIO["unique_id"]]   # back, at another index
+        assert backend.name("avfoundation:0") == "Logitech BRIO"
+
+    def test_install_registers_the_helper_backend_for_mac_cameras(self, restored):
+        darwin_webcam.install()
+        assert isinstance(controls.BACKENDS.get("avfoundation:"), darwin_camera.HelperBackend)
+
+    def test_the_agent_asks_a_fresh_helper_for_every_read_and_write(self, monkeypatch):
+        calls = []
+        answers = {"read": json.dumps({"brightness": {"type": "int", "min": 0, "max": 255, "step": 1,
+                                                      "value": 120, "inactive": False},
+                                       "power_line_frequency": {"type": "menu", "min": 0, "max": 2, "value": 2,
+                                                                "inactive": False,
+                                                                "menu": {"0": "Disabled", "2": "60 Hz"}}}),
+                   "write": "true"}
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=0, stdout=answers[cmd[2]], stderr="")
+        monkeypatch.setattr(darwin_camera.subprocess, "run", run)
+        backend = darwin_camera.HelperBackend(lambda: [BRIO["unique_id"]])
+        found = backend.read_controls("avfoundation:0")
+        assert found["brightness"]["value"] == 120
+        assert found["power_line_frequency"]["menu"] == {0: "Disabled", 2: "60 Hz"}
+        assert backend.write_control("avfoundation:0", "brightness", 140) is True
+        assert calls[0][1:] == [darwin_camera.__file__, "read", BRIO["unique_id"]]
+        assert calls[1][1:] == [darwin_camera.__file__, "write", BRIO["unique_id"], "brightness", "140"]
+        assert backend.write_control("avfoundation:5", "brightness", 140) is False
+
+    def test_a_helper_that_keeps_failing_is_no_controls_and_no_write_and_is_logged(
+            self, monkeypatch, caplog):
+        calls = []
+        monkeypatch.setattr(darwin_camera.subprocess, "run", lambda cmd, **kw: (
+            calls.append(cmd), types.SimpleNamespace(returncode=1, stdout="",
+                                                     stderr="Traceback\nOSError: boom"))[1])
+        monkeypatch.setattr(darwin_camera.time, "sleep", lambda s: None)
+        backend = darwin_camera.HelperBackend(lambda: [BRIO["unique_id"]])
+        assert backend.read_controls("avfoundation:0") == {}
+        assert backend.write_control("avfoundation:0", "brightness", 140) is False
+        assert len(calls) == 2 * darwin_camera.HelperBackend.ATTEMPTS
+        assert "OSError: boom" in caplog.text
+
+    def test_controls_missing_just_after_a_replug_are_asked_for_again(self, monkeypatch):
+        answers = iter(["{}", json.dumps({"brightness": {"type": "int", "min": 0, "max": 255,
+                                                         "step": 1, "value": 99, "inactive": False}})])
+        monkeypatch.setattr(darwin_camera.subprocess, "run", lambda cmd, **kw: types.SimpleNamespace(
+            returncode=0, stdout=next(answers), stderr=""))
+        monkeypatch.setattr(darwin_camera.time, "sleep", lambda s: None)
+        backend = darwin_camera.HelperBackend(lambda: [BRIO["unique_id"]])
+        assert backend.read_controls("avfoundation:0")["brightness"]["value"] == 99
+
+    def test_a_refused_write_is_not_retried(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(darwin_camera.subprocess, "run", lambda cmd, **kw: (
+            calls.append(cmd), types.SimpleNamespace(returncode=0, stdout="false", stderr=""))[1])
+        backend = darwin_camera.HelperBackend(lambda: [BRIO["unique_id"]])
+        assert backend.write_control("avfoundation:0", "brightness", 140) is False
+        assert len(calls) == 1
+
+    def test_a_linux_device_still_goes_to_v4l2_ctl(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args)
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.dict(controls.BACKENDS, {"avfoundation:": _mac_backend()}):
+            controls.list_modes("/dev/video0", run=run)
+        assert calls and calls[0][0] == "v4l2-ctl"

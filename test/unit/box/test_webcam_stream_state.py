@@ -21,6 +21,9 @@ the `lager` package (and its hardware-only imports). Covered:
   - the capture thread run against a stand-in camera: a snapshot waits for
     a frame that shows the view as it is, a full-resolution still leaves
     the stream in its own mode, and a thread that ended is started again
+  - a camera that stops delivering (unplugged, USB reset) is let go, its
+    rate drops to 0, no old frame is passed off as new, and a snapshot or a
+    viewer left open finds it again, under another /dev/videoN if need be
 """
 
 import importlib.util
@@ -76,7 +79,7 @@ def test_start_stream_threads_origin_into_info(svc_mod, tmp_path):
     device.touch()
     with patch.object(svc, '_start_streaming_process', return_value=4242), \
             patch.object(svc, '_is_process_alive', return_value=True), \
-            patch.object(svc_mod.time, 'sleep'):
+            patch.object(svc, '_wait_until_serving'):
         res = svc.start_stream('cam1', str(device), '10.0.0.5',
                                source='api', started_by='bob')
         info = svc.get_stream_info('cam1', '10.0.0.5')
@@ -84,6 +87,40 @@ def test_start_stream_threads_origin_into_info(svc_mod, tmp_path):
     assert info['source'] == 'api'
     assert info['started_by'] == 'bob'
     assert info['url'] == 'http://10.0.0.5:8086/'
+
+
+def test_start_returns_once_the_stream_answers(svc_mod, tmp_path):
+    import socket
+    import threading
+    import time
+
+    svc = _service(svc_mod, tmp_path)
+    late = socket.socket()
+    late.bind(('127.0.0.1', 0))
+    port = late.getsockname()[1]
+
+    def listen_later():
+        time.sleep(0.4)                # a stream slow to load OpenCV
+        late.listen(1)
+    threading.Thread(target=listen_later, daemon=True).start()
+    start = time.time()
+    with patch.object(svc, '_is_process_alive', return_value=True):
+        svc._wait_until_serving(port, 4242, timeout=5)
+    assert 0.3 < time.time() - start < 3
+    late.close()
+
+
+def test_a_stream_that_dies_as_it_starts_is_reported_with_its_log(svc_mod, tmp_path):
+    svc = _service(svc_mod, tmp_path)
+    port = 58199
+    Path(f'/tmp/webcam_stream_{port}.log').write_text(
+        'Webcam server started on port 58199\nImportError: no module named cv2\n')
+    try:
+        with patch.object(svc, '_is_process_alive', return_value=False):
+            with pytest.raises(RuntimeError, match='ended as it started.*no module named cv2'):
+                svc._wait_until_serving(port, 4242, timeout=5)
+    finally:
+        os.remove(f'/tmp/webcam_stream_{port}.log')
 
 
 def test_get_stream_info_tolerates_pre_origin_state(svc_mod, tmp_path):
@@ -1164,6 +1201,7 @@ def test_the_frame_rate_is_not_measured_across_a_still(streamer):
     ns['current_fps'], ns['frame_count'], ns['fps_start_time'] = 30.0, 29, time.time() - 3.0
     ns['restart_fps_count']()
     ns['update_fps']()
+    ns['last_frame_at'] = time.time()      # the frame just counted
     # One more frame would have closed a 30-frame count that held the
     # 3 s the capture stood still, and reported 10 fps.
     assert ns['get_fps']() == 30.0
@@ -1230,6 +1268,182 @@ def test_a_capture_thread_that_ended_is_started_again_by_the_next_request(live_s
     before = len(opened)
     status, frame, _body = _still(base + '/snapshot?fresh=1')
     assert status == 200 and len(opened) == before + 1
+
+
+def _end_capture(ns):
+    """End the capture thread: a mode change the camera refuses, with no way back."""
+    import time
+    ns['open_camera'] = lambda mode: None
+    ns['request_mode']({'width': 800, 'height': 600, 'fps': 30})
+    deadline = time.time() + 5
+    while ns['capture_started'] and time.time() < deadline:
+        time.sleep(0.01)
+    assert ns['capture_started'] is False
+
+
+class _DyingCam(_LiveCam):
+    """A _LiveCam whose reads fail from the moment it is unplugged."""
+
+    def __init__(self, mode):
+        super().__init__(mode)
+        self.unplugged = False
+        self.released = False
+
+    def read(self):
+        if self.unplugged:
+            return False, None     # what OpenCV answers for a node that has left
+        return super().read()
+
+    def release(self):
+        self.released = True
+
+
+def test_a_camera_that_stops_delivering_is_let_go_and_opened_again(live_streamer):
+    import time
+
+    ns, base, _opened = live_streamer
+    ns['READ_FAIL_S'] = ns['FPS_STALE_S'] = 0.2
+    _end_capture(ns)
+    cams = []
+
+    def open_camera(mode):
+        cams.append(_DyingCam(mode))
+        return cams[-1]
+    ns['open_camera'] = open_camera
+    assert _still(base + '/snapshot?fresh=1')[0] == 200
+    time.sleep(0.6)                    # past 30 frames: a rate is measured
+    assert json.loads(_get(base + '/api/info')[2])['fps'] > 0
+
+    cams[-1].unplugged = True
+    deadline = time.time() + 5
+    while ns['capture_started'] and time.time() < deadline:
+        time.sleep(0.01)
+    # The node is let go, so the kernel can give the camera its number back.
+    assert cams[-1].released
+    info = json.loads(_get(base + '/api/info')[2])
+    assert info['capturing'] is False and info['fps'] == 0.0
+    assert info['frame_age'] is not None   # it says when the last frame came
+
+    # While the camera is away a snapshot is refused, not the old picture.
+    ns['open_camera'] = lambda mode: None
+    assert _still(base + '/snapshot')[0] == 503
+    # It is back: the next request opens it again.
+    ns['open_camera'] = open_camera
+    assert _still(base + '/snapshot?fresh=1')[0] == 200
+    assert len(cams) == 2 and ns['capture_started'] is True
+
+
+def test_a_viewer_left_open_finds_the_camera_when_it_comes_back(live_streamer):
+    import threading
+    import urllib.request
+
+    ns, base, opened = live_streamer
+    _end_capture(ns)
+    got = {}
+
+    def watch():
+        with urllib.request.urlopen(base + '/stream', timeout=15) as resp:
+            got['first'] = resp.read(7)
+    viewer = threading.Thread(target=watch, daemon=True)
+    viewer.start()                     # the camera is away: no frame comes
+    viewer.join(timeout=0.5)
+    assert 'first' not in got
+
+    def open_camera(mode):
+        opened.append(dict(mode))
+        return _LiveCam(mode)
+    ns['open_camera'] = open_camera    # it is back; nobody else asks for a frame
+    viewer.join(timeout=12)
+    assert got.get('first') == b'--frame'
+
+
+def test_a_camera_that_comes_back_under_another_number_is_followed(streamer):
+    ns, _base = streamer
+    ns['CAMERA_ADDRESS'] = 'USB0::0x046d::0x085e::C25D8A09::INSTR'
+    ns['VIDEO_DEVICE'] = '/dev/video0'
+    asked = []
+
+    def resolve(address, saved):
+        asked.append((address, saved))
+        return '/dev/video4'
+    ns['video_id'].resolve_video_device = resolve
+    assert ns['find_camera']() is True
+    assert ns['VIDEO_DEVICE'] == '/dev/video4'
+    assert asked == [('USB0::0x046d::0x085e::C25D8A09::INSTR', '/dev/video0')]
+
+    def gone(address, saved):
+        raise ns['video_id'].VideoDeviceNotFound('not on the box')
+    ns['video_id'].resolve_video_device = gone
+    assert ns['find_camera']() is False
+    assert ns['VIDEO_DEVICE'] == '/dev/video4'
+    # No USB identity (a Mac's avfoundation:N): the device is used as it is.
+    ns['CAMERA_ADDRESS'] = None
+    assert ns['find_camera']() is True
+
+
+def test_a_mac_camera_is_followed_by_its_unique_id_not_its_index(streamer):
+    import types
+
+    ns, _base = streamer
+    brio, built_in = '0x2200000046d085e', '6C707041-05AC-0011-0008-000000000001'
+    listed = [brio, built_in]
+    ns['darwin_webcam'] = types.SimpleNamespace(unique_ids=lambda: list(listed))
+    ns['CAMERA_UNIQUE_ID'], ns['CAMERA_ADDRESS'] = brio, None
+    ns['VIDEO_DEVICE'] = 'avfoundation:0'
+    assert ns['find_camera']() is True and ns['VIDEO_DEVICE'] == 'avfoundation:0'
+    # Unplugged: index 0 is now the Mac's own camera, which must not be opened.
+    listed[:] = [built_in]
+    assert ns['find_camera']() is False
+    assert ns['VIDEO_DEVICE'] == 'avfoundation:0'
+    # Back, after another camera that sorts first: followed to its new index.
+    listed[:] = ['0x1100000046d0825', brio, built_in]
+    assert ns['find_camera']() is True and ns['VIDEO_DEVICE'] == 'avfoundation:1'
+
+    def unreadable():
+        raise RuntimeError('AVFoundation is not answering')
+    ns['darwin_webcam'] = types.SimpleNamespace(unique_ids=unreadable)
+    assert ns['find_camera']() is True and ns['VIDEO_DEVICE'] == 'avfoundation:1'
+
+
+def test_a_mac_camera_is_not_opened_without_access(streamer, capsys):
+    ns, base = streamer
+    asked = []
+
+    def cv2_open(*args):
+        asked.append(args)
+        raise AssertionError("opened without access")
+    ns['cv2'].VideoCapture = cv2_open
+    ns['camera_access'] = 'denied'
+    ns['camera_access_status'] = lambda: 'denied'
+    assert ns['open_camera']({'width': 640, 'height': 480, 'fps': 30}) is None
+    assert 'Privacy & Security > Camera' in capsys.readouterr().err
+    ns['camera_access_status'] = lambda: 'waiting'
+    assert ns['open_camera']({'width': 640, 'height': 480, 'fps': 30}) is None
+    assert 'answer the dialog' in capsys.readouterr().err
+    assert json.loads(_get(base + '/api/info')[2])['camera_access'] == 'waiting'
+    # Allowed in System Settings while the stream runs: used at once.
+    ns['camera_access_status'] = lambda: 'granted'
+    assert ns['camera_access_problem']() is None
+    assert asked == []
+
+
+def test_a_linux_stream_asks_nobody_for_access(streamer):
+    ns, base = streamer
+    assert ns['camera_access'] is None and ns['camera_access_problem']() is None
+    assert json.loads(_get(base + '/api/info')[2])['camera_access'] is None
+
+
+def test_the_rate_is_zero_once_frames_stop(streamer):
+    import time
+
+    ns, _base = streamer
+    ns['current_fps'] = 29.8
+    ns['last_frame_at'] = time.time()
+    assert ns['get_fps']() == 29.8
+    ns['last_frame_at'] = time.time() - ns['FPS_STALE_S'] - 1
+    assert ns['get_fps']() == 0.0
+    ns['last_frame_at'] = None
+    assert ns['get_fps']() == 0.0
 
 
 def test_a_fresh_snapshot_is_two_frames_on(live_streamer):

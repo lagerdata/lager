@@ -143,11 +143,15 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   measurements, triggers and logic channels work. A DS1000Z also streams from its own
   screen. An MSO5000's live view needs its HDMI capture card, which a Mac Box cannot
   read yet. A Rigol on a Mac Box is not yet tested on hardware.
-- **Webcams run on the Mac.** When a webcam net first starts, macOS asks if the Lager
-  host agent can use the camera. Click **Allow**. A net from a Linux Box finds its camera
+- **Webcams run on the Mac.** When a webcam stream first starts, macOS asks if the Lager
+  host agent can use the camera. Click **Allow**. If you do not, `lager webcam <net> status`
+  shows the camera access and where to allow it. A net from a Linux Box finds its camera
   by the same address. The built-in camera's address is `avfoundation:<ID>`, and an error
-  from `lager webcam <net> start` lists each camera's address. Camera controls such as
-  focus and exposure are not available on a Mac.
+  from `lager webcam <net> start` lists each camera's address.
+- **Webcam modes and controls work as on Linux.** This includes `snapshot --full-res`,
+  `set_control` and `lock_controls`. The controls are exposure, focus, gain, brightness,
+  contrast, saturation, sharpness, backlight compensation and power line frequency. White
+  balance cannot be set on a Mac. A stream finds its camera again after you unplug it.
 - **Microphones run on the Mac.** `lager instruments` shows the `audio` channel of a
   Logitech BRIO. When an audio net first records, macOS asks if the Lager host agent can
   use the microphone. Click **Allow**. A Mac cannot tell two BRIO microphones apart.

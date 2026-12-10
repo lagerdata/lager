@@ -62,6 +62,15 @@ def _list_devices():
              "model": str(device.modelID() or "")} for device in devices]
 
 
+def unique_ids(list_devices=None):
+    """Each camera's AVFoundation unique ID, at its OpenCV index.
+
+    For a stream to find its camera again after it was unplugged: the index
+    is a place in this order, so another camera can be at the old index then.
+    """
+    return [device["unique_id"] for device in (list_devices or _list_devices)()]
+
+
 def describe(devices):
     """Each camera with its index, and the USB identity its IDs carry."""
     cameras = []
@@ -176,6 +185,15 @@ def install(bind="127.0.0.1") -> None:
 
     from .darwin_debug import is_loopback
 
+    from lager.automation.webcam import controls
+
+    from .darwin_camera import HelperBackend
+
+    # A script's webcam net runs here (hostlink.net_proxy): its controls(),
+    # set_control() and lock_controls() reach the camera through CoreMediaIO,
+    # each from a short-lived helper, since this process outlives the
+    # camera being unplugged (see HelperBackend).
+    controls.BACKENDS[CAPTURE_PREFIX] = HelperBackend(unique_ids)
     service.STREAM_BIND = "127.0.0.1" if is_loopback(bind) else "0.0.0.0"
     service.STREAM_PYTHON = sys.executable
     service.device_exists = _device_exists

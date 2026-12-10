@@ -1,0 +1,4 @@
+- A webcam stream finds its camera again after the camera is unplugged or reset on its USB port, even under another `/dev/videoN`. Before, the stream had no frames until it was stopped and the camera replugged.
+- While a webcam stream's camera is away, `lager webcam NET snapshot` is refused instead of returning the last frame, and `lager webcam NET status` reports 0 fps and says the camera stopped delivering.
+- On a Mac Box, a webcam stream follows its camera by its AVFoundation ID, so it never opens the Mac's own camera in place of an unplugged one.
+- `lager webcam NET start` returns once the stream answers, so a snapshot sent right after it works. Before, a snapshot on a Mac Box could fail with "connection refused".
