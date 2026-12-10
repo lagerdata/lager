@@ -153,6 +153,7 @@ class TestARigolNetReachesOnlyWhatItsDriverHas:
 
         device = _driver(mock.create_autospec(RigolScope, instance=True))
         _run("rigol_ch2", action, params, device, role="scope-channel")
+        assert device.method_calls, "nothing reached the driver"
 
 
 class TestARigolMeasurement:

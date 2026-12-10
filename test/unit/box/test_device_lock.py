@@ -115,6 +115,14 @@ class DeviceLockManagerTests(unittest.TestCase):
         self.mgr.release_lock(self.address)
         # Releasing again is safe.
         self.mgr.release_lock(self.address)
+        # The release must drop the flock itself, not only forget the handle:
+        # a second manager (its own open file, so flock contends with ours)
+        # takes the lock at once instead of timing out.
+        other = DeviceLockManager(lock_subdir=self.subdir)
+        try:
+            self.assertTrue(other.acquire_lock(self.address, timeout=0.5))
+        finally:
+            other.release_lock(self.address)
 
     def test_lock_file_written_under_configured_subdir(self):
         self.mgr.acquire_lock(self.address)

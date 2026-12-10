@@ -553,8 +553,8 @@ class TestBlufiClientParseWifiScanList:
         """Truncated data should not crash."""
         data = bytes([5, 0xD0])  # length says 5 but only 0 ssid bytes follow
         client.parseWifiScanList(data)
-        # Should not crash; list may be empty or partial
-        assert isinstance(client.getSSIDList(), list)
+        # The entry whose SSID is cut short is dropped, not listed as "".
+        assert client.getSSIDList() == []
 
     def test_utf8_error(self, client):
         """Non-UTF-8 SSID bytes handled gracefully (not added to list)."""

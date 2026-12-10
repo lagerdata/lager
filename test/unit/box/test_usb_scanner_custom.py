@@ -4,8 +4,8 @@
 """Unit tests for custom-device surfacing in the box HTTP scanner.
 
 ``lager.http_handlers.usb_scanner.list_instruments`` (served by GET
-/instruments/list) mirrors ``cli/impl/query_instruments.py``: live
-custom-device assignments are surfaced as synthetic instrument records and
+/instruments/list) is the only scanner (the CLI-side copy was removed):
+live custom-device assignments are surfaced as synthetic instrument records and
 their generic UART cable records suppressed. Fully hermetic — the store path
 is redirected, and ``scan_usb`` / ``_by_handshake`` / ``serial_id.resolve_tty``
 are monkeypatched (no /sys, no hardware, no tty probing). ``conftest.py``
