@@ -403,3 +403,59 @@ def test_every_box_dispatcher_goes_through_the_base_constructor(path):
     assert classes
     for cls in classes:
         assert cls.__init__ is BaseDispatcher.__init__
+
+
+def test_live_handles_per_script_are_capped(agent, monkeypatch):
+    monkeypatch.setattr(net_rpc, "MAX_HANDLES", 3)
+    net = net_proxy.open_net("n", "hsm")
+    held = [net.session(), net.session()]
+    with pytest.raises(RuntimeError, match="already holds 3 objects"):
+        net.session()
+    with pytest.raises(RuntimeError, match="already holds 3 objects"):
+        net_proxy.open_net("m", "watt-meter")
+    assert len(net_rpc._objects) == 3
+    held.pop().close()
+    assert net.session().sign(b"ab") == b"ba"
+    assert agent.client.post(net_rpc.RELEASE_PATH).status_code == 200
+    assert net_proxy.open_net("m", "watt-meter").read()["power"] == 1.25
+
+
+def test_a_refused_open_never_builds_the_net(agent, monkeypatch):
+    monkeypatch.setattr(net_rpc, "MAX_HANDLES", 1)
+    held = net_proxy.open_net("a", "watt-meter")  # noqa: F841 - holds the slot
+    assert len(agent.made) == 1
+    with pytest.raises(RuntimeError, match="already holds 1 objects"):
+        net_proxy.open_net("b", "watt-meter")
+    # The driver, which would claim the instrument, was never made.
+    assert [d.name for d in agent.made] == ["a"]
+
+
+def test_a_refused_open_driver_never_builds_the_driver(agent, monkeypatch):
+    import sys
+    import types
+    fake_module = types.ModuleType("lager._fake_dispatcher")
+    fake_module.FakeDispatcher = FakeDispatcher
+    monkeypatch.setitem(sys.modules, "lager._fake_dispatcher", fake_module)
+    monkeypatch.setattr(net_rpc, "MAX_HANDLES", 1)
+    FakeDispatcher.made.clear()
+    held = net_proxy.open_net("a", "watt-meter")  # noqa: F841 - holds the slot
+    body = {"module": "lager._fake_dispatcher", "class": "FakeDispatcher",
+            "args": [{"address": "USB0::1"}, "w1", 0], "kwargs": {}}
+    got = agent.client.post(net_rpc.OPEN_DRIVER_PATH, json=body)
+    assert got.status_code == 500
+    assert "already holds 1 objects" in got.get_json()["error"]
+    assert FakeDispatcher.made == []
+
+
+def test_an_object_refused_at_the_cap_is_closed_only_when_owned(agent, monkeypatch):
+    monkeypatch.setattr(net_rpc, "MAX_HANDLES", 0)
+    built, result = FakeDriver("built"), FakeDriver("result")
+    # A net or driver the open route built is closed, releasing its claim.
+    with pytest.raises(RuntimeError, match="already holds 0 objects"):
+        net_rpc._register(built, owned=True)
+    assert built.closed
+    # A call result may belong to the net that returned it: left open.
+    with pytest.raises(RuntimeError, match="already holds 0 objects"):
+        net_rpc._register(result)
+    assert not result.closed
+    assert net_rpc._objects == {}

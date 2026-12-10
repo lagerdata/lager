@@ -32,9 +32,17 @@ def handle_uart_stream(request: Request) -> Response:
         Flask Response with streaming UART data or error
     """
     try:
-        data = request.json
+        from lager.http_handlers.request_body import json_object_body
+
+        data, error = json_object_body()
+        if error:
+            return jsonify({'error': error}), 400
         netname = data.get('netname')
-        overrides = data.get('overrides', {})
+        overrides = data.get('overrides')
+        if overrides is None:
+            overrides = {}
+        if not isinstance(overrides, dict):
+            return jsonify({'error': 'overrides must be a JSON object'}), 400
         interactive = data.get('interactive', False)
 
         if not netname:

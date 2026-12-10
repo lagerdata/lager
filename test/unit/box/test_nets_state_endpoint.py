@@ -28,6 +28,7 @@ before import so these run on any machine; the Flask route is then driven
 through its test client.
 """
 
+import json
 import os
 import sys
 import threading
@@ -386,6 +387,40 @@ class LabJackBatchProbeTests(unittest.TestCase):
             nets_handler._brief_labjack_batch(self.MIXED_BENCH, causes=causes, codes=codes)
         self.assertEqual(causes, {"gpio2": "gpio: LJM error 1224"})
         self.assertEqual(codes, {}, "only a not-found error is classed as absent")
+
+    def test_each_net_takes_its_own_per_net_cause(self):
+        """Two groups failing with different errors: each null net shows its
+        own group's error, not the first group's."""
+        resp = self._mock_post({"gpio1": "HIGH (1)", "gpio2": None,
+                                "adc1": None, "dac1": None})
+        resp.headers = {
+            "X-Lager-Device-Error": "adc: LJM error 2531",
+            "X-Lager-Device-Errors": json.dumps({
+                "adc1": "adc: LJM error 2531",
+                "dac1": "dac: LabJack T7 not found on USB",
+            }),
+        }
+        causes, codes = {}, {}
+        import requests as _req
+        with patch.object(_req, "post", return_value=resp):
+            nets_handler._brief_labjack_batch(self.MIXED_BENCH, causes=causes, codes=codes)
+        self.assertEqual(causes["adc1"], "adc: LJM error 2531")
+        self.assertEqual(causes["dac1"], "dac: LabJack T7 not found on USB")
+        # No per-net entry: falls back to the single header.
+        self.assertEqual(causes["gpio2"], "adc: LJM error 2531")
+        self.assertNotIn("gpio1", causes)
+        self.assertEqual(codes, {"dac1": nets_handler.CODE_ABSENT})
+
+    def test_a_malformed_per_net_header_falls_back_to_the_single_one(self):
+        resp = self._mock_post({"gpio1": None, "gpio2": None,
+                                "adc1": None, "dac1": None})
+        resp.headers = {"X-Lager-Device-Error": "gpio: LJM error 1224",
+                        "X-Lager-Device-Errors": "not json"}
+        causes = {}
+        import requests as _req
+        with patch.object(_req, "post", return_value=resp):
+            nets_handler._brief_labjack_batch(self.MIXED_BENCH, causes=causes, codes={})
+        self.assertEqual(set(causes.values()), {"gpio: LJM error 1224"})
 
     # A real bench T7 address -- the serial field is genuinely empty on this
     # hardware. Every other case here uses address "ANY", which is precisely

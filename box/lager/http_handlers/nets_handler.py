@@ -448,15 +448,32 @@ def _brief_labjack_batch(recs, causes=None, codes=None, deadline=None):
                         codes[n] = CODE_BUSY
             states = resp.json()
             error = resp.headers.get("X-Lager-Device-Error")
-            if isinstance(error, str) and error and causes is not None:
+            if not (isinstance(error, str) and error):
+                error = None
+            # Per-net causes, sent when the null nets failed for different
+            # reasons (say the ADC group and the DAC group each raised its
+            # own error). A net with no entry falls back to the single header.
+            per_net = {}
+            raw = resp.headers.get("X-Lager-Device-Errors")
+            if isinstance(raw, str) and raw:
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    per_net = {k: v for k, v in parsed.items()
+                               if isinstance(k, str) and isinstance(v, str) and v}
+            if causes is not None and (error or per_net):
                 # The driver's own reason for the nets it could not read:
                 # without it a missing LJM library or an unplugged T7 showed
                 # only "no value from instrument".
-                absent = "not found on" in error
                 for n in names:
                     if states.get(n) is None and n not in causes:
-                        causes[n] = error
-                        if absent and codes is not None:
+                        cause = per_net.get(n, error)
+                        if not cause:
+                            continue
+                        causes[n] = cause
+                        if "not found on" in cause and codes is not None:
                             codes[n] = CODE_ABSENT
             return states
     except _req.Timeout as e:
@@ -1692,8 +1709,14 @@ def register_nets_routes(app: Flask) -> None:
         data = request.get_json(force=True, silent=True)
         if not data:
             return jsonify({'error': 'Invalid JSON body'}), 400
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Body must be a JSON object'}), 400
         if not data.get('name') or not data.get('role') or not data.get('instrument'):
             return jsonify({'error': 'name, role, and instrument are required'}), 400
+        # A non-string name is stored as-is, and a list there is unhashable:
+        # every later saved-net lookup would raise building the name index.
+        if not all(isinstance(data[k], str) for k in ('name', 'role', 'instrument')):
+            return jsonify({'error': 'name, role, and instrument must be strings'}), 400
 
         error = _ud_pin_span_error(data) or _ftdi_gpio_acbus_error(data)
         if error:
@@ -1801,7 +1824,11 @@ def register_nets_routes(app: Flask) -> None:
         ``plan`` only reads. ``apply`` drives the declared pins and writes
         flash on any LabJack whose stored config differs.
         """
-        payload = request.get_json(force=True, silent=True) or {}
+        payload = request.get_json(force=True, silent=True)
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict):
+            return jsonify({'error': 'Body must be a JSON object'}), 400
         mode = payload.get('mode', 'plan')
         if mode not in ('plan', 'apply'):
             return jsonify({'error': "mode must be 'plan' or 'apply'"}), 400
