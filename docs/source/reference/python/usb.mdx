@@ -179,8 +179,7 @@ Never check for a device's absence to decide whether a port is off — use
 
 ### `recover()`
 
-Restore power after an interrupted operation left a port unpowered. On hubs where
-lager can identify the whole physical device, this re-powers every port on it.
+Restore power after an interrupted operation left a port unpowered. On a Plugable dock, this re-powers every user port of the dock. On an Acroname or YKUSH hub, it re-enables only this net's own port.
 
 ```python
 from lager import Net, NetType

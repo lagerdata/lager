@@ -150,7 +150,7 @@ if usb.cycle(off_time=2):
 
 ### `recover()`
 
-在操作被中断而使端口停留在断电状态之后，恢复其供电。在 lager 能识别整台物理设备的集线器上，这会给它上面的每一个端口重新供电。
+在操作被中断而使端口停留在断电状态之后，恢复其供电。在 Plugable 扩展坞上，这会给扩展坞的每一个用户端口重新供电。在 Acroname 或 YKUSH 集线器上，它只重新启用该 Net 自己的端口。
 
 ```python
 from lager import Net, NetType

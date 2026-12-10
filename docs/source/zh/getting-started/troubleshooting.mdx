@@ -147,7 +147,7 @@ description: Lager 常见问题的解决方法
 
 **解决方法：**
 1. 查看当前状态：`lager supply <NET> state --box <box>`。
-2. 清除故障：`lager supply <NET> clear-ovp` 或 `lager supply <NET> clear-ocp`。
+2. 清除故障：`lager supply <NET> clear-ovp --box <box>` 或 `lager supply <NET> clear-ocp --box <box>`。
 3. 如果保护阈值设得过紧，请调整它们；否则请查明输出为什么超过了限值。
 4. 重新打开输出：`lager supply <NET> enable --box <box>`。
 

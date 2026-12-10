@@ -213,7 +213,9 @@ Data arguments accept multiple hex formats:
 
 All values must be within byte range (`0x00`-`0xFF`).
 
-If `write` gets neither `DATA` nor `--data-file`, it prints `No data provided. Provide DATA argument or --data-file.` and exits with code 1.
+If `write` gets neither `DATA` nor `--data-file`, it prints `No data provided. Provide DATA argument or --data-file.` and exits with code 2. If the data is empty, for example an empty file, it prints `No data to write: DATA or --data-file is empty.` and exits with code 2.
+
+`transfer` takes the data to write either as `--data` or as `--data-file`, not both. Giving both is a usage error that exits with code 2.
 
 ---
 

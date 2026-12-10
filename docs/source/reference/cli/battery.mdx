@@ -226,7 +226,8 @@ The CLI checks each value before it contacts the box. A value that fails prints 
 |---------|-----------------|
 | `soc` | 0 to 100 |
 | `voc`, `batt-full`, `batt-empty` | 0 or more |
-| `capacity`, `ovp`, `ocp` | More than 0 |
+| `capacity`, `ovp` | More than 0 |
+| `ocp` | More than 0 at the CLI. The box then accepts 0.001 to 6.1 and rejects a value outside it |
 | `current-limit` | 0.001 to 6.0 |
 
 A value that is not a number also exits with code 1. A `mode` value other than `static` or `dynamic` exits with code 2.
@@ -250,6 +251,9 @@ lager battery NETNAME model [PARTNUMBER] [OPTIONS]
 - `18650` - Standard lithium-ion cell
 - `nimh` - Nickel-metal hydride
 - `lead-acid` - Lead acid battery
+- `nicd` - Nickel-cadmium
+- A slot number from 1 to 9
+- A firmware built-in model: `LI_ION4_2`, `NIMH1_2`, `NICD1_2`, `LEAD_ACID12` or `NIMH12`
 - Custom part numbers from your battery library
 
 ### `models`
@@ -347,17 +351,10 @@ lager battery NETNAME state [OPTIONS]
 
 **Example Output:**
 ```
-Battery State:
-  Mode: static
-  SOC: 80%
-  VOC: 3.7V
-  Voltage Range: 3.0V - 4.2V
-  Capacity: 2.5Ah
-  Current Limit: 1.5A
-  OVP: 4.5V
-  OCP: 2.0A
-  Output: Enabled
+Channel 1: ON, Mode: Static, Model: slot 1, SOC: 80.0%, Voltage: 3.7V, Current: 0.0A
 ```
+
+The line shows `n/a` for a reading the instrument did not return. `Mode` is `Static`, `Dynamic` or `OFF`. For every limit and the protection trip status, use `--json`: its `state` object holds `ocp_limit`, `ovp_limit`, `current_limit`, `capacity`, `volt_full`, `volt_empty`, `ocp_tripped` and `ovp_tripped`.
 
 ### `enable`
 

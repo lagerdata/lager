@@ -43,7 +43,7 @@ configuration, so scripts never hard-code them.
 | `configure_wireless(interface, **kwargs)` | Configure a wireless interface |
 | `set_wireless_ssid(interface, ssid)` | Change an interface's SSID |
 | `enable_interface(interface)` / `disable_interface(interface)` | Enable or disable a wireless interface |
-| `wait_for_wireless_ready(interface, timeout=30)` | Poll until an interface is enabled and running |
+| `wait_for_wireless_ready(interface, timeout=30)` | Poll until an interface is no longer disabled; raises `TimeoutError` on timeout |
 
 ## Security profiles
 
@@ -92,10 +92,15 @@ router.reset_to_defaults()
 ```
 
 `reset_to_defaults(baseline_ssid=None, baseline_pass=None, wireless_interfaces=None)`
-restores the router to a known baseline. As a rule of thumb, anything this API adds
-is tagged as test state. The `remove_*` and `clear_*` methods above remove only
-those tagged entries. A cleanup therefore cannot delete a rule that was already on
-the router before the test ran.
+restores the router to a known baseline. This API tags the firewall rules, bandwidth
+queues and access list entries that it adds as test state. `remove_firewall_rules()`,
+`remove_bandwidth_limits()` and `clear_access_list()` remove only those tagged entries.
+Security profiles are not tagged. `reset_to_defaults()` also deletes every security
+profile except `default`, enables all DHCP servers with a 10 minute lease time, and
+enables the wireless interfaces. It can therefore remove a profile that was on the
+router before the test ran. With both `baseline_ssid` and `baseline_pass`, it also
+creates a `baseline` WPA2 profile. It applies that profile and the SSID to each interface
+in `wireless_interfaces`, or to all wireless interfaces when that is `None`.
 
 ## Examples
 
@@ -151,5 +156,9 @@ router.wait_for_wireless_ready("wlan1")
   HTTP errors rather than as instrument errors.
 - `reboot()` drops the connection by design. Always follow it with
   `wait_for_ready()` before issuing further calls.
-- Cleanup methods only remove test-tagged state, so they are safe to call in a
-  `finally` block on a shared bench router.
+- `remove_firewall_rules()`, `remove_bandwidth_limits()` and `clear_access_list()`
+  only remove test-tagged state, so they are safe to call in a `finally` block on a
+  shared bench router. `reset_to_defaults()` is not: it deletes untagged security
+  profiles.
+- `wait_for_ready()` and `wait_for_wireless_ready()` raise `TimeoutError` when the
+  timeout expires.
