@@ -491,10 +491,12 @@ def main(argv: list[str] | None = None) -> int:
             if m and m.group(1) in bad:
                 lines[i] = (line[:m.start(3)] + render_cell(actual[m.group(1)])
                             + line[m.end(3):])
+            # The same TOTAL_ROW pattern that read the total: a narrower
+            # rewrite pattern missed a padded row and left the stale total.
+            t = TOTAL_ROW.match(line.rstrip('\n'))
+            if t and not total_ok:
+                lines[i] = line[:t.start(1)] + str(actual_total) + line[t.end(1):]
         new = ''.join(lines)
-        if not total_ok:
-            new = re.sub(r'\*\*Total gated\*\* \| \*\*\d+\*\*',
-                         f'**Total gated** | **{actual_total}**', new)
         COVERAGE_MD.write_text(new)
         print('\nRewrote the counts. Review the diff before committing.')
         if missing_rows:

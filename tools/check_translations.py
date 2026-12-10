@@ -189,8 +189,10 @@ def relink(lang: str) -> int:
             target_file = SOURCE / lang / f'{target}.mdx'
             if not target_file.exists():
                 continue
+            # Level 1 too, as HEADING below: a `# heading` has a slug a link
+            # can point at, and leaving it out reported correct links.
             slugs = {re.sub(r'[^a-z0-9]+', '-', h.lower()).strip('-')
-                     for h in re.findall(r'^#{2,6}\s+(.+?)\s*$',
+                     for h in re.findall(r'^#{1,6}\s+(.+?)\s*$',
                                          target_file.read_text(), re.M)}
             if frag not in slugs:
                 anchors.append(f'{path.relative_to(DOCS)} -> {target}#{frag}')
@@ -222,7 +224,9 @@ def relink(lang: str) -> int:
 # indented to the item's content ("1.  " puts it at four spaces), and a page's
 # numbered steps carry their code blocks that way.
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
-HEADING = re.compile(r'^#{2,6}\s+\S')
+# Level 1 too: some pages (supported-instruments.mdx) open their main sections
+# with `# heading`, and dropping one of those drops a whole section.
+HEADING = re.compile(r'^#{1,6}\s+\S')
 BULLET = re.compile(r'^\s*[-*+]\s+\S')
 NUMBERED = re.compile(r'^\s*\d{1,9}[.)]\s+\S')
 TABLE_ROW = re.compile(r'^\s*\|')

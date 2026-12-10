@@ -226,3 +226,15 @@ def test_preview_writes_nothing(repo, capsys):
     assert '### Fixed\n\n- Fix.' in capsys.readouterr().out
     assert repo.changelog.read_text() == before
     assert (repo.dir / 'x.fixed.md').exists()
+
+
+def test_preview_reports_a_misnamed_fragment_instead_of_crashing(repo, capsys):
+    # --preview used to hand every file to render_section, whose assert on the
+    # name raised AssertionError after cmd_check had already reported it.
+    repo('x.fixed.md', '- Fix.\n')
+    repo('Bad-Name.md', '- Misnamed.\n')
+    assert tool.main(['--preview']) == 1
+    captured = capsys.readouterr()
+    assert 'Bad-Name.md: name must be' in captured.err
+    assert '### Fixed\n\n- Fix.' in captured.out
+    assert 'Misnamed' not in captured.out

@@ -350,6 +350,19 @@ class TestModes:
         # The rewritten table now passes the check it was rewritten for.
         assert checker.main(['--counts']) == 0
 
+    def test_counts_fix_rewrites_a_padded_total_row(self, fake_repo, monkeypatch):
+        # A column-aligned table pads the total cell. The checker reads that
+        # row, so --fix must rewrite it too, not report success and leave the
+        # stale total for the next run to fail on.
+        md = fake_repo(['test_a.py'], ['test_a.py'], passed=3)
+        md.write_text(md.read_text().replace(
+            '| | **Total gated** | **3** |',
+            '|  | **Total gated**  |  **3** |'))
+        monkeypatch.setattr(checker, 'run_suite', lambda paths: counts(4))
+        assert checker.main(['--counts', '--fix']) == 0
+        assert '**4**' in md.read_text()
+        assert checker.main(['--counts']) == 0
+
 
 # --- .mintignore coverage (#530) -------------------------------------------
 #

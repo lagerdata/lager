@@ -54,6 +54,16 @@ def _names(node):
     return []
 
 
+def reraises(handler):
+    """True if a `raise` appears anywhere in the handler's body.
+
+    `except (Exit, Abort): pass` (or `return`) names the control flow but
+    still cancels it, so only a handler that can raise again lets it through.
+    """
+    module = ast.Module(body=handler.body, type_ignores=[])
+    return any(isinstance(n, ast.Raise) for n in ast.walk(module))
+
+
 def catches_control_flow(handler):
     return bool(CONTROL_FLOW & set(_names(handler.type))) if handler.type else False
 
@@ -113,7 +123,8 @@ def findings(roots):
                 broad = next((i for i, h in enumerate(node.handlers) if is_broad(h)), None)
                 if broad is None:
                     continue
-                reraised = {n for h in node.handlers[:broad] if h.type is not None
+                reraised = {n for h in node.handlers[:broad]
+                            if h.type is not None and reraises(h)
                             for n in _names(h.type)}
                 lines = sorted({ln for ln, k in _raises(node.body) if k not in reraised})
                 if lines:

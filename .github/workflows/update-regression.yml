@@ -309,11 +309,15 @@ jobs:
         # The preview must also be there and agree with the exit status: rc 0
         # with "Nothing to do.", rc 1 with "Run without --check to apply.".
         # rc 2 means --check could not tell, which is a failure.
+        #
+        # `|| true` on the two reads: this shell runs with -e and pipefail, so
+        # a hello that fails or prints no Version: line used to end the step
+        # on the assignment itself, before the comparison below could say why.
         run: |
-          before=$(lager hello --box "$LAGER_BOX" | grep '^Version:')
+          before=$(lager hello --box "$LAGER_BOX" | grep '^Version:' || true)
           rc=0; out=$(lager update --check --box "$LAGER_BOX" --version "${{ github.sha }}" 2>&1) || rc=$?
           echo "$out"
-          after=$(lager hello --box "$LAGER_BOX" | grep '^Version:')
+          after=$(lager hello --box "$LAGER_BOX" | grep '^Version:' || true)
           echo "before: $before"
           echo "after:  $after"
           if [ -z "$before" ] || [ "$before" != "$after" ]; then

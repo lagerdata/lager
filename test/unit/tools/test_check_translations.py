@@ -1,7 +1,7 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the --reflow, --completeness and --record modes of tools/check_translations.py."""
+"""Unit tests for the --reflow, --relink, --completeness and --record modes of tools/check_translations.py."""
 
 import importlib.util
 from pathlib import Path
@@ -126,3 +126,42 @@ def test_record_stamps_an_english_page_that_has_a_translation(tmp_path, monkeypa
     (tmp_path / "zh" / "page.mdx").write_text("# 页面\n")
     assert _run_record(mod, monkeypatch, tmp_path, english) == 0
     assert "page.mdx" in mod.load_manifest()["zh"]
+
+
+# A top-level `# heading` is a block of its own, the same as `## heading`.
+# Pages such as supported-instruments.mdx use them for their main sections.
+def test_reflow_does_not_join_a_paragraph_onto_a_top_level_heading(tmp_path, monkeypatch):
+    mod = _load(tmp_path, monkeypatch)
+    page = tmp_path / "zh" / "page.mdx"
+    page.write_text("# 联系方式\n请与我们联系。\n")
+    assert mod.soft_breaks(page) == []
+    assert mod.reflow("zh") == 0
+    assert page.read_text() == "# 联系方式\n请与我们联系。\n"
+
+
+def test_completeness_reports_a_dropped_top_level_heading(tmp_path, monkeypatch):
+    mod = _load(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "DOCS", tmp_path)
+    (tmp_path / "page.mdx").write_text(
+        "# Power\n\nSupplies.\n\n# Contact\n\nWrite to us.\n")
+    (tmp_path / "zh" / "page.mdx").write_text(
+        "# 电源\n\n电源。\n\n请与我们联系。\n")
+    failures = mod.completeness()
+    assert len(failures) == 1
+    assert "headings: en 2 vs zh 1" in failures[0]
+
+
+def test_relink_reads_a_top_level_heading_as_an_anchor_target(tmp_path, monkeypatch, capsys):
+    # --relink reports a link whose fragment no heading in the target page
+    # produces. A `# heading` has a slug too, so a link to it is not reported;
+    # a fragment that matches no heading still is.
+    mod = _load(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "DOCS", tmp_path)
+    (tmp_path / "guide.mdx").write_text("# usage\n\nText.\n")
+    (tmp_path / "zh" / "guide.mdx").write_text("# usage\n\n文本。\n")
+    (tmp_path / "zh" / "page.mdx").write_text(
+        "[a](/source/zh/guide#usage) [b](/source/zh/guide#missing)\n")
+    assert mod.relink("zh") == 0
+    out = capsys.readouterr().out
+    assert "guide#missing" in out
+    assert "guide#usage" not in out, out
