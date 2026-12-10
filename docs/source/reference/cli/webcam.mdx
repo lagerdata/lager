@@ -194,23 +194,29 @@ The video shows what the stream shows, with its zoom and pan. The command
 returns when the recording is over. The video comes back over the box's
 command endpoint, as a snapshot does. On success the command prints the size
 of the file and of the video:
-`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps)`.
+`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps, 77 camera frames)`.
 
 | Option | Description |
 |--------|-------------|
 | `--duration SECONDS` | How long to record, 0.5 to 60 seconds. The default is 5 |
 | `--out FILE` | Where to write the video (default `<NET>-<timestamp>.mp4`) |
 | `--fps N` | Frames per second, 1 to 60. The default is the frame rate of the stream's mode, and 30 at most |
-| `--max-size PIXELS` | The longer side of the video in pixels. The default is 1280. A larger picture is scaled down |
+| `--max-size PIXELS` | The longer side of the video in pixels. The default is 640. A larger picture is scaled down |
 
-The stream must already be running. A stream makes one recording at a time. A
+The stream must already be running, and its camera must deliver frames. If no
+new frame arrives in 5 seconds, the error ends in
+`streamer answered 503 (No frame available)`. A stream makes one recording at a time. A
 second `record` on the same stream exits `1`, and the error ends in
 `streamer answered 409 (A recording of this stream is already running.)`.
+A recording runs to its end on the box, also when you stop the command that
+started it.
 
 The video is MPEG-4 Part 2 in an MP4 file. It keeps the time of the scene: one
 frame goes into the video every 1/fps seconds. If the camera delivers fewer
 frames than that, a frame goes in more than once. A camera in low light often
-delivers fewer frames than its mode says.
+delivers fewer frames than its mode says. The output gives the number of
+camera frames in the video. If the camera delivers no new frame for more than
+2 seconds of the recording, the command prints a warning.
 
 The video shows each change to the view that occurs during the recording. Its
 frame size does not change. After a quarter turn, the picture is scaled to fit
@@ -218,7 +224,9 @@ in the frame, with black bars at its sides. During a `snapshot --full-res`, the
 video shows a still picture for 2 to 4 seconds.
 
 The size of the file depends on the size of the frame and on the scene. A
-640x480 video of a bench where little moves is about 0.3 MB for each second.
+640x480 video of a bench where little moves is 0.3 to 0.5 MB for each second.
+A 1280x960 video is four times that. The video cannot be compressed more: the
+box has no control of the bit rate.
 The recording stops when the file is 64 MB. The command then saves the shorter
 video, prints a warning and exits `0`:
 
@@ -226,8 +234,9 @@ video, prints a warning and exits `0`:
 The recording stopped after 5.667 s of 12 s: the video reached the size limit. Record with a lower --fps or --max-size.
 ```
 
-A box that cannot encode the frames in time makes a video that plays too fast.
-The command prints a warning when that occurs.
+A recording does not take longer than the video plays. If the box cannot
+encode every frame in that time, the video has fewer frames and plays too
+fast. The command prints a warning when that occurs.
 
 With `LAGER_OUTPUT=json` the output has the `path` and the size in `bytes` of
 the file, and a `video` object:
@@ -236,9 +245,10 @@ the file, and a `video` object:
 |-------|-------------|
 | `width`, `height` | Size of the video frame in pixels |
 | `fps` | Frames per second |
-| `frames`, `duration_s` | The number of frames in the video, and how long the video plays in seconds |
-| `elapsed_s` | How long the recording took in seconds. A value much larger than `duration_s` means that the video plays too fast |
-| `truncated` | `true` when the recording stopped at the size limit |
+| `frames`, `duration_s` | The number of frames in the video, and how long the video plays in seconds. The video holds whole frames, so it can play for one frame time more than `--duration` |
+| `camera_frames` | How many different frames from the camera the video holds |
+| `stalled_s` | The longest time in seconds with no new frame from the camera |
+| `truncated` | `null`, or the reason that the video is shorter than `--duration`. `size`: the file reached the size limit. `slow`: the box did not encode every frame in time |
 | `codec` | `mp4v`, which is MPEG-4 Part 2 |
 
 ### `view`

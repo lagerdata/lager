@@ -918,9 +918,6 @@ def _webcam_box_ip(params):
 # and reopens the camera twice, and the streamer itself gives that 20 s.
 _WEBCAM_HTTP_TIMEOUT = 8
 _WEBCAM_STILL_TIMEOUT = 30
-# Added to a recording's length: the camera's first frame can take 5 s, and
-# the video has to be read back and sent.
-_WEBCAM_RECORD_MARGIN = 15
 
 
 def _webcam_stream_base(webcam_svc, netname, box_ip):
@@ -1140,9 +1137,9 @@ def _webcam(netname, role, action, params):
         url = "%s/record/%s?%s" % (
             _webcam_stream_base(webcam_svc, netname, box_ip), netname, urlencode(query))
         try:
-            resp = requests.get(url, timeout=float(query["duration"]) + _WEBCAM_RECORD_MARGIN)
+            resp = requests.get(url, timeout=float(query["duration"]) + controls.RECORD_WAIT_S)
         except requests.RequestException as e:
-            raise DeviceError("Recording request failed: %s" % e)
+            raise DeviceError("Recording request failed: %s" % e) from e
         if resp.status_code == 404:
             raise _webcam_older_stream(netname, "recording")
         if resp.status_code != 200:
@@ -1156,8 +1153,8 @@ def _webcam(netname, role, action, params):
         except (TypeError, ValueError):
             video = None
         if not isinstance(video, dict):
-            video = None
-        return _ok("Recorded %s s" % (video or {}).get("duration_s", "?"), {
+            raise DeviceError("Recording failed: the streamer did not describe the video")
+        return _ok("Recorded %s s" % video.get("duration_s"), {
             "mp4_base64": base64.b64encode(resp.content).decode(),
             "bytes": len(resp.content),
             "video": video,

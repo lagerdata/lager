@@ -1237,8 +1237,8 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
         self.assertIn("would not deliver a still at 3264x2448", r.get_json()["error"])
 
-    _VIDEO = {"width": 640, "height": 480, "fps": 30.0, "frames": 60, "duration_s": 2.0,
-              "elapsed_s": 1.97, "truncated": False, "codec": "mp4v"}
+    _VIDEO = {"width": 640, "height": 480, "fps": 30.0, "frames": 60, "camera_frames": 15,
+              "stalled_s": 0.13, "duration_s": 2.0, "truncated": None, "codec": "mp4v"}
 
     def test_webcam_record_returns_the_video_inline(self):
         resp = MagicMock(status_code=200, content=b"an-mp4",
@@ -1294,6 +1294,24 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
         self.assertIn("start it first", r.get_json()["error"])
         get.assert_not_called()
+
+    def test_webcam_record_with_no_description_of_the_video_is_device_error(self):
+        resp = MagicMock(status_code=200, content=b"an-mp4", headers={})
+        with patch('requests.get', return_value=resp):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "record", "params": {"duration": 1}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("did not describe the video", r.get_json()["error"])
+
+    def test_webcam_record_with_a_stream_that_does_not_answer_is_device_error(self):
+        import requests
+        with patch('requests.get', side_effect=requests.ConnectionError("refused")):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "record", "params": {"duration": 1}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("Recording request failed: refused", r.get_json()["error"])
 
     def test_webcam_record_failure_carries_the_streamers_reason(self):
         for status, body, code, says in (

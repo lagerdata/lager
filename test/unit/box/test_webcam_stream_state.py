@@ -162,6 +162,9 @@ def test_generated_streamer_compiles_and_serves_snapshot(svc_mod, tmp_path):
         assert '/snapshot' in source
         assert 'image/jpeg' in source
         assert 'No frame available' in source
+        # Only the streamer that got the port removes the files named for it.
+        assert source.index('\nremove_stale_recordings()\n') > source.index(
+            '\nserver = ThreadedHTTPServer')
     finally:
         if os.path.exists(script_path):
             os.remove(script_path)
@@ -1275,13 +1278,63 @@ def test_a_recording_is_the_streams_frames_at_the_rate_asked_for(live_streamer, 
     _ns, base, _opened = live_streamer
     status, described, body = _video(base + '/record?duration=0.5&fps=20')
     assert status == 200
-    assert 0.3 < described.pop('elapsed_s') < 2
+    # The stand-in camera is faster than the video, unless this machine is busy.
+    assert 1 <= described.pop('camera_frames') <= 10
+    assert described.pop('stalled_s') >= 0
     assert described == {'width': 640, 'height': 480, 'fps': 20.0, 'frames': 10,
-                         'duration_s': 0.5, 'truncated': False, 'codec': 'mp4v'}
+                         'duration_s': 0.5, 'truncated': None, 'codec': 'mp4v'}
     assert json.loads(body) == {'codec': 'mp4v', 'fps': 20.0, 'size': [640, 480],
                                 'values': [50] * 10}
     assert video_files() == []          # the file OpenCV wrote is gone
     assert _get(base + '/record/cam1?duration=0.5&fps=10')[:2] == (200, 'video/mp4')
+
+
+def test_a_streamer_removes_the_files_an_earlier_one_on_its_port_left(
+        streamer, tmp_path, monkeypatch):
+    import tempfile
+    ns, _base = streamer
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    # What streamers stopped mid-recording left: one on this port, one on another.
+    mine, other = (tmp_path / f'webcam_record_{port}_k3x9.mp4' for port in (58087, 58088))
+    mine.write_bytes(b'part of a video')
+    other.write_bytes(b'part of a video')
+    ns['remove_stale_recordings']()
+    assert not mine.exists()
+    assert other.exists()               # that port's streamer may be recording now
+
+
+def test_a_recording_shows_the_view_of_the_stream(live_streamer, video_files):
+    _ns, base, _opened = live_streamer
+    _post(base + '/api/view/set', {'zoom': 4})
+    _status, _described, body = _video(base + '/record?duration=0.5&fps=10')
+    # 4x is the frame cut and scaled back up: only that goes through resize.
+    assert set(json.loads(body)['values']) == {_Cv2.RESIZED}
+
+
+def test_a_recording_of_a_large_stream_is_640_pixels_unless_more_is_asked_for(
+        live_streamer, video_files):
+    import time
+    ns, base, _opened = live_streamer
+    ns['request_mode']({'width': 1600, 'height': 1200, 'fps': 30})
+    deadline = time.time() + 5
+    while ns['frame_width'] != 1600 and time.time() < deadline:
+        time.sleep(0.01)
+    _status, described, _body = _video(base + '/record?duration=0.5&fps=10')
+    assert (described['width'], described['height']) == (640, 480)
+    _status, described, _body = _video(base + '/record?duration=0.5&fps=10&max_size=1600')
+    assert (described['width'], described['height']) == (1600, 1200)
+
+
+def test_a_recording_does_not_start_from_the_frame_of_a_camera_that_stopped(
+        live_streamer, video_files, monkeypatch):
+    ns, base, _opened = live_streamer
+    monkeypatch.setattr(_LiveCam, 'read', lambda self: (False, None))
+    ns['wait_for_frame'].__defaults__ = (False, 0.3)
+    # The buffer still holds the last frame, and a snapshot sends it.
+    assert _still(base + '/snapshot')[0] == 200
+    status, _described, body = _video(base + '/record?duration=0.5')
+    assert (status, body) == (503, b'No frame available')
+    assert video_files() == []
 
 
 def test_a_recording_that_names_no_rate_is_at_the_stream_modes(live_streamer, video_files):
@@ -1353,5 +1406,5 @@ def test_a_video_opencv_cannot_write_is_a_503_that_says_why(live_streamer, video
             pass
     ns['cv2'].VideoWriter = Refused
     status, _described, body = _video(base + '/record?duration=0.5')
-    assert (status, body) == (503, b'OpenCV on this box cannot write MPEG-4 video.')
+    assert (status, body) == (503, b'OpenCV could not open an MPEG-4 video file to write.')
     assert video_files() == []
