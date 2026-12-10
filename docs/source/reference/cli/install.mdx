@@ -21,7 +21,8 @@ lager install [OPTIONS]
 | `--version TEXT` | string | this CLI's release tag | Box version to deploy: a release tag (e.g. `v0.15.0`), a git branch, or a full 40-character commit SHA |
 | `--skip-jlink` | flag | | Skip J-Link installation |
 | `--skip-picoscope` | flag | | Skip PicoScope 7 SDK installation |
-| `--skip-firewall` | flag | | Skip UFW firewall configuration |
+| `--skip-firewall` | flag | | Skip UFW firewall configuration. A usage error with `--firewall-allow` |
+| `--firewall-allow CIDR` | string, repeatable | | Box on a remote Mac only. Load a pf firewall anchor so that only the Mac itself, Docker Desktop's VM network and these networks reach the Box's ports. See [A Box on a remote Mac](#a-box-on-a-remote-mac). A usage error for a Linux Box: use `--corporate-vpn` there |
 | `--skip-verify` | flag | | Skip post-deployment verification |
 | `--corporate-vpn TEXT` | string | | Corporate VPN interface name for firewall rules (e.g., `tun0`) |
 | `--yes` | flag | | Skip confirmation prompts |
@@ -38,6 +39,20 @@ With neither, the command installs onto the machine it runs on:
 - On a Mac, it installs a Box on that Mac. `--fork` is not supported there. A `--version` that names a branch or commit runs it on the published image of the release it is based on.
 - On Linux, it connects over SSH to this machine's loopback address as the current user (or as `--user`), then runs the usual install. It prints `No --box or --ip: installing onto this machine, over SSH as <user>@127.0.0.1.` The machine needs an SSH server. If nothing answers on port 22, the command stops and names the install command for one.
 - On any other system, it stops with an error that says an install there is not yet supported.
+
+On a Mac, a Box saved at `127.0.0.1`, `localhost` or `::1` is the Box on that Mac only when a Box is installed there. With no such install, the address is a port forward to a Box elsewhere. `lager install`, `lager update`, `lager uninstall` and `lager ssh` then stop with an error, because SSH to that address reaches the Mac itself. Run them with the Box's real address. Commands that use only the Box's HTTP ports, such as `lager hello`, still work through the forward.
+
+## A Box on a remote Mac
+
+`lager install --ip <mac>` publishes the Box's ports (9000, 8301, 8100, 8765 and 8085) on every interface of that Mac. By default it sets up no firewall, and it warns that any machine on that Mac's network can reach the Box.
+
+To limit those ports, give `--firewall-allow` once for each network that can reach the Box. Use CIDR form, IPv4 or IPv6. For example, give your office LAN (`192.168.1.0/24`), or a Tailscale tailnet (`100.64.0.0/10`). An address that is not CIDR is a usage error.
+
+The install then loads the pf anchor `com.apple/250.LagerBox` from `/etc/pf.anchors/com.lagerdata.box` and enables pf. The anchor also lets in the Mac itself and Docker Desktop's VM network (`192.168.65.0/24`). A launchd job (`com.lagerdata.box.pf`) loads it again at every boot.
+
+- Include the network of every machine that runs `lager` against this Box. A machine outside the listed networks cannot reach the Box.
+- The container reaches the host agent from `192.168.65.0/24`. If Docker Desktop uses a different VM subnet, the anchor blocks that traffic.
+- `lager update` keeps the anchor that the Mac has and adds none. `lager update --firewall-allow` replaces it. `lager uninstall` removes it.
 
 ## The Box Image
 
@@ -193,6 +208,9 @@ lager install --ip 192.168.1.100 --user pi --version staging
 
 # Install with corporate VPN firewall support
 lager install --ip 192.168.1.100 --corporate-vpn tun0
+
+# Install on a remote Mac, Box ports limited to the office LAN and a Tailscale tailnet
+lager install --ip 192.168.1.50 --user me --firewall-allow 192.168.1.0/24 --firewall-allow 100.64.0.0/10
 
 # Skip optional components
 lager install --ip 192.168.1.100 --skip-jlink --skip-picoscope --skip-firewall

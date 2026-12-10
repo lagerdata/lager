@@ -443,3 +443,25 @@ class PortForwardType(click.ParamType):
 
     def __repr__(self):
         return 'PORT FORWARD'
+
+
+class NetworkParamType(click.ParamType):
+    """
+        An IPv4 or IPv6 network in CIDR form (a bare address is a /32 or
+        /128), normalised to its network address: ``10.1.2.3/16`` becomes
+        ``10.1.0.0/16``. Anything else is a usage error.
+    """
+    name = 'CIDR'
+
+    def convert(self, value, param, ctx):
+        import ipaddress
+        if not isinstance(value, str) or not value or value != value.strip():
+            self.fail(f'{value!r} is not an IP address or network in CIDR form.', param, ctx)
+        try:
+            return str(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            self.fail(f'{value!r} is not an IP address or network in CIDR form '
+                      '(for example 192.168.1.0/24 or fd00::/8).', param, ctx)
+
+    def __repr__(self):
+        return 'CIDR'

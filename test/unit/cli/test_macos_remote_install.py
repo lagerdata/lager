@@ -179,6 +179,7 @@ def test_the_runner_reuses_the_recorded_skips_only_on_an_update(runner, extra, s
 def test_a_remote_update_asks_the_mac_to_reuse_its_skips(lager_home):
     sent = []
     with mock.patch.object(_remote_macos, "ship_installer"), \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
             mock.patch.object(macos_box, "running_from_checkout", return_value=None), \
             mock.patch.object(_remote_macos, "run_remote",
                               side_effect=lambda h, i, a: sent.append(a) or
@@ -345,6 +346,7 @@ def test_a_remote_install_with_no_terminal_stops_before_copying_anything(lager_h
                                                                         monkeypatch):
     monkeypatch.setattr(_remote_macos, "mac_sudo_needs_a_terminal", lambda *a, **k: True)
     with mock.patch.object(_remote_macos, "ship_installer") as shipped, \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
             mock.patch.object(_remote_macos, "run_remote") as ran:
         with pytest.raises(LagerError) as caught:
             _remote_macos.install_remote_macos(
@@ -382,6 +384,7 @@ def test_the_copy_is_pruned_only_after_the_install_succeeded(lager_home):
     args = dict(ssh_host="me@h", ip="10.0.0.6", user="me", box="mac",
                 identity_args=[], version="v9.9.9", yes=True)
     with mock.patch.object(_remote_macos, "ship_installer"), \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
             mock.patch.object(_remote_macos, "ship_source", return_value="shipped-9"), \
             mock.patch.object(_remote_macos, "prune_shipped") as prune, \
             mock.patch.object(_remote_macos, "run_remote",
@@ -390,6 +393,7 @@ def test_the_copy_is_pruned_only_after_the_install_succeeded(lager_home):
             _remote_macos.install_remote_macos(mock.Mock(params={}), **args)
     prune.assert_not_called()
     with mock.patch.object(_remote_macos, "ship_installer"), \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
             mock.patch.object(_remote_macos, "ship_source", return_value="shipped-9"), \
             mock.patch.object(_remote_macos, "prune_shipped") as prune, \
             mock.patch.object(_remote_macos, "run_remote",
@@ -435,6 +439,7 @@ def test_no_python_and_no_outcome_are_explained():
 def _install_remote(lager_home, args, outcome):
     ctx = mock.Mock(params={})
     with mock.patch.object(_remote_macos, "ship_installer") as installer, \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
             mock.patch.object(_remote_macos, "ship_source", return_value="shipped-1") as source, \
             mock.patch.object(_remote_macos, "prune_shipped"), \
             mock.patch.object(_remote_macos, "run_remote", return_value=outcome) as ran:
@@ -534,16 +539,20 @@ def test_uninstall_and_update_go_by_the_saved_record_alone(lager_home):
     box_storage.add_box("linux", "10.0.0.5", user="lagerdata", version="1.0.0")
     with mock.patch.object(_remote_macos, "_connect", return_value=("me@10.0.0.6", [])), \
             mock.patch.object(_remote_macos, "ship_installer"), \
+            mock.patch.object(_remote_macos, "apply_mac_firewall"), \
+            mock.patch.object(_remote_macos, "remove_mac_firewall") as unfirewalled, \
             mock.patch.object(_remote_macos, "run_remote", return_value={"ok": True}) as ran, \
             mock.patch("subprocess.run") as ssh:
         dry = CliRunner().invoke(uninstall_module.uninstall,
                                  ["--box", "mac", "--dry-run"], obj={})
         assert dry.exit_code == 0 and "nothing was changed" in dry.output
         ran.assert_not_called()
+        unfirewalled.assert_not_called()
         result = CliRunner().invoke(uninstall_module.uninstall,
                                     ["--box", "mac", "--yes", "--purge-config"], obj={})
         assert result.exit_code == 0, result.output
         assert ran.call_args.args[2] == "uninstall --purge-config"
+        unfirewalled.assert_called_once_with("me@10.0.0.6", [])
         ssh.assert_not_called()
     assert list(_saved(lager_home)) == ["linux"]
 
@@ -567,12 +576,14 @@ def test_update_of_a_remote_mac_is_the_install_again(lager_home):
     import click
     ctx = mock.Mock()
     with mock.patch.object(_remote_macos, "_connect", return_value=("me@h", ["-i", "k"])), \
+            mock.patch.object(_remote_macos, "mac_firewall_installed", return_value=True), \
             mock.patch.object(_remote_macos, "install_remote_macos") as again:
         _remote_macos.update_remote_macos(ctx, ip="h", user="me", version="v2", yes=True)
     assert again.call_args.kwargs == dict(ssh_host="me@h", ip="h", user="me", box=None,
                                           identity_args=["-i", "k"], version="v2",
                                           yes=True, fork=None, update=True,
-                                          version_defaulted=False)
+                                          version_defaulted=False, firewall_allow=(),
+                                          keep_firewall=True, firewall_unknown=False)
     ctx.exit.side_effect = click.exceptions.Exit(2)
     with pytest.raises(click.exceptions.Exit):
         _remote_macos.update_remote_macos(ctx, ip="h", user="me", version=None,

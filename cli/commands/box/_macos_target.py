@@ -31,6 +31,16 @@ def _is_local(box_ip: str) -> bool:
     return is_local_target(box_ip)
 
 
+def forwarded_refusal(box_ip: str) -> str | None:
+    """Why SSH to ``box_ip`` is refused, or None when it is not.
+
+    A loopback address on a Mac with no Box installed on it is a port
+    forward to a Box elsewhere; SSH to it would reach this Mac instead.
+    """
+    from ..utility._local_install import forwarded_loopback, forwarded_loopback_message
+    return forwarded_loopback_message(box_ip) if forwarded_loopback(box_ip) else None
+
+
 def is_macos_box(box_ip: str) -> bool:
     """True for the Box on this Mac, or a saved Box installed as a Mac."""
     if _is_local(box_ip):
@@ -55,7 +65,12 @@ def run(box_ip: str, cmd: str, *, stdin: Optional[str] = None, timeout: int = 60
 
     None for every Box that is not a Mac, and for a remote Mac running a
     command that is fine there: the caller then uses SSH as it always has.
+    A loopback Box with no install on this Mac is refused (see
+    :func:`forwarded_refusal`).
     """
+    forwarded = forwarded_refusal(box_ip)
+    if forwarded is not None:
+        return REFUSED_STATUS, "", forwarded
     if not is_macos_box(box_ip):
         return None
     why = refusal(cmd)

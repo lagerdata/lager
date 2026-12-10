@@ -838,11 +838,105 @@ def test_install_reports_what_it_set_up_and_leaves_out_what_is_skipped(layout, t
 # ------------------------------------------------------------------ routing
 
 def test_loopback_is_local_only_on_a_mac():
+    def installed():
+        return True
     for address in ("127.0.0.1", "localhost", "::1"):
-        assert _local_install.is_local_target(address, platform="darwin")
-        assert not _local_install.is_local_target(address, platform="linux")
-        assert not _local_install.is_local_target(address, platform="win32")
-    assert not _local_install.is_local_target("192.168.1.5", platform="darwin")
+        assert _local_install.is_local_target(address, platform="darwin", recorded=installed)
+        assert not _local_install.is_local_target(address, platform="linux", recorded=installed)
+        assert not _local_install.is_local_target(address, platform="win32", recorded=installed)
+    assert not _local_install.is_local_target("192.168.1.5", platform="darwin",
+                                              recorded=installed)
+
+
+def test_loopback_without_a_local_install_record_is_not_local():
+    # An SSH local port forward answers on loopback for a Box on another
+    # machine: with no install on this Mac it must take the remote path.
+    for address in ("127.0.0.1", "localhost", "::1"):
+        assert not _local_install.is_local_target(address, platform="darwin",
+                                                  recorded=lambda: False)
+    with mock.patch.object(macos_box, "local_install_recorded", return_value=False):
+        assert not _local_install.is_local_target("127.0.0.1", platform="darwin")
+    with mock.patch.object(macos_box, "local_install_recorded", return_value=True):
+        assert _local_install.is_local_target("127.0.0.1", platform="darwin")
+
+
+def test_the_local_install_record_is_the_agent_endpoint_box_name_or_launchd_job(
+        tmp_path, monkeypatch):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    monkeypatch.setattr(macos_box, "ENDPOINT_FILE", str(etc / "host_agent.json"))
+    monkeypatch.setattr(macos_box, "BOX_NAME_FILE", str(etc / "box-name"))
+    layout = macos_box.Layout(home=tmp_path / "home")
+    assert not macos_box.local_install_recorded(layout)
+    (etc / "host_agent.json").write_text("{}")
+    assert macos_box.local_install_recorded(layout)
+    (etc / "host_agent.json").unlink()
+    (etc / "box-name").write_text("local\n")
+    assert macos_box.local_install_recorded(layout)
+    (etc / "box-name").unlink()
+    layout.plist.parent.mkdir(parents=True)
+    layout.plist.write_bytes(b"")
+    assert macos_box.local_install_recorded(layout)
+
+
+def test_a_loopback_address_with_no_local_install_is_a_forward_only_on_a_mac():
+    for address in ("127.0.0.1", "localhost", "::1"):
+        assert _local_install.forwarded_loopback(address, platform="darwin",
+                                                 recorded=lambda: False)
+        assert not _local_install.forwarded_loopback(address, platform="darwin",
+                                                     recorded=lambda: True)
+        # Off a Mac, loopback is this machine's own SSH server, as before.
+        assert not _local_install.forwarded_loopback(address, platform="linux",
+                                                     recorded=lambda: False)
+    assert not _local_install.forwarded_loopback("10.0.0.6", platform="darwin",
+                                                 recorded=lambda: False)
+
+
+def _forwarded_box(module_name, args, **patches):
+    """Run `lager <module_name> <args>` on a Mac with no local install, for a
+    Box saved at a loopback address. Nothing past the refusal may run."""
+    import importlib
+    module = importlib.import_module(f"cli.commands.utility.{module_name}")
+    with mock.patch.object(_local_install.sys, "platform", "darwin"), \
+            mock.patch.object(macos_box, "local_install_recorded", return_value=False), \
+            mock.patch.object(_local_install, "install_locally") as installed, \
+            mock.patch.object(_local_install, "uninstall_locally") as removed, \
+            mock.patch.object(_local_install, "update_locally") as updated, \
+            mock.patch("cli.commands.utility._remote_macos.remote_is_macos") as probed, \
+            mock.patch("subprocess.run") as ran, \
+            mock.patch("subprocess.call") as called:
+        result = CliRunner().invoke(getattr(module, module_name), args, obj={})
+    for never in (installed, removed, updated, probed, ran, called):
+        never.assert_not_called()
+    return result
+
+
+@pytest.mark.parametrize("command,args", [
+    ("install", ["--box", "forwarded", "--yes"]),
+    ("install", ["--ip", "127.0.0.1", "--yes"]),
+    ("install", ["--ip", "localhost", "--yes"]),
+    ("uninstall", ["--box", "forwarded", "--yes"]),
+    ("uninstall", ["--box", "forwarded", "--dry-run"]),
+    ("update", ["--box", "forwarded", "--yes"]),
+])
+def test_ssh_operations_on_a_forwarded_loopback_box_are_refused(lager_home, command, args):
+    # A port forward answers on loopback for a Box on another machine. The
+    # saved Box has no SSH port, so SSH to it would reach this Mac's own
+    # SSH server: the command stops and names the real address instead.
+    box_storage.add_box("forwarded", "127.0.0.1", version="1.0.0")
+    result = _forwarded_box(command, args)
+    assert result.exit_code == 1, result.output
+    assert f"`lager {command}` cannot reach the Box at" in result.output
+    assert "Manage that Box by its real address" in result.output
+    assert f"lager {command} --ip <address>" in result.output
+
+
+def test_update_check_on_a_forwarded_loopback_box_exits_2_not_1(lager_home):
+    # Under --check, exit 1 means "this Box needs an update".
+    box_storage.add_box("forwarded", "127.0.0.1", version="1.0.0")
+    result = _forwarded_box("update", ["--box", "forwarded", "--check"])
+    assert result.exit_code == 2, result.output
+    assert "cannot reach the Box at 127.0.0.1" in result.output
 
 
 def test_a_local_install_on_windows_says_not_yet_supported():
@@ -982,6 +1076,7 @@ def test_a_saved_loopback_box_goes_local_on_a_mac_for_install_and_uninstall(lage
     box_storage.add_box("mac", "127.0.0.1", version="1.0.0", python_port=8301)
     value = macos_box.Result(source=Path("/src"), image="img", box_version="2.0.0")
     with mock.patch.object(_local_install.sys, "platform", "darwin"), \
+            mock.patch.object(macos_box, "local_install_recorded", return_value=True), \
             mock.patch.object(macos_box, "install", return_value=value) as provision, \
             mock.patch.object(macos_box, "uninstall") as remove, \
             mock.patch.object(macos_box, "installed_pieces", return_value=["the container"]):
@@ -1034,6 +1129,31 @@ def test_linux_only_options_are_named_as_ignored_and_the_skips_are_passed(lager_
     assert "Ignoring" not in plain.output
     assert provision.call_args_list[0].kwargs["skip"] == ["jlink"]
     assert provision.call_args_list[1].kwargs["skip"] == []
+
+
+def test_firewall_allow_is_ignored_for_the_box_on_this_mac(lager_home):
+    # The Box on this Mac is published on loopback only; no pf anchor applies.
+    import importlib
+
+    from cli.commands.utility.install import install
+    update_module = importlib.import_module("cli.commands.utility.update")
+    value = macos_box.Result(source=Path("/src"), image="img", box_version="2.0.0")
+    with mock.patch.object(_local_install.sys, "platform", "darwin"), \
+            mock.patch.object(macos_box, "local_install_recorded", return_value=True), \
+            mock.patch.object(macos_box, "install", return_value=value), \
+            mock.patch.object(_local_install, "update_locally") as updated, \
+            mock.patch("cli.commands.utility._remote_macos.apply_mac_firewall") as applied:
+        installed = CliRunner().invoke(install, ["--yes", "--firewall-allow", "10.1.0.0/16"],
+                                       obj={})
+        update = CliRunner().invoke(update_module.update,
+                                    ["--box", "127.0.0.1", "--yes",
+                                     "--firewall-allow", "10.1.0.0/16"], obj={})
+    assert installed.exit_code == 0, installed.output
+    assert "Ignoring --firewall-allow" in installed.output
+    assert update.exit_code == 0, update.output
+    assert "Ignoring --firewall-allow" in update.output
+    updated.assert_called_once()
+    applied.assert_not_called()
 
 
 def test_the_password_is_mentioned_only_when_it_will_be_asked(lager_home, tmp_path):
