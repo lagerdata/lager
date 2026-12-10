@@ -22,6 +22,7 @@ from lager import Net, NetType
 | `is_active()` | Check if stream is currently active |
 | `snapshot(raw=False, ...)` | One JPEG frame from the running stream, or a part of it |
 | `frame(raw=True)` | One frame from the running stream, as a numpy array |
+| `record(duration=5.0, path=None, ...)` | Save a short video of the running stream as an MP4 file |
 | `view()` | The stream's zoom, pan and orientation |
 | `set_view(**changes)` | Change the zoom, pan and orientation in one step |
 | `controls()` | The camera's image controls, with their values and ranges |
@@ -250,6 +251,44 @@ Use `frame()` in a `lager python` script rather than opening the camera with
 `cv2.VideoCapture`. While a stream runs it holds the camera, and a second
 capture of the same device gets no frames.
 </Note>
+
+### `record(duration=5.0, path=None, *, fps=None, max_size=None)`
+
+Save a short video of the running stream as an MP4 file.
+
+```python
+from lager import Net, NetType
+
+webcam = Net.get('camera1', type=NetType.Webcam)
+webcam.start(box_ip='<BOX_IP>')
+path = webcam.record(10)        # returns after 10 seconds
+print(path, webcam.last_video['frames'])
+```
+
+The video shows what the stream shows, with its zoom and pan. The call returns
+when the recording is over. A stream makes one recording at a time.
+[`record`](/source/reference/cli/webcam#record) in the CLI reference tells you
+how the video keeps time, how large it is and when a recording stops early.
+
+**Parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | number | How long to record, 0.5 to 60 seconds |
+| `path` | `str` | The file to write. Without it, the file is `<net>.mp4` in the output folder of the run (`lager.output_dir()`), where `lager python --download` finds it |
+| `fps` | number | Frames per second, 1 to 60. The default is the frame rate of the stream's mode, and 30 at most |
+| `max_size` | `int` | The longer side of the video in pixels. The default is 1280. A larger picture is scaled down |
+
+**Returns:** `str` - the path of the file
+
+After each call, `last_video` describes the video. It has the fields of the
+CLI's [`video` object](/source/reference/cli/webcam#record): `width`, `height`,
+`fps`, `frames`, `duration_s`, `elapsed_s`, `truncated` and `codec`.
+
+**Raises:** `ValueError` for a duration, a rate or a size that cannot be used.
+`RuntimeError` if the stream is stopped, has no frame within 5 seconds, or
+makes a recording already. Also `RuntimeError` on a stream that an older box
+started: stop the stream and start it again
 
 ### `view()`
 
@@ -653,6 +692,7 @@ On an access-gated box, when the browser's session ends the page says
 | `/stream` | GET | Raw MJPEG video stream |
 | `/api/info` | GET | The stream's net, device, camera model, port, origin, fps, zoom, frame size, and seconds since the last frame (`frame_age`, `null` before the first) |
 | `/snapshot` | GET | One JPEG frame, as the viewer shows it. `?raw=1` for the frame as the camera delivered it, before rotation, flips and zoom. `region=x1,y1,x2,y2`, `max_size=N`, `grid=1`, `fresh=1` and `full_res=1` are the options of `snapshot()`. The `X-Lager-Frame` header describes the frame as JSON. Returns 503 if no frame arrives within 5 seconds, and 400 for an option that cannot be used |
+| `/record` | GET | A video of the stream as MPEG-4 in an MP4 file, with the options of `record()`: `duration=S` (required), `fps=N` and `max_size=N`. The answer comes when the recording is over. The `X-Lager-Video` header describes the video as JSON. Returns 409 while a recording runs, 503 if no frame arrives within 5 seconds, and 400 for an option that cannot be used |
 | `/api/view` | GET | The zoom, pan and orientation, as `view()` returns them |
 | `/api/view/set` | POST | Change the view in one step, with the fields of `set_view()`: `{"zoom": 4, "x": 0.59, "y": 0.41}`. Answers 400 with an `error` for a field or a value that cannot be applied |
 | `/api/zoom` | GET | Get current zoom level |

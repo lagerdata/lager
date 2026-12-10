@@ -379,6 +379,7 @@ import sys
 import json
 import os
 import queue
+import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -450,6 +451,8 @@ latest_jpeg = None
 # The newest frame as the camera delivered it, before rotation and zoom,
 # for /snapshot?raw=1. Encoded only when asked for.
 latest_raw = None
+# The same frame as the stream shows it, for /record.
+latest_frame = None
 frame_seq = 0
 # render_gen as it was when the newest frame was made, and the render_state()
 # its JPEG was made with.
@@ -907,6 +910,40 @@ def take_still(cap, mode, still_mode):
 class StillFailed(Exception):
     """No full-resolution still could be taken. The message says why."""
 
+# One recording at a time: each one encodes every frame it writes.
+record_lock = threading.Lock()
+
+def record(options):
+    """(mp4 bytes, description) of a recording of what the stream shows.
+
+    ``options`` is what controls.parse_record_query gives. (None, None) when
+    no frame came to record; RuntimeError or OSError, with the reason, when
+    the video could not be written. OpenCV writes a video only to a file, so
+    it goes to a temporary one that is read back and removed.
+    """
+    found = wait_for_frame()
+    if found is None:
+        return None, None
+    size = controls.video_size(found["width"], found["height"],
+                               options["max_size"] or controls.RECORD_MAX_SIZE)
+    fps = options["fps"] or controls.default_record_fps(get_mode()[0].get("fps"))
+
+    def newest_frame():
+        with frame_lock:
+            return latest_frame
+
+    handle, path = tempfile.mkstemp(prefix="webcam_record_", suffix=".mp4")
+    os.close(handle)
+    try:
+        described = controls.record_video(path, newest_frame, cv2, options["duration"], fps, size)
+        with open(path, "rb") as f:
+            return f.read(), described
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
 def full_res_still():
     """(frame, when it was read) for one frame in the camera's largest mode.
 
@@ -1023,7 +1060,7 @@ def start_capture():
     def loop():
         global latest_jpeg, latest_raw, frame_seq, frame_width, frame_height, last_frame_at
         global requested_mode, latest_gen, latest_state, raw_width, raw_height
-        global capture_started
+        global capture_started, latest_frame
         cap = None
         try:
             mode, _error = get_mode()
@@ -1076,6 +1113,7 @@ def start_capture():
                 with frame_condition:
                     latest_jpeg = jpeg.tobytes()
                     latest_raw = raw
+                    latest_frame = frame
                     latest_gen = gen
                     latest_state = state
                     frame_seq += 1
@@ -1450,6 +1488,42 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 try:
                     self.wfile.write(jpeg_bytes)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        elif path_only == "/record" or path_only.startswith("/record/"):
+            # A video of what the stream shows, for ?duration= seconds:
+            # MPEG-4 in an .mp4, one frame every 1/fps seconds (?fps=, the
+            # stream's rate when not given), no larger than ?max_size= pixels
+            # on its longer side. The answer comes when the recording is
+            # over. X-Lager-Video describes it as JSON.
+            try:
+                options = controls.parse_record_query(parse_qs(urlsplit(self.path).query))
+            except ValueError as err:
+                send_text(self, 400, str(err))
+                return
+            if not record_lock.acquire(blocking=False):
+                send_text(self, 409, "A recording of this stream is already running.")
+                return
+            try:
+                start_capture()
+                video, described = record(options)
+            except (RuntimeError, OSError) as err:
+                send_text(self, 503, str(err))
+                return
+            finally:
+                record_lock.release()
+            if video is None:
+                send_text(self, 503, "No frame available")
+            else:
+                self.send_response(200)
+                self.send_header("Content-type", "video/mp4")
+                self.send_header("Content-Length", str(len(video)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Lager-Video", json.dumps(described))
+                self.end_headers()
+                try:
+                    self.wfile.write(video)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 

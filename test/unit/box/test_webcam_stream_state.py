@@ -16,6 +16,8 @@ the `lager` package (and its hardware-only imports). Covered:
   - the generated server run in this process: the viewer page, the camera
     controls, ``/api/view`` and ``/api/view/set``, and the stills that
     ``/snapshot`` makes
+  - ``/record`` against the stand-in camera: the video's rate and size,
+    one recording at a time, and what is answered when none can be made
   - the capture thread run against a stand-in camera: a snapshot waits for
     a frame that shows the view as it is, a full-resolution still leaves
     the stream in its own mode, and a thread that ended is started again
@@ -791,16 +793,40 @@ def test_a_turn_keeps_the_same_part_of_the_scene_in_view(streamer):
 
 # ---------- stills ----------
 
-def _still(url):
+def _still(url, header='X-Lager-Frame'):
     """(status, X-Lager-Frame as a dict or None, body) of one /snapshot."""
     import urllib.error
     import urllib.request
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
-            header = resp.headers.get('X-Lager-Frame')
-            return resp.status, json.loads(header) if header else None, resp.read()
+            described = resp.headers.get(header)
+            return resp.status, json.loads(described) if described else None, resp.read()
     except urllib.error.HTTPError as err:
         return err.code, None, err.read()
+
+
+def _video(url):
+    """(status, X-Lager-Video as a dict or None, body) of one /record."""
+    return _still(url, header='X-Lager-Video')
+
+
+class _Video:
+    """A video writer whose file is JSON: the codec, the rate, the frame
+    size and the top-left value of each frame written."""
+
+    def __init__(self, path, fourcc, fps, size):
+        self.path = path
+        self.described = {'codec': fourcc, 'fps': fps, 'size': list(size), 'values': []}
+
+    def isOpened(self):
+        return True
+
+    def write(self, frame):
+        assert list(frame.shape[1::-1]) == self.described['size']
+        self.described['values'].append(int(frame[0, 0, 0]))
+
+    def release(self):
+        Path(self.path).write_text(json.dumps(self.described))
 
 
 class _Cv2:
@@ -838,6 +864,12 @@ class _Cv2:
 
     def putText(self, _img, text, *_rest):
         self.labels.append(text)
+
+    def VideoWriter_fourcc(self, *chars):
+        return ''.join(chars)
+
+    def VideoWriter(self, path, fourcc, fps, size):
+        return _Video(path, fourcc, fps, size)
 
 
 def _quadrants():
@@ -1227,3 +1259,99 @@ def test_a_full_resolution_still_the_camera_refuses_is_a_503_and_the_stream_goes
     assert status == 503
     assert body.decode() == 'The camera would not deliver a still at 1600x1200 at 15 fps.'
     assert _still(base + '/snapshot?fresh=1')[0] == 200
+
+
+# ---------- recordings ----------
+
+@pytest.fixture
+def video_files(tmp_path, monkeypatch):
+    """The folder the streamer's temporary video files are made in."""
+    import tempfile
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    return lambda: list(tmp_path.glob('webcam_record_*'))
+
+
+def test_a_recording_is_the_streams_frames_at_the_rate_asked_for(live_streamer, video_files):
+    _ns, base, _opened = live_streamer
+    status, described, body = _video(base + '/record?duration=0.5&fps=20')
+    assert status == 200
+    assert 0.3 < described.pop('elapsed_s') < 2
+    assert described == {'width': 640, 'height': 480, 'fps': 20.0, 'frames': 10,
+                         'duration_s': 0.5, 'truncated': False, 'codec': 'mp4v'}
+    assert json.loads(body) == {'codec': 'mp4v', 'fps': 20.0, 'size': [640, 480],
+                                'values': [50] * 10}
+    assert video_files() == []          # the file OpenCV wrote is gone
+    assert _get(base + '/record/cam1?duration=0.5&fps=10')[:2] == (200, 'video/mp4')
+
+
+def test_a_recording_that_names_no_rate_is_at_the_stream_modes(live_streamer, video_files):
+    _ns, base, _opened = live_streamer
+    _status, described, _body = _video(base + '/record?duration=0.5')
+    assert (described['fps'], described['frames']) == (30, 15)
+    assert (described['width'], described['height']) == (640, 480)
+
+
+def test_a_recording_is_scaled_down_to_max_size(live_streamer, video_files):
+    _ns, base, _opened = live_streamer
+    _status, described, body = _video(base + '/record?duration=0.5&fps=10&max_size=320')
+    assert (described['width'], described['height']) == (320, 240)
+    video = json.loads(body)
+    assert video['size'] == [320, 240] and set(video['values']) == {_Cv2.RESIZED}
+
+
+def test_one_recording_runs_at_a_time(live_streamer, video_files):
+    import threading
+    import time
+    ns, base, _opened = live_streamer
+    first = []
+    thread = threading.Thread(
+        target=lambda: first.append(_video(base + '/record?duration=1&fps=10')))
+    thread.start()
+    deadline = time.time() + 5
+    while not ns['record_lock'].locked() and time.time() < deadline:
+        time.sleep(0.01)
+    status, _described, body = _video(base + '/record?duration=0.5&fps=10')
+    assert status == 409 and body == b'A recording of this stream is already running.'
+    thread.join()
+    assert first[0][0] == 200 and len(json.loads(first[0][2])['values']) == 10
+    # Free again once the first is over.
+    assert _video(base + '/record?duration=0.5&fps=10')[0] == 200
+
+
+@pytest.mark.parametrize('query,says', [
+    ('', 'duration is required'),
+    ('duration=0.1', 'duration must be from 0.5 to 60 seconds'),
+    ('duration=5&fps=0', 'fps must be from 1 to 60'),
+    ('duration=5&max_size=8', 'max_size must be'),
+])
+def test_a_recording_that_cannot_be_made_is_a_400_that_says_why(streamer, query, says):
+    ns, base = streamer
+    status, _described, body = _video(base + '/record?' + query)
+    assert status == 400 and says in body.decode()
+    assert ns['capture_started'] is False       # the camera is not opened for it
+
+
+def test_a_recording_with_no_frame_to_record_is_a_503(streamer, video_files):
+    ns, base = streamer
+    _Cv2().install(ns)
+    ns['open_camera'] = lambda mode: None
+    ns['wait_for_frame'].__defaults__ = (False, 0.3)
+    for _ in range(2):          # the second is not refused as one already running
+        status, _described, body = _video(base + '/record?duration=0.5')
+        assert (status, body) == (503, b'No frame available')
+    assert video_files() == []
+
+
+def test_a_video_opencv_cannot_write_is_a_503_that_says_why(live_streamer, video_files):
+    ns, base, _opened = live_streamer
+
+    class Refused(_Video):
+        def isOpened(self):
+            return False
+
+        def release(self):
+            pass
+    ns['cv2'].VideoWriter = Refused
+    status, _described, body = _video(base + '/record?duration=0.5')
+    assert (status, body) == (503, b'OpenCV on this box cannot write MPEG-4 video.')
+    assert video_files() == []

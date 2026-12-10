@@ -30,6 +30,11 @@ WEBCAM_ROLE = "webcam"
 WEBCAM_TIMEOUT = 30
 # A full-resolution still reopens the camera twice; the box allows it 30 s.
 WEBCAM_STILL_TIMEOUT = 45
+# Added to a recording's length: the box allows itself 15 s more than that.
+WEBCAM_RECORD_MARGIN = 30
+# A recording that took this much longer than it plays was encoded too
+# slowly to keep the time of the scene.
+RECORD_LATE_S = 1.0
 
 
 # Positions on the picture, as fractions of it.
@@ -447,6 +452,7 @@ webcam.net_examples = [
     "lager webcam cam1 snapshot --grid --box <BOX>  (with coordinates to read off)",
     "lager webcam cam1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --box <BOX>",
     "lager webcam cam1 view --center 0.6,0.4 --zoom 4 --box <BOX>",
+    "lager webcam cam1 record --duration 10 --out clip.mp4 --box <BOX>",
     "lager webcam cam1 stop --box <BOX>",
     "lager webcam url --box <BOX>           (URLs of active streams)",
     "lager webcam start-all --box <BOX>     (no NET_NAME needed)",
@@ -642,11 +648,7 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
         raise click.UsageError("--center and --zoom go together: the point, and how far to zoom in on it.")
     if region is not None and center is not None:
         raise click.UsageError("Give --region, or --center with --zoom, not both.")
-    if out_path and not os.path.isdir(os.path.dirname(os.path.abspath(out_path))):
-        # Checked before the box is asked: a full-resolution still would
-        # stop the stream for a picture that cannot be saved.
-        raise click.UsageError(
-            f"The folder for --out does not exist: {os.path.dirname(os.path.abspath(out_path))}")
+    _require_out_folder(out_path)
 
     options = {}
     if region is not None:
@@ -697,6 +699,91 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
     from ...output import emit
     emit({"netname": net_name, "path": out_path, "bytes": len(data),
           "frame": frame if isinstance(frame, dict) else None}, human)
+
+
+def _require_out_folder(out_path):
+    """A usage error if the folder of ``--out`` does not exist.
+
+    Checked before the box is asked: a full-resolution still stops the
+    stream, and a recording takes its whole length, for a file that cannot
+    be saved.
+    """
+    folder = os.path.dirname(os.path.abspath(out_path)) if out_path else None
+    if folder and not os.path.isdir(folder):
+        raise click.UsageError(f"The folder for --out does not exist: {folder}")
+
+
+@click.command(name="record")
+@click.option("--box", help="Lager Box name or IP")
+@click.option("--duration", type=FiniteFloatRange(0.5, 60), default=5.0, show_default=True,
+              metavar="SECONDS", help="How long to record, 0.5 to 60 seconds")
+@click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
+              help="Where to write the video (default: <NET>-<timestamp>.mp4)")
+@click.option("--fps", type=FiniteFloatRange(1, 60), metavar="N",
+              help="Frames per second, 1 to 60 (default: the rate of the stream, "
+                   "30 at most)")
+@click.option("--max-size", type=click.IntRange(min=16), metavar="PIXELS",
+              help="The longer side of the video in pixels (default: 1280). "
+                   "A larger picture is scaled down")
+@click.pass_context
+def webcam_record(ctx, box, duration, out_path, fps, max_size):
+    """
+    Record a short video of a running webcam stream as an .mp4 file.
+
+    The video shows what the stream shows, with its zoom and pan, for
+    --duration seconds. The command returns when the recording is over. The
+    video comes back over the box's command endpoint, as a snapshot does.
+    The stream must already be running (``lager webcam NET start``).
+
+    The video is MPEG-4. It keeps the time of the scene: when the camera
+    delivers fewer frames than --fps, frames repeat.
+    """
+    net_name = _require_net(ctx, "record", " --duration 10 --out clip.mp4")
+    _require_out_folder(out_path)
+    options = {"duration": duration}
+    if fps is not None:
+        options["fps"] = fps
+    if max_size is not None:
+        options["max_size"] = max_size
+
+    box_ip = _get_box_ip_address(ctx.parent, box)
+    label = box if box is not None else box_ip
+    value = _post_webcam(ctx, box_ip, net_name, "record",
+                         http_timeout=duration + WEBCAM_RECORD_MARGIN,
+                         **options).get("value") or {}
+    encoded = value.get("mp4_base64")
+    if not encoded:
+        from ...errors import die
+        die("the box returned no video.",
+            fixes=[f"lager webcam {net_name} status --box {label}"])
+    data = base64.b64decode(encoded)
+    video = value.get("video") if isinstance(value.get("video"), dict) else {}
+    plays_s, took_s = video.get("duration_s") or 0, video.get("elapsed_s") or 0
+
+    if not out_path:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        out_path = f"{net_name}-{stamp}.mp4"
+    with open(out_path, "wb") as f:
+        f.write(data)
+
+    from ...output import emit, warn
+    lower = "Record with a lower --fps or --max-size."
+    if video.get("truncated"):
+        warn(f"The recording stopped after {plays_s:g} s of {duration:g} s: "
+             f"the video reached the size limit. {lower}")
+    if took_s > plays_s + RECORD_LATE_S:
+        warn(f"The box took {took_s:g} s to record a video that plays for "
+             f"{plays_s:g} s, so the video plays fast. {lower}")
+
+    def human(_):
+        detail = f"{len(data)} bytes"
+        if video:
+            detail += (f", {video.get('width')}x{video.get('height')}, "
+                       f"{plays_s:g} s at {video.get('fps') or 0:g} fps")
+        click.echo(f"Saved {out_path} ({detail})")
+
+    emit({"netname": net_name, "path": out_path, "bytes": len(data), "video": video or None},
+         human)
 
 
 @click.command(name="status")
@@ -991,6 +1078,7 @@ def webcam_stop_all(ctx, box):
 # Add subcommands to the group
 webcam.add_command(webcam_start)
 webcam.add_command(webcam_snapshot)
+webcam.add_command(webcam_record)
 webcam.add_command(webcam_status)
 webcam.add_command(webcam_view)
 webcam.add_command(webcam_url)

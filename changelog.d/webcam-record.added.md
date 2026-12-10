@@ -1,0 +1,1 @@
+- `lager webcam NET record` saves a short video of a running stream as an MP4 file: `--duration` (0.5 to 60 seconds), `--fps`, `--max-size` and `--out`. The video shows what the stream shows and keeps the time of the scene. A recording stops when its file is 64 MB, and the command says so. In JSON mode the output describes the video. The Python API has the same as `record()`.

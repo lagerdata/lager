@@ -918,6 +918,9 @@ def _webcam_box_ip(params):
 # and reopens the camera twice, and the streamer itself gives that 20 s.
 _WEBCAM_HTTP_TIMEOUT = 8
 _WEBCAM_STILL_TIMEOUT = 30
+# Added to a recording's length: the camera's first frame can take 5 s, and
+# the video has to be read back and sent.
+_WEBCAM_RECORD_MARGIN = 15
 
 
 def _webcam_stream_base(webcam_svc, netname, box_ip):
@@ -1117,6 +1120,47 @@ def _webcam(netname, role, action, params):
             "jpeg_base64": base64.b64encode(resp.content).decode(),
             "bytes": len(resp.content),
             "frame": frame,
+        })
+
+    if action == "record":
+        # A short video of what the stream shows, returned inline as a
+        # snapshot is. The streamer answers when the recording is over, so
+        # the wait is as long as the recording.
+        import base64
+        import json
+        from urllib.parse import urlencode
+
+        import requests
+        from lager.automation.webcam import controls
+
+        duration = params.get("duration")
+        if duration is None:
+            raise ValueError("duration is required, in seconds")
+        query = controls.record_query(duration, params.get("fps"), params.get("max_size"))
+        url = "%s/record/%s?%s" % (
+            _webcam_stream_base(webcam_svc, netname, box_ip), netname, urlencode(query))
+        try:
+            resp = requests.get(url, timeout=float(query["duration"]) + _WEBCAM_RECORD_MARGIN)
+        except requests.RequestException as e:
+            raise DeviceError("Recording request failed: %s" % e)
+        if resp.status_code == 404:
+            raise _webcam_older_stream(netname, "recording")
+        if resp.status_code != 200:
+            reason = resp.content.decode("utf-8", "replace").strip()
+            if resp.status_code == 400:
+                raise ValueError(reason or "the stream refused that recording")
+            raise DeviceError("Recording failed: streamer answered %s%s" % (
+                resp.status_code, " (%s)" % reason if reason else ""))
+        try:
+            video = json.loads(resp.headers.get("X-Lager-Video"))
+        except (TypeError, ValueError):
+            video = None
+        if not isinstance(video, dict):
+            video = None
+        return _ok("Recorded %s s" % (video or {}).get("duration_s", "?"), {
+            "mp4_base64": base64.b64encode(resp.content).decode(),
+            "bytes": len(resp.content),
+            "video": video,
         })
 
     raise UnknownAction(action)

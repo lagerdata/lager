@@ -18,6 +18,7 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `start` | Start webcam stream |
 | `status` | Show if the stream runs, and what its picture shows |
 | `snapshot` | Save one JPEG frame from a running stream, or a part of it |
+| `record` | Save a short video of a running stream as an MP4 file |
 | `view` | Show or change the zoom, pan and orientation of a running stream |
 | `stop` | Stop webcam stream |
 | `url` | Print URLs of all active streams |
@@ -30,9 +31,9 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
 | `--open` | With `start`, `start-all` or `url`: also open the stream in your web browser |
-| `--out FILE` | With `snapshot`: where to write the JPEG (default `<NET>-<timestamp>.jpg`) |
+| `--out FILE` | With `snapshot` or `record`: where to write the file (default `<NET>-<timestamp>.jpg` or `.mp4`) |
 
-`snapshot` and `view` have more options. Their sections below list them.
+`snapshot`, `record` and `view` have more options. Their sections below list them.
 
 Run `lager webcam --box BOX` with no command to list the webcam nets on that
 box. If a box is not given, the CLI shows the help text instead. With
@@ -181,6 +182,65 @@ the file, and a `frame` object:
 | `scale` | Saved pixels for each camera pixel. More than 1 means that the stream's zoom scaled the picture up |
 | `seq`, `age` | The number of the frame in the stream, and its age in seconds. `seq` is `null` for a `--full-res` frame |
 
+### `record`
+
+Save a short video of a running stream as an MP4 file.
+
+```bash
+lager webcam CAM1 record --duration 10 --out clip.mp4 --box my-lager-box
+```
+
+The video shows what the stream shows, with its zoom and pan. The command
+returns when the recording is over. The video comes back over the box's
+command endpoint, as a snapshot does. On success the command prints the size
+of the file and of the video:
+`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps)`.
+
+| Option | Description |
+|--------|-------------|
+| `--duration SECONDS` | How long to record, 0.5 to 60 seconds. The default is 5 |
+| `--out FILE` | Where to write the video (default `<NET>-<timestamp>.mp4`) |
+| `--fps N` | Frames per second, 1 to 60. The default is the frame rate of the stream's mode, and 30 at most |
+| `--max-size PIXELS` | The longer side of the video in pixels. The default is 1280. A larger picture is scaled down |
+
+The stream must already be running. A stream makes one recording at a time. A
+second `record` on the same stream exits `1`, and the error ends in
+`streamer answered 409 (A recording of this stream is already running.)`.
+
+The video is MPEG-4 Part 2 in an MP4 file. It keeps the time of the scene: one
+frame goes into the video every 1/fps seconds. If the camera delivers fewer
+frames than that, a frame goes in more than once. A camera in low light often
+delivers fewer frames than its mode says.
+
+The video shows each change to the view that occurs during the recording. Its
+frame size does not change. After a quarter turn, the picture is scaled to fit
+in the frame, with black bars at its sides. During a `snapshot --full-res`, the
+video shows a still picture for 2 to 4 seconds.
+
+The size of the file depends on the size of the frame and on the scene. A
+640x480 video of a bench where little moves is about 0.3 MB for each second.
+The recording stops when the file is 64 MB. The command then saves the shorter
+video, prints a warning and exits `0`:
+
+```
+The recording stopped after 5.667 s of 12 s: the video reached the size limit. Record with a lower --fps or --max-size.
+```
+
+A box that cannot encode the frames in time makes a video that plays too fast.
+The command prints a warning when that occurs.
+
+With `LAGER_OUTPUT=json` the output has the `path` and the size in `bytes` of
+the file, and a `video` object:
+
+| Field | Description |
+|-------|-------------|
+| `width`, `height` | Size of the video frame in pixels |
+| `fps` | Frames per second |
+| `frames`, `duration_s` | The number of frames in the video, and how long the video plays in seconds |
+| `elapsed_s` | How long the recording took in seconds. A value much larger than `duration_s` means that the video plays too fast |
+| `truncated` | `true` when the recording stopped at the size limit |
+| `codec` | `mp4v`, which is MPEG-4 Part 2 |
+
 ### `view`
 
 Show or change the zoom, pan and orientation of a running stream.
@@ -270,14 +330,14 @@ their labels are still fractions of the whole picture.
 
 ### Older boxes
 
-`view` and the options of `snapshot` need a box that has them. On an older
-box the command exits `9`, and the error tells you to run `lager update`.
-`snapshot` saves nothing in that case. `snapshot` itself needs box 0.47.0 or
-newer. `status` works on an older box, but does not show the view.
+`view`, `record` and the options of `snapshot` need a box that has them. On an
+older box the command exits `9`, and the error tells you to run `lager update`.
+`snapshot` and `record` save nothing in that case. `snapshot` itself needs box
+0.47.0 or newer. `status` works on an older box, but does not show the view.
 
 A stream that started before a box update can still run the older software.
-If `view` or a `snapshot` option fails for that reason, the error tells you to
-stop the stream and start it again.
+If `view`, `record` or a `snapshot` option fails for that reason, the error
+tells you to stop the stream and start it again.
 
 ### `stop`
 
@@ -404,6 +464,7 @@ lager webcam stop-all --box my-lager-box
 Webcam streams are provided as:
 - **HTTP MJPEG streams** for browser viewing (`/stream`)
 - **Single JPEG frames** on demand (`/snapshot`, or `lager webcam NET snapshot`)
+- **Short MP4 videos** on demand (`/record`, or `lager webcam NET record`)
 - **Per-webcam ports** (8086, 8087, etc.)
 - **Device path reporting** for debugging
 
@@ -447,6 +508,7 @@ Capture visual evidence of test results:
 ```bash
 lager webcam BOARD_VIEW start
 lager webcam BOARD_VIEW snapshot --out after-flash.jpg
+lager webcam BOARD_VIEW record --duration 10 --out first-boot.mp4
 lager webcam BOARD_VIEW stop
 ```
 
