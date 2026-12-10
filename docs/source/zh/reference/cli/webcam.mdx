@@ -16,7 +16,9 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | 命令 | 说明 |
 |---------|-------------|
 | `start` | 启动摄像头串流 |
-| `snapshot` | 从正在运行的串流保存一帧 JPEG |
+| `status` | 显示串流是否在运行，以及画面显示的内容 |
+| `snapshot` | 从正在运行的串流保存一帧 JPEG，或其中一部分 |
+| `view` | 显示或更改正在运行的串流的变焦、平移和方向 |
 | `stop` | 停止摄像头串流 |
 | `url` | 打印全部活动串流的 URL |
 | `start-all` | 启动全部摄像头串流 |
@@ -29,6 +31,8 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--open` | 用于 `start`、`start-all` 或 `url`：同时在 Web 浏览器中打开视频流 |
 | `--out FILE` | 用于 `snapshot`：JPEG 的写入位置（默认 `<NET>-<timestamp>.jpg`） |
+
+`snapshot` 和 `view` 还有更多选项，见下文各自的小节。
 
 不带命令运行 `lager webcam --box BOX`，会列出该 Box 上的摄像头 net。如果未指定 Box，CLI 会显示帮助文本。设置 `LAGER_OUTPUT=json` 时，列表以 `{"nets": [...]}` 的形式输出。
 
@@ -52,6 +56,28 @@ lager webcam CAM1 start --open --box my-lager-box
 
 如果串流已在运行，`start` 不会改变 Box 上的任何东西。它会再次打印链接，因此 `start --open` 也可以用一个新链接重新打开查看器。如果浏览器没有打开，请自行打开打印出的链接。
 
+### `status`
+
+显示某个 Net 的串流是否在运行，以及画面显示的内容。
+
+```bash
+lager webcam CAM1 status --box my-lager-box
+```
+
+输出：
+```
+CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
+  Camera: IPEVO V4K PRO, 640x480 at 30 fps
+  Frames: 30.0 fps measured, newest 0.02 s old
+  View: zoom 4x, center 0.59,0.41, rotation 0
+  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture
+  Largest mode: 3264x2448 (snapshot --full-res uses it)
+```
+
+`Frames` 说明摄像头是否在出帧。如果最新一帧已经是许多秒之前的，说明摄像头停止了。`Showing` 是画面中正显示在屏幕上的部分，使用 `view` 和 `snapshot` 所接受的[坐标](#坐标)。
+
+如果该 Net 没有串流，命令会说明这一点并以 `0` 退出。设置 `LAGER_OUTPUT=json` 时，输出为一个对象。`running` 为 `true` 或 `false`。对于正在运行的串流，`stream` 包含视野、采集模式、帧率、距最新一帧的秒数以及摄像头提供的模式。
+
 ### `snapshot`
 
 把正在运行的串流中的一帧保存为 JPEG。对脚本和智能体来说，这是查看实验台的正确方式。帧数据通过 Box 的命令端点回传，因此串流自身的端口完全不需要可达。
@@ -61,13 +87,125 @@ lager webcam CAM1 snapshot --box my-lager-box --out frame.jpg
 ```
 
 不带 `--out` 时，文件名为当前目录下的 `CAM1-<timestamp>.jpg`。
-`--out` 路径上已存在的文件会被覆盖。成功时命令打印
-`Saved frame.jpg (<N> bytes)`。
+`--out` 路径上已存在的文件会被覆盖。成功时命令打印文件的大小、画面的尺寸，以及它显示的画面部分：`Saved frame.jpg (71701 bytes, 640x480, x 0 to 1, y 0 to 1)`。
 
 该串流必须已经在运行。如果没有，命令会以 `1` 退出并报出
 `Error: Hardware error: No active stream for net 'CAM1' — start it first`。
 
-`start` 之后的第一次 snapshot 可能需要多达 5 秒，因为摄像头是在第一次请求时才打开的。如果在这段时间内没有帧到达，错误信息会以 `streamer answered 503` 结尾。低于 0.47.0 的 Box 会返回 `Error: Unknown action 'snapshot' for webcam`，请在那台 Box 上运行 `lager update`。
+`start` 之后的第一次 snapshot 可能需要多达 5 秒，因为摄像头是在第一次请求时才打开的。如果在这段时间内没有帧到达，错误信息会以 `streamer answered 503 (No frame available)` 结尾。低于 0.47.0 的 Box 会返回 `Error: Unknown action 'snapshot' for webcam`，请在那台 Box 上运行 `lager update`。
+
+不带其他选项时，这一帧就是串流显示的画面。snapshot 始终显示当前的视野。如果 `view` 刚刚更改了画面，命令会等待一帧体现该更改的画面。
+
+下列选项保存的是另一幅画面。它们不会更改串流，因此观看串流的人看不到任何变化。
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--region X1,Y1,X2,Y2` | 只保存画面的这一部分，与串流自身的变焦无关 |
+| `--center X,Y` 配合 `--zoom N` | 保存以该点为中心、拉近 `N` 倍的部分。`N` 为 1 到 32 |
+| `--full-res` | 以摄像头的最大分辨率采集这一帧 |
+| `--max-size PIXELS` | 把画面缩小到长边为这么多像素 |
+| `--grid` | 在画面上绘制坐标网格 |
+| `--fresh` | 等待摄像头在命令开始之后拍摄的一帧 |
+
+位置使用[坐标](#坐标)：占画面的比例。
+
+用 `--region` 或 `--center` 保存的部分保留摄像头自身的像素。串流的变焦则不同：它把这一部分放大到串流尺寸，并不增加细节。在 640x480 下，4 倍变焦显示的是 160x120 个摄像头像素。
+
+需要细节时请使用 `--full-res`。Box 会以摄像头的最大模式打开它来采集一帧，然后把串流恢复到它自己的模式。在此期间串流会停止 2 到 4 秒。串流的模式不会改变。
+
+```bash
+# The whole picture, with a grid to read positions from
+lager webcam CAM1 snapshot --grid --out bench.jpg --box my-lager-box
+
+# A close look at one part, with all the detail the camera has
+lager webcam CAM1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --out part.jpg --box my-lager-box
+```
+
+在执行了会改变摄像头所见内容的命令（例如点亮 LED 的命令）之后，请使用 `--fresh`。不使用它时，得到的可能是摄像头在更改之前片刻拍摄的一帧。
+
+命令打印的这一行说明您得到了什么：`Saved part.jpg (181034 bytes, 653x490, x 0.5 to 0.7, y 0.3 to 0.5)`。设置 `LAGER_OUTPUT=json` 时，输出中有一个 `frame` 对象：
+
+| 字段 | 说明 |
+|-------|-------------|
+| `width`、`height` | 所保存画面的像素尺寸 |
+| `region` | 它显示的画面部分：`x1`、`y1`、`x2`、`y2` |
+| `source` | 这一部分所来自的整幅画面的像素尺寸 |
+| `scale` | 每个摄像头像素对应的保存像素数。大于 1 表示串流的变焦把画面放大了 |
+| `seq`、`age` | 该帧在串流中的序号，以及距该帧的秒数。`--full-res` 帧的 `seq` 为 `null` |
+
+如果 Box 版本太旧、不支持这些选项，命令会以 `9` 退出并且不保存任何文件。请在那台 Box 上运行 `lager update`。
+
+### `view`
+
+显示或更改正在运行的串流的变焦、平移和方向。
+
+```bash
+lager webcam CAM1 view --box my-lager-box
+```
+
+输出：
+```
+CAM1: zoom 4x, center 0.59,0.41, rotation 0
+  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture (640x480 pixels)
+```
+
+带选项时，命令一步完成视野的更改并打印结果。更改对所有观看串流的人生效，Box 会为该 Net 保存它。如果只想查看画面的一部分而不更改串流，请使用 `snapshot --region`。
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--zoom N` | 设置变焦，1 到 4 |
+| `--zoom-by FACTOR` | 把变焦乘以该系数。`2` 拉近一倍，`0.5` 拉远 |
+| `--center X,Y` | 把画面上的这一点放到中间 |
+| `--pan DX,DY` | 移动视野。单位是屏幕的一个宽度或高度：`0.5,0` 向右移动半个屏幕 |
+| `--region X1,Y1,X2,Y2` | 变焦并平移，以显示画面的这一部分 |
+| `--rotate DEGREES` | 顺时针旋转画面：`0`、`90`、`180` 或 `270` |
+| `--flip-h on\|off`、`--flip-v on\|off` | 左右镜像或上下镜像画面 |
+| `--reset` | 回到 1 倍和画面中间 |
+
+```bash
+# Zoom in on a point
+lager webcam CAM1 view --center 0.59,0.41 --zoom 4 --box my-lager-box
+
+# Zoom in a little more, then move half a screen to the left
+lager webcam CAM1 view --zoom-by 1.25 --box my-lager-box
+lager webcam CAM1 view --pan -0.5,0 --box my-lager-box
+
+# Show the whole picture again
+lager webcam CAM1 view --reset --box my-lager-box
+```
+
+有些值无法原样应用。超出 1 到 4 的变焦会变为最近的极限值。离边缘太近的中心点会向内移动，因为视野不能显示画面之外的内容。这时命令会打印一行 `Clamped`，列出它更改过的每个值，并以 `0` 退出：
+
+```
+CAM1: zoom 4x, center 0.785,0.875, rotation 0
+  Showing: x 0.66 to 0.91, y 0.75 to 1 of the picture (640x480 pixels)
+  Clamped to the nearest value that works: zoom, y
+```
+
+其他任何无效值都是错误。命令以 `2` 退出，视野保持不变。
+
+旋转或翻转画面时，视野会随之移动。实验台上的同一部分仍然位于中间。
+
+设置 `LAGER_OUTPUT=json` 时，输出为一个对象：
+
+| 字段 | 说明 |
+|-------|-------------|
+| `zoom` | 变焦，1 到 4 |
+| `x`、`y` | 屏幕中间的那一点 |
+| `region` | 屏幕上显示的画面部分：`x1`、`y1`、`x2`、`y2` |
+| `rotate`、`flip_h`、`flip_v` | 方向 |
+| `width`、`height` | 画面的像素尺寸 |
+| `clamped` | Box 为使其可用而更改过的值。没有更改时为空 |
+
+由较旧的 Box 启动的串流没有视野控制。错误信息会提示您停止该串流并重新启动它。
+
+### 坐标
+
+`view` 和 `snapshot` 以占画面的比例表示位置。`0,0` 是左上角，`1,1` 是右下角，`0.5,0.5` 是中间。这些比例在任何分辨率和任何变焦下都相同。
+
+位置始终是占整幅画面的比例，串流已放大时也是如此。画面指的是经过 `--rotate` 和翻转之后的帧。
+
+`snapshot --grid` 在画面上比例为整齐数值的位置绘制线条，并在每条线旁标出该比例。从网格上读出位置，再把它交给 `--center` 或 `--region`。放大后的画面网格线更密，其标注仍然是占整幅画面的比例。
 
 ### `stop`
 
@@ -179,7 +317,7 @@ lager webcam stop-all --box my-lager-box
 
 串流可以从 CLI、Python API，或其他管理同一台 Box 的工具启动和停止。每一路串流都会记录是哪个界面启动的，其中任何一个都可以停止它。一路串流同时服务所有观看者，但一个视频设备只能属于一路串流。在同一台摄像头上启动新串流之前，请先停止旧的串流。
 
-启动串流不会更改任何摄像头设置。对焦、曝光、白平衡和其他图像控制项保持摄像头的值，直到您更改其中一项。可在查看页面或通过 [Python API](/source/zh/reference/python/webcam#摄像头控制) 更改。您更改的内容会为该 Net 保存，并在每次启动其串流时重新应用。Python API 页面列出了 `lager nets add-all` 能检测到的摄像头。
+启动串流不会更改任何摄像头设置。对焦、曝光、白平衡和其他图像控制项保持摄像头的值，直到您更改其中一项。可在查看页面或通过 [Python API](/source/zh/reference/python/webcam#摄像头控制) 更改。您更改的内容会为该 Net 保存，并在每次启动其串流时重新应用。`view` 设置的变焦、平移和方向也是如此。Python API 页面列出了 `lager nets add-all` 能检测到的摄像头。
 
 ---
 
@@ -210,6 +348,22 @@ lager webcam BOARD_VIEW start
 lager webcam BOARD_VIEW snapshot --out after-flash.jpg
 lager webcam BOARD_VIEW stop
 ```
+
+### 脚本和 AI 智能体
+
+脚本或智能体无法观看串流，它查看的是 snapshot。下面的步骤可以在实验台上找到某个部件并仔细查看它，而且不会更改串流：
+
+1. 保存带网格的整幅画面，尺寸以便于快速读取为宜：
+   ```bash
+   lager webcam BENCH_CAM snapshot --region 0,0,1,1 --grid --max-size 1280 --out bench.jpg
+   ```
+2. 从网格线读出该部件的位置。
+3. 以摄像头的全部细节保存这一部分：
+   ```bash
+   lager webcam BENCH_CAM snapshot --region 0.62,0.70,0.74,0.80 --full-res --out part.jpg
+   ```
+
+如果要在串流上给人看同一部分，请使用 `view --region`。
 
 ---
 

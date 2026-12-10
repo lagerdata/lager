@@ -562,12 +562,14 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## webcam
 
 - `lager webcam` · **read** -- Manage webcam streams. Options: `--box`.
-- `lager webcam snapshot` · **read** -- Save one frame from a running webcam stream as a JPEG. Options: `--box`, `--out`.
+- `lager webcam snapshot` · **read** (`--full-res` stops the stream for 2 to 4 seconds while the camera takes the still) -- Save one frame from a running webcam stream as a JPEG. Options: `--box`, `--center`, `--fresh`, `--full-res`, `--grid`, `--max-size`, `--out`, `--region`, `--zoom`.
 - `lager webcam start` · **actuate** -- Start webcam stream. Options: `--box`, `--open`.
 - `lager webcam start-all` · **actuate** -- Start all webcam streams. Options: `--box`, `--open`.
+- `lager webcam status` · **read** -- Show if the stream runs, and what its picture shows. Options: `--box`.
 - `lager webcam stop` · **actuate** -- Stop webcam stream. Options: `--box`.
 - `lager webcam stop-all` · **actuate** -- Stop all webcam streams. Options: `--box`.
 - `lager webcam url` · **read** -- Print URLs of all active webcam streams. Options: `--box`, `--open`.
+- `lager webcam view` · **actuate** (reads with no options. A change moves the picture for everyone who watches the stream; `webcam snapshot --region` looks closer and changes nothing) -- Show or change the zoom, pan and orientation of a running stream. Options: `--box`, `--center`, `--flip-h`, `--flip-v`, `--pan`, `--region`, `--reset`, `--rotate`, `--zoom`, `--zoom-by`.
 
 ## whoami
 

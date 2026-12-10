@@ -20,8 +20,10 @@ from lager import Net, NetType
 | `get_info(box_ip)` | Get info about the stream |
 | `get_url(box_ip)` | Get just the URL for the stream |
 | `is_active()` | Check if stream is currently active |
-| `snapshot(raw=False)` | One JPEG frame from the running stream |
+| `snapshot(raw=False, ...)` | One JPEG frame from the running stream, or a part of it |
 | `frame(raw=True)` | One frame from the running stream, as a numpy array |
+| `view()` | The stream's zoom, pan and orientation |
+| `set_view(**changes)` | Change the zoom, pan and orientation in one step |
 | `controls()` | The camera's image controls, with their values and ranges |
 | `set_control(name, value)` | Set one camera control, and keep it for this net |
 | `lock_controls(**overrides)` | Turn every auto mode off and keep every control as it is |
@@ -166,7 +168,7 @@ else:
 
 **Returns:** `bool` - True if the stream is active, False otherwise
 
-### `snapshot(raw=False)`
+### `snapshot(raw=False, *, region=None, max_size=None, grid=False, fresh=False, full_res=False)`
 
 One JPEG frame from the running stream.
 
@@ -182,16 +184,40 @@ with open('bench.jpg', 'wb') as f:
 The frame comes from the stream's own capture, so it never competes with the
 stream, or a browser watching it, for the camera.
 
+With no options, the frame is the picture that the viewer page shows. A
+snapshot always shows the view as it is now. After `set_view()`, it waits for
+a frame that shows the change.
+
+`region`, `max_size`, `grid` and `full_res` make a different picture. They do
+not change the stream. A `region` keeps the camera's own pixels. The stream's
+zoom scales its part up to the stream size, which adds no detail.
+
+```python
+# A close look at one part, with all the detail the camera has
+part = webcam.snapshot(region=(0.5, 0.3, 0.7, 0.5), full_res=True)
+print(webcam.last_frame['width'], webcam.last_frame['height'])
+```
+
 **Parameters:**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `raw` | `bool` | `True` for the frame as the camera delivered it. `False` (the default) for the picture the viewer page shows, after its rotation, flips and zoom |
+| `region` | 4 numbers | `(x1, y1, x2, y2)`: the part of the picture to keep, as [fractions](#view-coordinates) of it. The stream's zoom does not matter. Not with `raw` |
+| `max_size` | `int` | Scale the picture down to this many pixels on its longer side |
+| `grid` | `bool` | Draw a coordinate grid on the picture. Each line has its fraction next to it. Not with `raw` |
+| `fresh` | `bool` | Wait for a frame that the camera took after the call. Use it after a change to the device |
+| `full_res` | `bool` | Take the frame in the camera's largest mode. The stream stops for 2 to 4 seconds, and then continues in its own mode |
 
 **Returns:** `bytes` - the JPEG
 
-**Raises:** `RuntimeError` if the stream is stopped, or has no frame within
-5 seconds
+After each call, `last_frame` describes the picture: `width`, `height`, the
+`region` that it shows, the `source` size that the part came from, and `scale`.
+It also has the frame's `seq` and its `age` in seconds. `last_frame` is `None`
+when an older stream sent the frame.
+
+**Raises:** `ValueError` for a region or a size that cannot be used.
+`RuntimeError` if the stream is stopped, or has no frame within 5 seconds
 
 ### `frame(raw=True)`
 
@@ -221,6 +247,72 @@ Use `frame()` in a `lager python` script rather than opening the camera with
 `cv2.VideoCapture`. While a stream runs it holds the camera, and a second
 capture of the same device gets no frames.
 </Note>
+
+### `view()`
+
+The stream's zoom, pan and orientation.
+
+```python
+view = webcam.view()
+print(view['zoom'], view['x'], view['y'], view['region'])
+```
+
+**Returns:** `dict`
+
+| Key | Description |
+|-----|-------------|
+| `zoom` | The zoom, 1 to 4 |
+| `x`, `y` | The point in the middle of the screen, as [fractions](#view-coordinates) of the picture |
+| `region` | The part of the picture on screen: `x1`, `y1`, `x2`, `y2` |
+| `rotate`, `flip_h`, `flip_v` | The orientation |
+| `width`, `height` | Size of the picture in pixels. `None` before the first frame |
+
+**Raises:** `RuntimeError` if the stream is stopped
+
+### `set_view(**changes)`
+
+Change the stream's zoom, pan and orientation in one step.
+
+```python
+webcam.set_view(zoom=4, x=0.59, y=0.41)          # zoom in on a point
+webcam.set_view(region=(0.5, 0.3, 0.7, 0.5))     # show this part
+webcam.set_view(dx=0.5)                          # half a screen to the right
+webcam.set_view(reset=True)                      # 1x, the middle
+```
+
+The change is for everybody who watches the stream, and the box keeps it for
+the net. To look at a part of the picture and not change the stream, use
+`snapshot(region=...)`.
+
+**Parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `zoom` | number | Set the zoom, 1 to 4 |
+| `zoom_by` | number | Multiply the zoom. `2` zooms in to twice as close |
+| `x`, `y` | number | Put this point of the picture in the middle |
+| `dx`, `dy` | number | Move the view. The unit is one width or height of the screen |
+| `region` | 4 numbers | `(x1, y1, x2, y2)`: zoom and pan to show this part |
+| `rotate` | `int` | Turn the picture clockwise: `0`, `90`, `180` or `270` |
+| `flip_h`, `flip_v` | `bool` | Mirror the picture left to right, or top to bottom |
+| `reset` | `bool` | `True` goes back to 1x and the middle. The other changes apply after it |
+
+**Returns:** `dict` - the view as `view()` gives it, and `clamped`. A zoom
+outside 1 to 4 becomes the nearest limit. A center too near an edge moves in.
+`clamped` lists each field that changed in this way.
+
+**Raises:** `ValueError` for a field or a value that the stream cannot apply.
+The view then does not change. `RuntimeError` if the stream is stopped
+
+When you turn or flip the picture, the view follows. The same part of the
+bench stays in the middle.
+
+#### View coordinates
+
+A position is a fraction of the picture. `(0, 0)` is the top left corner and
+`(1, 1)` is the bottom right corner. The fractions are the same at every
+resolution and every zoom. The picture is the frame after the rotation and
+the flips.
 
 ### `controls()`
 
@@ -557,7 +649,9 @@ On an access-gated box, when the browser's session ends the page says
 | `/static/webcam.css`, `/static/webcam.js` | GET | The viewer page's style and script |
 | `/stream` | GET | Raw MJPEG video stream |
 | `/api/info` | GET | The stream's net, device, camera model, port, origin, fps, zoom, frame size, and seconds since the last frame (`frame_age`, `null` before the first) |
-| `/snapshot` | GET | One JPEG frame, as the viewer shows it. `?raw=1` for the frame as the camera delivered it, before rotation, flips and zoom. Returns 503 if no frame arrives within 5 seconds |
+| `/snapshot` | GET | One JPEG frame, as the viewer shows it. `?raw=1` for the frame as the camera delivered it, before rotation, flips and zoom. `region=x1,y1,x2,y2`, `max=N`, `grid=1`, `fresh=1` and `full_res=1` are the options of `snapshot()`. The `X-Lager-Frame` header describes the frame as JSON. Returns 503 if no frame arrives within 5 seconds, and 400 for an option that cannot be used |
+| `/api/view` | GET | The zoom, pan and orientation, as `view()` returns them |
+| `/api/view/set` | POST | Change the view in one step, with the fields of `set_view()`: `{"zoom": 4, "x": 0.59, "y": 0.41}`. Answers 400 with an `error` for a field or a value that cannot be applied |
 | `/api/zoom` | GET | Get current zoom level |
 | `/api/zoom/in` | POST | Increase zoom |
 | `/api/zoom/out` | POST | Decrease zoom |

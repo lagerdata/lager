@@ -19,6 +19,7 @@ import click
 from ...context import get_default_box, get_default_net
 from ...core.net_group import NetGroupHelpMixin
 from ...core.net_helpers import list_nets_by_role, post_net_command
+from ...core.param_types import FINITE_FLOAT, FiniteFloatRange, parse_finite
 
 # The box saves webcam nets with role "webcam" (NetType.from_role); the CLI
 # historically filtered on "camera", so listing never matched anything.
@@ -26,6 +27,35 @@ WEBCAM_ROLE = "webcam"
 
 # Timeout for webcam commands (seconds)
 WEBCAM_TIMEOUT = 30
+# A full-resolution still reopens the camera twice; the box allows it 30 s.
+WEBCAM_STILL_TIMEOUT = 45
+
+
+class _Numbers(click.ParamType):
+    """A fixed count of finite numbers separated by commas, such as ``0.59,0.41``."""
+
+    def __init__(self, *names):
+        self.names = names
+        self.name = ",".join(names)
+
+    def get_metavar(self, param, ctx=None):
+        return self.name
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, tuple):
+            return value
+        parts = str(value).split(",")
+        if len(parts) != len(self.names):
+            self.fail(f"{value!r} is not {self.name}.", param, ctx)
+        try:
+            return tuple(parse_finite(part.strip()) for part in parts)
+        except ValueError:
+            self.fail(f"{value!r} is not {self.name} as finite numbers.", param, ctx)
+
+
+POINT = _Numbers("X", "Y")
+MOVE = _Numbers("DX", "DY")
+REGION = _Numbers("X1", "Y1", "X2", "Y2")
 
 
 def _get_box_ip_address(ctx: click.Context, box: str = None) -> str:
@@ -236,11 +266,11 @@ def _display_webcam_nets(ctx, box):
 
 
 def _post_webcam(ctx: click.Context, box_ip: str, net_name: str, action: str,
-                 **extra) -> dict:
+                 http_timeout: float = WEBCAM_TIMEOUT, **extra) -> dict:
     """POST one webcam action to :9000/net/command and return the response."""
     return post_net_command(
         ctx, box_ip, net_name, action,
-        role=WEBCAM_ROLE, quiet=True, http_timeout=WEBCAM_TIMEOUT,
+        role=WEBCAM_ROLE, quiet=True, http_timeout=http_timeout,
         # The box builds the viewer URL from this IP (the address the user
         # reaches the box at), not the container-internal hostname.
         box_ip=box_ip,
@@ -390,6 +420,13 @@ class WebcamGroup(NetGroupHelpMixin, click.Group):
             # Remove NETNAME from args and continue parsing
             return super().parse_args(ctx, args[1:])
 
+        # NETNAME followed by something that is not a command: click would
+        # report the net name as the unknown command.
+        if (len(args) >= 2 and args[0] not in self.commands
+                and not args[0].startswith('-') and not args[1].startswith('-')):
+            ctx.fail(f"No such command '{args[1]}'. Commands for a net: "
+                     f"{', '.join(c for c in sorted(self.commands) if c not in command_names)}.")
+
         # Check if first argument is a command but no NETNAME provided
         if args and args[0] in list(self.commands.keys()):
             # Try to get default netname
@@ -422,7 +459,11 @@ def webcam(ctx, box):
 webcam.net_examples = [
     "lager webcam cam1 start --box <BOX>",
     "lager webcam cam1 start --open --box <BOX>  (also open it in a browser)",
+    "lager webcam cam1 status --box <BOX>   (is it running, and what does it show)",
     "lager webcam cam1 snapshot --box <BOX> --out frame.jpg",
+    "lager webcam cam1 snapshot --grid --box <BOX>  (with coordinates to read off)",
+    "lager webcam cam1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --box <BOX>",
+    "lager webcam cam1 view --center 0.6,0.4 --zoom 4 --box <BOX>",
     "lager webcam cam1 stop --box <BOX>",
     "lager webcam url --box <BOX>           (URLs of active streams)",
     "lager webcam start-all --box <BOX>     (no NET_NAME needed)",
@@ -549,12 +590,48 @@ def webcam_url(ctx, box, open_browser):
             _open_in_browser(_viewer_url(r['url'], gate), shown=not withheld)
 
 
+def _require_net(ctx, command, example_tail=""):
+    """The net name the group parsed, or a usage error that shows the form."""
+    net_name = getattr(ctx.obj, "netname", None)
+    if not net_name:
+        raise click.UsageError(
+            "NET_NAME required.\n\n"
+            f"Usage: lager webcam [NET_NAME] {command} --box [BOX_NAME]\n"
+            f"Example: lager webcam webcam1 {command}{example_tail} --box my-box"
+        )
+    return net_name
+
+
+def _span(region):
+    """'x 0.465 to 0.715, y 0.285 to 0.535' for a region dict."""
+    return (f"x {region['x1']:g} to {region['x2']:g}, "
+            f"y {region['y1']:g} to {region['y2']:g}")
+
+
 @click.command(name="snapshot")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
               help="Where to write the JPEG (default: <NET>-<timestamp>.jpg)")
+@click.option("--region", type=REGION,
+              help="Save only this part of the picture, as fractions of it "
+                   "(0,0 is the top left, 1,1 the bottom right)")
+@click.option("--center", type=POINT,
+              help="With --zoom: the point to zoom in on, as fractions of the picture")
+@click.option("--zoom", type=FiniteFloatRange(1, 32),
+              help="With --center: how far to zoom in on that point, 1 to 32")
+@click.option("--full-res", is_flag=True,
+              help="Take the frame at the camera's largest resolution. "
+                   "The stream stops for 2 to 4 seconds")
+@click.option("--max-size", type=click.IntRange(min=16), metavar="PIXELS",
+              help="Scale the picture down to this many pixels on its longer side")
+@click.option("--grid", is_flag=True,
+              help="Draw a coordinate grid, labeled in the fractions that "
+                   "--region and --center take")
+@click.option("--fresh", is_flag=True,
+              help="Wait for a frame that the camera took after this command started")
 @click.pass_context
-def webcam_snapshot(ctx, box, out_path):
+def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size,
+                    grid, fresh):
     """
     Save one frame from a running webcam stream as a JPEG.
 
@@ -562,23 +639,49 @@ def webcam_snapshot(ctx, box, out_path):
     the frame comes back over the box's command endpoint, so nothing but
     that endpoint has to be reachable — the stream's own port is never
     dialled. The stream must already be running (``lager webcam NET start``).
+
+    With no options the frame is the picture that the stream shows. --region,
+    or --center with --zoom, saves part of the picture instead, and does not
+    change the stream for the people who watch it. Add --full-res to that for
+    the most detail the camera has. A frame taken after `view` changed the
+    picture always shows the change.
     """
-    net_name = getattr(ctx.obj, "netname", None)
-    if not net_name:
-        raise click.UsageError(
-            "NET_NAME required.\n\n"
-            "Usage: lager webcam [NET_NAME] snapshot --box [BOX_NAME] [--out FILE]\n"
-            "Example: lager webcam webcam1 snapshot --box my-box --out frame.jpg"
-        )
+    net_name = _require_net(ctx, "snapshot", " --out frame.jpg")
+    if (center is None) != (zoom is None):
+        raise click.UsageError("--center and --zoom go together: the point, and how far to zoom in on it.")
+    if region is not None and center is not None:
+        raise click.UsageError("Give --region, or --center with --zoom, not both.")
+
+    options = {}
+    if region is not None:
+        options["region"] = list(region)
+    if center is not None:
+        options["center"], options["zoom"] = list(center), zoom
+    if max_size is not None:
+        options["max_size"] = max_size
+    for name, on in (("grid", grid), ("fresh", fresh), ("full_res", full_res)):
+        if on:
+            options[name] = True
 
     box_ip = _get_box_ip_address(ctx.parent, box)
-    result = _post_webcam(ctx, box_ip, net_name, "snapshot")
+    label = box if box is not None else box_ip
+    result = _post_webcam(ctx, box_ip, net_name, "snapshot",
+                          http_timeout=WEBCAM_STILL_TIMEOUT if full_res else WEBCAM_TIMEOUT,
+                          **options)
     value = result.get("value") or {}
     encoded = value.get("jpeg_base64")
+    from ...errors import die
     if not encoded:
-        from ...errors import die
         die("the box returned no image data.",
-            fixes=[f"lager webcam {net_name} start --box {box if box is not None else box_ip}"])
+            fixes=[f"lager webcam {net_name} start --box {label}"])
+    frame = value.get("frame")
+    if options and not isinstance(frame, dict):
+        # A box without these options ignores them and sends the stream's
+        # picture. Saving that would look like the picture that was asked for.
+        from ... import exit_codes
+        die("this box does not support the snapshot options: it sent the "
+            "stream's picture, which was not saved.",
+            fixes=[f"lager update --box {label}"], exit_code=exit_codes.NOT_SUPPORTED)
     data = base64.b64decode(encoded)
 
     if not out_path:
@@ -586,9 +689,154 @@ def webcam_snapshot(ctx, box, out_path):
         out_path = f"{net_name}-{stamp}.jpg"
     with open(out_path, "wb") as f:
         f.write(data)
-    from ...output import echo_json, emit
-    emit({"netname": net_name, "path": out_path, "bytes": len(data)},
-         lambda _: click.echo(f"Saved {out_path} ({len(data)} bytes)"))
+
+    def human(_):
+        detail = f"{len(data)} bytes"
+        if isinstance(frame, dict) and frame.get("width"):
+            detail += f", {frame['width']}x{frame['height']}"
+            if isinstance(frame.get("region"), dict):
+                detail += f", {_span(frame['region'])}"
+        click.echo(f"Saved {out_path} ({detail})")
+
+    from ...output import emit
+    emit({"netname": net_name, "path": out_path, "bytes": len(data),
+          "frame": frame if isinstance(frame, dict) else None}, human)
+
+
+@click.command(name="status")
+@click.option("--box", help="Lager Box name or IP")
+@click.pass_context
+def webcam_status(ctx, box):
+    """
+    Show if the stream runs, and what its picture shows
+
+    For a running stream: the port, the camera, the capture size and the
+    measured frame rate, the age of the newest frame, the zoom, and the part
+    of the picture on screen.
+    """
+    net_name = _require_net(ctx, "status")
+    box_ip = _get_box_ip_address(ctx.parent, box)
+    label = box if box is not None else box_ip
+    value = _post_webcam(ctx, box_ip, net_name, "status", detail=True).get("value") or {}
+    data = {"netname": net_name, "running": bool(value.get("running"))}
+    if data["running"]:
+        for key in ("url", "port", "video_device", "source", "started_by"):
+            data[key] = value.get(key)
+        data["stream"] = value.get("stream") if isinstance(value.get("stream"), dict) else None
+
+    def human(_):
+        if not data["running"]:
+            click.secho(f"{net_name}: this net has no stream.", fg="yellow")
+            click.echo(f"To start it: lager webcam {net_name} start --box {label}")
+            return
+        origin = _describe_origin(data)
+        click.secho(f"{net_name}: streaming on port {data['port']} ({data['video_device']})"
+                    + (f", {origin}" if origin else ""), fg="green")
+        stream = data["stream"]
+        if stream is None:
+            click.echo("  This stream does not report its view. Update the box, "
+                       "then stop the stream and start it again.")
+            return
+        mode = stream.get("mode") or {}
+        age = stream.get("frame_age")
+        click.echo(f"  Camera: {stream.get('model') or 'unknown'}, "
+                   f"{mode.get('width')}x{mode.get('height')} at {mode.get('fps')} fps")
+        click.echo(f"  Frames: {stream.get('fps')} fps measured, newest "
+                   + ("not yet delivered" if age is None else f"{age} s old"))
+        click.echo(f"  View: zoom {stream.get('zoom'):g}x, center "
+                   f"{stream.get('x'):g},{stream.get('y'):g}, rotation {stream.get('rotate')}"
+                   + (", flipped left to right" if stream.get("flip_h") else "")
+                   + (", flipped top to bottom" if stream.get("flip_v") else ""))
+        if isinstance(stream.get("region"), dict):
+            click.echo(f"  Showing: {_span(stream['region'])} of the picture")
+        if stream.get("mode_error"):
+            click.secho(f"  {stream['mode_error']}", fg="yellow")
+        modes = stream.get("modes") or []
+        if modes:
+            largest = max(modes, key=lambda m: m.get("width", 0) * m.get("height", 0))
+            click.echo(f"  Largest mode: {largest.get('width')}x{largest.get('height')} "
+                       "(snapshot --full-res uses it)")
+
+    from ...output import emit
+    emit(data, human)
+
+
+@click.command(name="view")
+@click.option("--box", help="Lager Box name or IP")
+@click.option("--zoom", type=FINITE_FLOAT, help="Zoom level, 1 to 4")
+@click.option("--zoom-by", type=FINITE_FLOAT, metavar="FACTOR",
+              help="Multiply the zoom: 2 zooms in to twice as close, 0.5 zooms out")
+@click.option("--center", type=POINT,
+              help="The point to put in the middle, as fractions of the picture "
+                   "(0,0 is the top left, 1,1 the bottom right)")
+@click.option("--pan", type=MOVE,
+              help="Move the view, in widths and heights of what is on screen: "
+                   "0.5,0 moves half a screen to the right")
+@click.option("--region", type=REGION,
+              help="Zoom and pan to show this part of the picture")
+@click.option("--rotate", type=click.Choice(["0", "90", "180", "270"]),
+              help="Turn the picture clockwise by this many degrees")
+@click.option("--flip-h", type=click.Choice(["on", "off"]),
+              help="Mirror the picture left to right, or stop")
+@click.option("--flip-v", type=click.Choice(["on", "off"]),
+              help="Mirror the picture top to bottom, or stop")
+@click.option("--reset", is_flag=True, help="Go back to 1x and the middle of the picture")
+@click.pass_context
+def webcam_view(ctx, box, zoom, zoom_by, center, pan, region, rotate, flip_h, flip_v, reset):
+    """
+    Show or change the zoom, pan and orientation of a running stream
+
+    With no options this prints the view. With options it changes the view in
+    one step, for everybody who watches the stream, and the box keeps it for
+    the net. To look at part of the picture and leave the stream as it is,
+    use `snapshot --region`.
+
+    A zoom outside 1 to 4, or a center too near an edge for the zoom, is
+    moved to the nearest value that works, and the output names it as
+    clamped. Any other bad value is an error, and nothing changes.
+    """
+    net_name = _require_net(ctx, "view", " --center 0.6,0.4 --zoom 4")
+    fields = {}
+    for name, value in (("zoom", zoom), ("zoom_by", zoom_by)):
+        if value is not None:
+            fields[name] = value
+    # on/off and not a --flip-h/--no-flip-h pair: the safety table reads a
+    # False as an option that was left out, and would class "off" as a read.
+    for name, value in (("flip_h", flip_h), ("flip_v", flip_v)):
+        if value is not None:
+            fields[name] = value == "on"
+    if center is not None:
+        fields["x"], fields["y"] = center
+    if pan is not None:
+        fields["dx"], fields["dy"] = pan
+    if region is not None:
+        fields["region"] = list(region)
+    if rotate is not None:
+        fields["rotate"] = int(rotate)
+    if reset:
+        fields["reset"] = True
+
+    box_ip = _get_box_ip_address(ctx.parent, box)
+    value = _post_webcam(ctx, box_ip, net_name, "view", **fields).get("value") or {}
+    data = {"netname": net_name}
+    data.update(value)
+    data.setdefault("clamped", [])
+
+    def human(_):
+        click.echo(f"{net_name}: zoom {data.get('zoom'):g}x, center "
+                   f"{data.get('x'):g},{data.get('y'):g}, rotation {data.get('rotate')}"
+                   + (", flipped left to right" if data.get("flip_h") else "")
+                   + (", flipped top to bottom" if data.get("flip_v") else ""))
+        if isinstance(data.get("region"), dict):
+            size = (f" ({data['width']}x{data['height']} pixels)"
+                    if data.get("width") else "")
+            click.echo(f"  Showing: {_span(data['region'])} of the picture{size}")
+        if data["clamped"]:
+            click.secho(f"  Clamped to the nearest value that works: "
+                        f"{', '.join(data['clamped'])}", fg="yellow")
+
+    from ...output import emit
+    emit(data, human)
 
 
 @click.command(name="stop")
@@ -731,6 +979,8 @@ def webcam_stop_all(ctx, box):
 # Add subcommands to the group
 webcam.add_command(webcam_start)
 webcam.add_command(webcam_snapshot)
+webcam.add_command(webcam_status)
+webcam.add_command(webcam_view)
 webcam.add_command(webcam_url)
 webcam.add_command(webcam_stop)
 webcam.add_command(webcam_start_all)

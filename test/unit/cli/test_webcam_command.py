@@ -18,12 +18,16 @@ so nothing resolves a real box, takes a lock, or opens a socket.
 """
 
 import base64
+import json
 import time
 from importlib import import_module
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
 from click.testing import CliRunner
+
+from cli import exit_codes
 
 # import_module for the same reason as test_login_commands.py: the package
 # __init__ re-exports `webcam` as a click Group, shadowing the module name.
@@ -415,3 +419,245 @@ class TestSnapshot:
         result, output = _invoke(['snapshot', '--box', 'bench'])
         assert result.exit_code != 0
         assert 'NET_NAME required' in output
+
+    def test_plain_snapshot_sends_no_options(self, tmp_path):
+        _invoke(['cam1', 'snapshot', '--box', 'bench', '--out', str(tmp_path / 'f.jpg')])
+        kwargs = self.post.call_args.kwargs
+        assert not {'region', 'center', 'zoom', 'max_size', 'grid', 'fresh', 'full_res'} & set(kwargs)
+        assert kwargs['http_timeout'] == webcam_mod.WEBCAM_TIMEOUT
+
+
+FRAME = {'width': 816, 'height': 612, 'scale': 1.0, 'grid': True, 'raw': False, 'seq': None,
+         'age': 0.4, 'region': {'x1': 0.465, 'y1': 0.285, 'x2': 0.715, 'y2': 0.535},
+         'source': {'width': 3264, 'height': 2448}}
+
+
+class TestSnapshotOptions:
+    """The options that make a still of its own, and what describes it."""
+
+    def setup_method(self):
+        self.jpeg = b'\xff\xd8a-still'
+        self.value = {'jpeg_base64': base64.b64encode(self.jpeg).decode(),
+                      'bytes': len(self.jpeg), 'frame': dict(FRAME)}
+        self.post = mock.patch.object(
+            webcam_mod, 'post_net_command',
+            side_effect=lambda *a, **k: {'message': 'Snapshot captured', 'value': self.value}).start()
+        mock.patch.object(webcam_mod, '_get_box_ip_address', return_value='10.0.0.5').start()
+
+    def teardown_method(self):
+        mock.patch.stopall()
+
+    def test_options_reach_the_box_and_the_frame_is_described(self, tmp_path, monkeypatch):
+        out = tmp_path / 'motor.jpg'
+        result, output = _invoke(['cam1', 'snapshot', '--box', 'bench', '--out', str(out),
+                                  '--center', '0.59,0.41', '--zoom', '4', '--full-res',
+                                  '--max-size', '1600', '--grid', '--fresh'])
+        assert result.exit_code == 0, output
+        kwargs = self.post.call_args.kwargs
+        assert kwargs['center'] == [0.59, 0.41] and kwargs['zoom'] == 4.0
+        assert (kwargs['full_res'], kwargs['grid'], kwargs['fresh'], kwargs['max_size']) == (
+            True, True, True, 1600)
+        # Reopening the camera for the still outlasts the usual timeout.
+        assert kwargs['http_timeout'] == webcam_mod.WEBCAM_STILL_TIMEOUT
+        assert out.read_bytes() == self.jpeg
+        assert (f'Saved {out} ({len(self.jpeg)} bytes, 816x612, '
+                'x 0.465 to 0.715, y 0.285 to 0.535)') in output
+
+    def test_region_is_sent_as_four_numbers(self, tmp_path):
+        _invoke(['cam1', 'snapshot', '--box', 'bench', '--out', str(tmp_path / 'f.jpg'),
+                 '--region', '0.5,0.3,0.7,0.5'])
+        assert self.post.call_args.kwargs['region'] == [0.5, 0.3, 0.7, 0.5]
+
+    def test_json_output_carries_the_frame(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        out = tmp_path / 'f.jpg'
+        result, output = _invoke(['cam1', 'snapshot', '--box', 'bench', '--out', str(out), '--grid'])
+        assert result.exit_code == 0, output
+        assert json.loads(output) == {'netname': 'cam1', 'path': str(out),
+                                      'bytes': len(self.jpeg), 'frame': FRAME}
+
+    def test_a_box_without_the_options_is_an_error_and_saves_nothing(self, tmp_path):
+        # An older box ignores the options and answers with the stream's
+        # picture, which is not the one asked for.
+        del self.value['frame']
+        out = tmp_path / 'f.jpg'
+        result, output = _invoke(['cam1', 'snapshot', '--box', 'bench', '--out', str(out),
+                                  '--region', '0.5,0.3,0.7,0.5'])
+        assert result.exit_code == exit_codes.NOT_SUPPORTED
+        assert 'does not support the snapshot options' in output
+        assert 'lager update --box bench' in output
+        assert not out.exists()
+
+    @pytest.mark.parametrize('args,says', [
+        (['--center', '0.5,0.5'], '--center and --zoom go together'),
+        (['--zoom', '2'], '--center and --zoom go together'),
+        (['--center', '0.5,0.5', '--zoom', '2', '--region', '0,0,1,1'], 'not both'),
+        (['--region', '0.5,0.3,0.7'], 'is not X1,Y1,X2,Y2'),
+        (['--center', '0.5,nan', '--zoom', '2'], 'finite numbers'),
+        (['--zoom', '99', '--center', '0.5,0.5'], '99'),
+        (['--max-size', '4'], '4'),
+    ])
+    def test_options_that_do_not_fit_are_usage_errors(self, args, says):
+        result, output = _invoke(['cam1', 'snapshot', '--box', 'bench'] + args)
+        assert result.exit_code == 2
+        assert says in output
+        self.post.assert_not_called()
+
+
+VIEW = {'zoom': 4.0, 'x': 0.59, 'y': 0.875, 'rotate': 0, 'flip_h': False, 'flip_v': False,
+        'region': {'x1': 0.465, 'y1': 0.75, 'x2': 0.715, 'y2': 1.0},
+        'width': 640, 'height': 480}
+
+
+class TestView:
+    def setup_method(self):
+        self.value = dict(VIEW)
+        self.post = mock.patch.object(
+            webcam_mod, 'post_net_command',
+            side_effect=lambda *a, **k: {'message': '', 'value': dict(self.value)}).start()
+        mock.patch.object(webcam_mod, '_get_box_ip_address', return_value='10.0.0.5').start()
+
+    def teardown_method(self):
+        mock.patch.stopall()
+
+    def _fields(self):
+        kwargs = dict(self.post.call_args.kwargs)
+        for name in ('role', 'quiet', 'http_timeout', 'box_ip'):
+            kwargs.pop(name)
+        return kwargs
+
+    def test_no_options_reads_the_view(self):
+        result, output = _invoke(['cam1', 'view', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert self.post.call_args.args[2:4] == ('cam1', 'view')
+        assert self._fields() == {}
+        assert 'cam1: zoom 4x, center 0.59,0.875, rotation 0' in output
+        assert 'Showing: x 0.465 to 0.715, y 0.75 to 1 of the picture (640x480 pixels)' in output
+        assert 'Clamped' not in output
+
+    def test_zoom_and_center_go_in_one_request(self):
+        self.value['clamped'] = ['y']
+        result, output = _invoke(['cam1', 'view', '--box', 'bench',
+                                  '--zoom', '4', '--center', '0.59,0.92'])
+        assert result.exit_code == 0, output
+        assert self.post.call_count == 1
+        assert self._fields() == {'zoom': 4.0, 'x': 0.59, 'y': 0.92}
+        assert 'Clamped to the nearest value that works: y' in output
+
+    @pytest.mark.parametrize('args,fields', [
+        (['--zoom-by', '0.5'], {'zoom_by': 0.5}),
+        (['--pan', '-0.5,0'], {'dx': -0.5, 'dy': 0.0}),
+        (['--region', '0.5,0.3,0.7,0.5'], {'region': [0.5, 0.3, 0.7, 0.5]}),
+        (['--rotate', '90', '--flip-h', 'on'], {'rotate': 90, 'flip_h': True}),
+        (['--flip-v', 'off'], {'flip_v': False}),
+        (['--reset'], {'reset': True}),
+    ])
+    def test_each_option_is_the_field_the_box_takes(self, args, fields):
+        result, output = _invoke(['cam1', 'view', '--box', 'bench'] + args)
+        assert result.exit_code == 0, output
+        assert self._fields() == fields
+
+    def test_json_output_has_the_view_and_always_a_clamped_list(self, monkeypatch):
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        result, output = _invoke(['cam1', 'view', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert json.loads(output) == dict(VIEW, netname='cam1', clamped=[])
+
+    @pytest.mark.parametrize('args', [
+        ['--zoom', 'nan'], ['--zoom', 'abc'], ['--center', '0.5'], ['--rotate', '45'],
+        ['--pan', 'left,0'],
+    ])
+    def test_a_bad_value_is_a_usage_error_and_nothing_is_sent(self, args):
+        result, _output = _invoke(['cam1', 'view', '--box', 'bench'] + args)
+        assert result.exit_code == 2
+        self.post.assert_not_called()
+
+    @pytest.mark.parametrize('args,cls', [
+        ([], 'read'),
+        (['--zoom', '2'], 'actuate'),
+        (['--reset'], 'actuate'),
+        # Turning a flip off changes the picture as much as turning it on.
+        (['--flip-h', 'off'], 'actuate'),
+        (['--rotate', '0'], 'actuate'),
+    ])
+    def test_only_a_change_is_classed_as_actuating(self, args, cls):
+        from cli.agent import safety
+        params = webcam_mod.webcam_view.make_context('view', list(args)).params
+        assert safety.classify_call('webcam view', params) == cls
+
+
+STREAM = {'zoom': 4.0, 'x': 0.59, 'y': 0.41, 'rotate': 90, 'flip_h': True, 'flip_v': False,
+          'region': {'x1': 0.465, 'y1': 0.285, 'x2': 0.715, 'y2': 0.535},
+          'width': 480, 'height': 640, 'model': 'Doc Cam', 'fps': 29.8, 'frame_age': 0.02,
+          'mode': {'width': 640, 'height': 480, 'fps': 30}, 'mode_error': None,
+          'modes': [{'width': 640, 'height': 480, 'fps': [30]},
+                    {'width': 3264, 'height': 2448, 'fps': [30, 15]}]}
+
+
+class TestStatus:
+    def setup_method(self):
+        self.value = {'running': True, 'url': 'http://10.0.0.5:8086/', 'port': 8086,
+                      'video_device': '/dev/video0', 'source': 'cli', 'started_by': 'alice',
+                      'stream': dict(STREAM)}
+        self.post = mock.patch.object(
+            webcam_mod, 'post_net_command',
+            side_effect=lambda *a, **k: {'message': '', 'value': self.value}).start()
+        mock.patch.object(webcam_mod, '_get_box_ip_address', return_value='10.0.0.5').start()
+
+    def teardown_method(self):
+        mock.patch.stopall()
+
+    def test_a_running_stream_is_described(self):
+        result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert self.post.call_args.args[2:4] == ('cam1', 'status')
+        assert self.post.call_args.kwargs['detail'] is True
+        assert _lines(output) == [
+            'cam1: streaming on port 8086 (/dev/video0), started via cli by alice',
+            '  Camera: Doc Cam, 640x480 at 30 fps',
+            '  Frames: 29.8 fps measured, newest 0.02 s old',
+            '  View: zoom 4x, center 0.59,0.41, rotation 90, flipped left to right',
+            '  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture',
+            '  Largest mode: 3264x2448 (snapshot --full-res uses it)',
+        ]
+
+    def test_json_output(self, monkeypatch):
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert json.loads(output) == {
+            'netname': 'cam1', 'running': True, 'url': 'http://10.0.0.5:8086/', 'port': 8086,
+            'video_device': '/dev/video0', 'source': 'cli', 'started_by': 'alice',
+            'stream': STREAM}
+
+    def test_no_stream_says_how_to_start_one(self, monkeypatch):
+        self.value = {'running': False}
+        result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert 'cam1: this net has no stream.' in output
+        assert 'lager webcam cam1 start --box bench' in output
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert json.loads(output) == {'netname': 'cam1', 'running': False}
+
+    def test_a_stream_that_does_not_report_its_view_still_answers(self):
+        # A box, or a stream started by one, from before the view was reported.
+        del self.value['stream']
+        result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        assert 'streaming on port 8086' in output
+        assert 'does not report its view' in output
+
+    def test_a_camera_that_has_not_delivered_yet(self):
+        self.value['stream'].update(frame_age=None, fps=0.0)
+        _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert '  Frames: 0.0 fps measured, newest not yet delivered' in output
+
+
+class TestUnknownCommand:
+    def test_the_unknown_word_is_named_not_the_net(self):
+        result, output = _invoke(['cam1', 'zoom', '4', '--box', 'bench'])
+        assert result.exit_code == 2
+        assert "No such command 'zoom'" in output
+        assert 'snapshot, start, status, stop, view' in output
+        assert "'cam1'" not in output

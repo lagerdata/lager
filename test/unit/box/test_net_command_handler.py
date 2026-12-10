@@ -22,6 +22,7 @@ Covered:
   - hardware errors (DeviceError) → 502
 """
 
+import json
 import os
 import sys
 import types
@@ -937,9 +938,13 @@ class TestNetCommandHandler(unittest.TestCase):
         """
         import lager.automation as automation_pkg
 
+        from lager.automation.webcam import controls
+
         fake = types.ModuleType('lager.automation.webcam')
         # Where the real module says a stream's port is reached on a Linux Box.
         fake.stream_host = lambda: "127.0.0.1"
+        # The handler checks snapshot options with the real module.
+        fake.controls = controls
         for name, value in svc_attrs.items():
             setattr(fake, name, value)
         with patch.dict(sys.modules, {'lager.automation.webcam': fake}), \
@@ -1028,6 +1033,171 @@ class TestNetCommandHandler(unittest.TestCase):
                 {"netname": "cam1", "action": "snapshot"}, get_stream_info=info)
         self.assertGreaterEqual(r.status_code, 400)
         self.assertIn("503", r.get_json().get("error", ""))
+
+    _CAM_INFO = {"url": "http://localhost:8090/", "port": 8090,
+                 "video_device": "/dev/video0"}
+
+    def _streamer(self, status=200, data=None):
+        """A stand-in for requests.request to a streamer's JSON API."""
+        resp = MagicMock(status_code=status)
+        resp.json.return_value = data if data is not None else {}
+        return patch('requests.request', return_value=resp)
+
+    def test_webcam_view_reads_the_streams_view(self):
+        view = {"zoom": 2.0, "x": 0.4, "y": 0.6, "rotate": 0}
+        with self._streamer(data=view) as request:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view", "params": {"box_ip": "10.0.0.5"}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["value"], view)
+        # box_ip is the address for URLs, never a view field: with nothing
+        # else given this is a read.
+        request.assert_called_once_with(
+            "GET", "http://127.0.0.1:8090/api/view", json=None, timeout=8)
+
+    def test_webcam_view_sends_every_field_in_one_request(self):
+        answer = {"success": True, "zoom": 4.0, "x": 0.59, "y": 0.41, "clamped": ["zoom"],
+                  "seq": 41}
+        with self._streamer(data=answer) as request:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view",
+                 "params": {"box_ip": "10.0.0.5", "zoom": 9, "x": 0.59, "y": 0.41}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        request.assert_called_once_with(
+            "POST", "http://127.0.0.1:8090/api/view/set",
+            json={"zoom": 9, "x": 0.59, "y": 0.41}, timeout=8)
+        self.assertEqual(data["value"], {"zoom": 4.0, "x": 0.59, "y": 0.41, "clamped": ["zoom"]})
+        self.assertIn("clamped: zoom", data["message"])
+
+    def test_webcam_view_the_stream_refuses_is_400_with_its_reason(self):
+        with self._streamer(status=400, data={"success": False,
+                                              "error": "rotate must be 0, 90, 180 or 270"}):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view", "params": {"rotate": 45}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["error"], "rotate must be 0, 90, 180 or 270")
+
+    def test_webcam_view_on_a_stream_from_an_older_box_says_to_restart_it(self):
+        with self._streamer(status=404):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view", "params": {"zoom": 2}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("stop it and start it again", r.get_json()["error"])
+
+    def test_webcam_view_without_stream_is_device_error(self):
+        with self._streamer() as request:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "view", "params": {"zoom": 2}},
+                get_stream_info=MagicMock(return_value=None))
+        self.assertIn("start it first", r.get_json().get("error", ""))
+        request.assert_not_called()
+
+    def test_webcam_status_detail_adds_what_the_streamer_reports(self):
+        answers = {
+            "http://127.0.0.1:8090/api/view": {
+                "zoom": 4.0, "x": 0.59, "y": 0.41, "rotate": 0, "flip_h": False,
+                "flip_v": False, "region": {"x1": 0.465, "y1": 0.285, "x2": 0.715, "y2": 0.535},
+                "width": 640, "height": 480, "seq": 99},
+            "http://127.0.0.1:8090/api/info": {
+                "model": "Doc Cam", "fps": 29.8, "frame_age": 0.02, "mode_error": None,
+                "mode": {"width": 640, "height": 480, "fps": 30}, "net": "cam1"},
+            "http://127.0.0.1:8090/api/modes": {
+                "modes": [{"width": 1920, "height": 1080, "fps": [30]}]},
+        }
+
+        def request(method, url, json=None, timeout=None):
+            resp = MagicMock(status_code=200)
+            resp.json.return_value = answers[url]
+            return resp
+
+        with patch('requests.request', side_effect=request):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "status", "params": {"detail": True}},
+                get_stream_info=MagicMock(return_value=dict(self._CAM_INFO, source="cli")))
+        stream = r.get_json()["value"]["stream"]
+        self.assertEqual(stream["zoom"], 4.0)
+        self.assertEqual(stream["region"]["x2"], 0.715)
+        self.assertEqual((stream["fps"], stream["frame_age"], stream["model"]),
+                         (29.8, 0.02, "Doc Cam"))
+        self.assertEqual(stream["modes"], [{"width": 1920, "height": 1080, "fps": [30]}])
+        # The streamer's own bookkeeping is not passed on.
+        self.assertNotIn("seq", stream)
+        self.assertNotIn("net", stream)
+
+    def test_webcam_status_detail_of_an_older_stream_is_none(self):
+        with self._streamer(status=404):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "status", "params": {"detail": True}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        value = r.get_json()["value"]
+        self.assertTrue(value["running"])
+        self.assertIsNone(value["stream"])
+
+    def test_webcam_status_without_detail_asks_the_streamer_nothing(self):
+        with self._streamer() as request:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "status"},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertNotIn("stream", r.get_json()["value"])
+        request.assert_not_called()
+
+    def test_webcam_snapshot_options_go_to_the_streamer_and_the_frame_comes_back(self):
+        frame = {"width": 816, "height": 612, "seq": None,
+                 "region": {"x1": 0.465, "y1": 0.285, "x2": 0.715, "y2": 0.535}}
+        resp = MagicMock(status_code=200, content=b"\xff\xd8still",
+                         headers={"X-Lager-Frame": json.dumps(frame)})
+        with patch('requests.get', return_value=resp) as get:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "snapshot",
+                 "params": {"center": [0.59, 0.41], "zoom": 4, "full_res": True,
+                            "max_size": 1600, "grid": True, "fresh": True}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 200)
+        # A center and a zoom are the region the stream would show there. A
+        # full-resolution still gets the longer timeout.
+        get.assert_called_once_with(
+            "http://127.0.0.1:8090/snapshot/cam1"
+            "?region=0.465%2C0.285%2C0.715%2C0.535&max=1600&grid=1&fresh=1&full_res=1",
+            timeout=30)
+        self.assertEqual(r.get_json()["value"]["frame"], frame)
+
+    def test_webcam_snapshot_from_an_older_stream_has_no_frame_description(self):
+        resp = MagicMock(status_code=200, content=b"\xff\xd8jpeg", headers={})
+        with patch('requests.get', return_value=resp):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "snapshot"},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertIsNone(r.get_json()["value"]["frame"])
+
+    def test_webcam_snapshot_bad_option_is_400_before_any_request(self):
+        for params, says in (
+                ({"region": [0.5, 0.5, 0.5, 0.9]}, "region is empty"),
+                ({"center": [0.5, 0.5]}, "center [x, y] and zoom"),
+                ({"center": [0.5, 0.5], "zoom": 2, "region": [0, 0, 1, 1]}, "not both"),
+                ({"max_size": 2}, "max_size")):
+            with self.subTest(params=params), patch('requests.get') as get:
+                r, _ = self._run_webcam(
+                    {"netname": "cam1", "action": "snapshot", "params": params},
+                    get_stream_info=MagicMock(return_value=self._CAM_INFO))
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(says, r.get_json()["error"])
+                get.assert_not_called()
+
+    def test_webcam_snapshot_failure_carries_the_streamers_reason(self):
+        resp = MagicMock(
+            status_code=503,
+            content=b"The camera would not deliver a still at 3264x2448 at 15 fps.")
+        with patch('requests.get', return_value=resp):
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "snapshot", "params": {"full_res": True}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("would not deliver a still at 3264x2448", r.get_json()["error"])
 
     def test_webcam_start_already_running(self):
         start_stream = MagicMock(return_value={

@@ -1,0 +1,4 @@
+- A webcam snapshot taken right after a zoom, pan, turn or mode change shows the change. Before, it could be a frame from before the change.
+- When a webcam stream is turned or flipped while zoomed in, the same part of the picture stays in view.
+- `lager webcam NET <unknown command>` names the unknown command. Before, the error named the net.
+- A webcam stream's `/api/zoom/set` ignores a zoom of `nan`. Before, it zoomed to the maximum.
