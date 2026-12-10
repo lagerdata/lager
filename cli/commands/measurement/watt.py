@@ -19,6 +19,7 @@ from ...core.net_helpers import (
     display_nets,
     fmt_si,
     post_net_command,
+    reading_float,
     validate_net_exists,
 )
 
@@ -97,9 +98,11 @@ def _run_watt(ctx, box, netname, mode, duration, as_json):
     value = result.get("value")
 
     if mode == "all":
-        current = float(value["current"])
-        voltage = float(value["voltage"])
-        power = float(value["power"])
+        # A null or missing dict is an error below, not an AttributeError.
+        fields = value if isinstance(value, dict) else {}
+        current = reading_float(fields.get("current"), netname, "current")
+        voltage = reading_float(fields.get("voltage"), netname, "voltage")
+        power = reading_float(fields.get("power"), netname, "power")
         if as_json:
             click.echo(json.dumps({
                 "netname": netname, "current": current, "voltage": voltage,
@@ -112,7 +115,7 @@ def _run_watt(ctx, box, netname, mode, duration, as_json):
             click.secho(f"  Power:   {fmt_si(power, 'W')}", fg="green")
         return
 
-    v = float(value)
+    v = reading_float(value, netname, mode)
     label, unit = _UNITS[mode]
     if as_json:
         click.echo(json.dumps({"netname": netname, mode: v, "duration_s": duration}))

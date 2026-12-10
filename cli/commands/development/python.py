@@ -38,6 +38,7 @@ from ...core.utils import (
     StreamDatatypes,
     stdout_is_stderr,
 )
+from ...core.net_helpers import json_object
 from ...core.param_types import EnvVarType, PortForwardType
 from ... import run_record as _run_record
 from ...exceptions import OutputFormatNotSupported
@@ -845,7 +846,12 @@ def _handle_continue(ctx, box_ip, process_id, session, dut_name):
     if resp.status_code >= 400:
         click.secho(f'Error: Box returned HTTP {resp.status_code}', fg='red', err=True)
         ctx.exit(1)
-    if resp.json().get('resumed'):
+    body = json_object(resp)
+    if body is None:
+        click.secho(f'Error: The box at {box_ip} did not answer with a JSON object',
+                    fg='red', err=True)
+        ctx.exit(1)
+    if body.get('resumed'):
         click.echo(f'Resumed {process_id}')
     else:
         box_label = dut_name or box_ip
@@ -863,7 +869,11 @@ def _handle_console(ctx, box_ip, process_id, session):
         click.secho(f'Error: Box returned HTTP {resp.status_code}', fg='red', err=True)
         ctx.exit(1)
 
-    state = resp.json()
+    state = json_object(resp)
+    if state is None:
+        click.secho(f'Error: The box at {box_ip} did not answer with a JSON object',
+                    fg='red', err=True)
+        ctx.exit(1)
     if not state.get('paused'):
         click.secho(f'No script is paused at a breakpoint for {process_id}', fg='yellow', err=True)
         ctx.exit(1)

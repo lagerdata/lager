@@ -29,6 +29,7 @@ from ...core.net_helpers import (
     resolve_box_locked,
     display_nets,
     post_net_command,
+    reading_float,
     NET_ROLES,
 )
 from ...context import get_default_net
@@ -145,7 +146,8 @@ def _run_eload(ctx, box_ip, netname, mode, value, as_json=False):
         params["value"] = value
     result = post_net_command(ctx, box_ip, netname, mode, role="eload",
                               quiet=True, **params)
-    setpoint = float(result.get("value"))
+    setpoint = reading_float(result.get("value"), netname,
+                             f"{_MODE_META[mode][1]} setpoint")
 
     if as_json:
         mode_name, field, _ = _MODE_META[mode]

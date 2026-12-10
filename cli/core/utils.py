@@ -127,13 +127,18 @@ class OutputHandler:
                 self.len = int(parts[0], 10)
                 self.buffer = parts[1]
 
-            if len(self.buffer) >= self.len:
-                encoded = self.buffer[:self.len]
-                decoder = self.DECODERS[self.encoder]
-                self.buffer = self.buffer[self.len:]
-                self.encoder = None
-                self.len = None
-                yield (StreamDatatypes.OUTPUT, decoder(encoded))
+            if len(self.buffer) < self.len:
+                # The box reads the output channel 1024 bytes at a time, so a
+                # larger object arrives over several chunks. Wait for the rest
+                # rather than spinning on the partial body.
+                break
+
+            encoded = self.buffer[:self.len]
+            decoder = self.DECODERS[self.encoder]
+            self.buffer = self.buffer[self.len:]
+            self.encoder = None
+            self.len = None
+            yield (StreamDatatypes.OUTPUT, decoder(encoded))
 
     def receive(self, chunk):
         self.buffer += chunk

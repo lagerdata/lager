@@ -9,11 +9,14 @@ Commands for managing routers as Lager nets.
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import click
 
 from ...core.group_usage import LagerGroup
-from ...core.net_helpers import resolve_box, resolve_box_locked, post_net_command, NET_HTTP_PORT
+from ...core.net_helpers import (
+    resolve_box, resolve_box_locked, post_net_command, json_object, NET_HTTP_PORT,
+)
 
 ROUTER_ROLE = "router"
 
@@ -87,7 +90,9 @@ def add_net(ctx, name, address, username, password, instrument, use_ssl, box):
     from ...gateway_auth import auth_headers_for_box
     from ...box_storage import _check_gateway
 
-    url = f"http://{box_ip}:{NET_HTTP_PORT}/nets/{name}"
+    # Quoted so a "#" or "?" in the name cannot cut the path short; the box
+    # would then read a different name and drop that net as a rename.
+    url = f"http://{box_ip}:{NET_HTTP_PORT}/nets/{quote(name, safe='')}"
     try:
         resp = requests.put(url, json=net_data, timeout=10,
                             headers=auth_headers_for_box(box_ip))
@@ -98,10 +103,7 @@ def add_net(ctx, name, address, username, password, instrument, use_ssl, box):
         ctx.exit(1)
 
     if resp.status_code != 200:
-        try:
-            error = resp.json().get("error") or f"HTTP {resp.status_code}"
-        except ValueError:
-            error = f"HTTP {resp.status_code}"
+        error = (json_object(resp) or {}).get("error") or f"HTTP {resp.status_code}"
         click.secho(f"Error: {error}", fg="red", err=True)
         ctx.exit(1)
 

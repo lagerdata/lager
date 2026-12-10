@@ -1225,6 +1225,36 @@ def get_role(role_key: str) -> str:
     return NET_ROLES.get(role_key, role_key)
 
 
+def json_object(resp) -> dict | None:
+    """The reply body of ``resp`` as a dict, or None when it is not a JSON object.
+
+    A proxy in front of the box can answer with an HTML page, and a route can
+    answer with a JSON array or null. ``resp.json().get(...)`` on such a body
+    ends the command with a traceback instead of its own message.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def reading_float(value, netname: str, quantity: str) -> float:
+    """``value`` from a /net/command reply as a float, or exit with an error.
+
+    The box replaces a NaN or infinite reading with null before it sends the
+    reply, so a reply can succeed with ``"value": null``. ``float(None)``
+    would end the command with a traceback. ``quantity`` names what was read
+    ("voltage", "temperature", ...) for the message.
+    """
+    if value is None:
+        from ..errors import die
+        die(f"box returned no {quantity} reading for net '{netname}'",
+            cause="The instrument's reading was not a finite number "
+                  "(NaN or infinity), which the box sends as null.")
+    return float(value)
+
+
 def split_value_from_net(box_ip: str, netname: str | None, value: str | None,
                          default: str | None, role: str,
                          looks_like_value) -> tuple[str | None, str | None]:
