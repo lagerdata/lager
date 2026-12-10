@@ -949,9 +949,9 @@ def _webcam_stream_detail(base):
 
     The zoom, the center and region on screen, the orientation, the
     picture's size, the capture mode and the modes the camera offers, the
-    mode a full-resolution still is taken in, the measured frame rate and
-    the age of the newest frame. None for a stream that predates /api/view,
-    so a status still answers for it.
+    mode a full-resolution still is taken in, whether the camera is open,
+    the measured frame rate and the age of the newest frame. None for a
+    stream that predates /api/view, so a status still answers for it.
     """
     from lager.automation.webcam import controls
 
@@ -966,7 +966,7 @@ def _webcam_stream_detail(base):
     detail = {key: view.get(key) for key in (
         "zoom", "x", "y", "rotate", "flip_h", "flip_v", "region", "width", "height")}
     detail.update({key: info.get(key) for key in (
-        "model", "fps", "frame_age", "mode", "mode_error")})
+        "model", "fps", "frame_age", "capturing", "mode", "mode_error")})
     detail["modes"] = modes.get("modes") or []
     mode = detail["mode"]
     detail["full_res"] = (controls.largest_mode(detail["modes"], like=mode)

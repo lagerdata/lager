@@ -1152,11 +1152,36 @@ def test_stills_asked_for_together_share_one_capture(live_streamer):
     assert opened.count(big) == 1
 
 
+def test_a_snapshot_after_a_full_resolution_still_is_a_frame_from_after_it(live_streamer):
+    import time
+
+    ns, base, _opened = live_streamer
+    real = ns['take_still']
+
+    def slow(cap, mode, still_mode):
+        time.sleep(0.6)     # a camera takes seconds, and the stream has no frame meanwhile
+        return real(cap, mode, still_mode)
+    ns['take_still'] = slow
+    assert _still(base + '/snapshot?full_res=1')[0] == 200
+    _status, frame, _body = _still(base + '/snapshot')
+    # The frame the still left in the buffer is 0.6 s old or more.
+    assert frame['age'] < 0.3
+
+
+def test_api_info_says_whether_the_camera_is_open(streamer):
+    # Nobody has asked for a frame, so the camera is not open: no frame yet
+    # is not a fault.
+    _ns, base = streamer
+    info = json.loads(_get(base + '/api/info')[2])
+    assert info['capturing'] is False and info['frame_age'] is None
+
+
 def test_a_capture_thread_that_ended_is_started_again_by_the_next_request(live_streamer):
     import time
 
     ns, base, opened = live_streamer
     works = ns['open_camera']
+    assert json.loads(_get(base + '/api/info')[2])['capturing'] is True
     # A mode change the camera refuses, with no way back: the thread ends.
     ns['open_camera'] = lambda mode: None
     ns['request_mode']({'width': 800, 'height': 600, 'fps': 30})
@@ -1164,6 +1189,7 @@ def test_a_capture_thread_that_ended_is_started_again_by_the_next_request(live_s
     while ns['capture_started'] and time.time() < deadline:
         time.sleep(0.01)
     assert ns['capture_started'] is False
+    assert json.loads(_get(base + '/api/info')[2])['capturing'] is False
     # The camera is back: a request for a frame gets one.
     ns['open_camera'] = works
     before = len(opened)

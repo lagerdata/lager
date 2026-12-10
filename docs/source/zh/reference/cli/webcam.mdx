@@ -74,7 +74,7 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
   Full resolution: 3264x2448 (snapshot --full-res)
 ```
 
-`Frames` 说明摄像头是否在出帧。如果最新一帧已经是许多秒之前的，说明摄像头停止了。`Showing` 是画面中正显示在屏幕上的部分，使用 `view` 和 `snapshot` 所接受的[坐标](#坐标)。
+`Frames` 说明摄像头是否在出帧。如果最新一帧已经是许多秒之前的，说明摄像头停止了。串流在第一次 snapshot 或第一个查看者出现时才打开摄像头。在此之前，这一行是 `Frames: none yet. The camera opens for the first snapshot or viewer`，这不是故障。`Showing` 是画面中正显示在屏幕上的部分，使用 `view` 和 `snapshot` 所接受的[坐标](#坐标)。
 
 如果该 Net 没有串流，命令会说明这一点并以 `0` 退出。
 
@@ -84,6 +84,7 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
 |-------|-------------|
 | `mode` | 采集尺寸和帧率 |
 | `fps`、`frame_age` | 实测帧率，以及距最新一帧的秒数 |
+| `capturing` | 摄像头已打开时为 `true`。如果它为 `true` 而 `frame_age` 为 `null`，说明摄像头没有出帧 |
 | `modes` | 摄像头提供的尺寸和帧率 |
 | `full_res` | `snapshot --full-res` 使用的模式 |
 

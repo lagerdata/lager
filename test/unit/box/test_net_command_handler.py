@@ -1124,6 +1124,7 @@ class TestNetCommandHandler(unittest.TestCase):
                 "width": 640, "height": 480, "seq": 99},
             "http://127.0.0.1:8090/api/info": {
                 "model": "Doc Cam", "fps": 29.8, "frame_age": 0.02, "mode_error": None,
+                "capturing": True,
                 "mode": {"width": 640, "height": 480, "fps": 30}, "net": "cam1"},
             "http://127.0.0.1:8090/api/modes": {
                 "modes": [{"width": 1920, "height": 1080, "fps": [30]}]},
@@ -1143,6 +1144,7 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(stream["region"]["x2"], 0.715)
         self.assertEqual((stream["fps"], stream["frame_age"], stream["model"]),
                          (29.8, 0.02, "Doc Cam"))
+        self.assertIs(stream["capturing"], True)
         self.assertEqual(stream["modes"], [{"width": 1920, "height": 1080, "fps": [30]}])
         # The only larger mode is 16:9 and the stream is 4:3: no still of
         # the stream's shape is larger than the stream.

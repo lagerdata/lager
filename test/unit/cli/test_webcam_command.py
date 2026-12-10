@@ -609,6 +609,7 @@ class TestView:
 STREAM = {'zoom': 4.0, 'x': 0.59, 'y': 0.41, 'rotate': 90, 'flip_h': True, 'flip_v': False,
           'region': {'x1': 0.465, 'y1': 0.285, 'x2': 0.715, 'y2': 0.535},
           'width': 480, 'height': 640, 'model': 'Doc Cam', 'fps': 29.8, 'frame_age': 0.02,
+          'capturing': True,
           'mode': {'width': 640, 'height': 480, 'fps': 30}, 'mode_error': None,
           'modes': [{'width': 640, 'height': 480, 'fps': [30]},
                     {'width': 3264, 'height': 2448, 'fps': [30, 15]}],
@@ -675,10 +676,18 @@ class TestStatus:
         _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
         assert 'Full resolution' not in output
 
-    def test_a_camera_that_has_not_delivered_yet(self):
-        self.value['stream'].update(frame_age=None, fps=0.0)
+    def test_a_new_stream_has_no_frames_because_nobody_asked_for_one(self):
+        # The camera opens for the first snapshot or viewer. Until then
+        # there is no frame, and that is not a fault to report.
+        self.value['stream'].update(frame_age=None, fps=0.0, capturing=False)
         _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
-        assert '  Frames: 0.0 fps measured, newest not yet delivered' in output
+        assert ('  Frames: none yet. The camera opens for the first snapshot or viewer'
+                in output)
+
+    def test_an_open_camera_that_delivers_nothing_is_told_apart(self):
+        self.value['stream'].update(frame_age=None, fps=0.0, capturing=True)
+        _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert '  Frames: none. The camera is open and delivers no frames' in output
 
 
 def _box_webcam_controls():
