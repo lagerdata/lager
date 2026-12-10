@@ -15,7 +15,8 @@ An object lives as long as the script's stand-in: ``open`` makes it,
 ``close`` drops it, and every object is dropped when the script runner asks
 the hardware service to release its USB claims, which it does before each
 script. A value with no JSON form (an HSM session, a generator) stays here
-and is handed back as a handle of its own.
+and is handed back as a handle of its own. At most ``MAX_HANDLES`` objects
+are held at once; past that, opening another is refused with an error.
 """
 from __future__ import annotations
 
@@ -39,6 +40,12 @@ RELEASE_PATH = "/cache/release_direct_usb"
 # Dunder methods a stand-in may forward; no other underscore name is reachable.
 _ALLOWED_DUNDERS = frozenset({"__enter__", "__exit__", "__next__", "__iter__",
                               "__len__", "__getitem__", "__contains__", "__call__"})
+
+# Most objects one script may hold open here at once. Every object result
+# (a session, a generator) becomes a handle that lives until it is closed or
+# the next script starts, so without a cap a script could grow this process
+# without bound. Generous: real scripts hold a handful.
+MAX_HANDLES = 1024
 
 # Reentrant: where a stand-in shares this process (the unit tests), garbage
 # collection can run its __del__, which closes a handle, while this is held.
@@ -95,10 +102,42 @@ def describe(obj) -> dict:
             "module": cls.__module__, "repr": repr(obj)[:200]}
 
 
-def _register(obj) -> dict:
-    handle = next(_ids)
+def _cap_error() -> RuntimeError:
+    return RuntimeError(
+        f"The host agent already holds {MAX_HANDLES} objects for this "
+        "script. Close the net objects, sessions and iterators you no "
+        "longer need.")
+
+
+def _check_room() -> None:
+    """Raise when the script already holds ``MAX_HANDLES`` objects.
+
+    The open routes call this before they build a net or driver, so a refused
+    open never claims the instrument in the first place.
+    """
     with _lock:
-        _objects[handle] = _Entry(obj)
+        if len(_objects) >= MAX_HANDLES:
+            raise _cap_error()
+
+
+def _register(obj, owned=False) -> dict:
+    """Hold ``obj`` under a new handle, or raise if the cap is reached.
+
+    ``owned`` says this request built ``obj`` (a net or driver the open
+    routes made), so a refused one is closed here and its USB claim released.
+    A call result is not closed: it can be an attribute or a cached object
+    of the net it came from, and closing it would break that open net. It is
+    dropped, and the next script's release closes the net that made it.
+    """
+    with _lock:
+        refused = len(_objects) >= MAX_HANDLES
+        if not refused:
+            handle = next(_ids)
+            _objects[handle] = _Entry(obj)
+    if refused:
+        if owned:
+            _close(obj)
+        raise _cap_error()
     return dict(describe(obj), __handle__=handle)
 
 
@@ -154,7 +193,8 @@ def install(app: Flask) -> Flask:
         if not isinstance(name, str) or not isinstance(role, str):
             return _bad("Body must name a net and its role.")
         try:
-            return respond(_register(_make(name, role)))
+            _check_room()
+            return respond(_register(_make(name, role), owned=True))
         except Exception as exc:  # the stand-in raises it as the same class
             logger.info("net open %s (%s) failed: %s: %s", name, role,
                         type(exc).__name__, exc)
@@ -168,9 +208,10 @@ def install(app: Flask) -> Flask:
         except (ValueError, ImportError) as exc:
             return _bad(str(exc))
         try:
+            _check_room()
             driver = dispatcher._make_driver(*wire.decode(data.get("args") or []),
                                              **wire.decode(data.get("kwargs") or {}))
-            return respond(_register(driver))
+            return respond(_register(driver, owned=True))
         except Exception as exc:  # the stand-in raises it as the same class
             logger.info("%s._make_driver failed: %s: %s", data.get("class"),
                         type(exc).__name__, exc)

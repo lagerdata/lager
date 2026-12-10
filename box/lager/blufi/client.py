@@ -78,6 +78,9 @@ class BlufiClient:
         self.ssidList = []
         self.mAck = queue.Queue()
         self.rxBuf = bytearray()
+        # Set while the rest of a message whose fragment failed its checksum
+        # is being skipped.
+        self._rxDiscarding = False
 
         # Clean up connections, etc. when exiting (even by KeyboardInterrupt)
         atexit.register(self._cleanup)
@@ -372,7 +375,9 @@ class BlufiClient:
 
     def _parseNotificationLocked(self, data):
         seq = int(data[2])
-        self.mReadSequence += 1
+        # The sequence on the wire is one byte, so it wraps after 255 just
+        # as generateSendSequence() does on the send side.
+        self.mReadSequence = (self.mReadSequence + 1) & 0xFF
         if seq != self.mReadSequence:
             log.error("seq %d != self.mReadSequence %d" % (seq, self.mReadSequence))
         type = int(data[0])
@@ -406,10 +411,22 @@ class BlufiClient:
                 log.error("parseNotification: read invalid checksum")
                 log.debug("expect checksum: %d, %d" % (respChecksum1, respChecksum2))
                 log.debug("received checksum: %d, %d" % (calcChecksum1, calcChecksum2))
+                # The device does not resend notifications, so the message
+                # this frame belonged to is lost. Discard what was buffered
+                # of it, and if more fragments follow, drop those too up to
+                # the message's last frame, so neither a truncated message
+                # nor its stale prefix reaches the parsers.
+                self.rxBuf = bytearray()
+                self._rxDiscarding = fctl.hasFrag()
                 return
             else:
                 log.info("CRC OK!")
                 pass
+
+        if self._rxDiscarding:
+            if not fctl.hasFrag():
+                self._rxDiscarding = False
+            return
 
         if fctl.hasFrag():
             log.debug("got hasFrag")
@@ -511,7 +528,7 @@ class BlufiClient:
     async def post(self, encrypt: bool, checksum: bool, requireAck: bool, type: int, data: bytearray):
         if requireAck and not self._notify_en:
             log.warning('ack requested but notifications not enabled. Incrementing read seq.')
-            self.mReadSequence += 1
+            self.mReadSequence = (self.mReadSequence + 1) & 0xFF
         if not data or len(data) == 0:
             await self.postNonData(encrypt, checksum, requireAck, type)
         else:

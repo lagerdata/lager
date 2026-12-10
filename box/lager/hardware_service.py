@@ -1426,6 +1426,10 @@ def labjack_batch_read():
         resp.headers['X-Lager-Device-Busy'] = '1'
         return resp
     errors = []
+    # The error each failing group raised, by the net names that group covers,
+    # so two groups failing for different reasons each name their own cause
+    # instead of every null net showing whichever group failed first.
+    net_errors = {}
     try:
         try:
             handle = get_labjack_handle()
@@ -1448,6 +1452,8 @@ def labjack_batch_read():
                 except Exception as e:
                     logger.debug("batch_read gpio: %s", e)
                     errors.append(f"gpio: {e}")
+                    for n in gpio_nets:
+                        net_errors.setdefault(n.get("name", ""), f"gpio: {e}")
 
             if adc_nets:
                 try:
@@ -1466,6 +1472,8 @@ def labjack_batch_read():
                 except Exception as e:
                     logger.debug("batch_read adc: %s", e)
                     errors.append(f"adc: {e}")
+                    for n in adc_nets:
+                        net_errors.setdefault(n.get("name", ""), f"adc: {e}")
 
             if dac_nets:
                 try:
@@ -1484,22 +1492,36 @@ def labjack_batch_read():
                 except Exception as e:
                     logger.debug("batch_read dac: %s", e)
                     errors.append(f"dac: {e}")
+                    for n in dac_nets:
+                        net_errors.setdefault(n.get("name", ""), f"dac: {e}")
 
         except Exception as e:
             logger.warning("labjack/batch_read failed: %s", e)
             errors.append(str(e))
+            for n in nets:
+                net_errors.setdefault(n.get("name", ""), str(e))
     finally:
         device_lock.release()
 
     if any(v is not None for v in results.values()):
         _note_ok(device_id)
-    return _batch_read_response(results, errors[0] if errors else None)
+    return _batch_read_response(results, errors[0] if errors else None,
+                                net_errors)
 
 
 _DEVICE_ERROR_HEADER_MAX = 300
+# Bound on the whole per-net X-Lager-Device-Errors value. Entries that would
+# push it past this are left out; those nets fall back to the single header.
+_DEVICE_ERRORS_HEADER_MAX = 4000
 
 
-def _batch_read_response(results, error):
+def _header_line(error):
+    """One bounded ASCII line from a driver error, safe for a header value."""
+    line = " ".join(str(error).split())
+    return line.encode('ascii', 'replace').decode('ascii')[:_DEVICE_ERROR_HEADER_MAX]
+
+
+def _batch_read_response(results, error, net_errors=None):
     """The batch-read body, plus why nets came back null when that is known.
 
     The body keeps its contract (net name to value, null when unreadable). The
@@ -1507,12 +1529,32 @@ def _batch_read_response(results, error):
     bounded, so `lager nets state` can show "LJM library not available" or
     "not found on USB" instead of a generic "no value from instrument". It is
     left off when every net was read.
+
+    ``net_errors`` maps a net name to the error of the group that failed to
+    read it. When the null nets do not all share one cause, the
+    X-Lager-Device-Errors header also carries a JSON object of net name to
+    its own bounded one-line error, so each net can name its own cause; the
+    single header stays for callers that read only that one.
     """
     resp = jsonify(results)
-    if error and any(v is None for v in results.values()):
-        line = " ".join(str(error).split())
-        resp.headers['X-Lager-Device-Error'] = (
-            line.encode('ascii', 'replace').decode('ascii')[:_DEVICE_ERROR_HEADER_MAX])
+    null_nets = [name for name, v in results.items() if v is None]
+    if error and null_nets:
+        resp.headers['X-Lager-Device-Error'] = _header_line(error)
+    if net_errors and null_nets:
+        per_net = {name: _header_line(net_errors[name])
+                   for name in null_nets if name in net_errors}
+        if len(set(per_net.values())) > 1:
+            kept = {}
+            size = 2
+            for name, line in per_net.items():
+                entry = len(json.dumps({name: line})) - 1
+                if size + entry > _DEVICE_ERRORS_HEADER_MAX:
+                    continue
+                kept[name] = line
+                size += entry
+            if kept:
+                resp.headers['X-Lager-Device-Errors'] = json.dumps(
+                    kept, ensure_ascii=True, separators=(",", ":"))
     return resp
 
 

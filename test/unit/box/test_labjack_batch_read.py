@@ -30,6 +30,7 @@ Hardware-only imports are stubbed in sys.modules before import, so these run on
 any machine; the Flask route is driven through its test client.
 """
 
+import json
 import os
 import sys
 import types
@@ -216,6 +217,61 @@ class DeviceErrorHeaderTests(unittest.TestCase):
         self.assertNotIn("\n", value)
         self.assertLessEqual(len(value), hw._DEVICE_ERROR_HEADER_MAX)
         value.encode("ascii")
+
+
+class _GroupFailingLJM(_FakeLJM):
+    """GPIO reads work; the ADC and DAC batch reads each raise their own error."""
+
+    def eReadNames(self, handle, count, names):
+        self.reads.extend(names)
+        if names and names[0].startswith("AIN"):
+            raise RuntimeError("LJM error 2531: AIN range out of bounds")
+        raise RuntimeError("LJM error 1224: DAC read timed out")
+
+
+class PerNetErrorTests(unittest.TestCase):
+    """Two groups failing for different reasons must each name their own
+    cause. Before, only the first group's error was returned, so every null
+    net in the batch showed that one error."""
+
+    def _post_groups(self):
+        resp, _ = _post({"nets": NETS, "device_id": T7_DEVICE_ID},
+                        fake_ljm=_GroupFailingLJM())
+        return resp
+
+    def test_each_null_net_gets_its_own_groups_error(self):
+        resp = self._post_groups()
+        self.assertEqual(resp.get_json(),
+                         {"gpio5": "LOW (0)", "adc1": None, "dac1": None})
+        per_net = json.loads(resp.headers["X-Lager-Device-Errors"])
+        self.assertEqual(set(per_net), {"adc1", "dac1"})
+        self.assertIn("adc:", per_net["adc1"])
+        self.assertIn("2531", per_net["adc1"])
+        self.assertIn("dac:", per_net["dac1"])
+        self.assertIn("1224", per_net["dac1"])
+
+    def test_single_header_is_kept_for_older_readers(self):
+        resp = self._post_groups()
+        self.assertIn("adc:", resp.headers["X-Lager-Device-Error"])
+
+    def test_one_shared_cause_sends_only_the_single_header(self):
+        def not_found():
+            raise RuntimeError("LabJack T7 not found on USB")
+        resp = _post_with({"get_labjack_handle": not_found, "ljm": _FakeLJM(), "_LJM_ERR": None},
+                          {"nets": NETS, "device_id": T7_DEVICE_ID})
+        self.assertIn("not found on USB", resp.headers["X-Lager-Device-Error"])
+        self.assertNotIn("X-Lager-Device-Errors", resp.headers)
+
+    def test_per_net_header_is_bounded_ascii(self):
+        nets = [{"name": f"adc{i}", "role": "adc", "pin": str(i)} for i in range(200)]
+        nets += [{"name": f"dac{i}", "role": "dac", "pin": str(i)} for i in range(200)]
+        resp, _ = _post({"nets": nets, "device_id": T7_DEVICE_ID},
+                        fake_ljm=_GroupFailingLJM())
+        value = resp.headers["X-Lager-Device-Errors"]
+        value.encode("ascii")
+        self.assertNotIn("\n", value)
+        self.assertLessEqual(len(value), hw._DEVICE_ERRORS_HEADER_MAX)
+        self.assertIsInstance(json.loads(value), dict)
 
 
 class ReadOnlyTests(unittest.TestCase):
