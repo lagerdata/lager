@@ -355,7 +355,7 @@ ANSWERS: dict = {
     ('spi', 'write'): [0],
     ('hsm', 'sign'): {'signature': 'AAAA'},
     ('webcam', 'snapshot'): {'jpeg_base64': '/9j/'},
-    ('webcam', 'record'): {'mp4_base64': 'AAAA'},
+    ('webcam', 'record'): {'mp4_base64': 'AAAA', 'video': {'width': 640, 'height': 480}},
     ('spi', 'read'): [0],
     ('spi', 'transfer'): [0],
     ('watt-meter', 'all'): {'current': 1.0, 'voltage': 1.0, 'power': 1.0},

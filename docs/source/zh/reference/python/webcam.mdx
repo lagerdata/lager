@@ -256,15 +256,15 @@ print(path, webcam.last_video['frames'])
 | 参数 | 类型 | 说明 |
 |-----------|------|-------------|
 | `duration` | 数值 | 录制时长，0.5 到 60 秒 |
-| `path` | `str` | 要写入的文件。不指定时，文件为本次运行的输出目录（`lager.output_dir()`）中的 `<net>.mp4`，`lager python --download` 会在那里找到它 |
+| `path` | `str` | 要写入的文件。不指定时，文件为本次运行的输出目录（`lager.output_dir()`）中的 `<net>.mp4`，`lager python --download` 会在那里找到它。已存在的文件会被替换 |
 | `fps` | 数值 | 每秒帧数，1 到 60。默认为串流模式的帧率，最高 30 |
-| `max_size` | `int` | 视频长边的像素数。默认为 1280。更大的画面会被缩小 |
+| `max_size` | `int` | 视频长边的像素数。默认为 640。更大的画面会被缩小 |
 
 **返回：** `str` - 文件的路径
 
-每次调用之后，`last_video` 描述这段视频。它包含 CLI 的 [`video` 对象](/source/zh/reference/cli/webcam#record)的各个字段：`width`、`height`、`fps`、`frames`、`duration_s`、`elapsed_s`、`truncated` 和 `codec`。
+每次调用之后，`last_video` 描述这段视频。它包含 CLI 的 [`video` 对象](/source/zh/reference/cli/webcam#record)的各个字段：`width`、`height`、`fps`、`frames`、`camera_frames`、`stalled_s`、`duration_s`、`truncated` 和 `codec`。
 
-**异常：** 时长、帧率或尺寸无法使用时为 `ValueError`。串流已停止、5 秒内没有帧，或已经在录制时为 `RuntimeError`。对于由较旧的 Box 启动的串流也是 `RuntimeError`：请停止该串流并重新启动它
+**异常：** 时长、帧率或尺寸无法使用时为 `ValueError`。`path` 所在的文件夹不存在时为 `FileNotFoundError`。串流已停止、摄像头在 5 秒内没有送出新的帧，或已经在录制时为 `RuntimeError`。对于由较旧的 Box 启动的串流也是 `RuntimeError`：请停止该串流并重新启动它
 
 ### `view()`
 

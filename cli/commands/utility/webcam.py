@@ -30,11 +30,12 @@ WEBCAM_ROLE = "webcam"
 WEBCAM_TIMEOUT = 30
 # A full-resolution still reopens the camera twice; the box allows it 30 s.
 WEBCAM_STILL_TIMEOUT = 45
-# Added to a recording's length: the box allows itself 15 s more than that.
+# Added to a recording's length: the box waits 15 s more than that for the
+# stream, and then sends the video.
 WEBCAM_RECORD_MARGIN = 30
-# A recording that took this much longer than it plays was encoded too
-# slowly to keep the time of the scene.
-RECORD_LATE_S = 1.0
+# A recording whose camera delivered no new frame for longer than this gets a
+# warning. A camera in low light can take a second for each frame.
+RECORD_STALL_S = 2.0
 
 
 # Positions on the picture, as fractions of it.
@@ -720,10 +721,10 @@ def _require_out_folder(out_path):
 @click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
               help="Where to write the video (default: <NET>-<timestamp>.mp4)")
 @click.option("--fps", type=FiniteFloatRange(1, 60), metavar="N",
-              help="Frames per second, 1 to 60 (default: the rate of the stream, "
-                   "30 at most)")
+              help="Frames per second, 1 to 60 (default: the rate of the stream's "
+                   "mode, 30 at most)")
 @click.option("--max-size", type=click.IntRange(min=16), metavar="PIXELS",
-              help="The longer side of the video in pixels (default: 1280). "
+              help="The longer side of the video in pixels (default: 640). "
                    "A larger picture is scaled down")
 @click.pass_context
 def webcam_record(ctx, box, duration, out_path, fps, max_size):
@@ -751,14 +752,13 @@ def webcam_record(ctx, box, duration, out_path, fps, max_size):
     value = _post_webcam(ctx, box_ip, net_name, "record",
                          http_timeout=duration + WEBCAM_RECORD_MARGIN,
                          **options).get("value") or {}
-    encoded = value.get("mp4_base64")
-    if not encoded:
+    encoded, video = value.get("mp4_base64"), value.get("video")
+    if not encoded or not isinstance(video, dict):
         from ...errors import die
         die("the box returned no video.",
             fixes=[f"lager webcam {net_name} status --box {label}"])
     data = base64.b64decode(encoded)
-    video = value.get("video") if isinstance(value.get("video"), dict) else {}
-    plays_s, took_s = video.get("duration_s") or 0, video.get("elapsed_s") or 0
+    plays_s, stalled_s = video.get("duration_s") or 0, video.get("stalled_s") or 0
 
     if not out_path:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -768,22 +768,23 @@ def webcam_record(ctx, box, duration, out_path, fps, max_size):
 
     from ...output import emit, warn
     lower = "Record with a lower --fps or --max-size."
-    if video.get("truncated"):
+    if video.get("truncated") == "slow":
+        warn(f"The box did not encode every frame in time: the video plays for {plays_s:g} s "
+             f"of the {duration:g} s, and too fast. {lower}")
+    elif video.get("truncated"):
         warn(f"The recording stopped after {plays_s:g} s of {duration:g} s: "
              f"the video reached the size limit. {lower}")
-    if took_s > plays_s + RECORD_LATE_S:
-        warn(f"The box took {took_s:g} s to record a video that plays for "
-             f"{plays_s:g} s, so the video plays fast. {lower}")
+    if stalled_s > RECORD_STALL_S:
+        warn(f"The camera delivered no new frame for {stalled_s:g} s of the recording. "
+             "The video shows a still picture for that time.",
+             fixes=[f"lager webcam {net_name} status --box {label}"])
 
     def human(_):
-        detail = f"{len(data)} bytes"
-        if video:
-            detail += (f", {video.get('width')}x{video.get('height')}, "
-                       f"{plays_s:g} s at {video.get('fps') or 0:g} fps")
-        click.echo(f"Saved {out_path} ({detail})")
+        click.echo(f"Saved {out_path} ({len(data)} bytes, "
+                   f"{video.get('width')}x{video.get('height')}, {plays_s:g} s at "
+                   f"{video.get('fps') or 0:g} fps, {video.get('camera_frames')} camera frames)")
 
-    emit({"netname": net_name, "path": out_path, "bytes": len(data), "video": video or None},
-         human)
+    emit({"netname": net_name, "path": out_path, "bytes": len(data), "video": video}, human)
 
 
 @click.command(name="status")

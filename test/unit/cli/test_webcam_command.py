@@ -513,8 +513,8 @@ class TestSnapshotOptions:
         self.post.assert_not_called()
 
 
-VIDEO = {'width': 640, 'height': 480, 'fps': 30.0, 'frames': 150, 'duration_s': 5.0,
-         'elapsed_s': 4.97, 'truncated': False, 'codec': 'mp4v'}
+VIDEO = {'width': 640, 'height': 480, 'fps': 30.0, 'frames': 150, 'camera_frames': 39,
+         'stalled_s': 0.13, 'duration_s': 5.0, 'truncated': None, 'codec': 'mp4v'}
 
 
 class TestRecord:
@@ -535,7 +535,8 @@ class TestRecord:
         result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
         assert result.exit_code == 0, output
         assert out.read_bytes() == self.mp4
-        assert output.strip() == f'Saved {out} ({len(self.mp4)} bytes, 640x480, 5 s at 30 fps)'
+        assert output.strip() == (f'Saved {out} ({len(self.mp4)} bytes, 640x480, '
+                                  '5 s at 30 fps, 39 camera frames)')
         assert self.post.call_args.args[2:4] == ('cam1', 'record')
         # Five seconds unless told otherwise, and nothing the box is to choose.
         kwargs = self.post.call_args.kwargs
@@ -566,7 +567,7 @@ class TestRecord:
                                       'bytes': len(self.mp4), 'video': VIDEO}
 
     def test_a_recording_that_stopped_at_the_size_limit_is_saved_with_a_warning(self, tmp_path):
-        self.value['video'].update(truncated=True, frames=70, duration_s=2.333, elapsed_s=2.3)
+        self.value['video'].update(truncated='size', frames=70, duration_s=2.333)
         out = tmp_path / 'clip.mp4'
         result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out),
                                   '--duration', '10'])
@@ -577,20 +578,35 @@ class TestRecord:
         assert '2.333 s at 30 fps' in output
 
     def test_a_box_too_slow_to_keep_the_rate_is_a_warning(self, tmp_path):
-        self.value['video'].update(elapsed_s=9.2)
+        self.value['video'].update(truncated='slow', frames=100, duration_s=3.333)
+        out = tmp_path / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
+        assert result.exit_code == 0, output
+        assert ('The box did not encode every frame in time: the video plays for 3.333 s '
+                'of the 5 s, and too fast. Record with a lower --fps or --max-size.') in output
+        assert 'size limit' not in output
+        assert out.read_bytes() == self.mp4
+
+    def test_a_camera_that_stopped_for_a_time_is_a_warning(self, tmp_path):
+        self.value['video'].update(stalled_s=3.4)
         result, output = _invoke(['cam1', 'record', '--box', 'bench',
                                   '--out', str(tmp_path / 'clip.mp4')])
         assert result.exit_code == 0, output
-        assert ('The box took 9.2 s to record a video that plays for 5 s, so the video '
-                'plays fast.') in output
+        assert 'The camera delivered no new frame for 3.4 s of the recording.' in output
+        assert 'lager webcam cam1 status --box bench' in output
 
-    def test_a_recording_on_time_has_no_warning(self, tmp_path):
+    def test_a_recording_with_nothing_wrong_has_no_warning(self, tmp_path):
+        # A camera in low light: a frame every second is not a camera that stopped.
+        self.value['video'].update(stalled_s=1.0, camera_frames=5)
         result, output = _invoke(['cam1', 'record', '--box', 'bench',
                                   '--out', str(tmp_path / 'clip.mp4')])
+        assert result.exit_code == 0, output
         assert len(output.strip().splitlines()) == 1
 
-    def test_no_video_in_the_answer_is_an_error_and_saves_nothing(self, tmp_path):
-        del self.value['mp4_base64']
+    @pytest.mark.parametrize('missing', ['mp4_base64', 'video'])
+    def test_an_answer_without_the_video_or_what_describes_it_saves_nothing(
+            self, tmp_path, missing):
+        del self.value[missing]
         out = tmp_path / 'clip.mp4'
         result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
         assert result.exit_code == 1
@@ -604,18 +620,14 @@ class TestRecord:
         assert f'The folder for --out does not exist: {tmp_path / "missing"}' in output
         self.post.assert_not_called()
 
-    @pytest.mark.parametrize('args,says', [
-        (['--duration', '0.1'], '0.1'),
-        (['--duration', '61'], '61'),
-        (['--duration', 'nan'], 'nan'),
-        (['--fps', '0'], '0'),
-        (['--fps', '120'], '120'),
-        (['--max-size', '4'], '4'),
+    @pytest.mark.parametrize('option,value', [
+        ('--duration', '0.1'), ('--duration', '61'), ('--duration', 'nan'),
+        ('--fps', '0'), ('--fps', '120'), ('--max-size', '4'),
     ])
-    def test_options_out_of_range_are_usage_errors(self, args, says):
-        result, output = _invoke(['cam1', 'record', '--box', 'bench'] + args)
+    def test_options_out_of_range_are_usage_errors(self, option, value):
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', option, value])
         assert result.exit_code == 2
-        assert says in output
+        assert f"Invalid value for '{option}'" in output
         self.post.assert_not_called()
 
     def test_requires_net_name(self):
@@ -834,6 +846,17 @@ class TestLimitsAndTheBoxAgree:
         fps = _option(webcam_mod.webcam_record, 'fps').type
         assert (fps.min, fps.max) == (box.RECORD_FPS_MIN, box.RECORD_FPS_MAX)
         assert _option(webcam_mod.webcam_record, 'max_size').type.min == box.MAX_SIZE_MIN
+
+    def test_record_defaults_in_the_help_are_the_boxs(self):
+        box = _box_webcam_controls()
+        assert f'(default: {box.RECORD_SIZE_DEFAULT})' in _option(
+            webcam_mod.webcam_record, 'max_size').help
+        assert f'{box.RECORD_FPS_DEFAULT_MAX:g} at most' in _option(
+            webcam_mod.webcam_record, 'fps').help
+
+    def test_the_cli_waits_longer_for_a_recording_than_the_box_does(self):
+        # Otherwise the CLI gives up on a recording that the box still sends.
+        assert webcam_mod.WEBCAM_RECORD_MARGIN > _box_webcam_controls().RECORD_WAIT_S
 
     def test_every_view_option_is_one_the_box_takes(self):
         box = _box_webcam_controls()

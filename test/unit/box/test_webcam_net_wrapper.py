@@ -379,17 +379,45 @@ def test_view_of_a_stopped_stream_says_to_start_it(webcam):
 
 # ---------- recordings ----------
 
-VIDEO = {'width': 320, 'height': 240, 'fps': 10.0, 'frames': 20, 'duration_s': 2.0,
-         'elapsed_s': 1.9, 'truncated': False, 'codec': 'mp4v'}
+VIDEO = {'width': 320, 'height': 240, 'fps': 10.0, 'frames': 20, 'camera_frames': 15,
+         'stalled_s': 0.1, 'duration_s': 2.0, 'truncated': None, 'codec': 'mp4v'}
 
 
 def test_record_writes_the_streams_video_and_describes_it(stream, tmp_path):
+    import urllib.request
+
     _Snapshots.recording = (200, b'an-mp4', VIDEO)
     out = tmp_path / 'clip.mp4'
-    assert stream.record(2, str(out), fps=10, max_size=320) == str(out)
+    with patch.object(urllib.request, 'urlopen', wraps=urllib.request.urlopen) as urlopen:
+        assert stream.record(2, str(out), fps=10, max_size=320) == str(out)
     assert out.read_bytes() == b'an-mp4'
     assert stream.last_video == VIDEO
     assert _Snapshots.paths == ['/record?duration=2.0&fps=10.0&max_size=320']
+    # The stream answers when the recording is over.
+    assert urlopen.call_args.kwargs == {'timeout': 2.0 + wrapper_mod._controls.RECORD_WAIT_S}
+
+
+def test_numpy_numbers_are_recording_options(stream, tmp_path):
+    import numpy as np
+
+    _Snapshots.recording = (200, b'an-mp4', VIDEO)
+    stream.record(np.float64(2), str(tmp_path / 'clip.mp4'), fps=np.int64(10),
+                  max_size=np.int64(320))
+    assert _Snapshots.paths == ['/record?duration=2.0&fps=10.0&max_size=320']
+
+
+def test_a_folder_that_does_not_exist_is_found_before_the_recording(stream, tmp_path):
+    _Snapshots.recording = (200, b'an-mp4', VIDEO)
+    with pytest.raises(FileNotFoundError, match='does not exist'):
+        stream.record(1, str(tmp_path / 'missing' / 'clip.mp4'))
+    assert _Snapshots.paths == []
+
+
+def test_a_video_the_stream_does_not_describe_is_not_saved(stream, tmp_path):
+    _Snapshots.recording = (200, b'an-mp4', None)
+    with pytest.raises(RuntimeError, match='did not describe its video'):
+        stream.record(1, str(tmp_path / 'clip.mp4'))
+    assert not (tmp_path / 'clip.mp4').exists() and stream.last_video is None
 
 
 def test_record_without_a_path_writes_into_the_output_dir(stream, tmp_path, monkeypatch):

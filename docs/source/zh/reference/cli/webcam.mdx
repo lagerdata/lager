@@ -159,29 +159,30 @@ lager webcam CAM1 record --duration 10 --out clip.mp4 --box my-lager-box
 ```
 
 视频显示的就是串流显示的画面，带有它的变焦和平移。录制结束后命令才返回。视频通过 Box 的命令端点回传，与 snapshot 相同。成功时命令打印文件的大小和视频的尺寸：
-`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps)`。
+`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps, 77 camera frames)`。
 
 | 选项 | 说明 |
 |--------|-------------|
 | `--duration SECONDS` | 录制时长，0.5 到 60 秒。默认为 5 |
 | `--out FILE` | 视频的写入位置（默认 `<NET>-<timestamp>.mp4`） |
 | `--fps N` | 每秒帧数，1 到 60。默认为串流模式的帧率，最高 30 |
-| `--max-size PIXELS` | 视频长边的像素数。默认为 1280。更大的画面会被缩小 |
+| `--max-size PIXELS` | 视频长边的像素数。默认为 640。更大的画面会被缩小 |
 
-该串流必须已经在运行。一个串流同一时间只进行一次录制。对同一串流的第二个 `record` 会以 `1` 退出，错误信息以
-`streamer answered 409 (A recording of this stream is already running.)` 结尾。
+该串流必须已经在运行，并且它的摄像头必须送出帧。如果 5 秒内没有新的帧到达，错误信息会以
+`streamer answered 503 (No frame available)` 结尾。一个串流同一时间只进行一次录制。对同一串流的第二个 `record` 会以 `1` 退出，错误信息以
+`streamer answered 409 (A recording of this stream is already running.)` 结尾。即使您停止了发起录制的命令，录制仍会在 Box 上运行到结束。
 
-视频是 MP4 文件中的 MPEG-4 Part 2。它保持场景的时间：每隔 1/fps 秒向视频写入一帧。如果摄像头送出的帧比这少，同一帧会被写入多次。光线不足时，摄像头送出的帧往往少于其模式标称的帧率。
+视频是 MP4 文件中的 MPEG-4 Part 2。它保持场景的时间：每隔 1/fps 秒向视频写入一帧。如果摄像头送出的帧比这少，同一帧会被写入多次。光线不足时，摄像头送出的帧往往少于其模式标称的帧率。输出会给出视频中摄像头帧的数量。如果在录制期间摄像头超过 2 秒没有送出新的帧，命令会打印一条警告。
 
 录制期间对视野的每次更改都会出现在视频中。视频的帧尺寸不变。旋转四分之一圈之后，画面会被缩放以放进该帧，两侧为黑边。在 `snapshot --full-res` 期间，视频会有 2 到 4 秒显示静止画面。
 
-文件大小取决于帧的尺寸和场景。对于几乎没有运动的实验台，640x480 的视频每秒约 0.3 MB。文件达到 64 MB 时录制停止。此时命令保存这段较短的视频，打印一条警告，并以 `0` 退出：
+文件大小取决于帧的尺寸和场景。对于几乎没有运动的实验台，640x480 的视频每秒为 0.3 到 0.5 MB。1280x960 的视频是它的四倍。视频无法压缩得更小：Box 无法控制码率。文件达到 64 MB 时录制停止。此时命令保存这段较短的视频，打印一条警告，并以 `0` 退出：
 
 ```
 The recording stopped after 5.667 s of 12 s: the video reached the size limit. Record with a lower --fps or --max-size.
 ```
 
-如果 Box 来不及编码各帧，得到的视频会播放得过快。发生这种情况时，命令会打印一条警告。
+录制所用的时间不会超过视频的播放时长。如果 Box 在这段时间内来不及编码每一帧，视频的帧数会变少，并且播放得过快。发生这种情况时，命令会打印一条警告。
 
 设置 `LAGER_OUTPUT=json` 时，输出中有文件的 `path` 和以 `bytes` 计的大小，以及一个 `video` 对象：
 
@@ -189,9 +190,10 @@ The recording stopped after 5.667 s of 12 s: the video reached the size limit. R
 |-------|-------------|
 | `width`、`height` | 视频帧的像素尺寸 |
 | `fps` | 每秒帧数 |
-| `frames`、`duration_s` | 视频中的帧数，以及视频的播放时长（秒） |
-| `elapsed_s` | 录制所用的时间（秒）。如果它远大于 `duration_s`，说明视频播放得过快 |
-| `truncated` | 录制因达到大小上限而停止时为 `true` |
+| `frames`、`duration_s` | 视频中的帧数，以及视频的播放时长（秒）。视频由整数个帧组成，因此播放时长可能比 `--duration` 多出一帧的时间 |
+| `camera_frames` | 视频中包含多少个来自摄像头的不同帧 |
+| `stalled_s` | 摄像头没有送出新帧的最长时间（秒） |
+| `truncated` | `null`，或视频比 `--duration` 短的原因。`size`：文件达到了大小上限。`slow`：Box 没有及时编码每一帧 |
 | `codec` | `mp4v`，即 MPEG-4 Part 2 |
 
 ### `view`

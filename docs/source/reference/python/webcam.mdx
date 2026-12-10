@@ -275,20 +275,22 @@ how the video keeps time, how large it is and when a recording stops early.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `duration` | number | How long to record, 0.5 to 60 seconds |
-| `path` | `str` | The file to write. Without it, the file is `<net>.mp4` in the output folder of the run (`lager.output_dir()`), where `lager python --download` finds it |
+| `path` | `str` | The file to write. Without it, the file is `<net>.mp4` in the output folder of the run (`lager.output_dir()`), where `lager python --download` finds it. A file that is already there is replaced |
 | `fps` | number | Frames per second, 1 to 60. The default is the frame rate of the stream's mode, and 30 at most |
-| `max_size` | `int` | The longer side of the video in pixels. The default is 1280. A larger picture is scaled down |
+| `max_size` | `int` | The longer side of the video in pixels. The default is 640. A larger picture is scaled down |
 
 **Returns:** `str` - the path of the file
 
 After each call, `last_video` describes the video. It has the fields of the
 CLI's [`video` object](/source/reference/cli/webcam#record): `width`, `height`,
-`fps`, `frames`, `duration_s`, `elapsed_s`, `truncated` and `codec`.
+`fps`, `frames`, `camera_frames`, `stalled_s`, `duration_s`, `truncated` and
+`codec`.
 
 **Raises:** `ValueError` for a duration, a rate or a size that cannot be used.
-`RuntimeError` if the stream is stopped, has no frame within 5 seconds, or
-makes a recording already. Also `RuntimeError` on a stream that an older box
-started: stop the stream and start it again
+`FileNotFoundError` if the folder of `path` does not exist. `RuntimeError` if
+the stream is stopped, its camera delivers no new frame within 5 seconds, or
+it makes a recording already. Also `RuntimeError` on a stream that an older
+box started: stop the stream and start it again
 
 ### `view()`
 

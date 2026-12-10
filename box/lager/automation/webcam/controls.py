@@ -759,6 +759,17 @@ def fit_size(width, height, max_size):
     return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
 
 
+def _pixels(max_size):
+    """``max_size`` as an int, or None when there is none. ValueError if it
+    is not a whole number of pixels, MAX_SIZE_MIN or more."""
+    if max_size is None:
+        return None
+    if (isinstance(max_size, bool) or not isinstance(max_size, numbers.Integral)
+            or max_size < MAX_SIZE_MIN):
+        raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
+    return int(max_size)
+
+
 def check_still(region=None, max_size=None, grid=False, raw=False):
     """A still's (region, max_size), checked, or ValueError saying what is wrong.
 
@@ -767,9 +778,7 @@ def check_still(region=None, max_size=None, grid=False, raw=False):
     """
     if region is not None:
         region = parse_region(region)
-    if max_size is not None and (isinstance(max_size, bool) or not isinstance(max_size, int)
-                                 or max_size < MAX_SIZE_MIN):
-        raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
+    max_size = _pixels(max_size)
     if raw and (region is not None or grid):
         raise ValueError("raw is the camera's frame as delivered; it takes no region or grid")
     return region, max_size
@@ -904,13 +913,18 @@ RECORD_FPS_DEFAULT_MAX = 30.0
 # pip wheels have no H.264 encoder.
 RECORD_CODEC = "mp4v"
 # A recording stops when its file reaches this size, because the video
-# travels whole in one answer. OpenCV gives no control of the bit rate. On a
-# bench where little moved it was 3 Mbit/s at 640x480, 11 Mbit/s at 1280x960
-# and 90 Mbit/s at 3264x2448.
+# travels whole in one answer. OpenCV 4.10 gives no control of the bit rate:
+# no encoder option in OPENCV_FFMPEG_WRITER_OPTIONS and no
+# VIDEOWRITER_PROP_QUALITY changed the file. On a bench where little moved it
+# was 3 Mbit/s at 640x480, 11 Mbit/s at 1280x960 and 90 Mbit/s at 3264x2448.
 RECORD_MAX_BYTES = 64 * 1024 * 1024
-# The longer side of a recording, in pixels, when none is asked for: a
-# minute of a quiet scene at this size stays near RECORD_MAX_BYTES.
-RECORD_MAX_SIZE = 1280
+# The longer side of a recording, in pixels, when none is asked for. A minute
+# of that bench at this size is 27 MB, which leaves room under
+# RECORD_MAX_BYTES for a scene that moves. At 1280 it is over 80 MB.
+RECORD_SIZE_DEFAULT = 640
+# How much longer than the recording a caller of /record waits for the
+# answer: 5 s for the first frame, one frame time, and the video read back.
+RECORD_WAIT_S = 15.0
 
 
 def check_recording(duration, fps=None, max_size=None):
@@ -926,10 +940,7 @@ def check_recording(duration, fps=None, max_size=None):
         fps = _number(fps, "fps")
         if not RECORD_FPS_MIN <= fps <= RECORD_FPS_MAX:
             raise ValueError(f"fps must be from {RECORD_FPS_MIN:g} to {RECORD_FPS_MAX:g}")
-    if max_size is not None and (isinstance(max_size, bool) or not isinstance(max_size, int)
-                                 or max_size < MAX_SIZE_MIN):
-        raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
-    return duration, fps, max_size
+    return duration, fps, _pixels(max_size)
 
 
 def record_query(duration, fps=None, max_size=None):
@@ -1020,37 +1031,60 @@ def record_video(path, newest_frame, cv2, duration, fps, size, max_bytes=RECORD_
     One frame goes in every 1/fps seconds: whatever ``newest_frame()`` gives
     at that moment. A camera slower than ``fps`` has its frames repeated and
     a stream that pauses shows as a still picture, so the video keeps the
-    time of the scene.
+    time of the scene. The video holds a whole number of frames, so it can
+    be up to one frame time longer than ``duration``. The recording takes as
+    long as the video plays, and never longer.
 
     The description has ``width``, ``height``, ``fps``, ``codec`` and:
 
-    - ``frames`` and ``duration_s``: what the video holds. Less than was
-      asked for when ``truncated`` is true: the file reached ``max_bytes``
-      and the recording stopped there.
-    - ``elapsed_s``: how long the recording took. Longer than ``duration_s``
-      when the encoder could not keep up; the video then plays fast.
+    - ``frames`` and ``duration_s``: what the video holds.
+    - ``truncated``: None, or why the video is shorter than was asked for.
+      "size": the file reached ``max_bytes`` and the recording stopped
+      there. "slow": the encoder did not keep up, so the time ran out with
+      frames still to write; the video then plays fast.
+    - ``camera_frames``: how many different frames ``newest_frame`` gave.
+      Fewer than ``frames`` when the camera is slower than ``fps``.
+    - ``stalled_s``: the longest time with no new frame from the camera.
 
-    RuntimeError if this OpenCV cannot write the video.
+    RuntimeError if OpenCV cannot open the video file.
     """
+    def wait_until(moment):
+        remaining = moment - now()
+        if remaining > 0:
+            sleep(remaining)
+
     writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*RECORD_CODEC), fps, size)
-    written = 0
+    written, camera_frames, stalled, truncated = 0, 0, 0.0, None
+    newest = fitted = None
     try:
         if not writer.isOpened():
-            raise RuntimeError("OpenCV on this box cannot write MPEG-4 video.")
-        wanted = max(1, int(round(duration * fps)))
-        start = now()
-        while written < wanted and file_size(path) < max_bytes:
-            wait = start + written / fps - now()
-            if wait > 0:
-                sleep(wait)
-            writer.write(fit_frame(newest_frame(), size, cv2))
+            raise RuntimeError("OpenCV could not open an MPEG-4 video file to write.")
+        # 1e-6: 0.1 s at 30 fps is 3 frames, though 0.1 * 30 is a little over 3.
+        wanted = max(1, math.ceil(duration * fps - 1e-6))
+        start = changed = now()
+        while written < wanted:
+            if file_size(path) >= max_bytes:
+                truncated = "size"
+                break
+            if now() >= start + wanted / fps:
+                truncated = "slow"
+                break
+            wait_until(start + written / fps)
+            frame, moment = newest_frame(), now()
+            if frame is not newest:
+                newest, fitted = frame, fit_frame(frame, size, cv2)
+                camera_frames, changed = camera_frames + 1, moment
+            stalled = max(stalled, moment - changed)
+            writer.write(fitted)
             written += 1
-        elapsed = now() - start
+        # The last frame is on screen for a frame time, as the others are.
+        wait_until(start + written / fps)
     finally:
         writer.release()
     return {"width": size[0], "height": size[1], "fps": fps, "frames": written,
-            "duration_s": round(written / fps, 3), "elapsed_s": round(elapsed, 3),
-            "truncated": written < wanted, "codec": RECORD_CODEC}
+            "camera_frames": camera_frames, "stalled_s": round(stalled, 3),
+            "duration_s": round(written / fps, 3), "truncated": truncated,
+            "codec": RECORD_CODEC}
 
 
 def orient(frame, rotate, flip_h, flip_v, cv2=None):

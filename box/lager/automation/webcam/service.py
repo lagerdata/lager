@@ -377,6 +377,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 import sys
 import json
+import glob
 import os
 import queue
 import tempfile
@@ -912,27 +913,43 @@ class StillFailed(Exception):
 
 # One recording at a time: each one encodes every frame it writes.
 record_lock = threading.Lock()
+# What the name of a recording's temporary file starts with: it has the port.
+RECORD_FILE_PREFIX = "webcam_record_%d_" % PORT
+
+def remove_stale_recordings():
+    """Remove the files of recordings that an earlier streamer on this port
+    did not finish. One that is stopped while it records cannot remove its
+    own. For the streamer that holds the port: no other one records to
+    these names."""
+    for stale in glob.glob(os.path.join(tempfile.gettempdir(), RECORD_FILE_PREFIX + "*.mp4")):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
 
 def record(options):
     """(mp4 bytes, description) of a recording of what the stream shows.
 
     ``options`` is what controls.parse_record_query gives. (None, None) when
-    no frame came to record; RuntimeError or OSError, with the reason, when
-    the video could not be written. OpenCV writes a video only to a file, so
-    it goes to a temporary one that is read back and removed.
+    the camera delivers no frame to start with; RuntimeError or OSError,
+    with the reason, when the video could not be written. OpenCV writes a
+    video only to a file, so it goes to a temporary one that is read back
+    and removed.
     """
-    found = wait_for_frame()
+    # A frame from after the request: the one in the buffer can be old, from
+    # a camera that has stopped since.
+    found = wait_for_frame(fresh=True)
     if found is None:
         return None, None
     size = controls.video_size(found["width"], found["height"],
-                               options["max_size"] or controls.RECORD_MAX_SIZE)
+                               options["max_size"] or controls.RECORD_SIZE_DEFAULT)
     fps = options["fps"] or controls.default_record_fps(get_mode()[0].get("fps"))
 
     def newest_frame():
         with frame_lock:
             return latest_frame
 
-    handle, path = tempfile.mkstemp(prefix="webcam_record_", suffix=".mp4")
+    handle, path = tempfile.mkstemp(prefix=RECORD_FILE_PREFIX, suffix=".mp4")
     os.close(handle)
     try:
         described = controls.record_video(path, newest_frame, cv2, options["duration"], fps, size)
@@ -1636,6 +1653,7 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     request_queue_size = 32
 
 server = ThreadedHTTPServer(("{bind}", {port}), StreamingHandler)
+remove_stale_recordings()
 print("Webcam server started on port {port}", file=sys.stderr)
 server.serve_forever()
 '''

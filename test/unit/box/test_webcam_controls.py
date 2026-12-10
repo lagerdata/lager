@@ -923,6 +923,12 @@ def test_a_record_query_that_cannot_be_used_is_refused(ctl, query, says):
         ctl.parse_record_query(query)
 
 
+def test_numpy_numbers_are_recording_options(ctl):
+    checked = ctl.check_recording(np.float64(2), fps=np.int64(10), max_size=np.int64(640))
+    assert checked == (2.0, 10.0, 640) and type(checked[2]) is int
+    assert ctl.check_still(max_size=np.int32(320)) == (None, 320)
+
+
 def test_a_recording_that_asks_for_no_rate_gets_the_stream_modes(ctl):
     assert ctl.default_record_fps(15) == 15
     assert ctl.default_record_fps(60) == 30       # no faster than the default limit
@@ -1013,7 +1019,12 @@ def _record(ctl, cv2, clock, newest_frame, duration=2, fps=4, **options):
 
 def _camera_at(clock, fps):
     """A camera that has made frame n, filled with n, after n/fps seconds."""
-    return lambda: np.full((480, 640, 3), int((clock.at - 100.0) * fps), dtype=np.uint8)
+    made = {}
+
+    def newest_frame():
+        number = int((clock.at - 100.0) * fps)
+        return made.setdefault(number, np.full((480, 640, 3), number, dtype=np.uint8))
+    return newest_frame
 
 
 def test_a_recording_takes_the_newest_frame_once_every_frame_time(ctl):
@@ -1023,10 +1034,46 @@ def test_a_recording_takes_the_newest_frame_once_every_frame_time(ctl):
     # The camera makes two frames a second and the video holds four: each
     # frame goes in twice, and the video lasts as long as the scene did.
     assert [int(frame[0, 0, 0]) for frame in cv2.writer.frames] == [0, 0, 1, 1, 2, 2, 3, 3]
-    assert clock.slept == [0.25] * 7
-    assert described == {'width': 640, 'height': 480, 'fps': 4, 'frames': 8, 'duration_s': 2.0,
-                         'elapsed_s': 1.75, 'truncated': False, 'codec': 'mp4v'}
+    # The last frame has its frame time too: the recording takes two seconds.
+    assert clock.slept == [0.25] * 8
+    assert described == {'width': 640, 'height': 480, 'fps': 4, 'frames': 8, 'camera_frames': 4,
+                         'stalled_s': 0.25, 'duration_s': 2.0, 'truncated': None,
+                         'codec': 'mp4v'}
     assert cv2.writer.released
+
+
+@pytest.mark.parametrize('duration,fps,frames', [
+    (0.5, 5, 3),        # 2.5 frames: never shorter than was asked for
+    (2.5, 1, 3),
+    (0.5, 1, 1),
+    (0.7, 10, 7),       # 0.7 * 10 is a little over 7 in floating point
+    (2, 12.5, 25),
+])
+def test_a_video_holds_the_whole_frames_that_cover_its_duration(ctl, duration, fps, frames):
+    cv2, clock = RecordingCv2(), FakeClock()
+    described = _record(ctl, cv2, clock, _camera_at(clock, fps), duration=duration, fps=fps,
+                        file_size=lambda path: 0)
+    assert (described['frames'], described['truncated']) == (frames, None)
+    assert clock.at - 100.0 == pytest.approx(frames / fps)     # as long as the video plays
+
+
+def test_a_camera_that_stops_shows_in_the_camera_frames_and_the_time_stalled(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+    last = np.zeros((480, 640, 3), dtype=np.uint8)
+    described = _record(ctl, cv2, clock, lambda: last, file_size=lambda path: 0)
+    assert (described['frames'], described['camera_frames']) == (8, 1)
+    assert described['stalled_s'] == 1.75       # from the first frame to the last
+
+
+def test_a_frame_is_fit_once_however_often_it_goes_in(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+    made = {}
+
+    def large_frame():
+        number = int((clock.at - 100.0) * 2)
+        return made.setdefault(number, np.zeros((960, 1280, 3), dtype=np.uint8))
+    _record(ctl, cv2, clock, large_frame, file_size=lambda path: 0)
+    assert len(cv2.writer.frames) == 8 and len(cv2.resized) == 4
 
 
 def test_a_recording_stops_when_its_file_reaches_the_size_limit(ctl):
@@ -1034,11 +1081,12 @@ def test_a_recording_stops_when_its_file_reaches_the_size_limit(ctl):
     described = _record(ctl, cv2, clock, _camera_at(clock, 4), max_bytes=3000,
                         file_size=lambda path: 1000 * len(cv2.writer.frames))
     assert len(cv2.writer.frames) == 3
-    assert (described['frames'], described['duration_s'], described['truncated']) == (3, 0.75, True)
+    assert (described['frames'], described['duration_s'], described['truncated']) == (
+        3, 0.75, 'size')
     assert cv2.writer.released
 
 
-def test_an_encoder_slower_than_the_frame_rate_shows_in_the_time_taken(ctl):
+def test_an_encoder_slower_than_the_frame_rate_stops_when_the_time_is_up(ctl):
     cv2, clock = RecordingCv2(), FakeClock()
 
     def slow_write(frame):
@@ -1047,7 +1095,10 @@ def test_an_encoder_slower_than_the_frame_rate_shows_in_the_time_taken(ctl):
     cv2.writer.write = slow_write
     described = _record(ctl, cv2, clock, _camera_at(clock, 4), file_size=lambda path: 0)
     assert clock.slept == []            # behind from the first frame on
-    assert (described['frames'], described['duration_s'], described['elapsed_s']) == (8, 2.0, 4.0)
+    # Half the frames in the two seconds that were asked for, and no longer.
+    assert clock.at - 100.0 == 2.0
+    assert (described['frames'], described['duration_s'], described['truncated']) == (
+        4, 1.0, 'slow')
 
 
 def test_frames_of_another_size_are_fit_to_the_videos(ctl):
@@ -1060,6 +1111,6 @@ def test_frames_of_another_size_are_fit_to_the_videos(ctl):
 
 def test_a_video_this_opencv_cannot_write_is_an_error(ctl):
     cv2, clock = RecordingCv2(opened=False), FakeClock()
-    with pytest.raises(RuntimeError, match='cannot write MPEG-4 video'):
+    with pytest.raises(RuntimeError, match='could not open an MPEG-4 video file'):
         _record(ctl, cv2, clock, _camera_at(clock, 4))
     assert cv2.writer.frames == [] and cv2.writer.released

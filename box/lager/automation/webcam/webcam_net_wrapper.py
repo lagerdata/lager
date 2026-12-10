@@ -25,8 +25,6 @@ from .service import WebcamService
 # for a full-resolution still, which reopens the camera twice.
 SNAPSHOT_TIMEOUT = 10.0
 STILL_TIMEOUT = 30.0
-# Added to a recording's length when waiting for it.
-RECORD_MARGIN = 15.0
 
 
 class WebcamNetWrapper:
@@ -218,7 +216,7 @@ class WebcamNetWrapper:
         try:
             timeout = STILL_TIMEOUT if full_res else SNAPSHOT_TIMEOUT
             with urllib.request.urlopen(url, timeout=timeout) as resp:
-                self.last_frame = _frame_header(resp.headers.get("X-Lager-Frame"))
+                self.last_frame = _json_header(resp.headers.get("X-Lager-Frame"))
                 jpeg = resp.read()
         except urllib.error.HTTPError as err:
             reason = err.read().decode("utf-8", "replace").strip()
@@ -247,42 +245,51 @@ class WebcamNetWrapper:
         the video keeps the time of the scene. The call returns when the
         recording is over. One recording runs at a time on a stream.
 
-        Without ``path`` the file goes in the run's output folder
-        (``lager.output_dir()``), where ``lager python --download`` finds it.
+        Without ``path`` the file is ``<net>.mp4`` in the run's output
+        folder (``lager.output_dir()``), where ``lager python --download``
+        finds it. A file that is already there is replaced.
 
         Args:
             duration: seconds to record, 0.5 to 60
             path: the file to write
-            fps: frames per second, 1 to 60; the stream's own rate, up to 30,
-                when not given
-            max_size: the video's longer side in pixels; 1280 when not
-                given. A larger picture is scaled down to it.
+            fps: frames per second, 1 to 60; the rate of the stream's mode,
+                up to 30, when not given
+            max_size: the video's longer side in pixels; 640 when not given.
+                A larger picture is scaled down to it.
 
         Returns:
             str: the path written. ``last_video`` then describes the video:
-            ``width``, ``height``, ``fps``, ``frames``, ``duration_s``,
-            ``elapsed_s``, ``truncated`` and ``codec``. ``truncated`` is
-            true when the file reached 64 MB and the recording stopped
-            there, short of ``duration``. ``elapsed_s`` is the time the
-            recording took. If that is well over ``duration_s``, the box
-            could not encode fast enough and the video plays fast. For
-            either, record at a lower ``fps`` or ``max_size``.
+            ``width``, ``height``, ``fps``, ``frames``, ``camera_frames``,
+            ``stalled_s``, ``duration_s``, ``truncated`` and ``codec``.
+            ``camera_frames`` is how many different frames of the camera
+            the video holds, and ``stalled_s`` the longest time with no new
+            one. ``truncated`` is None, or why the video is shorter than
+            ``duration``: ``"size"`` when the file reached 64 MB and the
+            recording stopped there, ``"slow"`` when the box did not encode
+            every frame in time, so that the video plays fast. For either,
+            record at a lower ``fps`` or ``max_size``.
 
         Raises:
             ValueError: for a duration, rate or size that cannot be used
-            RuntimeError: if the stream is not running, has no frame, is
-                already recording, or was started by a box version without
-                recording
+            FileNotFoundError: if the folder of ``path`` does not exist
+            RuntimeError: if the stream is not running, its camera delivers
+                no frame, it is already recording, or it was started by a
+                box version without recording
         """
         self.last_video = None
         query = _controls.record_query(duration, fps, max_size)
+        url = f"http://127.0.0.1:{self._stream_port()}/record?{urlencode(query)}"
         if path is None:
             from ... import output_dir
             path = os.path.join(output_dir(), f"{self.name}.mp4")
-        url = f"http://127.0.0.1:{self._stream_port()}/record?{urlencode(query)}"
+        folder = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(folder):
+            # Before the recording, which takes its whole length.
+            raise FileNotFoundError(f"The folder for the video does not exist: {folder}")
         try:
-            with urllib.request.urlopen(url, timeout=duration + RECORD_MARGIN) as resp:
-                described = _frame_header(resp.headers.get("X-Lager-Video"))
+            with urllib.request.urlopen(
+                    url, timeout=float(query["duration"]) + _controls.RECORD_WAIT_S) as resp:
+                described = _json_header(resp.headers.get("X-Lager-Video"))
                 video = resp.read()
         except urllib.error.HTTPError as err:
             reason = err.read().decode("utf-8", "replace").strip()
@@ -295,6 +302,8 @@ class WebcamNetWrapper:
                 f"{': ' + reason if reason else ''})") from err
         except (urllib.error.URLError, OSError) as err:
             raise RuntimeError(f"Webcam stream '{self.name}' did not answer: {err}") from err
+        if described is None:
+            raise RuntimeError(f"Webcam stream '{self.name}' did not describe its video")
         with open(path, "wb") as f:
             f.write(video)
         self.last_video = described
@@ -492,7 +501,7 @@ class WebcamNetWrapper:
         return str(self)
 
 
-def _frame_header(value: Optional[str]) -> Optional[Dict[str, Any]]:
+def _json_header(value: Optional[str]) -> Optional[Dict[str, Any]]:
     """A JSON header of the streamer's (X-Lager-Frame, X-Lager-Video) as a
     dict; None when the streamer sent none."""
     try:
