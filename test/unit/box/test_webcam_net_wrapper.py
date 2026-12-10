@@ -12,6 +12,7 @@ temp state directory, never /etc/lager.
 """
 
 import importlib.util
+import json
 import os
 import subprocess
 import threading
@@ -186,12 +187,24 @@ def test_lock_with_no_camera_raises(tmp_path):
 # ---------- frames ----------
 
 class _Snapshots(BaseHTTPRequestHandler):
-    """The streamer's /snapshot: VIEW, or RAW with ?raw=1, or 503 if empty."""
+    """The streamer's /snapshot: VIEW, or RAW with ?raw=1, or 503 if empty.
+
+    Also its view API: GET /api/view answers ``view``, and POST /api/view/set
+    records the body in ``posted`` and answers ``view``, or ``refusal`` as a
+    400 when that is set.
+    """
     empty = False
     paths = []
+    frame = None        # sent as X-Lager-Frame when set
+    view = {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'seq': 7}
+    posted = []
+    refusal = None
 
     def do_GET(self):
         type(self).paths.append(self.path)
+        if self.path == '/api/view':
+            self._json(200, type(self).view)
+            return
         if type(self).empty:
             self.send_response(503)
             self.end_headers()
@@ -199,6 +212,24 @@ class _Snapshots(BaseHTTPRequestHandler):
         body = b'RAW' if self.path.endswith('?raw=1') else b'VIEW'
         self.send_response(200)
         self.send_header('Content-Type', 'image/jpeg')
+        self.send_header('Content-Length', str(len(body)))
+        if type(self).frame is not None:
+            self.send_header('X-Lager-Frame', json.dumps(type(self).frame))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0))
+        type(self).posted.append((self.path, json.loads(self.rfile.read(length))))
+        if type(self).refusal:
+            self._json(400, {'success': False, 'error': type(self).refusal})
+        else:
+            self._json(200, dict(type(self).view, success=True, clamped=['zoom']))
+
+    def _json(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -210,6 +241,7 @@ class _Snapshots(BaseHTTPRequestHandler):
 @pytest.fixture
 def stream(webcam):
     _Snapshots.empty, _Snapshots.paths = False, []
+    _Snapshots.frame, _Snapshots.posted, _Snapshots.refusal = None, [], None
     server = HTTPServer(('127.0.0.1', 0), _Snapshots)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # This test process stands in for the streamer, so the pid is alive.
@@ -253,3 +285,44 @@ def test_frame_decodes_the_raw_frame_by_default(stream):
     assert image.shape == (2, 3, 3)
     assert decoded == [b'RAW']
 
+
+
+def test_snapshot_options_reach_the_streamer_and_the_frame_is_described(stream):
+    _Snapshots.frame = {'width': 960, 'height': 540, 'seq': None,
+                        'region': {'x1': 0.5, 'y1': 0.5, 'x2': 1.0, 'y2': 1.0}}
+    assert stream.last_frame is None
+    stream.snapshot(region=(0.5, 0.5, 1, 1), max_size=1600, grid=True, fresh=True, full_res=True)
+    assert _Snapshots.paths == [
+        '/snapshot?region=0.5%2C0.5%2C1%2C1&max=1600&grid=1&fresh=1&full_res=1']
+    assert stream.last_frame == _Snapshots.frame
+    # An older stream sends no description.
+    _Snapshots.frame = None
+    stream.snapshot()
+    assert stream.last_frame is None
+
+
+def test_a_snapshot_option_that_cannot_be_used_is_refused_before_any_request(stream):
+    with pytest.raises(ValueError, match='region is empty'):
+        stream.snapshot(region=(0.5, 0.5, 0.5, 0.9))
+    with pytest.raises(ValueError, match='raw'):
+        stream.snapshot(raw=True, grid=True)
+    assert _Snapshots.paths == []
+
+
+def test_view_reads_and_set_view_sends_the_changes(stream):
+    assert stream.view() == {'zoom': 1.0, 'x': 0.5, 'y': 0.5}
+    changed = stream.set_view(region=(0.5, 0.3, 0.7, 0.5), rotate=90)
+    assert _Snapshots.posted == [
+        ('/api/view/set', {'region': [0.5, 0.3, 0.7, 0.5], 'rotate': 90})]
+    assert changed == {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'clamped': ['zoom']}
+
+
+def test_a_view_the_stream_refuses_raises_its_reason(stream):
+    _Snapshots.refusal = 'rotate must be 0, 90, 180 or 270'
+    with pytest.raises(ValueError, match='rotate must be 0, 90, 180 or 270'):
+        stream.set_view(rotate=45)
+
+
+def test_view_of_a_stopped_stream_says_to_start_it(webcam):
+    with pytest.raises(RuntimeError, match='not running'):
+        webcam.view()

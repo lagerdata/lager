@@ -8,9 +8,11 @@ Provides clean access to webcam streaming from Python scripts.
 """
 from __future__ import annotations
 
+import json
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
+from urllib.parse import urlencode
 
 from ...devices.video_id import resolve_video_device
 from . import controls as _controls
@@ -18,8 +20,10 @@ from . import controls as _controls
 from .service import WebcamService
 
 # How long snapshot() waits for the streamer's answer. The streamer itself
-# waits up to 5 s for a first frame after opening the camera.
+# waits up to 5 s for a first frame after opening the camera, and up to 20 s
+# for a full-resolution still, which reopens the camera twice.
 SNAPSHOT_TIMEOUT = 10.0
+STILL_TIMEOUT = 30.0
 
 
 class WebcamNetWrapper:
@@ -43,6 +47,9 @@ class WebcamNetWrapper:
 
         # Look at the bench while the stream runs
         image = webcam.frame()          # numpy BGR array, as the camera sees it
+
+        # A close look at one part, at the camera's full resolution
+        jpeg = webcam.snapshot(region=(0.5, 0.3, 0.7, 0.5), full_res=True)
 
         # Stop streaming
         webcam.stop()
@@ -69,6 +76,8 @@ class WebcamNetWrapper:
 
         # Create service instance
         self._service = WebcamService()
+        # What the last snapshot() showed: see snapshot().
+        self.last_frame: Optional[Dict[str, Any]] = None
 
     @property
     def video_device(self) -> str:
@@ -147,33 +156,65 @@ class WebcamNetWrapper:
                 f"with start(box_ip=...).")
         return stream["port"]
 
-    def snapshot(self, raw: bool = False) -> bytes:
+    def snapshot(self, raw: bool = False, *, region: Optional[Sequence[float]] = None,
+                 max_size: Optional[int] = None, grid: bool = False, fresh: bool = False,
+                 full_res: bool = False) -> bytes:
         """
         One JPEG frame from the running stream.
 
         Taken from the stream's own capture, so it never competes with the
-        stream (or a browser watching it) for the camera.
+        stream (or a browser watching it) for the camera. With no options it
+        is the picture the viewer shows. It always shows the view as it is
+        now: a snapshot right after set_view() waits for a frame made with
+        the new view.
+
+        ``region``, ``max_size``, ``grid`` and ``full_res`` make a still of
+        its own and leave the stream's view alone. Such a still keeps the
+        camera's pixels: it is never scaled up, as the stream's zoom is.
 
         Args:
             raw: True for the frame as the camera delivered it; False for the
                 picture the viewer shows, after its rotation, flips and zoom.
+            region: (x1, y1, x2, y2), the part of the picture to keep, as
+                fractions of it from the top left; whatever the stream is
+                zoomed to. Not with ``raw``.
+            max_size: scale the still down to this many pixels on its longer
+                side.
+            grid: draw a coordinate grid over the still, labeled in the
+                fractions ``region`` and set_view() take. Not with ``raw``.
+            fresh: wait for a frame the camera exposed after this call, for
+                a look at what a change just made to the device did.
+            full_res: take the frame in the camera's largest mode. The
+                stream delivers nothing for the 2 to 4 seconds that takes,
+                and then goes on in its own mode.
 
         Returns:
-            bytes: the JPEG
+            bytes: the JPEG. ``last_frame`` then describes it: ``width``,
+            ``height``, the ``region`` it shows, the ``source`` picture's
+            size, ``scale`` (above 1 when the stream's zoom scaled it up),
+            and the frame's ``seq`` and ``age`` in seconds.
 
         Raises:
+            ValueError: for a region or size that cannot be used
             RuntimeError: if the stream is not running or has no frame yet
         """
+        query = _controls.still_options(region=region, max_size=max_size, grid=grid,
+                                        fresh=fresh, full_res=full_res, raw=raw)
         url = f"http://127.0.0.1:{self._stream_port()}/snapshot"
-        if raw:
-            url += "?raw=1"
+        if query:
+            url += "?" + urlencode(query)
         try:
-            with urllib.request.urlopen(url, timeout=SNAPSHOT_TIMEOUT) as resp:
+            timeout = STILL_TIMEOUT if full_res else SNAPSHOT_TIMEOUT
+            with urllib.request.urlopen(url, timeout=timeout) as resp:
+                self.last_frame = _frame_header(resp.headers.get("X-Lager-Frame"))
                 return resp.read()
         except urllib.error.HTTPError as err:
+            reason = err.read().decode("utf-8", "replace").strip()
+            if err.code == 400:
+                raise ValueError(reason or "the stream refused that snapshot") from err
             raise RuntimeError(
-                f"Webcam stream '{self.name}' has no frame (HTTP {err.code}); "
-                f"is the camera delivering?") from err
+                f"Webcam stream '{self.name}' has no frame (HTTP {err.code}"
+                f"{': ' + reason if reason else ''}); is the camera delivering?") from err
         except (urllib.error.URLError, OSError) as err:
             raise RuntimeError(f"Webcam stream '{self.name}' did not answer: {err}") from err
 
@@ -196,6 +237,86 @@ class WebcamNetWrapper:
         if image is None:
             raise RuntimeError(f"Webcam stream '{self.name}' sent a frame that does not decode")
         return image
+
+    # ---------- view ----------
+
+    def view(self) -> Dict[str, Any]:
+        """
+        The stream's zoom, pan and orientation.
+
+        Returns:
+            dict: ``zoom`` (1 to 4), ``x`` and ``y`` (the center of what is
+            on screen), ``region`` ({"x1", "y1", "x2", "y2"}, the part of the
+            picture on screen), ``rotate``, ``flip_h``, ``flip_v``, and the
+            picture's ``width`` and ``height`` in pixels (None before the
+            first frame). Positions are fractions of the picture from its
+            top left.
+
+        Raises:
+            RuntimeError: if the stream is not running
+        """
+        return self._view_request()
+
+    def set_view(self, **changes) -> Dict[str, Any]:
+        """
+        Change the stream's zoom, pan and orientation in one step.
+
+        Every viewer of the stream sees the change, and it is kept for the
+        net. To look at part of the picture without moving the stream, use
+        snapshot(region=...).
+
+        Example:
+            webcam.set_view(zoom=4, x=0.59, y=0.41)     # zoom in on a point
+            webcam.set_view(region=(0.5, 0.3, 0.7, 0.5))
+            webcam.set_view(dx=0.5)                     # half a screen right
+            webcam.set_view(reset=True)
+
+        Args:
+            **changes: any of ``zoom``; ``zoom_by`` (a factor); ``x``, ``y``
+                (the center); ``dx``, ``dy`` (a move, in widths and heights
+                of what is on screen); ``region`` (x1, y1, x2, y2);
+                ``rotate`` (0, 90, 180, 270); ``flip_h``; ``flip_v``;
+                ``reset`` (True for 1x and the middle)
+
+        Returns:
+            dict: the view as view() gives it, and ``clamped``: the fields
+            that were pulled into range (a zoom past 4, a center too near
+            an edge for the zoom).
+
+        Raises:
+            ValueError: for a field or value the stream cannot apply;
+                nothing changes
+            RuntimeError: if the stream is not running
+        """
+        if "region" in changes and changes["region"] is not None:
+            changes["region"] = list(changes["region"])
+        return self._view_request(changes)
+
+    def _view_request(self, changes: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        base = f"http://127.0.0.1:{self._stream_port()}"
+        if changes is None:
+            request = urllib.request.Request(base + "/api/view")
+        else:
+            request = urllib.request.Request(
+                base + "/api/view/set", data=json.dumps(changes).encode(), method="POST",
+                headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=SNAPSHOT_TIMEOUT) as resp:
+                view = json.loads(resp.read())
+        except urllib.error.HTTPError as err:
+            if err.code == 400:
+                try:
+                    reason = json.loads(err.read()).get("error")
+                except ValueError:
+                    reason = None
+                raise ValueError(reason or "the stream refused that view") from err
+            raise RuntimeError(
+                f"Webcam stream '{self.name}' answered HTTP {err.code} for its view") from err
+        except (urllib.error.URLError, OSError, ValueError) as err:
+            raise RuntimeError(f"Webcam stream '{self.name}' did not answer: {err}") from err
+        for key in ("success", "seq"):
+            view.pop(key, None)
+        return view
 
     # ---------- camera controls ----------
 
@@ -284,3 +405,12 @@ class WebcamNetWrapper:
 
     def __repr__(self):
         return str(self)
+
+
+def _frame_header(value: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The streamer's X-Lager-Frame header as a dict; None from an older stream."""
+    try:
+        frame = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    return frame if isinstance(frame, dict) else None

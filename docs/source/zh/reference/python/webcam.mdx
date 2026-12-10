@@ -20,8 +20,10 @@ from lager import Net, NetType
 | `get_info(box_ip)` | 获取该串流的信息 |
 | `get_url(box_ip)` | 只获取该串流的 URL |
 | `is_active()` | 检查串流当前是否正在运行 |
-| `snapshot(raw=False)` | 从运行中的串流取一帧 JPEG |
+| `snapshot(raw=False, ...)` | 从运行中的串流取一帧 JPEG，或其中一部分 |
 | `frame(raw=True)` | 从运行中的串流取一帧，返回 numpy 数组 |
+| `view()` | 串流的变焦、平移和方向 |
+| `set_view(**changes)` | 一步更改变焦、平移和方向 |
 | `controls()` | 摄像头的图像控制项，含当前值和范围 |
 | `set_control(name, value)` | 设置一个摄像头控制项，并为该 Net 保存 |
 | `lock_controls(**overrides)` | 关闭所有自动模式，并保持每个控制项的当前值 |
@@ -163,7 +165,7 @@ else:
 
 **返回：** `bool` - 串流正在运行为 True，否则为 False
 
-### `snapshot(raw=False)`
+### `snapshot(raw=False, *, region=None, max_size=None, grid=False, fresh=False, full_res=False)`
 
 从运行中的串流取一帧 JPEG。
 
@@ -178,15 +180,32 @@ with open('bench.jpg', 'wb') as f:
 
 这一帧取自串流自己的采集，因此不会与串流或正在查看它的浏览器争用摄像头。
 
+不带选项时，这一帧就是查看页面显示的画面。snapshot 始终显示当前的视野。在 `set_view()` 之后，它会等待一帧体现该更改的画面。
+
+`region`、`max_size`、`grid` 和 `full_res` 得到的是另一幅画面，它们不会更改串流。`region` 保留摄像头自身的像素。串流的变焦则把这一部分放大到串流尺寸，并不增加细节。
+
+```python
+# A close look at one part, with all the detail the camera has
+part = webcam.snapshot(region=(0.5, 0.3, 0.7, 0.5), full_res=True)
+print(webcam.last_frame['width'], webcam.last_frame['height'])
+```
+
 **参数：**
 
 | 参数 | 类型 | 说明 |
 |-----------|------|-------------|
 | `raw` | `bool` | `True` 返回摄像头送出的原始帧。`False`（默认）返回查看页面显示的画面，即经过旋转、翻转和变焦之后的画面 |
+| `region` | 4 个数 | `(x1, y1, x2, y2)`：要保留的画面部分，以占画面的[比例](#视野坐标)表示，与串流的变焦无关。不能与 `raw` 同用 |
+| `max_size` | `int` | 把画面缩小到长边为这么多像素 |
+| `grid` | `bool` | 在画面上绘制坐标网格，每条线旁标有它的比例。不能与 `raw` 同用 |
+| `fresh` | `bool` | 等待摄像头在调用之后拍摄的一帧。在更改了设备之后使用 |
+| `full_res` | `bool` | 以摄像头的最大模式采集这一帧。串流会停止 2 到 4 秒，然后以它自己的模式继续 |
 
 **返回：** `bytes` - 该 JPEG
 
-**异常：** 串流已停止，或 5 秒内没有帧时抛出 `RuntimeError`
+每次调用之后，`last_frame` 描述这幅画面：`width`、`height`、它显示的 `region`、这一部分所来自的 `source` 尺寸，以及 `scale`。其中还有该帧的 `seq` 和以秒计的 `age`。如果该帧来自较旧的串流，`last_frame` 为 `None`。
+
+**异常：** region 或尺寸无法使用时抛出 `ValueError`。串流已停止，或 5 秒内没有帧时抛出 `RuntimeError`
 
 ### `frame(raw=True)`
 
@@ -214,6 +233,63 @@ print(image.shape, image.mean())
 <Note>
 在 `lager python` 脚本中请使用 `frame()`，不要用 `cv2.VideoCapture` 打开摄像头。串流运行时会占用摄像头，对同一设备的第二个采集得不到任何帧。
 </Note>
+
+### `view()`
+
+串流的变焦、平移和方向。
+
+```python
+view = webcam.view()
+print(view['zoom'], view['x'], view['y'], view['region'])
+```
+
+**返回：** `dict`
+
+| 键 | 说明 |
+|-----|-------------|
+| `zoom` | 变焦，1 到 4 |
+| `x`、`y` | 屏幕中间的那一点，以占画面的[比例](#视野坐标)表示 |
+| `region` | 屏幕上显示的画面部分：`x1`、`y1`、`x2`、`y2` |
+| `rotate`、`flip_h`、`flip_v` | 方向 |
+| `width`、`height` | 画面的像素尺寸。第一帧之前为 `None` |
+
+**异常：** 串流已停止时抛出 `RuntimeError`
+
+### `set_view(**changes)`
+
+一步更改串流的变焦、平移和方向。
+
+```python
+webcam.set_view(zoom=4, x=0.59, y=0.41)          # zoom in on a point
+webcam.set_view(region=(0.5, 0.3, 0.7, 0.5))     # show this part
+webcam.set_view(dx=0.5)                          # half a screen to the right
+webcam.set_view(reset=True)                      # 1x, the middle
+```
+
+更改对所有观看串流的人生效，Box 会为该 Net 保存它。如果只想查看画面的一部分而不更改串流，请使用 `snapshot(region=...)`。
+
+**参数：**
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `zoom` | 数值 | 设置变焦，1 到 4 |
+| `zoom_by` | 数值 | 把变焦乘以该系数。`2` 拉近一倍 |
+| `x`、`y` | 数值 | 把画面上的这一点放到中间 |
+| `dx`、`dy` | 数值 | 移动视野。单位是屏幕的一个宽度或高度 |
+| `region` | 4 个数 | `(x1, y1, x2, y2)`：变焦并平移，以显示这一部分 |
+| `rotate` | `int` | 顺时针旋转画面：`0`、`90`、`180` 或 `270` |
+| `flip_h`、`flip_v` | `bool` | 左右镜像或上下镜像画面 |
+| `reset` | `bool` | `True` 回到 1 倍和中间。其他更改在它之后应用 |
+
+**返回：** `dict` - `view()` 给出的视野，外加 `clamped`。超出 1 到 4 的变焦会变为最近的极限值。离边缘太近的中心点会向内移动。`clamped` 列出以这种方式被更改的每个字段。
+
+**异常：** 字段或值无法被串流应用时抛出 `ValueError`，此时视野不变。串流已停止时抛出 `RuntimeError`
+
+旋转或翻转画面时，视野会随之移动。实验台上的同一部分仍然位于中间。
+
+#### 视野坐标
+
+位置是占画面的比例。`(0, 0)` 是左上角，`(1, 1)` 是右下角。这些比例在任何分辨率和任何变焦下都相同。画面指的是经过旋转和翻转之后的帧。
 
 ### `controls()`
 
@@ -507,7 +583,9 @@ webcam.stop()
 | `/static/webcam.css`, `/static/webcam.js` | GET | 查看页面的样式和脚本 |
 | `/stream` | GET | 原始 MJPEG 视频流 |
 | `/api/info` | GET | 串流的 Net、设备、摄像头型号、端口、来源、FPS、变焦倍数、帧尺寸，以及距上一帧的秒数（`frame_age`，第一帧之前为 `null`） |
-| `/snapshot` | GET | 一帧 JPEG，即查看页面显示的画面。`?raw=1` 返回摄像头送出的原始帧，即旋转、翻转和变焦之前的帧。5 秒内没有帧到达时返回 503 |
+| `/snapshot` | GET | 一帧 JPEG，即查看页面显示的画面。`?raw=1` 返回摄像头送出的原始帧，即旋转、翻转和变焦之前的帧。`region=x1,y1,x2,y2`、`max=N`、`grid=1`、`fresh=1` 和 `full_res=1` 即 `snapshot()` 的各个选项。`X-Lager-Frame` 响应头以 JSON 描述该帧。5 秒内没有帧到达时返回 503，选项无法使用时返回 400 |
+| `/api/view` | GET | 变焦、平移和方向，与 `view()` 返回的相同 |
+| `/api/view/set` | POST | 一步更改视野，字段与 `set_view()` 相同：`{"zoom": 4, "x": 0.59, "y": 0.41}`。字段或值无法应用时返回 400 并带有 `error` |
 | `/api/zoom` | GET | 获取当前变焦倍数 |
 | `/api/zoom/in` | POST | 放大 |
 | `/api/zoom/out` | POST | 缩小 |

@@ -178,6 +178,7 @@ _READ = _paths('''
     watt voltage
     webcam
     webcam snapshot
+    webcam status
     webcam url
     whoami
 ''')
@@ -315,6 +316,7 @@ _ACTUATE = _paths('''
     webcam start-all
     webcam stop
     webcam stop-all
+    webcam view
 ''')
 
 _ADMIN = _paths('''
@@ -490,6 +492,8 @@ NOTES = {
     'solar temperature': 'even a read turns the simulator on (PV mode)',
     'solar resistance': 'even a read turns the simulator on (PV mode)',
     'boxes lock': 'changes who may use a shared box',
+    'webcam view': 'reads with no options. A change moves the picture for everyone who watches the stream; `webcam snapshot --region` looks closer and changes nothing',
+    'webcam snapshot': '`--full-res` stops the stream for 2 to 4 seconds while the camera takes the still',
     'python': 'runs a script on the box; the script decides what it touches',
     'exec': 'runs a command in the dev environment',
     'lease': 'runs a command against a leased box',
@@ -523,6 +527,9 @@ READS_WITHOUT = {
     'scope acquire': ('mode', 'count'),
     'scope roll': ('mode',),
     'scope trigger holdoff': ('seconds',),
+    # No option: the box reads the stream's zoom, pan and orientation.
+    'webcam view': ('zoom', 'zoom_by', 'center', 'pan', 'region', 'rotate',
+                    'flip_h', 'flip_v', 'reset'),
     # Not here on purpose: `solar irradiance` / `resistance` with no value. The
     # box's solar adapter calls enable() (PV mode on) before every read.
 }

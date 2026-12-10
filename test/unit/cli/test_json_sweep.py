@@ -83,7 +83,9 @@ OVERRIDES = {
     'spi write': ['spi', 'spi1', 'write', '9f'],
     'webcam snapshot': ['webcam', 'webcam1', 'snapshot', '--out', 'snap.jpg'],
     'webcam start': ['webcam', 'webcam1', 'start'],
+    'webcam status': ['webcam', 'webcam1', 'status'],
     'webcam stop': ['webcam', 'webcam1', 'stop'],
+    'webcam view': ['webcam', 'webcam1', 'view'],
 }
 
 #: What a command reads on stdin (the HSM password).
@@ -358,6 +360,9 @@ ANSWERS: dict = {
     ('webcam', 'start'): {'url': 'http://192.0.2.10:8081/', 'already_running': False},
     ('webcam', 'stop'): {'stopped': True},
     ('webcam', 'status'): {'running': False},
+    ('webcam', 'view'): {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'rotate': 0, 'flip_h': False,
+                         'flip_v': False,
+                         'region': {'x1': 0.0, 'y1': 0.0, 'x2': 1.0, 'y2': 1.0}},
 }
 
 

@@ -16,7 +16,9 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | Command | Description |
 |---------|-------------|
 | `start` | Start webcam stream |
-| `snapshot` | Save one JPEG frame from a running stream |
+| `status` | Show if the stream runs, and what its picture shows |
+| `snapshot` | Save one JPEG frame from a running stream, or a part of it |
+| `view` | Show or change the zoom, pan and orientation of a running stream |
 | `stop` | Stop webcam stream |
 | `url` | Print URLs of all active streams |
 | `start-all` | Start all webcam streams |
@@ -29,6 +31,8 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `--box BOX` | Lager Box name or IP address |
 | `--open` | With `start`, `start-all` or `url`: also open the stream in your web browser |
 | `--out FILE` | With `snapshot`: where to write the JPEG (default `<NET>-<timestamp>.jpg`) |
+
+`snapshot` and `view` have more options. Their sections below list them.
 
 Run `lager webcam --box BOX` with no command to list the webcam nets on that
 box. If a box is not given, the CLI shows the help text instead. With
@@ -56,6 +60,33 @@ If the stream runs already, `start` changes nothing on the box. It
 prints the link again, so `start --open` also reopens the viewer with a fresh
 link. If the browser does not open, open the printed link yourself.
 
+### `status`
+
+Show if the stream of a net runs, and what its picture shows.
+
+```bash
+lager webcam CAM1 status --box my-lager-box
+```
+
+Output:
+```
+CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
+  Camera: IPEVO V4K PRO, 640x480 at 30 fps
+  Frames: 30.0 fps measured, newest 0.02 s old
+  View: zoom 4x, center 0.59,0.41, rotation 0
+  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture
+  Largest mode: 3264x2448 (snapshot --full-res uses it)
+```
+
+`Frames` tells you if the camera delivers. A newest frame that is many seconds
+old means that the camera stopped. `Showing` is the part of the picture on
+screen, in the [coordinates](#coordinates) that `view` and `snapshot` take.
+
+If the net has no stream, the command says so and exits `0`. With
+`LAGER_OUTPUT=json` the output is one object. `running` is `true` or `false`.
+For a stream that runs, `stream` holds the view, the capture mode, the frame
+rate, the frame age and the modes that the camera offers.
+
 ### `snapshot`
 
 Save one frame from a running stream as a JPEG. This is the right way for
@@ -68,15 +99,157 @@ lager webcam CAM1 snapshot --box my-lager-box --out frame.jpg
 
 Without `--out` the file is named `CAM1-<timestamp>.jpg` in the current
 directory. An existing file at the `--out` path is overwritten. On success the
-command prints `Saved frame.jpg (<N> bytes)`.
+command prints the size of the file and of the picture, and the part of the
+picture that it shows:
+`Saved frame.jpg (71701 bytes, 640x480, x 0 to 1, y 0 to 1)`.
 
 The stream must already be running. If it is not, the command exits `1` with
 `Error: Hardware error: No active stream for net 'CAM1' — start it first`.
 
 The first snapshot after `start` can take up to 5 seconds, because the camera
 opens on the first request. If no frame arrives in that time, the error ends in
-`streamer answered 503`. A box older than 0.47.0 answers
+`streamer answered 503 (No frame available)`. A box older than 0.47.0 answers
 `Error: Unknown action 'snapshot' for webcam`. Run `lager update` on that box.
+
+With no other option, the frame is the picture that the stream shows. A
+snapshot always shows the view as it is now. If `view` changed the picture a
+moment before, the command waits for a frame that shows the change.
+
+The options below save a different picture. They do not change the stream, so
+the people who watch it see no difference.
+
+| Option | Description |
+|--------|-------------|
+| `--region X1,Y1,X2,Y2` | Save only this part of the picture. The stream's own zoom does not matter |
+| `--center X,Y` with `--zoom N` | Save the part that is `N` times closer around this point. `N` is 1 to 32 |
+| `--full-res` | Take the frame at the camera's largest resolution |
+| `--max-size PIXELS` | Scale the picture down to this many pixels on its longer side |
+| `--grid` | Draw a coordinate grid on the picture |
+| `--fresh` | Wait for a frame that the camera took after the command started |
+
+The positions are [coordinates](#coordinates): fractions of the picture.
+
+A part saved with `--region` or `--center` keeps the camera's own pixels. The
+stream's zoom is different: it scales the part up to the stream size, which
+adds no detail. At 640x480, a 4x zoom shows 160x120 camera pixels.
+
+Use `--full-res` when you need detail. The box opens the camera in its largest
+mode for one frame, and then puts the stream back in its own mode. The stream
+stops for 2 to 4 seconds while that happens. The stream's mode does not change.
+
+```bash
+# The whole picture, with a grid to read positions from
+lager webcam CAM1 snapshot --grid --out bench.jpg --box my-lager-box
+
+# A close look at one part, with all the detail the camera has
+lager webcam CAM1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --out part.jpg --box my-lager-box
+```
+
+Use `--fresh` after a command that changes what the camera sees, such as a
+command that turns an LED on. Without it, the frame can be one that the camera
+took a moment before the change.
+
+The line that the command prints shows what you got:
+`Saved part.jpg (181034 bytes, 653x490, x 0.5 to 0.7, y 0.3 to 0.5)`.
+With `LAGER_OUTPUT=json` the output has a `frame` object:
+
+| Field | Description |
+|-------|-------------|
+| `width`, `height` | Size of the saved picture in pixels |
+| `region` | The part of the picture that it shows: `x1`, `y1`, `x2`, `y2` |
+| `source` | Size in pixels of the whole picture that the part came from |
+| `scale` | Saved pixels for each camera pixel. More than 1 means that the stream's zoom scaled the picture up |
+| `seq`, `age` | The number of the frame in the stream, and its age in seconds. `seq` is `null` for a `--full-res` frame |
+
+If the box is too old for these options, the command exits `9` and saves
+nothing. Run `lager update` on that box.
+
+### `view`
+
+Show or change the zoom, pan and orientation of a running stream.
+
+```bash
+lager webcam CAM1 view --box my-lager-box
+```
+
+Output:
+```
+CAM1: zoom 4x, center 0.59,0.41, rotation 0
+  Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture (640x480 pixels)
+```
+
+With options, the command changes the view in one step and prints the result.
+The change is for everybody who watches the stream, and the box keeps it for
+the net. To look at a part of the picture and not change the stream, use
+`snapshot --region`.
+
+| Option | Description |
+|--------|-------------|
+| `--zoom N` | Set the zoom, 1 to 4 |
+| `--zoom-by FACTOR` | Multiply the zoom. `2` zooms in to twice as close, `0.5` zooms out |
+| `--center X,Y` | Put this point of the picture in the middle |
+| `--pan DX,DY` | Move the view. The unit is one width or height of the screen: `0.5,0` moves half a screen to the right |
+| `--region X1,Y1,X2,Y2` | Zoom and pan to show this part of the picture |
+| `--rotate DEGREES` | Turn the picture clockwise: `0`, `90`, `180` or `270` |
+| `--flip-h on\|off`, `--flip-v on\|off` | Mirror the picture left to right, or top to bottom |
+| `--reset` | Go back to 1x and the middle of the picture |
+
+```bash
+# Zoom in on a point
+lager webcam CAM1 view --center 0.59,0.41 --zoom 4 --box my-lager-box
+
+# Zoom in a little more, then move half a screen to the left
+lager webcam CAM1 view --zoom-by 1.25 --box my-lager-box
+lager webcam CAM1 view --pan -0.5,0 --box my-lager-box
+
+# Show the whole picture again
+lager webcam CAM1 view --reset --box my-lager-box
+```
+
+Some values cannot be applied exactly. A zoom outside 1 to 4 becomes the
+nearest limit. A center too near an edge moves in, because the view cannot
+show anything outside the picture. The command then prints a `Clamped` line
+that names each value it changed, and exits `0`:
+
+```
+CAM1: zoom 4x, center 0.785,0.875, rotation 0
+  Showing: x 0.66 to 0.91, y 0.75 to 1 of the picture (640x480 pixels)
+  Clamped to the nearest value that works: zoom, y
+```
+
+Any other bad value is an error. The command exits `2` and the view does not
+change.
+
+When you turn or flip the picture, the view follows. The same part of the
+bench stays in the middle.
+
+With `LAGER_OUTPUT=json` the output is one object:
+
+| Field | Description |
+|-------|-------------|
+| `zoom` | The zoom, 1 to 4 |
+| `x`, `y` | The point in the middle of the screen |
+| `region` | The part of the picture on screen: `x1`, `y1`, `x2`, `y2` |
+| `rotate`, `flip_h`, `flip_v` | The orientation |
+| `width`, `height` | Size of the picture in pixels |
+| `clamped` | The values that the box changed to fit. Empty when it changed none |
+
+A stream that an older box started has no view control. The error tells you to
+stop the stream and start it again.
+
+### Coordinates
+
+`view` and `snapshot` take positions as fractions of the picture. `0,0` is the
+top left corner and `1,1` is the bottom right corner. `0.5,0.5` is the middle.
+The fractions are the same at every resolution and every zoom.
+
+A position is always a fraction of the whole picture, also when the stream is
+zoomed in. The picture is the frame after `--rotate` and the flips.
+
+`snapshot --grid` draws lines on the picture at round fractions, with the
+fraction next to each line. Read a position from the grid and give it to
+`--center` or `--region`. The grid of a zoomed picture has finer lines, and
+their labels are still fractions of the whole picture.
 
 ### `stop`
 
@@ -216,6 +389,7 @@ Starting a stream changes no camera setting. Focus, exposure, white balance and
 the other image controls keep the camera's values until you change one. Change
 them on the viewer page or from the [Python API](/source/reference/python/webcam#camera-controls).
 What you change is kept for the net and put back each time its stream starts.
+The same is true for the zoom, the pan and the orientation that `view` sets.
 The Python API page lists the cameras `lager nets add-all` detects.
 
 ---
@@ -247,6 +421,24 @@ lager webcam BOARD_VIEW start
 lager webcam BOARD_VIEW snapshot --out after-flash.jpg
 lager webcam BOARD_VIEW stop
 ```
+
+### Scripts and AI Agents
+
+A script or an assistant cannot watch the stream. It looks at snapshots. These
+steps find a part on the bench and read it closely, and they do not change the
+stream:
+
+1. Save the whole picture with a grid, at a size that is quick to read:
+   ```bash
+   lager webcam BENCH_CAM snapshot --region 0,0,1,1 --grid --max-size 1280 --out bench.jpg
+   ```
+2. Read the position of the part from the grid lines.
+3. Save that part with all the detail that the camera has:
+   ```bash
+   lager webcam BENCH_CAM snapshot --region 0.62,0.70,0.74,0.80 --full-res --out part.jpg
+   ```
+
+To show a person the same part on the stream, use `view --region`.
 
 ---
 

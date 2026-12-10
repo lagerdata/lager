@@ -914,6 +914,81 @@ def _webcam_box_ip(params):
     return host.rsplit(":", 1)[0]
 
 
+# How long the box waits on a net's streamer. A full-resolution still closes
+# and reopens the camera twice, and the streamer itself gives that 20 s.
+_WEBCAM_HTTP_TIMEOUT = 8
+_WEBCAM_STILL_TIMEOUT = 30
+
+
+def _webcam_stream_base(webcam_svc, netname, box_ip):
+    """The loopback URL of the net's running streamer, or DeviceError."""
+    info = webcam_svc.get_stream_info(netname, box_ip)
+    if not info:
+        raise DeviceError(
+            "No active stream for net '%s' — start it first" % netname)
+    return "http://%s:%s" % (webcam_svc.stream_host(), info["port"])
+
+
+def _webcam_json(method, url, body=None):
+    """(status, JSON object) of one request to a streamer, or DeviceError."""
+    import requests
+
+    try:
+        resp = requests.request(method, url, json=body, timeout=_WEBCAM_HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        raise DeviceError("The stream did not answer: %s" % e) from e
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def _webcam_stream_detail(base):
+    """What the streamer says about its picture, or None if it does not say.
+
+    The zoom, the center and region on screen, the orientation, the
+    picture's size, the capture mode and the modes the camera offers, the
+    measured frame rate and the age of the newest frame. None for a stream
+    that predates /api/view, so a status still answers for it.
+    """
+    try:
+        status, view = _webcam_json("GET", base + "/api/view")
+        if status != 200:
+            return None
+        _status, info = _webcam_json("GET", base + "/api/info")
+        _status, modes = _webcam_json("GET", base + "/api/modes")
+    except DeviceError:
+        return None
+    detail = {key: view.get(key) for key in (
+        "zoom", "x", "y", "rotate", "flip_h", "flip_v", "region", "width", "height")}
+    detail.update({key: info.get(key) for key in (
+        "model", "fps", "frame_age", "mode", "mode_error")})
+    detail["modes"] = modes.get("modes") or []
+    return detail
+
+
+def _webcam_view_text(view):
+    text = "Zoom %sx, center %s,%s" % (view.get("zoom"), view.get("x"), view.get("y"))
+    if view.get("clamped"):
+        text += " (clamped: %s)" % ", ".join(view["clamped"])
+    return text
+
+
+def _webcam_still_region(params):
+    """The region a snapshot asks for, from ``region`` or ``center`` and ``zoom``."""
+    from lager.automation.webcam import controls
+
+    center, zoom, region = params.get("center"), params.get("zoom"), params.get("region")
+    if center is None and zoom is None:
+        return region
+    if region is not None:
+        raise ValueError("give a region, or a center and a zoom, not both")
+    if not isinstance(center, (list, tuple)) or len(center) != 2 or zoom is None:
+        raise ValueError("a snapshot about a point needs center [x, y] and zoom")
+    return controls.centered_region(center[0], center[1], zoom)
+
+
 def _webcam(netname, role, action, params):
     # In-process: WebcamService already manages its own stream subprocesses
     # and state file, so there is no device handle to cache or lock.
@@ -962,38 +1037,84 @@ def _webcam(netname, role, action, params):
         if not info:
             return _ok("No active stream for net '%s'" % netname,
                        {"running": False})
-        return _ok("Streaming at %s" % info["url"], {
+        value = {
             "running": True,
             "url": info["url"],
             "port": info["port"],
             "video_device": info["video_device"],
             "source": info.get("source"),
             "started_by": info.get("started_by"),
-        })
+        }
+        if params.get("detail"):
+            # Asked for by `lager webcam NET status`, not by a URL listing:
+            # it costs three requests to the streamer.
+            value["stream"] = _webcam_stream_detail(
+                "http://%s:%s" % (webcam_svc.stream_host(), info["port"]))
+        return _ok("Streaming at %s" % info["url"], value)
+
+    if action == "view":
+        # Read the stream's zoom, pan and orientation, or with any field of
+        # controls.VIEW_FIELDS change them in one step. Everything but the
+        # box_ip every webcam call carries goes to the streamer, which
+        # refuses a field it does not know.
+        base = _webcam_stream_base(webcam_svc, netname, box_ip)
+        fields = {k: v for k, v in params.items() if k != "box_ip"}
+        if fields:
+            status, view = _webcam_json("POST", base + "/api/view/set", fields)
+        else:
+            status, view = _webcam_json("GET", base + "/api/view")
+        if status == 400:
+            raise ValueError(view.get("error") or "the stream refused that view")
+        if status == 404:
+            raise DeviceError(
+                "The stream for net '%s' was started by an older box version "
+                "that has no view control — stop it and start it again" % netname)
+        if status != 200:
+            raise DeviceError("View request failed: streamer answered %s" % status)
+        for key in ("success", "seq"):
+            view.pop(key, None)
+        return _ok(_webcam_view_text(view), view)
 
     if action == "snapshot":
         # One frame, fetched over loopback from the streamer and returned
         # inline, so the caller needs nothing but this endpoint — the
         # streamer's own port may not be reachable from where they sit.
+        # ``frame`` describes it: its size, the region of the picture it
+        # shows, the frame's number and age (None from an older stream).
         import base64
-        import requests
+        import json
+        from urllib.parse import urlencode
 
-        info = webcam_svc.get_stream_info(netname, box_ip)
-        if not info:
-            raise DeviceError(
-                "No active stream for net '%s' — start it first" % netname)
+        import requests
+        from lager.automation.webcam import controls
+
+        query = controls.still_options(
+            region=_webcam_still_region(params), max_size=params.get("max_size"),
+            grid=bool(params.get("grid")), fresh=bool(params.get("fresh")),
+            full_res=bool(params.get("full_res")), raw=bool(params.get("raw")))
+        url = "%s/snapshot/%s" % (_webcam_stream_base(webcam_svc, netname, box_ip), netname)
+        if query:
+            url += "?" + urlencode(query)
         try:
-            resp = requests.get(
-                "http://%s:%s/snapshot/%s" % (webcam_svc.stream_host(), info["port"], netname),
-                timeout=8)
+            resp = requests.get(url, timeout=(_WEBCAM_STILL_TIMEOUT if "full_res" in query
+                                              else _WEBCAM_HTTP_TIMEOUT))
         except requests.RequestException as e:
             raise DeviceError("Snapshot request failed: %s" % e)
         if resp.status_code != 200:
-            raise DeviceError(
-                "Snapshot failed: streamer answered %s" % resp.status_code)
+            reason = resp.content.decode("utf-8", "replace").strip() \
+                if isinstance(resp.content, bytes) else ""
+            if resp.status_code == 400:
+                raise ValueError(reason or "the stream refused that snapshot")
+            raise DeviceError("Snapshot failed: streamer answered %s%s" % (
+                resp.status_code, " (%s)" % reason if reason else ""))
+        try:
+            frame = json.loads(resp.headers.get("X-Lager-Frame"))
+        except (TypeError, ValueError):
+            frame = None
         return _ok("Snapshot captured", {
             "jpeg_base64": base64.b64encode(resp.content).decode(),
             "bytes": len(resp.content),
+            "frame": frame if isinstance(frame, dict) else None,
         })
 
     raise UnknownAction(action)

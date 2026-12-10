@@ -16,6 +16,7 @@ by another name -- so everything here reports what the camera has, and the
 viewer page shows only that.
 """
 
+import math
 import re
 import subprocess
 
@@ -56,6 +57,13 @@ EXPOSURE_AUTO = 3
 ROTATIONS = (0, 90, 180, 270)
 VIEW_DEFAULTS = {"pan_x": 0.5, "pan_y": 0.5, "rotate": 0, "flip_h": False, "flip_v": False}
 DEFAULT_MODE = {"width": 640, "height": 480, "fps": 30}
+ZOOM_MIN = 1.0
+ZOOM_MAX = 4.0
+# What a view request may carry (see plan_view).
+VIEW_FIELDS = ("zoom", "zoom_by", "x", "y", "dx", "dy", "region",
+               "rotate", "flip_h", "flip_v", "reset")
+# A still's long edge, in pixels, is never scaled below this.
+MAX_SIZE_MIN = 16
 
 
 # --list-ctrls-menus is --list-ctrls plus the items under each menu control.
@@ -114,6 +122,18 @@ def parse_modes(text):
 
 def list_modes(device, run=subprocess.run):
     return parse_modes(_v4l2(device, "--list-formats-ext", run=run))
+
+
+def largest_mode(modes):
+    """The biggest size in ``list_modes`` output at its slowest frame rate, or None.
+
+    The slowest rate, because this is for one still: it needs the least USB
+    bandwidth, and a camera exposes longer at it in poor light.
+    """
+    if not modes:
+        return None
+    best = max(modes, key=lambda m: (m["width"] * m["height"], m["width"]))
+    return {"width": best["width"], "height": best["height"], "fps": min(best["fps"])}
 
 
 def valid_mode(modes, width, height, fps):
@@ -388,6 +408,306 @@ def crop_box(width, height, zoom, pan_x, pan_y):
     x1 = min(width - crop_w, max(0, int(round(pan_x * width - crop_w / 2))))
     y1 = min(height - crop_h, max(0, int(round(pan_y * height - crop_h / 2))))
     return x1, y1, x1 + crop_w, y1 + crop_h
+
+
+def view_region(zoom, pan_x, pan_y):
+    """(x1, y1, x2, y2) of what a zoom and pan show, as fractions of the picture."""
+    if zoom <= 1.0:
+        return 0.0, 0.0, 1.0, 1.0
+    pan_x, pan_y = clamp_pan(zoom, pan_x, pan_y)
+    half = 0.5 / zoom
+    return pan_x - half, pan_y - half, pan_x + half, pan_y + half
+
+
+def to_oriented(u, v, rotate, flip_h, flip_v):
+    """Where a point of the camera's frame is in the picture ``orient`` makes.
+
+    Both are fractions: (0, 0) is the top left, (1, 1) the bottom right.
+    """
+    turns = (rotate // 90) % 4
+    x, y = ((u, v), (1 - v, u), (1 - u, 1 - v), (v, 1 - u))[turns]
+    return (1 - x if flip_h else x), (1 - y if flip_v else y)
+
+
+def to_camera(x, y, rotate, flip_h, flip_v):
+    """The point of the camera's frame behind a point of the oriented picture."""
+    if flip_h:
+        x = 1 - x
+    if flip_v:
+        y = 1 - y
+    turns = (rotate // 90) % 4
+    return ((x, y), (y, 1 - x), (1 - x, 1 - y), (1 - y, x))[turns]
+
+
+def reorient_pan(old, new):
+    """``new`` with its pan moved to follow a change of rotation or flips.
+
+    The pan is a point of the oriented picture, so turning the picture
+    without moving the pan would show a different part of the scene.
+    """
+    keys = ("rotate", "flip_h", "flip_v")
+    if all(old[k] == new[k] for k in keys):
+        return new
+    u, v = to_camera(old["pan_x"], old["pan_y"], *(old[k] for k in keys))
+    view = dict(new)
+    view["pan_x"], view["pan_y"] = to_oriented(u, v, *(new[k] for k in keys))
+    return view
+
+
+def _number(value, name):
+    """``value`` as a finite float, or ValueError naming the field."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    return float(value)
+
+
+def parse_region(value):
+    """A region as (x1, y1, x2, y2) fractions of the picture, or ValueError.
+
+    Takes four numbers, in a list or a comma-separated string. Corners
+    outside the picture are pulled to its edge.
+    """
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(",")]
+        try:
+            value = [float(part) for part in parts]
+        except ValueError as err:
+            raise ValueError("region must be four numbers: x1,y1,x2,y2") from err
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise ValueError("region must be four numbers: x1,y1,x2,y2")
+    x1, y1, x2, y2 = (max(0.0, min(1.0, _number(n, "region"))) for n in value)
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError("region is empty: it needs x1 < x2 and y1 < y2, "
+                         "as fractions of the picture from 0 to 1")
+    return x1, y1, x2, y2
+
+
+# The closest a still may zoom about a point. Past the stream's ZOOM_MAX: a
+# still is cut from the frame and never scaled back up, so a closer cut costs
+# nothing but its own pixels.
+STILL_ZOOM_MAX = 32.0
+
+
+def centered_region(x, y, zoom):
+    """The region ``zoom`` times closer about (x, y), kept inside the picture.
+
+    The same box the stream would show at that zoom and pan, for a still
+    that asks for it without moving the stream. ValueError for a point or a
+    zoom that is not a number, or a zoom outside 1..STILL_ZOOM_MAX.
+    """
+    zoom = _number(zoom, "zoom")
+    if not ZOOM_MIN <= zoom <= STILL_ZOOM_MAX:
+        raise ValueError(f"zoom must be from {ZOOM_MIN:g} to {STILL_ZOOM_MAX:g}")
+    return view_region(zoom, _number(x, "center x"), _number(y, "center y"))
+
+
+def region_box(width, height, region):
+    """(x1, y1, x2, y2) in pixels of a region of a width x height picture."""
+    x1 = min(width - 1, int(round(region[0] * width)))
+    y1 = min(height - 1, int(round(region[1] * height)))
+    x2 = max(x1 + 1, min(width, int(round(region[2] * width))))
+    y2 = max(y1 + 1, min(height, int(round(region[3] * height))))
+    return x1, y1, x2, y2
+
+
+def plan_view(zoom, view, update):
+    """The zoom and view a request asks for: (zoom, view, clamped).
+
+    ``update`` may carry any of VIEW_FIELDS:
+
+    - ``zoom`` sets the zoom, ``zoom_by`` multiplies it
+    - ``x`` and ``y`` set the center of the zoomed region, as fractions of
+      the picture; ``dx`` and ``dy`` move it, in widths and heights of what
+      is on screen (dx 0.5 pans half a screen to the right)
+    - ``region`` (x1, y1, x2, y2) zooms and pans to show that box
+    - ``rotate``, ``flip_h`` and ``flip_v`` turn and mirror the picture, and
+      the pan follows, so the same part of the scene stays in view
+    - ``reset`` true goes back to 1x and the middle, before the rest applies
+
+    A zoom outside ZOOM_MIN..ZOOM_MAX, or a center that would put the region
+    outside the picture, is pulled in, and ``clamped`` names each field that
+    was. Anything else that cannot be applied raises ValueError naming the
+    field, and nothing changes.
+
+    The returned view holds the pan as it is shown, so the saved state is
+    what a viewer sees.
+    """
+    if not isinstance(update, dict):
+        raise ValueError("the view must be a JSON object")
+    unknown = sorted(set(update) - set(VIEW_FIELDS))
+    if unknown:
+        raise ValueError("unknown field(s): " + ", ".join(unknown)
+                         + "; use " + ", ".join(VIEW_FIELDS))
+    for a, b in (("zoom", "zoom_by"), ("x", "dx"), ("y", "dy")):
+        if a in update and b in update:
+            raise ValueError(f"give {a} or {b}, not both")
+    if "region" in update:
+        taken = [k for k in ("zoom", "zoom_by", "x", "y", "dx", "dy") if k in update]
+        if taken:
+            raise ValueError("region sets the zoom and the center; leave out "
+                             + ", ".join(taken))
+
+    new = dict(VIEW_DEFAULTS)
+    new.update(view or {})
+    clamped = []
+    reset = update.get("reset", False)
+    if not isinstance(reset, bool):
+        raise ValueError("reset must be true or false")
+    if reset:
+        zoom, new["pan_x"], new["pan_y"] = ZOOM_MIN, 0.5, 0.5
+
+    turned = dict(new)
+    if "rotate" in update:
+        if isinstance(update["rotate"], bool) or update["rotate"] not in ROTATIONS:
+            raise ValueError("rotate must be 0, 90, 180 or 270")
+        turned["rotate"] = int(update["rotate"])
+    for key in ("flip_h", "flip_v"):
+        if key in update:
+            if not isinstance(update[key], bool):
+                raise ValueError(f"{key} must be true or false")
+            turned[key] = update[key]
+    new = reorient_pan(new, turned)
+
+    wanted_zoom = zoom
+    wanted_x = wanted_y = None
+    if "region" in update:
+        x1, y1, x2, y2 = parse_region(update["region"])
+        wanted_zoom = 1.0 / max(x2 - x1, y2 - y1)
+        wanted_x, wanted_y = (x1 + x2) / 2, (y1 + y2) / 2
+    elif "zoom" in update:
+        wanted_zoom = _number(update["zoom"], "zoom")
+    elif "zoom_by" in update:
+        factor = _number(update["zoom_by"], "zoom_by")
+        if factor <= 0:
+            raise ValueError("zoom_by must be greater than 0")
+        wanted_zoom = zoom * factor
+    zoom = max(ZOOM_MIN, min(ZOOM_MAX, wanted_zoom))
+    if abs(zoom - wanted_zoom) > 1e-9:
+        clamped.append("zoom")
+
+    # A relative move starts from what is on screen at the new zoom.
+    shown_x, shown_y = clamp_pan(zoom, new["pan_x"], new["pan_y"])
+    span = 1.0 / zoom
+    if "x" in update:
+        wanted_x = _number(update["x"], "x")
+    elif "dx" in update:
+        wanted_x = shown_x + _number(update["dx"], "dx") * span
+    if "y" in update:
+        wanted_y = _number(update["y"], "y")
+    elif "dy" in update:
+        wanted_y = shown_y + _number(update["dy"], "dy") * span
+    pan_x, pan_y = clamp_pan(zoom,
+                             shown_x if wanted_x is None else wanted_x,
+                             shown_y if wanted_y is None else wanted_y)
+    if wanted_x is not None and abs(pan_x - wanted_x) > 1e-9:
+        clamped.append("x")
+    if wanted_y is not None and abs(pan_y - wanted_y) > 1e-9:
+        clamped.append("y")
+    new["pan_x"], new["pan_y"] = pan_x, pan_y
+    return zoom, new, clamped
+
+
+def describe_view(zoom, view):
+    """The view as the API reports it, under the names plan_view takes.
+
+    ``x`` and ``y`` are the center as shown, and ``region`` the part of the
+    picture on screen, all as fractions of the picture.
+    """
+    x, y = clamp_pan(zoom, view["pan_x"], view["pan_y"])
+    x1, y1, x2, y2 = view_region(zoom, x, y)
+    return {
+        "zoom": round(zoom, 4),
+        "x": round(x, 4),
+        "y": round(y, 4),
+        "rotate": view["rotate"],
+        "flip_h": view["flip_h"],
+        "flip_v": view["flip_v"],
+        "region": describe_region((x1, y1, x2, y2)),
+    }
+
+
+def describe_region(region):
+    return {key: round(value, 4)
+            for key, value in zip(("x1", "y1", "x2", "y2"), region, strict=True)}
+
+
+# ---------- stills ----------
+
+_GRID_STEPS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25)
+# The finest grid that still leaves this many pixels between lines, and no
+# more than this many spaces across the longer side. A finer one hides a
+# small still behind its own lines and labels.
+_GRID_MIN_GAP = 40
+_GRID_MAX_SPACES = 10
+
+
+def _grid_step(region, width, height):
+    x1, y1, x2, y2 = region
+    for step in _GRID_STEPS:
+        gap = min(step / (x2 - x1) * width, step / (y2 - y1) * height)
+        spaces = max(x2 - x1, y2 - y1) / step
+        if gap >= _GRID_MIN_GAP and spaces <= _GRID_MAX_SPACES + 1e-9:
+            return step
+    return _GRID_STEPS[-1]
+
+
+def _grid_label(value):
+    return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def grid_lines(region, width, height):
+    """The lines of a coordinate grid over a still of ``region``.
+
+    Returns [{"axis": "x" or "y", "pos": pixel, "label": text}]. Each line
+    sits at a round fraction of the whole picture and is labeled with it,
+    so a position read off a zoomed or cropped still is one the view and
+    region options take as it is.
+    """
+    x1, y1, x2, y2 = region
+    step = _grid_step(region, width, height)
+    lines = []
+    for axis, low, high, size in (("x", x1, x2, width), ("y", y1, y2, height)):
+        index = math.floor(low / step + 1e-9) + 1
+        while index * step < high - 1e-9:
+            value = index * step
+            lines.append({"axis": axis,
+                          "pos": int(round((value - low) / (high - low) * size)),
+                          "label": _grid_label(value)})
+            index += 1
+    return lines
+
+
+def fit_size(width, height, max_size):
+    """(width, height) scaled down so the longer side is at most ``max_size``."""
+    longest = max(width, height)
+    if not max_size or longest <= max_size:
+        return width, height
+    scale = max_size / longest
+    return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
+
+
+def still_options(region=None, max_size=None, grid=False, fresh=False,
+                  full_res=False, raw=False):
+    """The query a still's options make for the streamer's /snapshot, checked.
+
+    Returns {} for a plain snapshot. Raises ValueError for a region or size
+    that cannot be used, so a caller hears it before any request is made.
+    """
+    query = {}
+    if region is not None:
+        query["region"] = ",".join(f"{n:.6g}" for n in parse_region(region))
+    if max_size is not None:
+        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size < MAX_SIZE_MIN:
+            raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
+        query["max"] = str(max_size)
+    for key, on in (("grid", grid), ("fresh", fresh), ("full_res", full_res), ("raw", raw)):
+        if on:
+            query[key] = "1"
+    if raw and (region is not None or grid):
+        raise ValueError("raw is the camera's frame as delivered; it takes no region or grid")
+    return query
 
 
 def orient(frame, rotate, flip_h, flip_v, cv2=None):

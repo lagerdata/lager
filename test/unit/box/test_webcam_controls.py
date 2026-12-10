@@ -433,3 +433,244 @@ def test_compare_reports_what_did_not_stick(ctl):
     assert ok and report['focus'] == {'wanted': 383, 'actual': 383}
     report, ok = ctl.compare({'brightness': 128}, {'brightness': 64})
     assert not ok and report['brightness'] == {'wanted': 128, 'actual': 64}
+
+
+# ---------- one-step view requests ----------
+
+def test_largest_mode_is_the_biggest_size_at_its_slowest_rate(ctl):
+    modes = ctl.parse_modes(FORMATS)
+    assert ctl.largest_mode(modes) == {'width': 1920, 'height': 1080, 'fps': 25}
+    assert ctl.largest_mode([]) is None
+
+
+def test_view_region_is_what_a_zoom_and_pan_show(ctl):
+    assert ctl.view_region(1.0, 0.2, 0.9) == (0.0, 0.0, 1.0, 1.0)
+    assert ctl.view_region(4.0, 0.59, 0.41) == pytest.approx((0.465, 0.285, 0.715, 0.535))
+    # Too near the edge for the zoom: the region stops at the edge.
+    assert ctl.view_region(4.0, 0.99, 0.0) == pytest.approx((0.75, 0.0, 1.0, 0.25))
+
+
+@pytest.mark.parametrize('rotate', [0, 90, 180, 270])
+@pytest.mark.parametrize('flip_h,flip_v', [(False, False), (True, False), (False, True), (True, True)])
+def test_a_point_is_followed_through_the_orientation(ctl, rotate, flip_h, flip_v):
+    # One marked pixel in a 4x6 frame, found again after orient() moved it.
+    frame = np.zeros((4, 6), dtype=np.uint8)
+    frame[1, 4] = 255
+    u, v = (4 + 0.5) / 6, (1 + 0.5) / 4
+    turned = ctl.orient(frame, rotate, flip_h, flip_v)
+    x, y = ctl.to_oriented(u, v, rotate, flip_h, flip_v)
+    height, width = turned.shape
+    assert turned[int(y * height), int(x * width)] == 255
+    assert ctl.to_camera(x, y, rotate, flip_h, flip_v) == pytest.approx((u, v))
+
+
+def test_the_pan_follows_a_turn_and_a_flip(ctl):
+    view = dict(ctl.VIEW_DEFAULTS, pan_x=0.875, pan_y=0.25)
+    turned = ctl.reorient_pan(view, dict(view, rotate=90))
+    assert (turned['pan_x'], turned['pan_y']) == pytest.approx((0.75, 0.875))
+    back = ctl.reorient_pan(turned, dict(turned, rotate=0))
+    assert (back['pan_x'], back['pan_y']) == pytest.approx((0.875, 0.25))
+    flipped = ctl.reorient_pan(view, dict(view, flip_h=True))
+    assert (flipped['pan_x'], flipped['pan_y']) == pytest.approx((0.125, 0.25))
+    # Nothing turned: the view comes back as it was given.
+    same = dict(view, pan_x=0.3)
+    assert ctl.reorient_pan(view, same) is same
+
+
+def test_a_region_is_four_fractions_kept_inside_the_picture(ctl):
+    assert ctl.parse_region([0.5, 0.3, 0.7, 0.5]) == (0.5, 0.3, 0.7, 0.5)
+    assert ctl.parse_region('0.5, 0.3,0.7,0.5') == (0.5, 0.3, 0.7, 0.5)
+    assert ctl.parse_region([0.8, -0.2, 1.4, 0.5]) == (0.8, 0.0, 1.0, 0.5)
+
+
+@pytest.mark.parametrize('bad', [
+    [0.5, 0.3, 0.7], 'a,b,c,d', '0.1,0.2,0.3', None, 7,
+    [0.5, 0.3, 0.5, 0.5],            # no width
+    [0.7, 0.3, 0.5, 0.5],            # corners the wrong way round
+    [1.2, 0.3, 1.5, 0.5],            # wholly outside
+    [0.1, 0.2, float('nan'), 0.5], [0.1, 0.2, True, 0.5], [0.1, 0.2, '0.3', 0.5],
+])
+def test_a_region_that_cannot_be_used_is_refused(ctl, bad):
+    with pytest.raises(ValueError, match='region'):
+        ctl.parse_region(bad)
+
+
+def test_region_box_is_never_empty(ctl):
+    assert ctl.region_box(640, 480, (0.0, 0.0, 1.0, 1.0)) == (0, 0, 640, 480)
+    assert ctl.region_box(640, 480, (0.5, 0.25, 0.75, 0.5)) == (320, 120, 480, 240)
+    x1, y1, x2, y2 = ctl.region_box(640, 480, (0.9999, 0.9999, 1.0, 1.0))
+    assert (x2 - x1, y2 - y1) == (1, 1) and x2 <= 640 and y2 <= 480
+
+
+def _plan(ctl, update, zoom=1.0, **view):
+    return ctl.plan_view(zoom, dict(ctl.VIEW_DEFAULTS, **view), update)
+
+
+def test_a_view_request_sets_zoom_and_center_together(ctl):
+    zoom, view, clamped = _plan(ctl, {'zoom': 4, 'x': 0.59, 'y': 0.41})
+    assert zoom == 4.0 and clamped == []
+    assert (view['pan_x'], view['pan_y']) == pytest.approx((0.59, 0.41))
+
+
+def test_a_view_request_with_nothing_in_it_changes_nothing(ctl):
+    zoom, view, clamped = _plan(ctl, {}, zoom=2.5, pan_x=0.3, pan_y=0.6, rotate=180)
+    assert (zoom, clamped) == (2.5, [])
+    assert view == dict(ctl.VIEW_DEFAULTS, pan_x=0.3, pan_y=0.6, rotate=180)
+
+
+def test_what_had_to_be_pulled_into_range_is_named(ctl):
+    zoom, view, clamped = _plan(ctl, {'zoom': 10, 'x': 0.785, 'y': 0.92})
+    assert zoom == 4.0
+    assert (view['pan_x'], view['pan_y']) == pytest.approx((0.785, 0.875))
+    assert clamped == ['zoom', 'y']
+    # At 1x the whole picture is on screen, so no center but the middle fits.
+    zoom, view, clamped = _plan(ctl, {'x': 0.2, 'y': 0.5})
+    assert (view['pan_x'], view['pan_y'], clamped) == (0.5, 0.5, ['x'])
+
+
+def test_the_saved_pan_is_the_one_on_screen(ctl):
+    # A pan kept from before, out of reach at this zoom, is not carried on.
+    _zoom, view, _clamped = _plan(ctl, {'zoom': 2}, pan_x=0.05, pan_y=0.5)
+    assert view['pan_x'] == pytest.approx(0.25)
+
+
+def test_zoom_by_multiplies_and_a_move_is_in_screens(ctl):
+    zoom, view, clamped = _plan(ctl, {'zoom_by': 2, 'dx': 0.5}, zoom=2.0)
+    # Half of a quarter-wide screen to the right of the middle.
+    assert zoom == 4.0 and view['pan_x'] == pytest.approx(0.625) and clamped == []
+    zoom, _view, clamped = _plan(ctl, {'zoom_by': 0.1}, zoom=2.0)
+    assert (zoom, clamped) == (1.0, ['zoom'])
+    _zoom, view, clamped = _plan(ctl, {'dy': -5}, zoom=2.0)
+    assert view['pan_y'] == pytest.approx(0.25) and clamped == ['y']
+
+
+def test_a_region_request_zooms_to_show_all_of_it(ctl):
+    zoom, view, clamped = _plan(ctl, {'region': [0.5, 0.3, 0.9, 0.5]})
+    # 0.4 wide: 2.5x shows it whole, centered on the region's middle.
+    assert zoom == pytest.approx(2.5) and clamped == []
+    assert (view['pan_x'], view['pan_y']) == pytest.approx((0.7, 0.4))
+    # Smaller than 4x can fill: as close as the zoom goes, and said so.
+    zoom, _view, clamped = _plan(ctl, {'region': [0.5, 0.5, 0.6, 0.6]})
+    assert (zoom, clamped) == (4.0, ['zoom'])
+
+
+def test_reset_comes_first_and_a_turn_takes_the_pan_with_it(ctl):
+    zoom, view, _clamped = _plan(ctl, {'reset': True, 'rotate': 90}, zoom=3.0, pan_x=0.8, pan_y=0.2)
+    assert zoom == 1.0 and (view['pan_x'], view['pan_y']) == (0.5, 0.5) and view['rotate'] == 90
+    zoom, view, _clamped = _plan(ctl, {'rotate': 90}, zoom=4.0, pan_x=0.875, pan_y=0.25)
+    assert zoom == 4.0 and (view['pan_x'], view['pan_y']) == pytest.approx((0.75, 0.875))
+
+
+@pytest.mark.parametrize('update,says', [
+    ({'pan_x': 0.3}, 'unknown field'),          # the name /api/info reports it under
+    ({'zoom': 'abc'}, 'zoom must be a number'),
+    ({'zoom': None}, 'zoom must be a number'),
+    ({'zoom': True}, 'zoom must be a number'),
+    ({'zoom': float('nan')}, 'zoom must be a finite number'),
+    ({'zoom': float('inf')}, 'zoom must be a finite number'),
+    ({'zoom_by': 0}, 'zoom_by must be greater than 0'),
+    ({'x': 'left'}, 'x must be a number'),
+    ({'dy': [1]}, 'dy must be a number'),
+    ({'rotate': 45}, 'rotate must be'),
+    ({'rotate': '90'}, 'rotate must be'),
+    ({'flip_h': 'yes'}, 'flip_h must be true or false'),
+    ({'reset': 1}, 'reset must be true or false'),
+    ({'zoom': 2, 'zoom_by': 2}, 'zoom or zoom_by'),
+    ({'x': 0.5, 'dx': 0.1}, 'x or dx'),
+    ({'region': [0, 0, 0.5, 0.5], 'zoom': 2}, 'leave out zoom'),
+    ({'region': [0, 0, 0.5]}, 'region must be four numbers'),
+    ('zoom=2', 'JSON object'),
+])
+def test_a_view_request_that_cannot_be_applied_says_why(ctl, update, says):
+    with pytest.raises(ValueError, match=says):
+        ctl.plan_view(1.0, dict(ctl.VIEW_DEFAULTS), update)
+
+
+def test_a_view_is_described_under_the_names_a_request_takes(ctl):
+    view = dict(ctl.VIEW_DEFAULTS, pan_x=0.99, pan_y=0.41, rotate=90)
+    described = ctl.describe_view(4.0, view)
+    assert described == {
+        'zoom': 4.0, 'x': 0.875, 'y': 0.41, 'rotate': 90, 'flip_h': False, 'flip_v': False,
+        'region': {'x1': 0.75, 'y1': 0.285, 'x2': 1.0, 'y2': 0.535}}
+    # What it reports can be sent back.
+    fields = {k: described[k] for k in ('zoom', 'x', 'y', 'rotate', 'flip_h', 'flip_v')}
+    zoom, again, clamped = ctl.plan_view(1.0, dict(ctl.VIEW_DEFAULTS, rotate=90), fields)
+    assert ctl.describe_view(zoom, again) == described and clamped == []
+
+
+# ---------- stills ----------
+
+def test_a_centered_region_is_the_streams_own_box_at_that_zoom(ctl):
+    assert ctl.centered_region(0.59, 0.41, 4) == pytest.approx(ctl.view_region(4.0, 0.59, 0.41))
+    # Closer than the stream goes, and still inside the picture at a corner.
+    assert ctl.centered_region(1.0, 1.0, 20) == pytest.approx((0.95, 0.95, 1.0, 1.0))
+    for bad in ((0.5, 0.5, 0.5), (0.5, 0.5, 64), ('x', 0.5, 2), (0.5, 0.5, float('nan'))):
+        with pytest.raises(ValueError):
+            ctl.centered_region(*bad)
+
+
+def test_grid_lines_sit_at_round_fractions_of_the_whole_picture(ctl):
+    lines = ctl.grid_lines((0.0, 0.0, 1.0, 1.0), 640, 480)
+    across = [line for line in lines if line['axis'] == 'x']
+    assert [line['label'] for line in across] == ['0.1', '0.2', '0.3', '0.4', '0.5', '0.6',
+                                                  '0.7', '0.8', '0.9']
+    assert [line['pos'] for line in across][:3] == [64, 128, 192]
+    down = [line for line in lines if line['axis'] == 'y']
+    assert (down[4]['label'], down[4]['pos']) == ('0.5', 240)
+
+
+def test_a_zoomed_stills_grid_is_finer_and_keeps_whole_picture_labels(ctl):
+    # The 4x view about (0.59, 0.41): a quarter of the picture each way.
+    lines = ctl.grid_lines((0.465, 0.285, 0.715, 0.535), 800, 600)
+    across = [line for line in lines if line['axis'] == 'x']
+    assert [line['label'] for line in across] == ['0.475', '0.5', '0.525', '0.55', '0.575',
+                                                  '0.6', '0.625', '0.65', '0.675', '0.7']
+    # 0.5 is 0.035 into a region 0.25 wide, drawn 800 pixels wide.
+    assert across[1]['pos'] == 112
+    assert all(0 < line['pos'] < 800 for line in across)
+
+
+@pytest.mark.parametrize('region,size,labels', [
+    # The same quarter of the picture at a 640x480 stream's own pixels: a
+    # fine grid would be all lines, so it is as coarse as the whole picture's.
+    ((0.465, 0.285, 0.715, 0.535), (160, 120), ['0.5', '0.6', '0.7']),
+    # A small part cut from a large frame.
+    ((0.62, 0.70, 0.74, 0.80), (391, 244), ['0.625', '0.65', '0.675', '0.7', '0.725']),
+    # The whole picture never gets more than nine lines, however large.
+    ((0.0, 0.0, 1.0, 1.0), (3264, 2448), ['0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7',
+                                          '0.8', '0.9']),
+])
+def test_a_grid_is_no_denser_than_a_still_can_carry(ctl, region, size, labels):
+    lines = ctl.grid_lines(region, *size)
+    assert [line['label'] for line in lines if line['axis'] == 'x'] == labels
+    for axis in 'xy':
+        at = [line['pos'] for line in lines if line['axis'] == axis]
+        assert all(b - a >= 40 for a, b in zip(at, at[1:]))
+
+
+def test_fit_size_only_scales_down(ctl):
+    assert ctl.fit_size(3264, 2448, 1600) == (1600, 1200)
+    assert ctl.fit_size(480, 640, 320) == (240, 320)
+    assert ctl.fit_size(640, 480, 1600) == (640, 480)
+    assert ctl.fit_size(640, 480, None) == (640, 480)
+
+
+def test_still_options_become_the_streamers_query(ctl):
+    assert ctl.still_options() == {}
+    assert ctl.still_options(raw=True) == {'raw': '1'}
+    assert ctl.still_options(region=[0.5, 0.3, 0.7, 0.5], max_size=1600, grid=True,
+                             fresh=True, full_res=True) == {
+        'region': '0.5,0.3,0.7,0.5', 'max': '1600', 'grid': '1', 'fresh': '1', 'full_res': '1'}
+
+
+@pytest.mark.parametrize('options,says', [
+    ({'region': [0.5, 0.3, 0.5, 0.5]}, 'region is empty'),
+    ({'max_size': 8}, 'max_size'),
+    ({'max_size': 800.5}, 'max_size'),
+    ({'max_size': True}, 'max_size'),
+    ({'raw': True, 'grid': True}, 'raw'),
+    ({'raw': True, 'region': [0, 0, 0.5, 0.5]}, 'raw'),
+])
+def test_still_options_that_cannot_be_used_are_refused(ctl, options, says):
+    with pytest.raises(ValueError, match=says):
+        ctl.still_options(**options)
