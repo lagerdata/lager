@@ -2,3 +2,4 @@
 - When a webcam stream is turned or flipped while zoomed in, the same part of the picture stays in view.
 - `lager webcam NET <unknown command>` names the unknown command. Before, the error named the net.
 - A webcam stream's `/api/zoom/set` ignores a zoom of `nan`. Before, it zoomed to the maximum.
+- When a box is too old to have a `lager webcam` command, the command exits `9` and names the update to run. Before, it exited `2` with `Unknown action`.

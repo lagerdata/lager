@@ -528,10 +528,17 @@ def test_what_had_to_be_pulled_into_range_is_named(ctl):
     assert (view['pan_x'], view['pan_y'], clamped) == (0.5, 0.5, ['x'])
 
 
-def test_the_saved_pan_is_the_one_on_screen(ctl):
-    # A pan kept from before, out of reach at this zoom, is not carried on.
-    _zoom, view, _clamped = _plan(ctl, {'zoom': 2}, pan_x=0.05, pan_y=0.5)
+def test_a_request_starts_from_what_is_on_screen(ctl):
+    # The viewer page keeps a pan the zoom cannot reach, for its next zoom
+    # in. At 1x the whole picture is shown, so zooming in holds the middle.
+    _zoom, view, clamped = _plan(ctl, {'zoom': 2}, pan_x=0.05, pan_y=0.9)
+    assert (view['pan_x'], view['pan_y'], clamped) == (0.5, 0.5, [])
+    # At 4x a pan of 0.05 is shown as 0.125, and zooming out starts there.
+    _zoom, view, _clamped = _plan(ctl, {'zoom': 2}, zoom=4.0, pan_x=0.05, pan_y=0.5)
     assert view['pan_x'] == pytest.approx(0.25)
+    # The saved pan is the one shown: nothing out of reach is kept.
+    _zoom, view, _clamped = _plan(ctl, {'zoom_by': 1}, zoom=4.0, pan_x=0.05, pan_y=0.5)
+    assert view['pan_x'] == pytest.approx(0.125)
 
 
 def test_zoom_by_multiplies_and_a_move_is_in_screens(ctl):

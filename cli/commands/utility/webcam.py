@@ -10,6 +10,7 @@ Migrated from cli/webcam/commands.py to cli/commands/utility/webcam.py.
 """
 
 import base64
+import os
 import re
 import time
 from datetime import datetime
@@ -271,6 +272,9 @@ def _post_webcam(ctx: click.Context, box_ip: str, net_name: str, action: str,
     return post_net_command(
         ctx, box_ip, net_name, action,
         role=WEBCAM_ROLE, quiet=True, http_timeout=http_timeout,
+        # Every action name here is one this file chose, so a box that does
+        # not know it is an older box.
+        unknown_means_old_box=True,
         # The box builds the viewer URL from this IP (the address the user
         # reaches the box at), not the container-internal hostname.
         box_ip=box_ip,
@@ -651,6 +655,11 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
         raise click.UsageError("--center and --zoom go together: the point, and how far to zoom in on it.")
     if region is not None and center is not None:
         raise click.UsageError("Give --region, or --center with --zoom, not both.")
+    if out_path and not os.path.isdir(os.path.dirname(os.path.abspath(out_path))):
+        # Found now, before the box is asked: a still at full resolution
+        # stops the stream to make a picture that could not be saved.
+        raise click.UsageError(
+            f"The folder for --out does not exist: {os.path.dirname(os.path.abspath(out_path))}")
 
     options = {}
     if region is not None:
@@ -764,7 +773,7 @@ def webcam_status(ctx, box):
 @click.command(name="view")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--zoom", type=FINITE_FLOAT, help="Zoom level, 1 to 4")
-@click.option("--zoom-by", type=FINITE_FLOAT, metavar="FACTOR",
+@click.option("--zoom-by", type=FiniteFloatRange(min=0, min_open=True), metavar="FACTOR",
               help="Multiply the zoom: 2 zooms in to twice as close, 0.5 zooms out")
 @click.option("--center", type=POINT,
               help="The point to put in the middle, as fractions of the picture "
@@ -796,6 +805,18 @@ def webcam_view(ctx, box, zoom, zoom_by, center, pan, region, rotate, flip_h, fl
     clamped. Any other bad value is an error, and nothing changes.
     """
     net_name = _require_net(ctx, "view", " --center 0.6,0.4 --zoom 4")
+    # The box refuses these too, in the names of its own fields. Refused
+    # here, the error names the options that were typed.
+    given = [name for name, value in (("--zoom", zoom), ("--zoom-by", zoom_by),
+                                      ("--center", center), ("--pan", pan))
+             if value is not None]
+    if region is not None and given:
+        raise click.UsageError(
+            f"--region sets the zoom and the center. Do not give {' or '.join(given)} with it.")
+    for a, b in (("--zoom", "--zoom-by"), ("--center", "--pan")):
+        if a in given and b in given:
+            raise click.UsageError(f"Give {a} or {b}, not both.")
+
     fields = {}
     for name, value in (("zoom", zoom), ("zoom_by", zoom_by)):
         if value is not None:

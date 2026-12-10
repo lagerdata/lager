@@ -92,7 +92,7 @@ lager webcam CAM1 snapshot --box my-lager-box --out frame.jpg
 该串流必须已经在运行。如果没有，命令会以 `1` 退出并报出
 `Error: Hardware error: No active stream for net 'CAM1' — start it first`。
 
-`start` 之后的第一次 snapshot 可能需要多达 5 秒，因为摄像头是在第一次请求时才打开的。如果在这段时间内没有帧到达，错误信息会以 `streamer answered 503 (No frame available)` 结尾。低于 0.47.0 的 Box 会返回 `Error: Unknown action 'snapshot' for webcam`，请在那台 Box 上运行 `lager update`。
+`start` 之后的第一次 snapshot 可能需要多达 5 秒，因为摄像头是在第一次请求时才打开的。如果在这段时间内没有帧到达，错误信息会以 `streamer answered 503 (No frame available)` 结尾。低于 0.47.0 的 Box 没有 `snapshot`。这时命令会以 `9` 退出，并提示您在那台 Box 上运行 `lager update`。
 
 不带其他选项时，这一帧就是串流显示的画面。snapshot 始终显示当前的视野。如果 `view` 刚刚更改了画面，命令会等待一帧体现该更改的画面。
 
@@ -162,6 +162,8 @@ CAM1: zoom 4x, center 0.59,0.41, rotation 0
 | `--flip-h on\|off`、`--flip-v on\|off` | 左右镜像或上下镜像画面 |
 | `--reset` | 回到 1 倍和画面中间 |
 
+`--zoom` 和 `--zoom-by` 只能给出其一，`--center` 和 `--pan` 也只能给出其一。`--region` 会设置变焦和中心点，因此不能与这四个选项同用。
+
 ```bash
 # Zoom in on a point
 lager webcam CAM1 view --center 0.59,0.41 --zoom 4 --box my-lager-box
@@ -197,7 +199,7 @@ CAM1: zoom 4x, center 0.785,0.875, rotation 0
 | `width`、`height` | 画面的像素尺寸 |
 | `clamped` | Box 为使其可用而更改过的值。没有更改时为空 |
 
-由较旧的 Box 启动的串流没有视野控制。错误信息会提示您停止该串流并重新启动它。
+如果 Box 版本太旧、没有 `view`，命令会以 `9` 退出，并提示您运行 `lager update`。由较旧的 Box 启动的串流在更新之后仍然没有视野控制。错误信息会提示您停止该串流并重新启动它。
 
 ### 坐标
 
