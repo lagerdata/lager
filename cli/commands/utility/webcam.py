@@ -708,7 +708,8 @@ def webcam_status(ctx, box):
 
     For a running stream: the port, the camera, the capture size and the
     measured frame rate, the age of the newest frame, the zoom, and the part
-    of the picture on screen.
+    of the picture on screen. A stream opens its camera for the first
+    snapshot or viewer, so a new stream has no frames until then.
     """
     net_name = _require_net(ctx, "status")
     box_ip = _get_box_ip_address(ctx.parent, box)
@@ -737,8 +738,15 @@ def webcam_status(ctx, box):
         age = stream.get("frame_age")
         click.echo(f"  Camera: {stream.get('model') or 'unknown'}, "
                    f"{mode.get('width')}x{mode.get('height')} at {mode.get('fps')} fps")
-        click.echo(f"  Frames: {stream.get('fps')} fps measured, newest "
-                   + ("not yet delivered" if age is None else f"{age} s old"))
+        if age is not None:
+            frames = f"{stream.get('fps')} fps measured, newest {age} s old"
+        elif stream.get("capturing"):
+            frames = "none. The camera is open and delivers no frames"
+        else:
+            # Not a fault: the stream opens the camera when a frame is
+            # first asked for.
+            frames = "none yet. The camera opens for the first snapshot or viewer"
+        click.echo(f"  Frames: {frames}")
         click.echo(f"  View: {_view_line(stream)}")
         if isinstance(stream.get("region"), dict):
             click.echo(f"  Showing: {_span(stream['region'])} of the picture")

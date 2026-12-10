@@ -1048,6 +1048,9 @@ def start_capture():
                         for job in jobs:
                             job["answer"].put(tuple(answer))
                     restart_fps_count()
+                    # The frame in the buffer is from before the still. A
+                    # snapshot asked for from here on waits for a new one.
+                    bump_gen()
                     if cap is None:
                         print("ERROR: Could not reopen video device {video_device}", file=sys.stderr)
                         return
@@ -1482,6 +1485,8 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 pass
             with frame_lock:
                 width, height, last = frame_width, frame_height, last_frame_at
+            with capture_started_lock:
+                capturing = capture_started
             response_data = {{
                 "net": CURRENT_NET,
                 "video_device": VIDEO_DEVICE,
@@ -1497,6 +1502,10 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 # The page calls a stream stalled when this grows, since the
                 # fps figure only updates every 30 frames and freezes with it.
                 "frame_age": None if last is None else round(time.time() - last, 2),
+                # Whether the camera is open. It opens on the first request
+                # for a frame, so no frame yet means either that nobody has
+                # asked (False) or that the camera sends nothing (True).
+                "capturing": capturing,
                 "view": get_view(),
                 "mode": get_mode()[0],
                 "mode_error": get_mode()[1],

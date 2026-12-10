@@ -79,8 +79,11 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
 ```
 
 `Frames` tells you if the camera delivers. A newest frame that is many seconds
-old means that the camera stopped. `Showing` is the part of the picture on
-screen, in the [coordinates](#coordinates) that `view` and `snapshot` take.
+old means that the camera stopped. A stream opens its camera for the first
+snapshot or viewer. Until then the line is
+`Frames: none yet. The camera opens for the first snapshot or viewer`, and that
+is not a fault. `Showing` is the part of the picture on screen, in the
+[coordinates](#coordinates) that `view` and `snapshot` take.
 
 If the net has no stream, the command says so and exits `0`.
 
@@ -92,6 +95,7 @@ and these:
 |-------|-------------|
 | `mode` | The capture size and frame rate |
 | `fps`, `frame_age` | The measured frame rate, and the age of the newest frame in seconds |
+| `capturing` | `true` when the camera is open. If it is `true` and `frame_age` is `null`, the camera delivers no frames |
 | `modes` | The sizes and frame rates that the camera offers |
 | `full_res` | The mode that `snapshot --full-res` uses |
 
