@@ -176,7 +176,23 @@ def test_login_session_in_two_orgs_needs_org():
     with pytest.raises(LagerError) as err:
         LeaseClient(SERVER, session=two).resolve_org()
     assert 'more than one organization' in err.value.problem
+    # The cause is the only place the user sees which slugs --org accepts.
+    assert err.value.cause == 'Your organizations: acme, beta'
     assert LeaseClient(SERVER, org='beta', session=two).resolve_org() == 'other'
+
+
+def test_org_list_falls_back_to_name_then_id():
+    """A membership without a slug is listed by name, then by id, so every
+    org the user can pick with --org still shows up in the error."""
+    three = FakeLeaseServer(memberships=[
+        {'orgId': 'id-zed', 'orgSlug': None, 'orgName': None},
+        {'orgId': 'id-two', 'orgSlug': '', 'orgName': 'Named'},
+        {'orgId': ORG, 'orgSlug': 'acme', 'orgName': 'Acme'},
+    ])
+    gateway_auth.save_login(SERVER, make_jwt(), {})
+    with pytest.raises(LagerError) as err:
+        LeaseClient(SERVER, session=three).resolve_org()
+    assert err.value.cause == 'Your organizations: Named, acme, id-zed'
 
 
 def test_unknown_org_is_refused():
@@ -184,6 +200,7 @@ def test_unknown_org_is_refused():
     with pytest.raises(LagerError) as err:
         LeaseClient(SERVER, org='nope', session=FakeLeaseServer()).resolve_org()
     assert 'nope' in err.value.problem
+    assert err.value.cause == 'Your organizations: acme'
 
 
 def test_rejected_credentials_say_how_to_fix(monkeypatch):

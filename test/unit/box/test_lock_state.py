@@ -384,10 +384,11 @@ class TestRelease:
         assert code == 200
         assert body["locked"] is False
 
-    def test_release_other_without_force_403(self, lock_state):
+    def test_release_other_with_force_omitted_403(self, lock_state):
         lock_state.acquire(user="alice")
         code, _ = lock_state.release(user="bob")
         assert code == 403
+        assert lock_state.status()[1]["user"] == "alice"
 
     def test_release_other_with_force(self, lock_state):
         lock_state.acquire(user="alice")

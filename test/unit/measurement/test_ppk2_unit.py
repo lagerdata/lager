@@ -238,6 +238,41 @@ class TestPPK2Watt:
 
         assert watt.read_voltage() == pytest.approx(1.8)
 
+    @patch("lager.measurement.watt.ppk2_watt.time")
+    @patch("lager.measurement.watt.ppk2_watt.PPK2_API")
+    def test_custom_voltage_is_sourced_on_the_device(self, mock_api_module, mock_time):
+        # read_voltage() only echoes the configured value; the device must
+        # also be told to source it, or the DUT runs at the PPK2 default.
+        mock_api, mock_device = _make_mock_ppk2_api()
+        mock_api_module.list_devices = mock_api.list_devices
+        mock_api_module.return_value = mock_device
+        mock_time.sleep = MagicMock()
+
+        watt = PPK2Watt("test_net", 0, "ppk2:SN123:1800")
+        power = watt.read()
+
+        mock_device.use_source_meter.assert_called()
+        mock_device.set_source_voltage.assert_called_with(1800)
+        assert power == pytest.approx(0.002 * 1.8)
+
+    @patch("lager.measurement.watt.ppk2_watt.time")
+    @patch("lager.measurement.watt.ppk2_watt.PPK2_API")
+    def test_read_uses_only_the_current_row_of_2d_samples(self, mock_api_module, mock_time):
+        # ppk2-api's get_samples() returns shape (2, N); row 0 is current in
+        # uA. The second row must not be averaged into the current.
+        mock_api, mock_device = _make_mock_ppk2_api(
+            samples=[[1000.0, 2000.0, 3000.0], [9.0, 9.0, 9.0]]
+        )
+        mock_api_module.list_devices = mock_api.list_devices
+        mock_api_module.return_value = mock_device
+        mock_time.sleep = MagicMock()
+
+        watt = PPK2Watt("test_net", 0, "ppk2:SN123")
+        current_amps, _ = watt.read_raw(0.5)
+
+        np.testing.assert_array_almost_equal(current_amps, [0.001, 0.002, 0.003])
+        assert watt.read_current() == pytest.approx(0.002)
+
 
 # ---------------------------------------------------------------------------
 # Section 5: PPK2Watt singleton behavior
