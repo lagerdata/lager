@@ -443,6 +443,16 @@ def test_largest_mode_is_the_biggest_size_at_its_slowest_rate(ctl):
     assert ctl.largest_mode([]) is None
 
 
+def test_largest_mode_like_another_keeps_its_shape(ctl):
+    # 1920x1080 and 1280x720 are 16:9, 640x480 is 4:3.
+    modes = ctl.parse_modes(FORMATS)
+    wide = {'width': 1280, 'height': 720, 'fps': 60}
+    assert ctl.largest_mode(modes, like=wide) == {'width': 1920, 'height': 1080, 'fps': 25}
+    narrow = {'width': 640, 'height': 480, 'fps': 30}
+    assert ctl.largest_mode(modes, like=narrow) == {'width': 640, 'height': 480, 'fps': 15}
+    assert ctl.largest_mode(modes, like={'width': 500, 'height': 500, 'fps': 30}) is None
+
+
 def test_view_region_is_what_a_zoom_and_pan_show(ctl):
     assert ctl.view_region(1.0, 0.2, 0.9) == (0.0, 0.0, 1.0, 1.0)
     assert ctl.view_region(4.0, 0.59, 0.41) == pytest.approx((0.465, 0.285, 0.715, 0.535))
@@ -481,6 +491,7 @@ def test_a_region_is_four_fractions_kept_inside_the_picture(ctl):
     assert ctl.parse_region([0.5, 0.3, 0.7, 0.5]) == (0.5, 0.3, 0.7, 0.5)
     assert ctl.parse_region('0.5, 0.3,0.7,0.5') == (0.5, 0.3, 0.7, 0.5)
     assert ctl.parse_region([0.8, -0.2, 1.4, 0.5]) == (0.8, 0.0, 1.0, 0.5)
+    assert ctl.parse_region(np.array([0.5, 0.25, 0.75, 0.5])) == (0.5, 0.25, 0.75, 0.5)
 
 
 @pytest.mark.parametrize('bad', [
@@ -489,6 +500,7 @@ def test_a_region_is_four_fractions_kept_inside_the_picture(ctl):
     [0.7, 0.3, 0.5, 0.5],            # corners the wrong way round
     [1.2, 0.3, 1.5, 0.5],            # wholly outside
     [0.1, 0.2, float('nan'), 0.5], [0.1, 0.2, True, 0.5], [0.1, 0.2, '0.3', 0.5],
+    [0.1, 0.2, 10 ** 400, 0.5],
 ])
 def test_a_region_that_cannot_be_used_is_refused(ctl, bad):
     with pytest.raises(ValueError, match='region'):
@@ -575,6 +587,7 @@ def test_reset_comes_first_and_a_turn_takes_the_pan_with_it(ctl):
     ({'zoom': True}, 'zoom must be a number'),
     ({'zoom': float('nan')}, 'zoom must be a finite number'),
     ({'zoom': float('inf')}, 'zoom must be a finite number'),
+    ({'zoom': 10 ** 400}, 'zoom must be a finite number'),   # too large for a float
     ({'zoom_by': 0}, 'zoom_by must be greater than 0'),
     ({'x': 'left'}, 'x must be a number'),
     ({'dy': [1]}, 'dy must be a number'),
@@ -591,6 +604,36 @@ def test_reset_comes_first_and_a_turn_takes_the_pan_with_it(ctl):
 def test_a_view_request_that_cannot_be_applied_says_why(ctl, update, says):
     with pytest.raises(ValueError, match=says):
         ctl.plan_view(1.0, dict(ctl.VIEW_DEFAULTS), update)
+
+
+def test_numpy_numbers_are_numbers(ctl):
+    zoom, view, clamped = _plan(ctl, {'zoom': np.int64(2), 'x': np.float32(0.25)})
+    assert (zoom, view['pan_x'], clamped) == (2.0, 0.25, [])
+    with pytest.raises(ValueError, match='zoom must be a number'):
+        _plan(ctl, {'zoom': np.bool_(True)})
+
+
+def test_merge_view_does_not_take_nan_for_a_pan(ctl):
+    view = ctl.merge_view({'pan_x': 0.3, 'pan_y': 0.7}, {'pan_x': float('nan'), 'pan_y': 'nan'})
+    assert (view['pan_x'], view['pan_y']) == (0.3, 0.7)
+
+
+@pytest.mark.parametrize('zoom', [1.0, 1.5, 2.2, 3.0, 3.75, 4.0])
+@pytest.mark.parametrize('corner', [(0, 0), (1, 0), (0.3, 1), (1, 1)])
+def test_a_described_view_sent_back_is_the_same_view_unclamped(ctl, zoom, corner):
+    # Pushed into a corner, where the pan sits on a limit that seldom has
+    # four decimals.
+    _zoom, view, _clamped = _plan(ctl, {'zoom': zoom, 'x': corner[0], 'y': corner[1]})
+    described = ctl.describe_view(zoom, view)
+    fields = {k: described[k] for k in ('zoom', 'x', 'y', 'rotate', 'flip_h', 'flip_v')}
+    again_zoom, again, clamped = ctl.plan_view(zoom, view, fields)
+    assert clamped == []
+    back = ctl.describe_view(again_zoom, again)
+    assert [back[k] for k in fields] == [described[k] for k in fields]
+    # The region is worked out from the rounded center, one step of the
+    # rounding away at most.
+    assert list(back['region'].values()) == pytest.approx(
+        list(described['region'].values()), abs=1.5e-4)
 
 
 def test_a_view_is_described_under_the_names_a_request_takes(ctl):
@@ -662,12 +705,45 @@ def test_fit_size_only_scales_down(ctl):
     assert ctl.fit_size(640, 480, None) == (640, 480)
 
 
-def test_still_options_become_the_streamers_query(ctl):
-    assert ctl.still_options() == {}
-    assert ctl.still_options(raw=True) == {'raw': '1'}
-    assert ctl.still_options(region=[0.5, 0.3, 0.7, 0.5], max_size=1600, grid=True,
-                             fresh=True, full_res=True) == {
-        'region': '0.5,0.3,0.7,0.5', 'max': '1600', 'grid': '1', 'fresh': '1', 'full_res': '1'}
+def test_a_still_about_a_point_is_a_region(ctl):
+    assert ctl.still_region() is None
+    assert ctl.still_region(region=[0, 0, 0.5, 0.5]) == [0, 0, 0.5, 0.5]
+    assert ctl.still_region(center=(0.75, 0.75), zoom=2) == (0.5, 0.5, 1.0, 1.0)
+    for half in (dict(center=(0.5, 0.5)), dict(zoom=2), dict(center=0.5, zoom=2)):
+        with pytest.raises(ValueError, match='a center .x, y. and a zoom'):
+            ctl.still_region(**half)
+    with pytest.raises(ValueError, match='not both'):
+        ctl.still_region(region=[0, 0, 1, 1], center=(0.5, 0.5), zoom=2)
+
+
+def test_a_region_checked_once_is_the_region_the_streamer_checks(ctl):
+    from urllib.parse import parse_qs, urlencode
+
+    # Too narrow to survive being written with a few digits.
+    narrow = (0.4999996, 0.1, 0.5000004, 0.9)
+    query = ctl.still_query(region=narrow)
+    assert ctl.parse_still_query(parse_qs(urlencode(query)))['region'] == narrow
+    assert ctl.needs_still_support(query)
+    assert not ctl.needs_still_support(ctl.still_query(raw=True))
+    assert not ctl.needs_still_support(ctl.still_query())
+
+
+def test_still_options_become_the_streamers_query_and_come_back(ctl):
+    from urllib.parse import parse_qs, urlencode
+
+    assert ctl.still_query() == {}
+    assert ctl.still_query(raw=True) == {'raw': '1'}
+    query = ctl.still_query(region=[0.5, 0.3, 0.7, 0.5], max_size=1600, grid=True,
+                            fresh=True, full_res=True)
+    assert query == {'region': '0.5,0.3,0.7,0.5', 'max_size': '1600', 'grid': '1',
+                     'fresh': '1', 'full_res': '1'}
+    # What the streamer reads out of the URL is what was put in.
+    assert ctl.parse_still_query(parse_qs(urlencode(query))) == {
+        'region': (0.5, 0.3, 0.7, 0.5), 'max_size': 1600, 'grid': True, 'fresh': True,
+        'full_res': True, 'raw': False}
+    assert ctl.parse_still_query({}) == {
+        'region': None, 'max_size': None, 'grid': False, 'fresh': False,
+        'full_res': False, 'raw': False}
 
 
 @pytest.mark.parametrize('options,says', [
@@ -680,4 +756,126 @@ def test_still_options_become_the_streamers_query(ctl):
 ])
 def test_still_options_that_cannot_be_used_are_refused(ctl, options, says):
     with pytest.raises(ValueError, match=says):
-        ctl.still_options(**options)
+        ctl.still_query(**options)
+
+
+@pytest.mark.parametrize('query,says', [
+    ({'region': ['0.5,0.5,0.5,0.9']}, 'region is empty'),
+    ({'region': ['1,2']}, 'four numbers'),
+    ({'max_size': ['4']}, 'max_size must be'),
+    ({'max_size': ['big']}, 'max_size must be'),
+    ({'raw': ['1'], 'grid': ['1']}, 'raw'),
+])
+def test_a_snapshot_query_that_cannot_be_used_is_refused(ctl, query, says):
+    with pytest.raises(ValueError, match=says):
+        ctl.parse_still_query(query)
+
+
+class FakeCv2:
+    """The OpenCV calls a still makes, with numpy doing the work.
+
+    A "JPEG" is the still itself, so a test can see which pixels went in.
+    """
+
+    IMWRITE_JPEG_QUALITY, INTER_AREA = 1, 3
+    FONT_HERSHEY_SIMPLEX, LINE_AA = 0, 16
+    ROTATE_90_CLOCKWISE, ROTATE_180, ROTATE_90_COUNTERCLOCKWISE = 1, 2, 3
+
+    def __init__(self):
+        self.resized, self.lines, self.labels, self.quality = [], [], [], None
+
+    def imencode(self, _ext, frame, params):
+        self.quality = params
+        return True, frame
+
+    def rotate(self, img, code):
+        return np.ascontiguousarray(np.rot90(img, -code))
+
+    def resize(self, img, size, interpolation=None):
+        self.resized.append((img.shape[:2], size, interpolation))
+        return np.full((size[1], size[0], 3), 255, dtype=np.uint8)
+
+    def line(self, img, start, end, _color, _thick):
+        self.lines.append((start, end))
+        img[:] = 9          # a drawing changes the pixels it is given
+
+    def putText(self, _img, text, *_rest):
+        self.labels.append(text)
+
+
+def _quadrants():
+    """A 480x640 frame whose four quarters are 10, 20 / 30, 40."""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    frame[:240, :320], frame[:240, 320:] = 10, 20
+    frame[240:, :320], frame[240:, 320:] = 30, 40
+    return frame
+
+
+def _render(ctl, cv2, frame, **options):
+    encoded = {}
+    real = cv2.imencode
+
+    def imencode(ext, still, params):
+        encoded['still'] = still
+        ok, _data = real(ext, still, params)
+        return ok, np.frombuffer(b'JPEG', dtype=np.uint8)
+    cv2.imencode = imencode
+    jpeg, described = ctl.render_still(frame, cv2, **options)
+    assert jpeg == b'JPEG'
+    return encoded['still'], described
+
+
+def test_a_still_with_no_options_is_the_frame_itself(ctl):
+    cv2, frame = FakeCv2(), _quadrants()
+    still, described = _render(ctl, cv2, frame)
+    assert still is frame and cv2.resized == []
+    assert cv2.quality == [FakeCv2.IMWRITE_JPEG_QUALITY, ctl.STILL_QUALITY]
+    assert described == {'width': 640, 'height': 480, 'scale': 1.0, 'grid': False, 'raw': True,
+                         'region': {'x1': 0.0, 'y1': 0.0, 'x2': 1.0, 'y2': 1.0},
+                         'source': {'width': 640, 'height': 480}}
+
+
+def test_a_region_is_cut_at_the_cameras_own_pixels(ctl):
+    cv2 = FakeCv2()
+    still, described = _render(ctl, cv2, _quadrants(), view=dict(ctl.VIEW_DEFAULTS),
+                               region=(0.5, 0.5, 1.0, 1.0))
+    assert still.shape[:2] == (240, 320) and (still == 40).all()
+    assert cv2.resized == []                       # never scaled back up
+    assert (described['width'], described['height'], described['scale']) == (320, 240, 1.0)
+    assert described['raw'] is False
+
+
+def test_a_region_is_of_the_picture_as_the_view_turns_it(ctl):
+    view = dict(ctl.VIEW_DEFAULTS, rotate=90)
+    still, described = _render(ctl, FakeCv2(), _quadrants(), view=view,
+                               region=(0.0, 0.0, 0.5, 0.5))
+    # Turned a quarter clockwise, the top left holds the frame's bottom left.
+    assert still.shape[:2] == (320, 240) and (still == 30).all()
+    assert described['source'] == {'width': 480, 'height': 640}
+
+
+def test_max_size_scales_a_still_down_and_never_up(ctl):
+    cv2 = FakeCv2()
+    still, described = _render(ctl, cv2, _quadrants(), max_size=320)
+    assert still.shape[:2] == (240, 320)
+    assert cv2.resized == [((480, 640), (320, 240), FakeCv2.INTER_AREA)]
+    assert described['scale'] == 0.5
+    cv2.resized.clear()
+    _render(ctl, cv2, _quadrants(), max_size=4000)
+    assert cv2.resized == []
+
+
+def test_a_grid_is_drawn_on_a_copy_and_labeled_in_picture_fractions(ctl):
+    cv2, frame = FakeCv2(), _quadrants()
+    still, described = _render(ctl, cv2, frame, view=dict(ctl.VIEW_DEFAULTS), grid=True)
+    assert described['grid'] is True
+    assert cv2.labels[:2] == ['0.1', '0.1']        # outline, then the label itself
+    assert len(cv2.lines) == 18
+    assert (still == 9).all()                      # the drawing is in the still
+    assert np.array_equal(frame, _quadrants())     # and not in the frame it came from
+
+
+def test_a_still_that_does_not_encode_is_none(ctl):
+    cv2 = FakeCv2()
+    cv2.imencode = lambda *_a: (False, None)
+    assert ctl.render_still(_quadrants(), cv2) == (None, None)

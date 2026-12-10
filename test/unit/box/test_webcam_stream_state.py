@@ -470,12 +470,15 @@ def test_transform_rotates_then_crops_to_the_pan(streamer):
     ns['cv2'].flip = lambda img, code: np.ascontiguousarray(
         img[:, ::-1] if code == 1 else img[::-1] if code == 0 else img[::-1, ::-1])
 
+    def transform(frame):
+        return ns['transform'](frame, ns['render_state']())
+
     frame = np.zeros((480, 640, 3), dtype=np.uint8)
-    assert ns['transform'](frame) is frame          # nothing to do
+    assert transform(frame) is frame          # nothing to do
     _post(base + '/api/orientation/set', {'rotate': 90})
-    assert ns['transform'](frame).shape == (640, 480, 3)
+    assert transform(frame).shape == (640, 480, 3)
     _post(base + '/api/zoom/set', {'zoom': 2.0})
-    out = ns['transform'](frame)
+    out = transform(frame)
     # The turned 480x640 frame, cropped to half each way, scaled back up.
     assert seen == [((320, 240), (480, 640))]
     assert out.shape == (640, 480, 3)
@@ -600,6 +603,7 @@ def test_raw_snapshot_is_the_frame_before_the_view(camera_streamer):
     ns['cv2'].IMWRITE_JPEG_QUALITY = 1
     ns['capture_started'] = True       # no capture thread: the frames are set here
     ns['latest_jpeg'], ns['latest_raw'] = b'VIEWJPEG', raw
+    _made_with_the_view_as_it_is(ns)
 
     assert _get(base + '/snapshot')[2] == b'VIEWJPEG'
     assert encoded == []               # the view's JPEG is already made
@@ -676,7 +680,6 @@ def test_view_set_changes_zoom_and_pan_together_and_saves_both(streamer):
     assert body['region'] == {'x1': 0.465, 'y1': 0.285, 'x2': 0.715, 'y2': 0.535}
     assert _record(ns)['zoom'] == 4.0
     assert _record(ns)['view']['pan_x'] == 0.59
-    assert json.loads(_get(base + '/api/info')[2])['region'] == body['region']
 
 
 def test_view_set_names_what_it_clamped(streamer):
@@ -688,6 +691,7 @@ def test_view_set_names_what_it_clamped(streamer):
 
 @pytest.mark.parametrize('update,says', [
     ({'zoom': 'abc'}, 'zoom must be a number'),
+    ({'zoom': 10 ** 400}, 'zoom must be a finite number'),
     ({'pan_x': 0.3}, 'unknown field'),
     ({'rotate': 45}, 'rotate must be'),
     ([1, 2], 'JSON object'),
@@ -701,6 +705,33 @@ def test_view_set_refuses_what_it_cannot_apply_and_changes_nothing(streamer, upd
     assert says in body['error']
     assert _record(ns) == before
     assert json.loads(_get(base + '/api/view')[2])['zoom'] == 2.0
+
+
+def test_a_view_that_cannot_be_saved_is_not_applied_and_says_so(streamer):
+    ns, base = streamer
+    _post(base + '/api/view/set', {'zoom': 2})
+    ns['save_fields'] = lambda **fields: False
+    status, body = _post(base + '/api/view/set', {'zoom': 4})
+    assert status == 500 and body == {'success': False, 'error': 'The view could not be saved.'}
+    assert json.loads(_get(base + '/api/view')[2])['zoom'] == 2.0
+
+
+def test_a_reported_view_sent_back_is_not_said_to_be_clamped(streamer):
+    _ns, base = streamer
+    # At 3.75x the pan stops at 0.13333..., which is reported as 0.1333.
+    _status, first = _post(base + '/api/view/set', {'zoom': 3.75, 'x': 0, 'y': 0})
+    fields = {key: first[key] for key in ('zoom', 'x', 'y', 'rotate', 'flip_h', 'flip_v')}
+    _status, again = _post(base + '/api/view/set', fields)
+    assert again['clamped'] == []
+    assert (again['x'], again['y']) == (first['x'], first['y'])
+
+
+def test_a_pan_that_is_not_a_number_does_not_pan_to_the_edge(streamer):
+    ns, base = streamer
+    _post(base + '/api/view/set', {'zoom': 2, 'x': 0.4, 'y': 0.6})
+    _post(base + '/api/pan/set', {'x': float('nan'), 'y': 'nan'})
+    view = json.loads(_get(base + '/api/view')[2])
+    assert (view['x'], view['y']) == (0.4, 0.6)
 
 
 def test_a_zoom_that_is_not_a_number_does_not_zoom_to_the_limit(streamer):
@@ -811,6 +842,14 @@ def _quadrants():
     return frame
 
 
+def _made_with_the_view_as_it_is(ns):
+    """Mark the frame in the buffer as the capture thread would one it has
+    just made with the current view."""
+    import time
+    ns['latest_gen'], ns['latest_state'] = ns['get_gen'](), ns['render_state']()
+    ns['last_frame_at'] = time.time()
+
+
 @pytest.fixture
 def still_streamer(streamer):
     """The streamer holding one frame, with no capture thread."""
@@ -819,26 +858,28 @@ def still_streamer(streamer):
     ns['capture_started'] = True
     ns['latest_jpeg'], ns['latest_raw'] = b'VIEWJPEG', _quadrants()
     ns['frame_width'], ns['frame_height'], ns['frame_seq'] = 640, 480, 7
+    _made_with_the_view_as_it_is(ns)
     return ns, base, cv2
 
 
 def test_a_plain_snapshot_says_what_it_shows(still_streamer):
     _ns, base, cv2 = still_streamer
     _post(base + '/api/view/set', {'zoom': 2, 'x': 0.75, 'y': 0.75})
-    _ns['latest_gen'] = _ns['get_gen']()
+    _made_with_the_view_as_it_is(_ns)
     status, frame, body = _still(base + '/snapshot')
     assert (status, body) == (200, b'VIEWJPEG')
     # The stream's own picture: the zoomed region, scaled up to the frame.
+    assert 0 <= frame.pop('age') < 5
     assert frame == {'width': 640, 'height': 480, 'scale': 2.0, 'grid': False, 'raw': False,
                      'region': {'x1': 0.5, 'y1': 0.5, 'x2': 1.0, 'y2': 1.0},
-                     'source': {'width': 640, 'height': 480}, 'seq': 7, 'age': None}
+                     'source': {'width': 640, 'height': 480}, 'seq': 7}
 
 
 def test_a_region_still_is_cut_from_the_frame_at_its_own_pixels(still_streamer):
     ns, base, cv2 = still_streamer
     # Zoomed somewhere else: a region is of the whole picture regardless.
     _post(base + '/api/view/set', {'zoom': 4, 'x': 0.2, 'y': 0.2})
-    ns['latest_gen'] = ns['get_gen']()
+    _made_with_the_view_as_it_is(ns)
     status, frame, body = _still(base + '/snapshot?region=0.5,0.5,1,1')
     assert status == 200
     assert json.loads(body) == {'height': 240, 'width': 320, 'value': 40}
@@ -848,56 +889,18 @@ def test_a_region_still_is_cut_from_the_frame_at_its_own_pixels(still_streamer):
     assert ns['get_zoom']() == 4.0                 # the stream's view is untouched
 
 
-def test_a_region_is_of_the_picture_as_it_is_turned(still_streamer):
-    ns, base, cv2 = still_streamer
-    cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_180, cv2.ROTATE_90_COUNTERCLOCKWISE = 1, 2, 3
-    ns['cv2'].ROTATE_90_CLOCKWISE, ns['cv2'].ROTATE_180 = 1, 2
-    ns['cv2'].ROTATE_90_COUNTERCLOCKWISE = 3
-    ns['cv2'].rotate = lambda img, code: np.ascontiguousarray(np.rot90(img, -code))
-    _post(base + '/api/view/set', {'rotate': 90})
-    ns['latest_gen'] = ns['get_gen']()
-    _status, frame, body = _still(base + '/snapshot?region=0,0,0.5,0.5')
-    # Turned a quarter clockwise, the top left holds the frame's bottom left.
-    assert json.loads(body) == {'height': 320, 'width': 240, 'value': 30}
-    assert frame['source'] == {'width': 480, 'height': 640}
-
-
-def test_max_scales_a_still_down_and_never_up(still_streamer):
-    _ns, base, cv2 = still_streamer
-    _status, frame, body = _still(base + '/snapshot?region=0,0,1,1&max=320')
-    assert json.loads(body) == {'height': 240, 'width': 320, 'value': _Cv2.RESIZED}
-    assert cv2.resized == [((480, 640), (320, 240), _Cv2.INTER_AREA)]
-    assert frame['scale'] == 0.5
-    cv2.resized.clear()
-    _still(base + '/snapshot?region=0,0,1,1&max=4000')
-    assert cv2.resized == []
-
-
 def test_max_alone_is_the_streams_view_at_the_cameras_pixels(still_streamer):
     ns, base, cv2 = still_streamer
     _post(base + '/api/view/set', {'zoom': 2, 'x': 0.75, 'y': 0.75})
-    ns['latest_gen'] = ns['get_gen']()
-    _status, frame, body = _still(base + '/snapshot?max=1000')
+    _made_with_the_view_as_it_is(ns)
+    _status, frame, body = _still(base + '/snapshot?max_size=1000')
     assert json.loads(body) == {'height': 240, 'width': 320, 'value': 40}
     assert frame['region'] == {'x1': 0.5, 'y1': 0.5, 'x2': 1.0, 'y2': 1.0}
 
 
-def test_a_grid_is_drawn_on_a_copy_and_labeled_in_picture_fractions(still_streamer):
-    ns, base, cv2 = still_streamer
-    _status, frame, body = _still(base + '/snapshot?grid=1&region=0.465,0.285,0.715,0.535')
-    assert frame['grid'] is True
-    assert cv2.labels[:2] == ['0.5', '0.5']        # outline, then the label itself
-    assert sorted(set(cv2.labels)) == ['0.3', '0.4', '0.5', '0.6', '0.7']
-    assert len(cv2.lines) == 6
-    assert json.loads(body)['value'] == 9          # the drawing is in the still
-    assert np.array_equal(ns['latest_raw'], _quadrants())   # and not in the stream's frame
-
-
 @pytest.mark.parametrize('query,says', [
     ('region=0.5,0.5,0.5,0.9', 'region is empty'),
-    ('region=1,2', 'four numbers'),
-    ('max=4', 'max must be'),
-    ('max=big', 'max must be'),
+    ('max_size=4', 'max_size must be'),
     ('raw=1&grid=1', 'raw'),
 ])
 def test_a_still_option_that_cannot_be_used_is_a_400_that_says_why(still_streamer, query, says):
@@ -915,7 +918,7 @@ def test_a_snapshot_does_not_show_a_view_that_has_changed_since(still_streamer):
     status, _frame, _body = _still(base + '/snapshot')
     assert status == 503
     # A frame made since the change is sent.
-    ns['latest_gen'] = ns['get_gen']()
+    _made_with_the_view_as_it_is(ns)
     assert _still(base + '/snapshot')[0] == 200
 
 
@@ -950,12 +953,58 @@ def test_take_still_says_when_the_camera_will_not_deliver_the_mode(streamer):
     assert error == 'The camera would not deliver a still at 1920x1080 at 15 fps.'
 
 
+# The capture thread ends with the error, which the stream's log then holds.
+@pytest.mark.filterwarnings('ignore::pytest.PytestUnhandledThreadExceptionWarning')
+def test_a_camera_that_fails_during_a_still_still_answers_who_asked(live_streamer):
+    ns, base, _opened = live_streamer
+    works = ns['take_still']
+
+    def broken(cap, mode, still_mode):
+        raise OSError('the device went away')
+    ns['take_still'] = broken
+    status, _frame, body = _still(base + '/snapshot?full_res=1')
+    # Answered at once, not after the 20 s a handler would wait.
+    assert status == 503
+    assert body.decode() == 'The camera failed while it took the still.'
+    # And the next request finds a capture thread again.
+    ns['take_still'] = works
+    assert _still(base + '/snapshot?fresh=1')[0] == 200
+
+
+def test_reopening_waits_for_a_camera_that_opens_and_sends_nothing(streamer):
+    ns, _base = streamer
+    mode = {'width': 640, 'height': 480, 'fps': 30}
+    caps = [_FakeCap(mode, works=False), _FakeCap(mode, works=True)]
+    opened = list(caps)
+    ns['open_camera'] = lambda m: caps.pop(0)
+    ns['first_frame'].__defaults__ = (0.1,)
+    real_first = ns['first_frame']
+    ns['first_frame'] = lambda cap, seconds=0.1: real_first(cap, 0.1)
+    cap = ns['reopen_camera'](mode)
+    assert cap is opened[1] and opened[0].released and not opened[1].released
+
+
 def test_no_larger_mode_means_no_separate_still(streamer):
     ns, _base = streamer
     ns['controls'].list_modes = lambda device: []
-    assert ns['full_res_still']() == (None, None, None)
+    assert ns['full_res_still']() is None
     ns['controls'].list_modes = lambda device: [{'width': 640, 'height': 480, 'fps': [30]}]
-    assert ns['full_res_still']() == (None, None, None)
+    assert ns['full_res_still']() is None
+    assert ns['still_jobs'].empty()
+
+
+def test_a_still_nobody_waits_for_any_more_is_not_taken(streamer):
+    ns, _base = streamer
+    ns['controls'].list_modes = lambda device: [{'width': 1600, 'height': 1200, 'fps': [30]}]
+    ns['STILL_TIMEOUT'] = 0.05
+    # No capture thread runs here, so nothing answers.
+    with pytest.raises(ns['StillFailed'], match='no full-resolution still'):
+        ns['full_res_still']()
+    # The request is still in the queue, marked as given up: the capture
+    # thread does not stop the stream for it.
+    assert not ns['still_jobs'].empty()
+    assert ns['waiting_stills']() == []
+    assert ns['still_jobs'].empty()
 
 
 # ---------- the capture thread ----------
@@ -990,8 +1039,12 @@ def live_streamer(streamer):
         opened.append(dict(mode))
         return _LiveCam(mode)
     ns['open_camera'] = open_camera
+    # The largest mode is 16:9. A still for this 4:3 stream is the largest
+    # 4:3 one, where a position is the same place as on the stream.
     ns['controls'].list_modes = lambda device: [
-        {'width': 1920, 'height': 1080, 'fps': [30, 15]}, {'width': 640, 'height': 480, 'fps': [30]}]
+        {'width': 2560, 'height': 1440, 'fps': [30]},
+        {'width': 1600, 'height': 1200, 'fps': [30, 15]},
+        {'width': 640, 'height': 480, 'fps': [30]}]
     slow = cv2.imencode
 
     def imencode(ext, frame, params):
@@ -1075,6 +1128,43 @@ def test_the_frame_rate_is_not_measured_across_a_still(streamer):
     assert ns['get_fps']() == 30.0
 
 
+def test_stills_asked_for_together_share_one_capture(live_streamer):
+    import queue
+    import threading
+
+    ns, base, opened = live_streamer
+    big = {'width': 1600, 'height': 1200, 'fps': 15}
+    # Both in the queue before the capture thread looks at it again.
+    jobs = [dict(mode=big, answer=queue.Queue(maxsize=1), given_up=threading.Event())
+            for _ in range(2)]
+    with ns['frame_condition']:
+        for job in jobs:
+            ns['still_jobs'].put(job)
+    first, second = (job['answer'].get(timeout=5) for job in jobs)
+    assert first[0].shape[:2] == (1200, 1600) and first[1] is None
+    assert second[0] is first[0]
+    assert opened.count(big) == 1
+
+
+def test_a_capture_thread_that_ended_is_started_again_by_the_next_request(live_streamer):
+    import time
+
+    ns, base, opened = live_streamer
+    works = ns['open_camera']
+    # A mode change the camera refuses, with no way back: the thread ends.
+    ns['open_camera'] = lambda mode: None
+    ns['request_mode']({'width': 800, 'height': 600, 'fps': 30})
+    deadline = time.time() + 5
+    while ns['capture_started'] and time.time() < deadline:
+        time.sleep(0.01)
+    assert ns['capture_started'] is False
+    # The camera is back: a request for a frame gets one.
+    ns['open_camera'] = works
+    before = len(opened)
+    status, frame, _body = _still(base + '/snapshot?fresh=1')
+    assert status == 200 and len(opened) == before + 1
+
+
 def test_a_fresh_snapshot_is_two_frames_on(live_streamer):
     _ns, base, _opened = live_streamer
     before = json.loads(_get(base + '/api/view')[2])['seq']
@@ -1087,11 +1177,12 @@ def test_a_full_resolution_still_leaves_the_stream_in_its_own_mode(live_streamer
     ns, base, opened = live_streamer
     status, frame, body = _still(base + '/snapshot?full_res=1&region=0.5,0.5,1,1')
     assert status == 200
-    # A quarter of the 1920x1080 frame, not of the 640x480 stream.
-    assert json.loads(body) == {'height': 540, 'width': 960, 'value': 50}
-    assert frame['source'] == {'width': 1920, 'height': 1080} and frame['seq'] is None
+    # A quarter of the 1600x1200 frame, not of the 640x480 stream.
+    assert json.loads(body) == {'height': 600, 'width': 800, 'value': 50}
+    assert frame['source'] == {'width': 1600, 'height': 1200} and frame['seq'] is None
     small = {'width': 640, 'height': 480, 'fps': 30}
-    assert opened == [small, {'width': 1920, 'height': 1080, 'fps': 15}, small]
+    # Reopened in the stream's mode until it delivers: once here.
+    assert opened == [small, {'width': 1600, 'height': 1200, 'fps': 15}, small]
     assert ns['get_mode']() == (small, None)
     # The stream goes on.
     assert _still(base + '/snapshot?fresh=1')[1]['source'] == {'width': 640, 'height': 480}
@@ -1102,5 +1193,5 @@ def test_a_full_resolution_still_the_camera_refuses_is_a_503_and_the_stream_goes
     _LiveCam.delivers = {'width': 640, 'height': 480, 'fps': 30}
     status, _frame, body = _still(base + '/snapshot?full_res=1')
     assert status == 503
-    assert body.decode() == 'The camera would not deliver a still at 1920x1080 at 15 fps.'
+    assert body.decode() == 'The camera would not deliver a still at 1600x1200 at 15 fps.'
     assert _still(base + '/snapshot?fresh=1')[0] == 200

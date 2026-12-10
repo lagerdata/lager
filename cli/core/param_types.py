@@ -71,6 +71,32 @@ class FiniteFloatRange(click.FloatRange):
         return super().convert(parsed, param, ctx)
 
 
+class FiniteFloats(click.ParamType):
+    """
+        A fixed count of finite numbers separated by commas: ``0.59,0.41`` for
+        ``FiniteFloats("X", "Y")``. The names are the metavar, and say what is
+        missing when the count is wrong. Converts to a tuple of floats.
+    """
+
+    def __init__(self, *names):
+        self.names = names
+        self.name = ",".join(names)
+
+    def get_metavar(self, param, ctx=None):
+        return self.name
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, tuple):
+            return value
+        parts = str(value).split(",")
+        if len(parts) != len(self.names):
+            self.fail(f"{value!r} is not {self.name}.", param, ctx)
+        try:
+            return tuple(parse_finite(part.strip()) for part in parts)
+        except ValueError:
+            self.fail(f"{value!r} is not {self.name} as finite numbers.", param, ctx)
+
+
 class MemoryAddressType(click.ParamType):
     """
         Memory address integer parameter: decimal digits, or hex digits after

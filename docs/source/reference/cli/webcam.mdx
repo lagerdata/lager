@@ -75,7 +75,7 @@ CAM1: streaming on port 8086 (/dev/video0), started via cli by alice
   Frames: 30.0 fps measured, newest 0.02 s old
   View: zoom 4x, center 0.59,0.41, rotation 0
   Showing: x 0.465 to 0.715, y 0.285 to 0.535 of the picture
-  Largest mode: 3264x2448 (snapshot --full-res uses it)
+  Full resolution: 3264x2448 (snapshot --full-res)
 ```
 
 `Frames` tells you if the camera delivers. A newest frame that is many seconds
@@ -85,7 +85,8 @@ screen, in the [coordinates](#coordinates) that `view` and `snapshot` take.
 If the net has no stream, the command says so and exits `0`. With
 `LAGER_OUTPUT=json` the output is one object. `running` is `true` or `false`.
 For a stream that runs, `stream` holds the view, the capture mode, the frame
-rate, the frame age and the modes that the camera offers.
+rate, the frame age and the modes that the camera offers. `full_res` in it is
+the mode that `snapshot --full-res` uses.
 
 ### `snapshot`
 
@@ -137,6 +138,12 @@ adds no detail. At 640x480, a 4x zoom shows 160x120 camera pixels.
 Use `--full-res` when you need detail. The box opens the camera in its largest
 mode for one frame, and then puts the stream back in its own mode. The stream
 stops for 2 to 4 seconds while that happens. The stream's mode does not change.
+
+The largest mode is the largest one with the shape of the stream's mode. A
+camera shows a different part of the bench at a different aspect ratio. With
+the same shape, a position is the same place on the stream and on the still.
+`status` shows this mode. If the camera has no larger mode, or does not list
+its modes, `--full-res` gives the resolution of the stream.
 
 ```bash
 # The whole picture, with a grid to read positions from

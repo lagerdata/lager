@@ -1,5 +1,6 @@
 - A webcam snapshot taken right after a zoom, pan, turn or mode change shows the change. Before, it could be a frame from before the change.
 - When a webcam stream is turned or flipped while zoomed in, the same part of the picture stays in view.
 - `lager webcam NET <unknown command>` names the unknown command. Before, the error named the net.
-- A webcam stream's `/api/zoom/set` ignores a zoom of `nan`. Before, it zoomed to the maximum.
+- A webcam stream's `/api/zoom/set` and `/api/pan/set` ignore `nan`. Before, the zoom went to the maximum and the pan to the edge.
+- A webcam stream whose capture stopped, because the camera did not open again after a mode change, starts to capture again on the next request for a frame. Before, it had no frames until the stream was stopped and started.
 - When a box is too old to have a `lager webcam` command, the command exits `9` and names the update to run. Before, it exited `2` with `Unknown action`.

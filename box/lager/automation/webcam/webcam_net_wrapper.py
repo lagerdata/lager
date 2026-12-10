@@ -157,6 +157,7 @@ class WebcamNetWrapper:
         return stream["port"]
 
     def snapshot(self, raw: bool = False, *, region: Optional[Sequence[float]] = None,
+                 center: Optional[Sequence[float]] = None, zoom: Optional[float] = None,
                  max_size: Optional[int] = None, grid: bool = False, fresh: bool = False,
                  full_res: bool = False) -> bytes:
         """
@@ -168,9 +169,10 @@ class WebcamNetWrapper:
         now: a snapshot right after set_view() waits for a frame made with
         the new view.
 
-        ``region``, ``max_size``, ``grid`` and ``full_res`` make a still of
-        its own and leave the stream's view alone. Such a still keeps the
-        camera's pixels: it is never scaled up, as the stream's zoom is.
+        ``region`` (or ``center`` with ``zoom``), ``max_size``, ``grid`` and
+        ``full_res`` make a still of its own and leave the stream's view
+        alone. Such a still keeps the camera's pixels: it is never scaled up,
+        as the stream's zoom is.
 
         Args:
             raw: True for the frame as the camera delivered it; False for the
@@ -178,15 +180,17 @@ class WebcamNetWrapper:
             region: (x1, y1, x2, y2), the part of the picture to keep, as
                 fractions of it from the top left; whatever the stream is
                 zoomed to. Not with ``raw``.
+            center, zoom: another way to give the region: the part ``zoom``
+                times closer (1 to 32) about the point ``center`` (x, y).
             max_size: scale the still down to this many pixels on its longer
                 side.
             grid: draw a coordinate grid over the still, labeled in the
                 fractions ``region`` and set_view() take. Not with ``raw``.
             fresh: wait for a frame the camera exposed after this call, for
                 a look at what a change just made to the device did.
-            full_res: take the frame in the camera's largest mode. The
-                stream delivers nothing for the 2 to 4 seconds that takes,
-                and then goes on in its own mode.
+            full_res: take the frame in the camera's largest mode of the
+                stream's own shape. The stream delivers nothing for the 2 to
+                4 seconds that takes, and then goes on in its own mode.
 
         Returns:
             bytes: the JPEG. ``last_frame`` then describes it: ``width``,
@@ -196,10 +200,13 @@ class WebcamNetWrapper:
 
         Raises:
             ValueError: for a region or size that cannot be used
-            RuntimeError: if the stream is not running or has no frame yet
+            RuntimeError: if the stream is not running or has no frame yet,
+                or was started by a box version without these options
         """
-        query = _controls.still_options(region=region, max_size=max_size, grid=grid,
-                                        fresh=fresh, full_res=full_res, raw=raw)
+        self.last_frame = None
+        query = _controls.still_query(
+            region=_controls.still_region(region, center, zoom), max_size=max_size,
+            grid=grid, fresh=fresh, full_res=full_res, raw=raw)
         url = f"http://127.0.0.1:{self._stream_port()}/snapshot"
         if query:
             url += "?" + urlencode(query)
@@ -207,7 +214,7 @@ class WebcamNetWrapper:
             timeout = STILL_TIMEOUT if full_res else SNAPSHOT_TIMEOUT
             with urllib.request.urlopen(url, timeout=timeout) as resp:
                 self.last_frame = _frame_header(resp.headers.get("X-Lager-Frame"))
-                return resp.read()
+                jpeg = resp.read()
         except urllib.error.HTTPError as err:
             reason = err.read().decode("utf-8", "replace").strip()
             if err.code == 400:
@@ -217,6 +224,13 @@ class WebcamNetWrapper:
                 f"{': ' + reason if reason else ''}); is the camera delivering?") from err
         except (urllib.error.URLError, OSError) as err:
             raise RuntimeError(f"Webcam stream '{self.name}' did not answer: {err}") from err
+        if self.last_frame is None and _controls.needs_still_support(query):
+            raise RuntimeError(self._older_stream("snapshot options"))
+        return jpeg
+
+    def _older_stream(self, lacks: str) -> str:
+        return (f"Webcam stream '{self.name}' was started by an older box version "
+                f"that has no {lacks}; stop() it and start() it again.")
 
     def frame(self, raw: bool = True):
         """
@@ -297,9 +311,10 @@ class WebcamNetWrapper:
         if changes is None:
             request = urllib.request.Request(base + "/api/view")
         else:
+            # default=float: a script's numbers are often numpy's.
             request = urllib.request.Request(
-                base + "/api/view/set", data=json.dumps(changes).encode(), method="POST",
-                headers={"Content-Type": "application/json"})
+                base + "/api/view/set", data=json.dumps(changes, default=float).encode(),
+                method="POST", headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=SNAPSHOT_TIMEOUT) as resp:
                 view = json.loads(resp.read())
@@ -310,6 +325,8 @@ class WebcamNetWrapper:
                 except ValueError:
                     reason = None
                 raise ValueError(reason or "the stream refused that view") from err
+            if err.code == 404:
+                raise RuntimeError(self._older_stream("view control")) from err
             raise RuntimeError(
                 f"Webcam stream '{self.name}' answered HTTP {err.code} for its view") from err
         except (urllib.error.URLError, OSError, ValueError) as err:

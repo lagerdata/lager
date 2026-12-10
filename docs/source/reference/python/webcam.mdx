@@ -168,7 +168,7 @@ else:
 
 **Returns:** `bool` - True if the stream is active, False otherwise
 
-### `snapshot(raw=False, *, region=None, max_size=None, grid=False, fresh=False, full_res=False)`
+### `snapshot(raw=False, *, region=None, center=None, zoom=None, max_size=None, grid=False, fresh=False, full_res=False)`
 
 One JPEG frame from the running stream.
 
@@ -188,9 +188,10 @@ With no options, the frame is the picture that the viewer page shows. A
 snapshot always shows the view as it is now. After `set_view()`, it waits for
 a frame that shows the change.
 
-`region`, `max_size`, `grid` and `full_res` make a different picture. They do
-not change the stream. A `region` keeps the camera's own pixels. The stream's
-zoom scales its part up to the stream size, which adds no detail.
+`region` (or `center` with `zoom`), `max_size`, `grid` and `full_res` make a
+different picture. They do not change the stream. A `region` keeps the
+camera's own pixels. The stream's zoom scales its part up to the stream size,
+which adds no detail.
 
 ```python
 # A close look at one part, with all the detail the camera has
@@ -204,10 +205,11 @@ print(webcam.last_frame['width'], webcam.last_frame['height'])
 |-----------|------|-------------|
 | `raw` | `bool` | `True` for the frame as the camera delivered it. `False` (the default) for the picture the viewer page shows, after its rotation, flips and zoom |
 | `region` | 4 numbers | `(x1, y1, x2, y2)`: the part of the picture to keep, as [fractions](#view-coordinates) of it. The stream's zoom does not matter. Not with `raw` |
+| `center`, `zoom` | 2 numbers, number | A different way to give the region: the part `zoom` times closer (1 to 32) around the point `center` |
 | `max_size` | `int` | Scale the picture down to this many pixels on its longer side |
 | `grid` | `bool` | Draw a coordinate grid on the picture. Each line has its fraction next to it. Not with `raw` |
 | `fresh` | `bool` | Wait for a frame that the camera took after the call. Use it after a change to the device |
-| `full_res` | `bool` | Take the frame in the camera's largest mode. The stream stops for 2 to 4 seconds, and then continues in its own mode |
+| `full_res` | `bool` | Take the frame in the camera's largest mode with the shape of the stream's mode. The stream stops for 2 to 4 seconds, and then continues in its own mode |
 
 **Returns:** `bytes` - the JPEG
 
@@ -217,7 +219,9 @@ It also has the frame's `seq` and its `age` in seconds. `last_frame` is `None`
 when an older stream sent the frame.
 
 **Raises:** `ValueError` for a region or a size that cannot be used.
-`RuntimeError` if the stream is stopped, or has no frame within 5 seconds
+`RuntimeError` if the stream is stopped, or has no frame within 5 seconds.
+Also `RuntimeError` for these options on a stream that an older box started:
+stop the stream and start it again
 
 ### `frame(raw=True)`
 
@@ -649,7 +653,7 @@ On an access-gated box, when the browser's session ends the page says
 | `/static/webcam.css`, `/static/webcam.js` | GET | The viewer page's style and script |
 | `/stream` | GET | Raw MJPEG video stream |
 | `/api/info` | GET | The stream's net, device, camera model, port, origin, fps, zoom, frame size, and seconds since the last frame (`frame_age`, `null` before the first) |
-| `/snapshot` | GET | One JPEG frame, as the viewer shows it. `?raw=1` for the frame as the camera delivered it, before rotation, flips and zoom. `region=x1,y1,x2,y2`, `max=N`, `grid=1`, `fresh=1` and `full_res=1` are the options of `snapshot()`. The `X-Lager-Frame` header describes the frame as JSON. Returns 503 if no frame arrives within 5 seconds, and 400 for an option that cannot be used |
+| `/snapshot` | GET | One JPEG frame, as the viewer shows it. `?raw=1` for the frame as the camera delivered it, before rotation, flips and zoom. `region=x1,y1,x2,y2`, `max_size=N`, `grid=1`, `fresh=1` and `full_res=1` are the options of `snapshot()`. The `X-Lager-Frame` header describes the frame as JSON. Returns 503 if no frame arrives within 5 seconds, and 400 for an option that cannot be used |
 | `/api/view` | GET | The zoom, pan and orientation, as `view()` returns them |
 | `/api/view/set` | POST | Change the view in one step, with the fields of `set_view()`: `{"zoom": 4, "x": 0.59, "y": 0.41}`. Answers 400 with an `error` for a field or a value that cannot be applied |
 | `/api/zoom` | GET | Get current zoom level |
