@@ -9,6 +9,7 @@ Provides clean access to webcam streaming from Python scripts.
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Sequence
@@ -24,6 +25,8 @@ from .service import WebcamService
 # for a full-resolution still, which reopens the camera twice.
 SNAPSHOT_TIMEOUT = 10.0
 STILL_TIMEOUT = 30.0
+# Added to a recording's length when waiting for it.
+RECORD_MARGIN = 15.0
 
 
 class WebcamNetWrapper:
@@ -78,6 +81,8 @@ class WebcamNetWrapper:
         self._service = WebcamService()
         # What the last snapshot() showed: see snapshot().
         self.last_frame: Optional[Dict[str, Any]] = None
+        # What the last record() wrote: see record().
+        self.last_video: Optional[Dict[str, Any]] = None
 
     @property
     def video_device(self) -> str:
@@ -231,6 +236,69 @@ class WebcamNetWrapper:
     def _older_stream(self, lacks: str) -> str:
         return (f"Webcam stream '{self.name}' was started by an older box version "
                 f"that has no {lacks}; stop() it and start() it again.")
+
+    def record(self, duration: float = 5.0, path: Optional[str] = None, *,
+               fps: Optional[float] = None, max_size: Optional[int] = None) -> str:
+        """
+        Record ``duration`` seconds of what the stream shows to an .mp4 file.
+
+        The video is MPEG-4, with one frame every 1/fps seconds whatever the
+        camera delivers: a camera that is slower has its frames repeated, so
+        the video keeps the time of the scene. The call returns when the
+        recording is over. One recording runs at a time on a stream.
+
+        Without ``path`` the file goes in the run's output folder
+        (``lager.output_dir()``), where ``lager python --download`` finds it.
+
+        Args:
+            duration: seconds to record, 0.5 to 60
+            path: the file to write
+            fps: frames per second, 1 to 60; the stream's own rate, up to 30,
+                when not given
+            max_size: the video's longer side in pixels; 1280 when not
+                given. A larger picture is scaled down to it.
+
+        Returns:
+            str: the path written. ``last_video`` then describes the video:
+            ``width``, ``height``, ``fps``, ``frames``, ``duration_s``,
+            ``elapsed_s``, ``truncated`` and ``codec``. ``truncated`` is
+            true when the file reached 64 MB and the recording stopped
+            there, short of ``duration``. ``elapsed_s`` is the time the
+            recording took. If that is well over ``duration_s``, the box
+            could not encode fast enough and the video plays fast. For
+            either, record at a lower ``fps`` or ``max_size``.
+
+        Raises:
+            ValueError: for a duration, rate or size that cannot be used
+            RuntimeError: if the stream is not running, has no frame, is
+                already recording, or was started by a box version without
+                recording
+        """
+        self.last_video = None
+        query = _controls.record_query(duration, fps, max_size)
+        if path is None:
+            from ... import output_dir
+            path = os.path.join(output_dir(), f"{self.name}.mp4")
+        url = f"http://127.0.0.1:{self._stream_port()}/record?{urlencode(query)}"
+        try:
+            with urllib.request.urlopen(url, timeout=duration + RECORD_MARGIN) as resp:
+                described = _frame_header(resp.headers.get("X-Lager-Video"))
+                video = resp.read()
+        except urllib.error.HTTPError as err:
+            reason = err.read().decode("utf-8", "replace").strip()
+            if err.code == 400:
+                raise ValueError(reason or "the stream refused that recording") from err
+            if err.code == 404:
+                raise RuntimeError(self._older_stream("recording")) from err
+            raise RuntimeError(
+                f"Webcam stream '{self.name}' did not record (HTTP {err.code}"
+                f"{': ' + reason if reason else ''})") from err
+        except (urllib.error.URLError, OSError) as err:
+            raise RuntimeError(f"Webcam stream '{self.name}' did not answer: {err}") from err
+        with open(path, "wb") as f:
+            f.write(video)
+        self.last_video = described
+        return path
 
     def frame(self, raw: bool = True):
         """
@@ -425,7 +493,8 @@ class WebcamNetWrapper:
 
 
 def _frame_header(value: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The streamer's X-Lager-Frame header as a dict; None from an older stream."""
+    """A JSON header of the streamer's (X-Lager-Frame, X-Lager-Video) as a
+    dict; None when the streamer sent none."""
     try:
         frame = json.loads(value)
     except (TypeError, ValueError):

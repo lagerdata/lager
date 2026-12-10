@@ -3,8 +3,9 @@
 """
 Unit tests for box/lager/automation/webcam/controls.py: the camera modes and
 controls read from v4l2-ctl, the pan, zoom and orientation the streamer
-applies to each frame, one-step view requests, and the stills cut from a
-frame (their options, coordinate grid and rendering).
+applies to each frame, one-step view requests, the stills cut from a frame
+(their options, coordinate grid and rendering), and recordings (their
+options, frame size and timing).
 
 The module is loaded from its file, as the streamer loads it, so nothing
 from the lager package is imported. v4l2-ctl is replaced by canned output
@@ -880,3 +881,185 @@ def test_a_still_that_does_not_encode_is_none(ctl):
     cv2 = FakeCv2()
     cv2.imencode = lambda *_a: (False, None)
     assert ctl.render_still(_quadrants(), cv2) == (None, None)
+
+
+# ---------- recordings ----------
+
+def test_recording_options_become_the_streamers_query_and_come_back(ctl):
+    from urllib.parse import parse_qs, urlencode
+    query = ctl.record_query(2.5, fps=12.5, max_size=640)
+    assert ctl.parse_record_query(parse_qs(urlencode(query))) == {
+        'duration': 2.5, 'fps': 12.5, 'max_size': 640}
+    # What is not asked for is left to the streamer.
+    assert ctl.parse_record_query(parse_qs(urlencode(ctl.record_query(5)))) == {
+        'duration': 5.0, 'fps': None, 'max_size': None}
+
+
+@pytest.mark.parametrize('options,says', [
+    (dict(duration=0.4), 'duration must be from 0.5 to 60 seconds'),
+    (dict(duration=60.5), 'duration must be from 0.5 to 60 seconds'),
+    (dict(duration='5'), 'duration must be a number'),
+    (dict(duration=True), 'duration must be a number'),
+    (dict(duration=float('nan')), 'duration must be a finite number'),
+    (dict(duration=5, fps=0.5), 'fps must be from 1 to 60'),
+    (dict(duration=5, fps=61), 'fps must be from 1 to 60'),
+    (dict(duration=5, max_size=15), 'max_size must be a whole number of pixels'),
+    (dict(duration=5, max_size=640.0), 'max_size must be a whole number of pixels'),
+])
+def test_recording_options_that_cannot_be_used_are_refused(ctl, options, says):
+    with pytest.raises(ValueError, match=says):
+        ctl.check_recording(**options)
+
+
+@pytest.mark.parametrize('query,says', [
+    ({}, 'duration is required'),
+    ({'duration': ['long']}, 'duration must be a number'),
+    ({'duration': ['5'], 'fps': ['fast']}, 'fps must be a number'),
+    ({'duration': ['5'], 'max_size': ['640.5']}, 'max_size must be a whole number'),
+    ({'duration': ['90']}, 'duration must be from'),
+])
+def test_a_record_query_that_cannot_be_used_is_refused(ctl, query, says):
+    with pytest.raises(ValueError, match=says):
+        ctl.parse_record_query(query)
+
+
+def test_a_recording_that_asks_for_no_rate_gets_the_stream_modes(ctl):
+    assert ctl.default_record_fps(15) == 15
+    assert ctl.default_record_fps(60) == 30       # no faster than the default limit
+    assert ctl.default_record_fps(0.2) == 1
+    assert ctl.default_record_fps(None) == 30     # a mode that names no rate
+
+
+def test_a_videos_frame_is_scaled_down_to_max_size_and_even(ctl):
+    assert ctl.video_size(3264, 2448, 1280) == (1280, 960)
+    assert ctl.video_size(640, 480, 1280) == (640, 480)       # never scaled up
+    assert ctl.video_size(641, 479, 1280) == (640, 478)
+    assert ctl.video_size(480, 640, 320) == (240, 320)
+
+
+def test_a_frame_of_the_videos_size_goes_in_as_it_is(ctl):
+    cv2, frame = FakeCv2(), _quadrants()
+    assert ctl.fit_frame(frame, (640, 480), cv2) is frame
+    assert cv2.resized == []
+
+
+def test_a_frame_of_the_videos_shape_is_scaled_to_fill_it(ctl):
+    cv2 = FakeCv2()
+    large = np.zeros((960, 1280, 3), dtype=np.uint8)
+    fitted = ctl.fit_frame(large, (640, 480), cv2)
+    assert cv2.resized == [((960, 1280), (640, 480), FakeCv2.INTER_AREA)]
+    assert fitted.shape == (480, 640, 3) and (fitted == 255).all()
+
+
+def test_a_frame_of_another_shape_is_scaled_to_fit_between_black_bars(ctl):
+    cv2 = FakeCv2()
+    turned = np.full((640, 480, 3), 70, dtype=np.uint8)       # the picture after a quarter turn
+    fitted = ctl.fit_frame(turned, (640, 480), cv2)
+    assert cv2.resized == [((640, 480), (360, 480), FakeCv2.INTER_AREA)]
+    assert fitted.shape == (480, 640, 3)
+    assert (fitted[:, 140:500] == 255).all()                  # the scaled picture, centered
+    assert (fitted[:, :140] == 0).all() and (fitted[:, 500:] == 0).all()
+
+
+class FakeWriter:
+    """An OpenCV video writer that keeps the frames it is given."""
+
+    def __init__(self, opened=True):
+        self.opened, self.frames, self.released = opened, [], False
+
+    def isOpened(self):
+        return self.opened
+
+    def write(self, frame):
+        self.frames.append(frame)
+
+    def release(self):
+        self.released = True
+
+
+class RecordingCv2(FakeCv2):
+    """FakeCv2 whose VideoWriter is one FakeWriter, opened with ``opened_with``."""
+
+    def __init__(self, opened=True):
+        super().__init__()
+        self.writer, self.opened_with = FakeWriter(opened), None
+
+    def VideoWriter_fourcc(self, *chars):
+        return ''.join(chars)
+
+    def VideoWriter(self, path, fourcc, fps, size):
+        self.opened_with = (path, fourcc, fps, size)
+        return self.writer
+
+
+class FakeClock:
+    """A clock that moves only when something sleeps on it."""
+
+    def __init__(self):
+        self.at, self.slept = 100.0, []
+
+    def now(self):
+        return self.at
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.at += seconds
+
+
+def _record(ctl, cv2, clock, newest_frame, duration=2, fps=4, **options):
+    return ctl.record_video('clip.mp4', newest_frame, cv2, duration, fps, (640, 480),
+                            now=clock.now, sleep=clock.sleep, **options)
+
+
+def _camera_at(clock, fps):
+    """A camera that has made frame n, filled with n, after n/fps seconds."""
+    return lambda: np.full((480, 640, 3), int((clock.at - 100.0) * fps), dtype=np.uint8)
+
+
+def test_a_recording_takes_the_newest_frame_once_every_frame_time(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+    described = _record(ctl, cv2, clock, _camera_at(clock, 2), file_size=lambda path: 0)
+    assert cv2.opened_with == ('clip.mp4', 'mp4v', 4, (640, 480))
+    # The camera makes two frames a second and the video holds four: each
+    # frame goes in twice, and the video lasts as long as the scene did.
+    assert [int(frame[0, 0, 0]) for frame in cv2.writer.frames] == [0, 0, 1, 1, 2, 2, 3, 3]
+    assert clock.slept == [0.25] * 7
+    assert described == {'width': 640, 'height': 480, 'fps': 4, 'frames': 8, 'duration_s': 2.0,
+                         'elapsed_s': 1.75, 'truncated': False, 'codec': 'mp4v'}
+    assert cv2.writer.released
+
+
+def test_a_recording_stops_when_its_file_reaches_the_size_limit(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+    described = _record(ctl, cv2, clock, _camera_at(clock, 4), max_bytes=3000,
+                        file_size=lambda path: 1000 * len(cv2.writer.frames))
+    assert len(cv2.writer.frames) == 3
+    assert (described['frames'], described['duration_s'], described['truncated']) == (3, 0.75, True)
+    assert cv2.writer.released
+
+
+def test_an_encoder_slower_than_the_frame_rate_shows_in_the_time_taken(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+
+    def slow_write(frame):
+        clock.at += 0.5                 # two frame times for each frame
+        cv2.writer.frames.append(frame)
+    cv2.writer.write = slow_write
+    described = _record(ctl, cv2, clock, _camera_at(clock, 4), file_size=lambda path: 0)
+    assert clock.slept == []            # behind from the first frame on
+    assert (described['frames'], described['duration_s'], described['elapsed_s']) == (8, 2.0, 4.0)
+
+
+def test_frames_of_another_size_are_fit_to_the_videos(ctl):
+    cv2, clock = RecordingCv2(), FakeClock()
+    shapes = iter([(480, 640), (640, 480), (960, 1280), (480, 640)])
+    _record(ctl, cv2, clock, lambda: np.zeros((*next(shapes), 3), dtype=np.uint8),
+            duration=1, file_size=lambda path: 0)
+    assert [frame.shape for frame in cv2.writer.frames] == [(480, 640, 3)] * 4
+
+
+def test_a_video_this_opencv_cannot_write_is_an_error(ctl):
+    cv2, clock = RecordingCv2(opened=False), FakeClock()
+    with pytest.raises(RuntimeError, match='cannot write MPEG-4 video'):
+        _record(ctl, cv2, clock, _camera_at(clock, 4))
+    assert cv2.writer.frames == [] and cv2.writer.released

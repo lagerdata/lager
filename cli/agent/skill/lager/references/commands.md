@@ -562,6 +562,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## webcam
 
 - `lager webcam` · **read** -- Manage webcam streams. Options: `--box`.
+- `lager webcam record` · **read** (returns after `--duration` seconds. A stream makes one recording at a time) -- Record a short video of a running webcam stream as an .mp4 file. Options: `--box`, `--duration`, `--fps`, `--max-size`, `--out`.
 - `lager webcam snapshot` · **read** (`--full-res` stops the stream for 2 to 4 seconds while the camera takes the still) -- Save one frame from a running webcam stream as a JPEG. Options: `--box`, `--center`, `--fresh`, `--full-res`, `--grid`, `--max-size`, `--out`, `--region`, `--zoom`.
 - `lager webcam start` · **actuate** -- Start webcam stream. Options: `--box`, `--open`.
 - `lager webcam start-all` · **actuate** -- Start all webcam streams. Options: `--box`, `--open`.

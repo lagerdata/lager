@@ -4,7 +4,8 @@
 lager.automation.webcam.controls
 
 Camera modes, camera controls, the picture transforms the webcam streamer
-applies and the stills it cuts from a frame, as plain functions.
+applies, the stills it cuts from a frame and the recordings it makes, as
+plain functions.
 
 The streamer (the script ``service.py`` generates for each stream) loads this
 file by path rather than importing the ``lager`` package, so it must stay
@@ -19,8 +20,10 @@ viewer page shows only that.
 
 import math
 import numbers
+import os
 import re
 import subprocess
+import time
 
 V4L2_TIMEOUT = 3
 
@@ -885,6 +888,169 @@ def render_still(frame, cv2, view=None, region=None, max_size=None, grid=False):
         return None, None
     return encoded.tobytes(), describe_still(
         out_w, out_h, region, (width, height), out_w / (x2 - x1), grid=grid, raw=view is None)
+
+
+# ---------- recordings ----------
+
+# A recording's length in seconds. The video comes back whole in one answer,
+# as a snapshot does, so it cannot be long.
+RECORD_MIN_S = 0.5
+RECORD_MAX_S = 60.0
+RECORD_FPS_MIN = 1.0
+RECORD_FPS_MAX = 60.0
+# The frame rate when none is asked for: the stream's own, up to this.
+RECORD_FPS_DEFAULT_MAX = 30.0
+# MPEG-4 Part 2: the one codec for .mp4 that every OpenCV build writes. The
+# pip wheels have no H.264 encoder.
+RECORD_CODEC = "mp4v"
+# A recording stops when its file reaches this size, because the video
+# travels whole in one answer. OpenCV gives no control of the bit rate. On a
+# bench where little moved it was 3 Mbit/s at 640x480, 11 Mbit/s at 1280x960
+# and 90 Mbit/s at 3264x2448.
+RECORD_MAX_BYTES = 64 * 1024 * 1024
+# The longer side of a recording, in pixels, when none is asked for: a
+# minute of a quiet scene at this size stays near RECORD_MAX_BYTES.
+RECORD_MAX_SIZE = 1280
+
+
+def check_recording(duration, fps=None, max_size=None):
+    """A recording's (duration, fps, max_size), checked, or ValueError.
+
+    The one check for every way to ask for a recording, as check_still is
+    for stills. ``fps`` and ``max_size`` stay None when not given.
+    """
+    duration = _number(duration, "duration")
+    if not RECORD_MIN_S <= duration <= RECORD_MAX_S:
+        raise ValueError(f"duration must be from {RECORD_MIN_S:g} to {RECORD_MAX_S:g} seconds")
+    if fps is not None:
+        fps = _number(fps, "fps")
+        if not RECORD_FPS_MIN <= fps <= RECORD_FPS_MAX:
+            raise ValueError(f"fps must be from {RECORD_FPS_MIN:g} to {RECORD_FPS_MAX:g}")
+    if max_size is not None and (isinstance(max_size, bool) or not isinstance(max_size, int)
+                                 or max_size < MAX_SIZE_MIN):
+        raise ValueError(f"max_size must be a whole number of pixels, {MAX_SIZE_MIN} or more")
+    return duration, fps, max_size
+
+
+def record_query(duration, fps=None, max_size=None):
+    """A recording's options as the fields of a /record query, checked."""
+    duration, fps, max_size = check_recording(duration, fps, max_size)
+    query = {"duration": repr(duration)}
+    if fps is not None:
+        query["fps"] = repr(fps)
+    if max_size is not None:
+        query["max_size"] = str(max_size)
+    return query
+
+
+def parse_record_query(query):
+    """The reverse of record_query, from what ``urllib.parse.parse_qs`` gives.
+
+    Returns a dict of ``duration``, ``fps`` and ``max_size``. ValueError for
+    an option that is missing or cannot be used.
+    """
+    def number(name, convert):
+        text = query[name][0] if name in query else None
+        try:
+            return None if text is None else convert(text)
+        except ValueError:
+            return text         # check_recording refuses it, with the message
+
+    duration = number("duration", float)
+    if duration is None:
+        raise ValueError("duration is required, in seconds")
+    return dict(zip(("duration", "fps", "max_size"), check_recording(
+        duration, number("fps", float), number("max_size", int)), strict=True))
+
+
+def default_record_fps(mode_fps):
+    """The frame rate of a recording that asks for none: the stream mode's
+    own, kept within RECORD_FPS_MIN and RECORD_FPS_DEFAULT_MAX."""
+    try:
+        rate = _number(mode_fps, "fps")
+    except ValueError:
+        return RECORD_FPS_DEFAULT_MAX
+    return max(RECORD_FPS_MIN, min(RECORD_FPS_DEFAULT_MAX, rate))
+
+
+def video_size(width, height, max_size):
+    """The (width, height) of a recording of a width x height picture: no
+    longer than ``max_size`` on its longer side, and even, as encoders want."""
+    width, height = fit_size(width, height, max_size)
+    return max(2, width - width % 2), max(2, height - height % 2)
+
+
+def fit_frame(frame, size, cv2):
+    """``frame`` at exactly ``size`` (width, height).
+
+    Scaled to fit, with black bars where its shape differs: a recording has
+    one frame size, and the picture changes size when it is turned or the
+    mode changes.
+    """
+    width, height = size
+    frame_height, frame_width = frame.shape[:2]
+    if (frame_width, frame_height) == (width, height):
+        return frame
+    scale = min(width / frame_width, height / frame_height)
+    scaled_size = (max(1, min(width, int(round(frame_width * scale)))),
+                   max(1, min(height, int(round(frame_height * scale)))))
+    scaled = cv2.resize(frame, scaled_size, interpolation=cv2.INTER_AREA)
+    if scaled_size == (width, height):
+        return scaled
+
+    import numpy as np
+
+    canvas = np.zeros((height, width, 3), dtype=scaled.dtype)
+    left, top = (width - scaled_size[0]) // 2, (height - scaled_size[1]) // 2
+    canvas[top:top + scaled_size[1], left:left + scaled_size[0]] = scaled
+    return canvas
+
+
+def _file_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def record_video(path, newest_frame, cv2, duration, fps, size, max_bytes=RECORD_MAX_BYTES,
+                 now=time.monotonic, sleep=time.sleep, file_size=_file_size):
+    """Write ``duration`` seconds of video to ``path``, and describe it.
+
+    One frame goes in every 1/fps seconds: whatever ``newest_frame()`` gives
+    at that moment. A camera slower than ``fps`` has its frames repeated and
+    a stream that pauses shows as a still picture, so the video keeps the
+    time of the scene.
+
+    The description has ``width``, ``height``, ``fps``, ``codec`` and:
+
+    - ``frames`` and ``duration_s``: what the video holds. Less than was
+      asked for when ``truncated`` is true: the file reached ``max_bytes``
+      and the recording stopped there.
+    - ``elapsed_s``: how long the recording took. Longer than ``duration_s``
+      when the encoder could not keep up; the video then plays fast.
+
+    RuntimeError if this OpenCV cannot write the video.
+    """
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*RECORD_CODEC), fps, size)
+    written = 0
+    try:
+        if not writer.isOpened():
+            raise RuntimeError("OpenCV on this box cannot write MPEG-4 video.")
+        wanted = max(1, int(round(duration * fps)))
+        start = now()
+        while written < wanted and file_size(path) < max_bytes:
+            wait = start + written / fps - now()
+            if wait > 0:
+                sleep(wait)
+            writer.write(fit_frame(newest_frame(), size, cv2))
+            written += 1
+        elapsed = now() - start
+    finally:
+        writer.release()
+    return {"width": size[0], "height": size[1], "fps": fps, "frames": written,
+            "duration_s": round(written / fps, 3), "elapsed_s": round(elapsed, 3),
+            "truncated": written < wanted, "codec": RECORD_CODEC}
 
 
 def orient(frame, rotate, flip_h, flip_v, cv2=None):

@@ -177,6 +177,7 @@ _READ = _paths('''
     watt power
     watt voltage
     webcam
+    webcam record
     webcam snapshot
     webcam status
     webcam url
@@ -494,6 +495,7 @@ NOTES = {
     'boxes lock': 'changes who may use a shared box',
     'webcam view': 'reads with no options. A change moves the picture for everyone who watches the stream; `webcam snapshot --region` looks closer and changes nothing',
     'webcam snapshot': '`--full-res` stops the stream for 2 to 4 seconds while the camera takes the still',
+    'webcam record': 'returns after `--duration` seconds. A stream makes one recording at a time',
     'python': 'runs a script on the box; the script decides what it touches',
     'exec': 'runs a command in the dev environment',
     'lease': 'runs a command against a leased box',

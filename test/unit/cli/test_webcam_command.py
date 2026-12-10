@@ -11,7 +11,8 @@ What lives only here:
     string; a regression here silently hands users a link that 401s.
   * the origin fields (``source``/``started_by``) on the start wire, which
     other surfaces sharing the box rely on to label CLI-started streams.
-  * ``snapshot`` writing the decoded frame to disk.
+  * ``snapshot`` writing the decoded frame to disk, and ``record`` the
+    decoded video.
 
 ``post_net_command`` and the box resolver are patched on the webcam module,
 so nothing resolves a real box, takes a lock, or opens a socket.
@@ -512,6 +513,118 @@ class TestSnapshotOptions:
         self.post.assert_not_called()
 
 
+VIDEO = {'width': 640, 'height': 480, 'fps': 30.0, 'frames': 150, 'duration_s': 5.0,
+         'elapsed_s': 4.97, 'truncated': False, 'codec': 'mp4v'}
+
+
+class TestRecord:
+    def setup_method(self):
+        self.mp4 = b'not-really-an-mp4'
+        self.value = {'mp4_base64': base64.b64encode(self.mp4).decode(),
+                      'bytes': len(self.mp4), 'video': dict(VIDEO)}
+        self.post = mock.patch.object(
+            webcam_mod, 'post_net_command',
+            side_effect=lambda *a, **k: {'message': 'Recorded 5.0 s', 'value': self.value}).start()
+        mock.patch.object(webcam_mod, '_get_box_ip_address', return_value='10.0.0.5').start()
+
+    def teardown_method(self):
+        mock.patch.stopall()
+
+    def test_writes_the_decoded_video_to_out_and_describes_it(self, tmp_path):
+        out = tmp_path / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
+        assert result.exit_code == 0, output
+        assert out.read_bytes() == self.mp4
+        assert output.strip() == f'Saved {out} ({len(self.mp4)} bytes, 640x480, 5 s at 30 fps)'
+        assert self.post.call_args.args[2:4] == ('cam1', 'record')
+        # Five seconds unless told otherwise, and nothing the box is to choose.
+        kwargs = self.post.call_args.kwargs
+        assert kwargs['duration'] == 5.0 and not {'fps', 'max_size'} & set(kwargs)
+        # The box answers when the recording is over.
+        assert kwargs['http_timeout'] == 5.0 + webcam_mod.WEBCAM_RECORD_MARGIN
+
+    def test_options_reach_the_box(self, tmp_path):
+        _invoke(['cam1', 'record', '--box', 'bench', '--out', str(tmp_path / 'clip.mp4'),
+                 '--duration', '20', '--fps', '12.5', '--max-size', '640'])
+        kwargs = self.post.call_args.kwargs
+        assert (kwargs['duration'], kwargs['fps'], kwargs['max_size']) == (20.0, 12.5, 640)
+        assert kwargs['http_timeout'] == 20.0 + webcam_mod.WEBCAM_RECORD_MARGIN
+
+    def test_default_filename_is_net_and_timestamp(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        result, output = _invoke(['cam1', 'record', '--box', 'bench'])
+        assert result.exit_code == 0, output
+        files = list(tmp_path.glob('cam1-*.mp4'))
+        assert len(files) == 1 and files[0].read_bytes() == self.mp4
+
+    def test_json_output_carries_the_video(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('LAGER_OUTPUT', 'json')
+        out = tmp_path / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
+        assert result.exit_code == 0, output
+        assert json.loads(output) == {'netname': 'cam1', 'path': str(out),
+                                      'bytes': len(self.mp4), 'video': VIDEO}
+
+    def test_a_recording_that_stopped_at_the_size_limit_is_saved_with_a_warning(self, tmp_path):
+        self.value['video'].update(truncated=True, frames=70, duration_s=2.333, elapsed_s=2.3)
+        out = tmp_path / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out),
+                                  '--duration', '10'])
+        assert result.exit_code == 0, output
+        assert ('The recording stopped after 2.333 s of 10 s: the video reached the size '
+                'limit. Record with a lower --fps or --max-size.') in output
+        assert out.read_bytes() == self.mp4
+        assert '2.333 s at 30 fps' in output
+
+    def test_a_box_too_slow_to_keep_the_rate_is_a_warning(self, tmp_path):
+        self.value['video'].update(elapsed_s=9.2)
+        result, output = _invoke(['cam1', 'record', '--box', 'bench',
+                                  '--out', str(tmp_path / 'clip.mp4')])
+        assert result.exit_code == 0, output
+        assert ('The box took 9.2 s to record a video that plays for 5 s, so the video '
+                'plays fast.') in output
+
+    def test_a_recording_on_time_has_no_warning(self, tmp_path):
+        result, output = _invoke(['cam1', 'record', '--box', 'bench',
+                                  '--out', str(tmp_path / 'clip.mp4')])
+        assert len(output.strip().splitlines()) == 1
+
+    def test_no_video_in_the_answer_is_an_error_and_saves_nothing(self, tmp_path):
+        del self.value['mp4_base64']
+        out = tmp_path / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
+        assert result.exit_code == 1
+        assert 'the box returned no video' in output
+        assert not out.exists()
+
+    def test_a_folder_that_does_not_exist_is_found_before_the_box_is_asked(self, tmp_path):
+        out = tmp_path / 'missing' / 'clip.mp4'
+        result, output = _invoke(['cam1', 'record', '--box', 'bench', '--out', str(out)])
+        assert result.exit_code == 2
+        assert f'The folder for --out does not exist: {tmp_path / "missing"}' in output
+        self.post.assert_not_called()
+
+    @pytest.mark.parametrize('args,says', [
+        (['--duration', '0.1'], '0.1'),
+        (['--duration', '61'], '61'),
+        (['--duration', 'nan'], 'nan'),
+        (['--fps', '0'], '0'),
+        (['--fps', '120'], '120'),
+        (['--max-size', '4'], '4'),
+    ])
+    def test_options_out_of_range_are_usage_errors(self, args, says):
+        result, output = _invoke(['cam1', 'record', '--box', 'bench'] + args)
+        assert result.exit_code == 2
+        assert says in output
+        self.post.assert_not_called()
+
+    def test_requires_net_name(self):
+        mock.patch.object(webcam_mod, 'get_default_net', return_value=None).start()
+        result, output = _invoke(['record', '--box', 'bench'])
+        assert result.exit_code != 0
+        assert 'NET_NAME required' in output
+
+
 VIEW = {'zoom': 4.0, 'x': 0.59, 'y': 0.875, 'rotate': 0, 'flip_h': False, 'flip_v': False,
         'region': {'x1': 0.465, 'y1': 0.75, 'x2': 0.715, 'y2': 1.0},
         'width': 640, 'height': 480}
@@ -714,6 +827,14 @@ class TestLimitsAndTheBoxAgree:
         assert (zoom.min, zoom.max) == (box.ZOOM_MIN, box.STILL_ZOOM_MAX)
         assert _option(webcam_mod.webcam_snapshot, 'max_size').type.min == box.MAX_SIZE_MIN
 
+    def test_record_limits_are_the_boxs(self):
+        box = _box_webcam_controls()
+        duration = _option(webcam_mod.webcam_record, 'duration').type
+        assert (duration.min, duration.max) == (box.RECORD_MIN_S, box.RECORD_MAX_S)
+        fps = _option(webcam_mod.webcam_record, 'fps').type
+        assert (fps.min, fps.max) == (box.RECORD_FPS_MIN, box.RECORD_FPS_MAX)
+        assert _option(webcam_mod.webcam_record, 'max_size').type.min == box.MAX_SIZE_MIN
+
     def test_every_view_option_is_one_the_box_takes(self):
         box = _box_webcam_controls()
         sent = {'zoom', 'zoom_by', 'x', 'y', 'dx', 'dy', 'region', 'rotate', 'flip_h',
@@ -755,6 +876,14 @@ class TestAnOlderBox:
         assert result.exit_code == exit_codes.NOT_SUPPORTED
         assert "this box does not have the 'view' command for this net" in output
         assert 'lager update --box 10.0.0.5' in output
+
+    def test_a_box_from_before_recording_says_so(self, tmp_path):
+        out = tmp_path / 'clip.mp4'
+        result, output = self._run(['cam1', 'record', '--box', 'bench', '--out', str(out)],
+                                   "Unknown action 'record' for webcam")
+        assert result.exit_code == exit_codes.NOT_SUPPORTED
+        assert "this box does not have the 'record' command for this net" in output
+        assert not out.exists()
 
     def test_any_other_refusal_is_still_a_usage_error(self):
         result, output = self._run(['cam1', 'view', '--zoom', '2', '--box', 'bench'],

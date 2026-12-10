@@ -18,6 +18,7 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 | `start` | 启动摄像头串流 |
 | `status` | 显示串流是否在运行，以及画面显示的内容 |
 | `snapshot` | 从正在运行的串流保存一帧 JPEG，或其中一部分 |
+| `record` | 把正在运行的串流的一小段视频保存为 MP4 文件 |
 | `view` | 显示或更改正在运行的串流的变焦、平移和方向 |
 | `stop` | 停止摄像头串流 |
 | `url` | 打印全部活动串流的 URL |
@@ -30,9 +31,9 @@ lager webcam [NETNAME] COMMAND [OPTIONS]
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--open` | 用于 `start`、`start-all` 或 `url`：同时在 Web 浏览器中打开视频流 |
-| `--out FILE` | 用于 `snapshot`：JPEG 的写入位置（默认 `<NET>-<timestamp>.jpg`） |
+| `--out FILE` | 用于 `snapshot` 或 `record`：文件的写入位置（默认 `<NET>-<timestamp>.jpg` 或 `.mp4`） |
 
-`snapshot` 和 `view` 还有更多选项，见下文各自的小节。
+`snapshot`、`record` 和 `view` 还有更多选项，见下文各自的小节。
 
 不带命令运行 `lager webcam --box BOX`，会列出该 Box 上的摄像头 net。如果未指定 Box，CLI 会显示帮助文本。设置 `LAGER_OUTPUT=json` 时，列表以 `{"nets": [...]}` 的形式输出。
 
@@ -149,6 +150,50 @@ lager webcam CAM1 snapshot --region 0.5,0.3,0.7,0.5 --full-res --out part.jpg --
 | `scale` | 每个摄像头像素对应的保存像素数。大于 1 表示串流的变焦把画面放大了 |
 | `seq`、`age` | 该帧在串流中的序号，以及距该帧的秒数。`--full-res` 帧的 `seq` 为 `null` |
 
+### `record`
+
+把正在运行的串流的一小段视频保存为 MP4 文件。
+
+```bash
+lager webcam CAM1 record --duration 10 --out clip.mp4 --box my-lager-box
+```
+
+视频显示的就是串流显示的画面，带有它的变焦和平移。录制结束后命令才返回。视频通过 Box 的命令端点回传，与 snapshot 相同。成功时命令打印文件的大小和视频的尺寸：
+`Saved clip.mp4 (3371024 bytes, 640x480, 10 s at 30 fps)`。
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--duration SECONDS` | 录制时长，0.5 到 60 秒。默认为 5 |
+| `--out FILE` | 视频的写入位置（默认 `<NET>-<timestamp>.mp4`） |
+| `--fps N` | 每秒帧数，1 到 60。默认为串流模式的帧率，最高 30 |
+| `--max-size PIXELS` | 视频长边的像素数。默认为 1280。更大的画面会被缩小 |
+
+该串流必须已经在运行。一个串流同一时间只进行一次录制。对同一串流的第二个 `record` 会以 `1` 退出，错误信息以
+`streamer answered 409 (A recording of this stream is already running.)` 结尾。
+
+视频是 MP4 文件中的 MPEG-4 Part 2。它保持场景的时间：每隔 1/fps 秒向视频写入一帧。如果摄像头送出的帧比这少，同一帧会被写入多次。光线不足时，摄像头送出的帧往往少于其模式标称的帧率。
+
+录制期间对视野的每次更改都会出现在视频中。视频的帧尺寸不变。旋转四分之一圈之后，画面会被缩放以放进该帧，两侧为黑边。在 `snapshot --full-res` 期间，视频会有 2 到 4 秒显示静止画面。
+
+文件大小取决于帧的尺寸和场景。对于几乎没有运动的实验台，640x480 的视频每秒约 0.3 MB。文件达到 64 MB 时录制停止。此时命令保存这段较短的视频，打印一条警告，并以 `0` 退出：
+
+```
+The recording stopped after 5.667 s of 12 s: the video reached the size limit. Record with a lower --fps or --max-size.
+```
+
+如果 Box 来不及编码各帧，得到的视频会播放得过快。发生这种情况时，命令会打印一条警告。
+
+设置 `LAGER_OUTPUT=json` 时，输出中有文件的 `path` 和以 `bytes` 计的大小，以及一个 `video` 对象：
+
+| 字段 | 说明 |
+|-------|-------------|
+| `width`、`height` | 视频帧的像素尺寸 |
+| `fps` | 每秒帧数 |
+| `frames`、`duration_s` | 视频中的帧数，以及视频的播放时长（秒） |
+| `elapsed_s` | 录制所用的时间（秒）。如果它远大于 `duration_s`，说明视频播放得过快 |
+| `truncated` | 录制因达到大小上限而停止时为 `true` |
+| `codec` | `mp4v`，即 MPEG-4 Part 2 |
+
 ### `view`
 
 显示或更改正在运行的串流的变焦、平移和方向。
@@ -223,9 +268,9 @@ CAM1: zoom 4x, center 0.785,0.875, rotation 0
 
 ### 较旧的 Box
 
-`view` 和 `snapshot` 的各个选项需要 Box 支持它们。在较旧的 Box 上，命令会以 `9` 退出，错误信息会提示您运行 `lager update`。这种情况下 `snapshot` 不保存任何文件。`snapshot` 本身需要 0.47.0 或更新的 Box。`status` 在较旧的 Box 上可以使用，但不显示视野。
+`view`、`record` 和 `snapshot` 的各个选项需要 Box 支持它们。在较旧的 Box 上，命令会以 `9` 退出，错误信息会提示您运行 `lager update`。这种情况下 `snapshot` 和 `record` 不保存任何文件。`snapshot` 本身需要 0.47.0 或更新的 Box。`status` 在较旧的 Box 上可以使用，但不显示视野。
 
-在 Box 更新之前启动的串流可能仍在运行较旧的软件。如果 `view` 或某个 `snapshot` 选项因此失败，错误信息会提示您停止该串流并重新启动它。
+在 Box 更新之前启动的串流可能仍在运行较旧的软件。如果 `view`、`record` 或某个 `snapshot` 选项因此失败，错误信息会提示您停止该串流并重新启动它。
 
 ### `stop`
 
@@ -332,6 +377,7 @@ lager webcam stop-all --box my-lager-box
 摄像头串流以下列形式提供：
 - 供浏览器观看的 **HTTP MJPEG 串流**（`/stream`）
 - 按需获取的**单帧 JPEG**（`/snapshot`，或 `lager webcam NET snapshot`）
+- 按需获取的**短 MP4 视频**（`/record`，或 `lager webcam NET record`）
 - **每台摄像头一个端口**（8086、8087 等）
 - 用于调试的**设备路径信息**
 
@@ -366,6 +412,7 @@ lager webcam url --box my-lager-box
 ```bash
 lager webcam BOARD_VIEW start
 lager webcam BOARD_VIEW snapshot --out after-flash.jpg
+lager webcam BOARD_VIEW record --duration 10 --out first-boot.mp4
 lager webcam BOARD_VIEW stop
 ```
 

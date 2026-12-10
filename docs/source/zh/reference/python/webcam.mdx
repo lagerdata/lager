@@ -22,6 +22,7 @@ from lager import Net, NetType
 | `is_active()` | 检查串流当前是否正在运行 |
 | `snapshot(raw=False, ...)` | 从运行中的串流取一帧 JPEG，或其中一部分 |
 | `frame(raw=True)` | 从运行中的串流取一帧，返回 numpy 数组 |
+| `record(duration=5.0, path=None, ...)` | 把运行中的串流的一小段视频保存为 MP4 文件 |
 | `view()` | 串流的变焦、平移和方向 |
 | `set_view(**changes)` | 一步更改变焦、平移和方向 |
 | `controls()` | 摄像头的图像控制项，含当前值和范围 |
@@ -234,6 +235,36 @@ print(image.shape, image.mean())
 <Note>
 在 `lager python` 脚本中请使用 `frame()`，不要用 `cv2.VideoCapture` 打开摄像头。串流运行时会占用摄像头，对同一设备的第二个采集得不到任何帧。
 </Note>
+
+### `record(duration=5.0, path=None, *, fps=None, max_size=None)`
+
+把运行中的串流的一小段视频保存为 MP4 文件。
+
+```python
+from lager import Net, NetType
+
+webcam = Net.get('camera1', type=NetType.Webcam)
+webcam.start(box_ip='<BOX_IP>')
+path = webcam.record(10)        # returns after 10 seconds
+print(path, webcam.last_video['frames'])
+```
+
+视频显示的就是串流显示的画面，带有它的变焦和平移。录制结束后调用才返回。一个串流同一时间只进行一次录制。CLI 参考中的 [`record`](/source/zh/reference/cli/webcam#record) 说明了视频如何保持时间、文件有多大，以及录制何时提前停止。
+
+**参数：**
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | 数值 | 录制时长，0.5 到 60 秒 |
+| `path` | `str` | 要写入的文件。不指定时，文件为本次运行的输出目录（`lager.output_dir()`）中的 `<net>.mp4`，`lager python --download` 会在那里找到它 |
+| `fps` | 数值 | 每秒帧数，1 到 60。默认为串流模式的帧率，最高 30 |
+| `max_size` | `int` | 视频长边的像素数。默认为 1280。更大的画面会被缩小 |
+
+**返回：** `str` - 文件的路径
+
+每次调用之后，`last_video` 描述这段视频。它包含 CLI 的 [`video` 对象](/source/zh/reference/cli/webcam#record)的各个字段：`width`、`height`、`fps`、`frames`、`duration_s`、`elapsed_s`、`truncated` 和 `codec`。
+
+**异常：** 时长、帧率或尺寸无法使用时为 `ValueError`。串流已停止、5 秒内没有帧，或已经在录制时为 `RuntimeError`。对于由较旧的 Box 启动的串流也是 `RuntimeError`：请停止该串流并重新启动它
 
 ### `view()`
 
@@ -585,6 +616,7 @@ webcam.stop()
 | `/stream` | GET | 原始 MJPEG 视频流 |
 | `/api/info` | GET | 串流的 Net、设备、摄像头型号、端口、来源、FPS、变焦倍数、帧尺寸，以及距上一帧的秒数（`frame_age`，第一帧之前为 `null`） |
 | `/snapshot` | GET | 一帧 JPEG，即查看页面显示的画面。`?raw=1` 返回摄像头送出的原始帧，即旋转、翻转和变焦之前的帧。`region=x1,y1,x2,y2`、`max_size=N`、`grid=1`、`fresh=1` 和 `full_res=1` 即 `snapshot()` 的各个选项。`X-Lager-Frame` 响应头以 JSON 描述该帧。5 秒内没有帧到达时返回 503，选项无法使用时返回 400 |
+| `/record` | GET | 串流的一段视频，为 MP4 文件中的 MPEG-4，选项与 `record()` 相同：`duration=S`（必填）、`fps=N` 和 `max_size=N`。录制结束后才应答。`X-Lager-Video` 头以 JSON 描述该视频。已有录制在进行时返回 409，5 秒内没有帧到达时返回 503，选项无法使用时返回 400 |
 | `/api/view` | GET | 变焦、平移和方向，与 `view()` 返回的相同 |
 | `/api/view/set` | POST | 一步更改视野，字段与 `set_view()` 相同：`{"zoom": 4, "x": 0.59, "y": 0.41}`。字段或值无法应用时返回 400 并带有 `error` |
 | `/api/zoom` | GET | 获取当前变焦倍数 |

@@ -1237,6 +1237,79 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
         self.assertIn("would not deliver a still at 3264x2448", r.get_json()["error"])
 
+    _VIDEO = {"width": 640, "height": 480, "fps": 30.0, "frames": 60, "duration_s": 2.0,
+              "elapsed_s": 1.97, "truncated": False, "codec": "mp4v"}
+
+    def test_webcam_record_returns_the_video_inline(self):
+        resp = MagicMock(status_code=200, content=b"an-mp4",
+                         headers={"X-Lager-Video": json.dumps(self._VIDEO)})
+        with patch('requests.get', return_value=resp) as get:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "record",
+                 "params": {"duration": 2, "fps": 30, "max_size": 640}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(r.status_code, 200)
+        (url,), kwargs = get.call_args
+        self.assertEqual(urlsplit(url).netloc, "127.0.0.1:8090")
+        self.assertEqual(urlsplit(url).path, "/record/cam1")
+        self.assertEqual(parse_qs(urlsplit(url).query),
+                         {"duration": ["2.0"], "fps": ["30.0"], "max_size": ["640"]})
+        # The streamer answers when the recording is over.
+        self.assertEqual(kwargs, {"timeout": 17.0})
+        import base64
+        value = r.get_json()["value"]
+        self.assertEqual(base64.b64decode(value["mp4_base64"]), b"an-mp4")
+        self.assertEqual((value["bytes"], value["video"]), (6, self._VIDEO))
+        self.assertEqual(r.get_json()["message"], "Recorded 2.0 s")
+
+    def test_webcam_record_sends_only_what_was_asked_for(self):
+        resp = MagicMock(status_code=200, content=b"an-mp4",
+                         headers={"X-Lager-Video": json.dumps(self._VIDEO)})
+        with patch('requests.get', return_value=resp) as get:
+            self._run_webcam(
+                {"netname": "cam1", "action": "record", "params": {"duration": 5}},
+                get_stream_info=MagicMock(return_value=self._CAM_INFO))
+        self.assertEqual(parse_qs(urlsplit(get.call_args.args[0]).query), {"duration": ["5.0"]})
+
+    def test_webcam_record_bad_option_is_400_before_any_request(self):
+        for params, says in (
+                ({}, "duration is required"),
+                ({"duration": 0.1}, "duration must be from 0.5 to 60 seconds"),
+                ({"duration": "5"}, "duration must be a number"),
+                ({"duration": 5, "fps": 0}, "fps must be from 1 to 60"),
+                ({"duration": 5, "max_size": 2}, "max_size")):
+            with self.subTest(params=params), patch('requests.get') as get:
+                r, _ = self._run_webcam(
+                    {"netname": "cam1", "action": "record", "params": params},
+                    get_stream_info=MagicMock(return_value=self._CAM_INFO))
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(says, r.get_json()["error"])
+                get.assert_not_called()
+
+    def test_webcam_record_without_stream_is_device_error(self):
+        with patch('requests.get') as get:
+            r, _ = self._run_webcam(
+                {"netname": "cam1", "action": "record", "params": {"duration": 1}},
+                get_stream_info=MagicMock(return_value=None))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("start it first", r.get_json()["error"])
+        get.assert_not_called()
+
+    def test_webcam_record_failure_carries_the_streamers_reason(self):
+        for status, body, code, says in (
+                (409, b"A recording of this stream is already running.", 502, "already running"),
+                (503, b"No frame available", 502, "No frame available"),
+                (400, b"fps must be from 1 to 60", 400, "fps must be from 1 to 60"),
+                # A stream started before the box had recording has no /record.
+                (404, b"", 502, "no recording"),):
+            with self.subTest(status=status), \
+                    patch('requests.get', return_value=MagicMock(status_code=status, content=body)):
+                r, _ = self._run_webcam(
+                    {"netname": "cam1", "action": "record", "params": {"duration": 1}},
+                    get_stream_info=MagicMock(return_value=self._CAM_INFO))
+                self.assertEqual(r.status_code, code)
+                self.assertIn(says, r.get_json()["error"])
+
     def test_webcam_start_already_running(self):
         start_stream = MagicMock(return_value={
             "url": "http://localhost:8090/stream.mjpg", "port": 8090,

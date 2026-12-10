@@ -191,11 +191,14 @@ class _Snapshots(BaseHTTPRequestHandler):
 
     Also its view API: GET /api/view answers ``view``, and POST /api/view/set
     records the body in ``posted`` and answers ``view``, or ``refusal`` as a
-    400 when that is set.
+    400 when that is set. GET /record answers ``recording``.
     """
     empty = False
     paths = []
     frame = None        # sent as X-Lager-Frame when set
+    #: (status, body, X-Lager-Video or None). A streamer from before
+    #: recording has no /record.
+    recording = (404, b'', None)
     view = {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'seq': 7}
     posted = []
     refusal = None
@@ -208,6 +211,15 @@ class _Snapshots(BaseHTTPRequestHandler):
                 self.end_headers()
             else:
                 self._json(200, type(self).view)
+            return
+        if self.path.startswith('/record'):
+            status, body, described = type(self).recording
+            self.send_response(status)
+            self.send_header('Content-Length', str(len(body)))
+            if described is not None:
+                self.send_header('X-Lager-Video', json.dumps(described))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if type(self).empty:
             self.send_response(503)
@@ -247,6 +259,7 @@ def stream(webcam):
     _Snapshots.empty, _Snapshots.paths = False, []
     _Snapshots.frame, _Snapshots.posted, _Snapshots.refusal = None, [], None
     _Snapshots.view = {'zoom': 1.0, 'x': 0.5, 'y': 0.5, 'seq': 7}
+    _Snapshots.recording = (404, b'', None)
     server = HTTPServer(('127.0.0.1', 0), _Snapshots)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # This test process stands in for the streamer, so the pid is alive.
@@ -362,3 +375,59 @@ def test_a_view_the_stream_refuses_raises_its_reason(stream):
 def test_view_of_a_stopped_stream_says_to_start_it(webcam):
     with pytest.raises(RuntimeError, match='not running'):
         webcam.view()
+
+
+# ---------- recordings ----------
+
+VIDEO = {'width': 320, 'height': 240, 'fps': 10.0, 'frames': 20, 'duration_s': 2.0,
+         'elapsed_s': 1.9, 'truncated': False, 'codec': 'mp4v'}
+
+
+def test_record_writes_the_streams_video_and_describes_it(stream, tmp_path):
+    _Snapshots.recording = (200, b'an-mp4', VIDEO)
+    out = tmp_path / 'clip.mp4'
+    assert stream.record(2, str(out), fps=10, max_size=320) == str(out)
+    assert out.read_bytes() == b'an-mp4'
+    assert stream.last_video == VIDEO
+    assert _Snapshots.paths == ['/record?duration=2.0&fps=10.0&max_size=320']
+
+
+def test_record_without_a_path_writes_into_the_output_dir(stream, tmp_path, monkeypatch):
+    monkeypatch.setenv('LAGER_OUTPUT_DIR', str(tmp_path))
+    import lager.run_assertions as run_assertions
+    monkeypatch.setattr(run_assertions, '_OUTPUT_ENV', 'LAGER_OUTPUT_DIR')
+    _Snapshots.recording = (200, b'an-mp4', VIDEO)
+    assert stream.record() == str(tmp_path / 'led_cam.mp4')
+    assert (tmp_path / 'led_cam.mp4').read_bytes() == b'an-mp4'
+    assert _Snapshots.paths == ['/record?duration=5.0']
+
+
+@pytest.mark.parametrize('status,body,error,says', [
+    (409, b'A recording of this stream is already running.', RuntimeError, 'already running'),
+    (503, b'No frame available', RuntimeError, 'No frame available'),
+    (400, b'fps must be from 1 to 60', ValueError, 'fps must be from 1 to 60'),
+    (404, b'', RuntimeError, 'older box version that has no recording'),
+])
+def test_a_recording_the_stream_does_not_make_raises_its_reason(
+        stream, tmp_path, status, body, error, says):
+    _Snapshots.recording = (200, b'an-mp4', VIDEO)
+    stream.record(1, str(tmp_path / 'earlier.mp4'))
+    _Snapshots.recording = (status, body, None)
+    with pytest.raises(error, match=says):
+        stream.record(1, str(tmp_path / 'clip.mp4'))
+    assert not (tmp_path / 'clip.mp4').exists()
+    assert stream.last_video is None            # not the earlier recording's
+
+
+def test_a_recording_that_cannot_be_asked_for_is_refused_before_any_request(stream, tmp_path):
+    for options, says in ((dict(duration=0.1), 'duration must be from'),
+                          (dict(duration=5, fps=0), 'fps must be from'),
+                          (dict(duration=5, max_size=1.5), 'max_size must be')):
+        with pytest.raises(ValueError, match=says):
+            stream.record(path=str(tmp_path / 'clip.mp4'), **options)
+    assert _Snapshots.paths == []
+
+
+def test_record_of_a_stopped_stream_says_to_start_it(webcam):
+    with pytest.raises(RuntimeError, match='not running'):
+        webcam.record(1)
