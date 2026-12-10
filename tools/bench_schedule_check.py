@@ -180,6 +180,21 @@ def parse_created(run):
     return datetime.fromisoformat(raw.replace("Z", "+00:00"))
 
 
+def parse_started(run):
+    """When the run's LATEST attempt started, for the run-health ages.
+
+    `startedAt` (gh run list) is the API's run_started_at, which resets on a
+    re-run; `createdAt` keeps the first attempt's time. Re-running a failed
+    chain is the documented recovery, and measured from `createdAt` a re-run
+    started minutes ago read as queued or running for as long as the first
+    attempt was old. Falls back to `createdAt` when the field is absent.
+    """
+    raw = run.get("startedAt") or run.get("run_started_at")
+    if not raw:
+        return parse_created(run)
+    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+
+
 def scheduled_runs(runs):
     """Scheduled runs only, newest first, ignoring manual dispatches."""
     return sorted(
@@ -235,7 +250,7 @@ def check_run_health(runs, now=None):
     now = now or datetime.now(timezone.utc)
     problems = []
     for r in runs:
-        age = (now - parse_created(r)).total_seconds() / 3600
+        age = (now - parse_started(r)).total_seconds() / 3600
         if r.get("status") == "queued" and age > QUEUED_ALERT_HOURS:
             problems.append(
                 f"run {r.get('databaseId')} has been QUEUED for {age:.1f}h - "

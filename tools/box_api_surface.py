@@ -150,6 +150,12 @@ def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
     seen = set() if seen is None else seen
     seen.add(func.name)
     names: Set[str] = set()
+    # Keys of a table the handler indexes with the action. A table can carry
+    # keys that are not actions (a job-kind label, say), so when the handler
+    # refuses unlisted actions with `action not in (<literals>)`, only the keys
+    # that guard lets through count (#964).
+    indexed: Set[str] = set()
+    guard: Optional[Set[str]] = None
     dispatch = _dispatch_vars(func)
 
     def _is_action(node: ast.AST) -> bool:
@@ -169,20 +175,23 @@ def _action_names(func: ast.FunctionDef, tables: Dict[str, Set[str]],
                         names.add(s)
                 elif isinstance(op, (ast.In, ast.NotIn)):
                     names |= collection(right)
+                    if (isinstance(op, ast.NotIn)
+                            and isinstance(right, (ast.Tuple, ast.List, ast.Set))):
+                        guard = (guard or set()) | _strings(right)
         elif isinstance(node, ast.Subscript) and _is_action(node.slice):
-            names |= collection(node.value)
+            indexed |= collection(node.value)
         elif isinstance(node, ast.Call):
             callee = node.func
             # TABLE.get(action)
             if (isinstance(callee, ast.Attribute) and callee.attr == "get"
                     and node.args and _is_action(node.args[0])):
-                names |= collection(callee.value)
+                indexed |= collection(callee.value)
             # helper(...) defined in the same module, whatever it is passed:
             # it may be handed `action`, or the body it reads the action from
             elif (isinstance(callee, ast.Name) and callee.id in functions
                     and callee.id not in seen):
                 names |= _action_names(functions[callee.id], tables, functions, seen)
-    return names
+    return names | (indexed if guard is None else indexed & guard)
 
 
 def _route_decorations(

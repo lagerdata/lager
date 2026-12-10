@@ -100,7 +100,7 @@ jobs:
           # Run health needs recent runs of every event: a dispatch can be the
           # one stuck on an offline runner.
           gh run list --repo "$GH_REPO" --workflow nightly-bench.yml \
-            --limit 20 --json databaseId,status,createdAt,event > runs.json
+            --limit 20 --json databaseId,status,createdAt,startedAt,event > runs.json
           # Cadence needs scheduled runs only, and filtered SERVER-side. The
           # old check read the same 20 mixed runs, so a burst of manual
           # dispatches could evict every scheduled run from the window and

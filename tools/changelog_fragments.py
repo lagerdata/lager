@@ -169,7 +169,9 @@ def cmd_preview() -> int:
         return 0
     rc = cmd_check()
     print()
-    print(render_section(frags))
+    # cmd_check has already reported a misnamed fragment; leave it out of the
+    # preview rather than crash on it, so the rest still renders.
+    print(render_section([p for p in frags if NAME.match(p.name)]))
     return rc
 
 

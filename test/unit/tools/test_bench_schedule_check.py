@@ -305,6 +305,42 @@ class TestRunHealth:
         assert bsc.check_run_health(runs, now=NOW) != []
 
 
+def rerun(created_hours_ago, started_hours_ago, status):
+    """A run re-run later: `createdAt` stays the first attempt's, and
+    `startedAt` (the API's run_started_at) resets to the latest attempt."""
+    r = run(created_hours_ago, status=status)
+    r["startedAt"] = (NOW - timedelta(hours=started_hours_ago)).isoformat().replace("+00:00", "Z")
+    return r
+
+
+class TestRunHealthOnARerun:
+    """Re-running a failed chain is the documented recovery, and a re-run keeps
+    its run's `createdAt`. Ages measured from it called a re-run started minutes
+    ago stuck or queued for as long as the first attempt was old."""
+
+    def test_a_rerun_in_progress_for_minutes_is_not_stuck(self):
+        runs = [rerun(30.0, 0.5, "in_progress")]
+        assert bsc.check_run_health(runs, now=NOW) == []
+
+    def test_a_rerun_queued_for_minutes_is_not_an_offline_runner(self):
+        runs = [rerun(30.0, 0.5, "queued")]
+        assert bsc.check_run_health(runs, now=NOW) == []
+
+    def test_a_rerun_can_still_be_stuck(self):
+        runs = [rerun(30.0, 6.0, "in_progress")]
+        problems = bsc.check_run_health(runs, now=NOW)
+        assert any("RUNNING for 6.0h" in p for p in problems), problems
+
+    def test_the_watchdog_asks_for_the_attempt_start(self):
+        """Without the field in the query the tool can only fall back to
+        `createdAt`, and the fix above never reaches the workflow."""
+        workflow = (pathlib.Path(__file__).resolve().parents[3]
+                    / ".github" / "workflows" / "bench-watchdog.yml").read_text()
+        query = next(line for line in workflow.splitlines()
+                     if "--json" in line and "databaseId" in line)
+        assert "startedAt" in query.split("--json", 1)[1], query
+
+
 class TestStaleScheduledQuery:
     """One stale answer from the scheduled-only query must not page.
 

@@ -307,6 +307,41 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                 except Exception:
                     ctx.exit(1)
             """, False),
+        # A handler ahead of the broad one counts only when it re-raises:
+        # `except (Exit, Abort): pass` cancels the ctx.exit() just as
+        # `except Exception: pass` did in `lager binaries remove`.
+        'control_flow_handler_that_swallows': ("""
+            from click.exceptions import Abort, Exit
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (Exit, Abort):
+                    pass
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'control_flow_handler_that_returns': ("""
+            from click.exceptions import Abort, Exit
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (Exit, Abort):
+                    return None
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'control_flow_handler_reraises_on_one_branch': ("""
+            import click
+            def f(ctx):
+                try:
+                    ctx.abort()
+                except click.Abort as exc:
+                    if exc.__context__ is not None:
+                        raise RuntimeError('wrapped') from None
+                    raise
+                except Exception:
+                    ctx.exit(1)
+            """, False),
         'no_control_flow_in_body': ("""
             def f(ctx):
                 try:

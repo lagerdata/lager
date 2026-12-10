@@ -342,3 +342,23 @@ def test_extract_keeps_a_route_whose_methods_table_it_cannot_resolve(tmp_path):
                 pass
     ''')
     assert bas.extract(tmp_path)["routes"] == ["RADIO_METHODS /radio/state"]
+
+
+def test_extract_ignores_table_keys_the_handler_refuses(tmp_path):
+    """#964: a table indexed by the action can hold keys that are not actions;
+    the handler's own `action not in (...)` guard decides which count."""
+    actions = _route_actions_of(tmp_path, '''
+        _NAMES = {"capture": "a", "scan": "b"}
+
+        def handle_command(data):
+            action = data.get("action")
+            if action not in ("start", "scan"):
+                return None
+            return _NAMES[action]
+
+        def register(app):
+            @app.route("/radio/command", methods=["POST"])
+            def radio_command_http():
+                return handle_command(request.get_json())
+    ''')
+    assert actions == {"POST /radio/command": ["scan", "start"]}
