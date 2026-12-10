@@ -114,11 +114,13 @@ lager ble disconnect AA:BB:CC:DD:EE:FF
 
 ### 扫描结果
 
-scan 命令先打印一个表格，然后在 `JSON Output:` 一行之后以 JSON 列表形式打印同样的设备。表格包含：
-- 设备名称（如果设备广播了名称）
+scan 命令先打印 `Found N device(s)`，再打印一个表格，然后在 `JSON Output:` 一行之后以 JSON 列表形式打印同样的设备。表格包含：
+- 设备名称（如果设备广播了名称；否则显示地址）
 - 设备地址（MAC 地址格式）
 - RSSI（信号强度，单位 dBm）
-- 服务 UUID，仅在使用 `--verbose` 时显示
+- 服务 UUID，仅在使用 `--verbose` 时显示。表格只显示前三个，每个只保留前 8 个字符并在后面加上 `...`，其余用 `(+N more)` 表示。此时 JSON 列表中每台设备带有完整的 `uuids`
+
+如果扫描没有发现设备，命令会打印 `No BLE devices found!`（设置了名称过滤时为 `No devices found matching filter criteria!`），退出码为 0。`--timeout` 超出 0.1 到 300 的范围时，退出码为 2。
 
 ### 设备信息
 
@@ -128,7 +130,7 @@ info 命令显示：
 - 每个服务的前三个特征及其属性（例如 `read` 或 `notify`）
 - 在 `JSON Output:` 一行之后，以 JSON 形式给出 Box 的完整回复
 
-connect 命令打印 `[OK] Connected to ADDRESS`、服务数量和前三个服务。disconnect 命令打印 `[OK] Disconnected from ADDRESS`。
+connect 命令打印 `[OK] Connected to ADDRESS`、服务数量和前三个服务（每个服务的 UUID 只保留前 8 个字符，后面加上 `...`），然后在 `JSON Output:` 一行之后以 JSON 形式打印 Box 的回复。disconnect 命令打印 `[OK] Disconnected from ADDRESS`，如果 Box 返回了说明，则再打印一行 `Note:`，并在 `JSON Output:` 一行之后以 JSON 形式打印 Box 的回复。
 
 ---
 

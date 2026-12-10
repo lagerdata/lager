@@ -65,7 +65,7 @@ print(f"DAC set to: {v}V")
 
 **Returns:** `float` - Configured voltage in volts
 
-A LabJack U3 has no DAC readback. On a U3, `get_voltage()` returns the last value that this net object set. If it set no value, the call raises an error with the text `has no readback`. The MCC USB-202 has no readback, so the call raises `NotImplementedError`.
+A LabJack U3 has no DAC readback. On a U3, `get_voltage()` returns the last value written in the same Python process to that DAC, through any net object. If that process has written none, the call raises `LabJackUDDACError` (a `RuntimeError`) with the text `has no readback`. The MCC USB-202 has no readback, so the call raises `NotImplementedError`.
 
 ### `input()`
 

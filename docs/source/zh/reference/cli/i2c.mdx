@@ -212,7 +212,9 @@ lager i2c MY_I2C transfer 4 --address 0x48 --data 0x0A --format json
 
 所有数值都必须在字节范围内（`0x00`-`0xFF`）。
 
-如果 `write` 既没有 `DATA` 也没有 `--data-file`，它会打印 `No data provided. Provide DATA argument or --data-file.` 并以退出码 1 退出。
+如果 `write` 既没有 `DATA` 也没有 `--data-file`，它会打印 `No data provided. Provide DATA argument or --data-file.` 并以退出码 2 退出。如果数据为空（例如空文件），它会打印 `No data to write: DATA or --data-file is empty.` 并以退出码 2 退出。
+
+`transfer` 的待写入数据可以通过 `--data` 或 `--data-file` 提供，但不能同时给出。两者都给出属于用法错误，退出码为 2。
 
 ---
 

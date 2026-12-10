@@ -145,7 +145,7 @@ See [Robot Arm detection](/source/reference/cli/arm#detection).
 
 **Fix:**
 1. Check the current state: `lager supply <NET> state --box <box>`.
-2. Clear the fault: `lager supply <NET> clear-ovp` or `lager supply <NET> clear-ocp`.
+2. Clear the fault: `lager supply <NET> clear-ovp --box <box>` or `lager supply <NET> clear-ocp --box <box>`.
 3. Adjust your protection thresholds if they are too tight, or investigate why the output exceeded the limit.
 4. Re-enable the output: `lager supply <NET> enable --box <box>`.
 

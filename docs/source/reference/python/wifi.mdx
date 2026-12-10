@@ -95,7 +95,7 @@ for name, info in interfaces.items():
 **Returns:** `dict` keyed by interface name, each value containing:
 - `interface` - Interface name
 - `ssid` - Connected network name or 'Not Connected'
-- `state` - 'Connected' or 'Disconnected'
+- `state` - 'Connected' or 'Disconnected'. If `iwconfig` lists no wireless interface but `nmcli` works, the dict holds one `wlan0` entry. Its `state` is 'Available' and its `ssid` is 'Available (nmcli detected)'. If detection fails, `state` is 'Interface detection failed' or, after an exception, 'Failed' under an `error` key
 
 ### `disconnect_wifi(interface='wlan0')`
 

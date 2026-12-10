@@ -37,7 +37,7 @@ router = Net.get("router1", type=NetType.Router)
 | `configure_wireless(interface, **kwargs)` | 配置一个无线接口 |
 | `set_wireless_ssid(interface, ssid)` | 更改某个接口的 SSID |
 | `enable_interface(interface)` / `disable_interface(interface)` | 启用或停用一个无线接口 |
-| `wait_for_wireless_ready(interface, timeout=30)` | 轮询，直到接口已启用并正在运行 |
+| `wait_for_wireless_ready(interface, timeout=30)` | 轮询，直到接口不再处于禁用状态；超时则抛出 `TimeoutError` |
 
 ## 安全配置文件
 
@@ -85,7 +85,7 @@ router.reset_to_defaults()
 ```
 
 `reset_to_defaults(baseline_ssid=None, baseline_pass=None, wireless_interfaces=None)`
-把路由器恢复到已知的基线状态。一般规则是：这套 API 添加的任何内容都会被标记为测试状态。上面的 `remove_*` 和 `clear_*` 方法只移除这些带标记的条目，因此清理操作不可能删除测试运行之前就已存在于路由器上的规则。
+把路由器恢复到已知的基线状态。这套 API 添加的防火墙规则、带宽队列和访问列表条目会被标记为测试状态，`remove_firewall_rules()`、`remove_bandwidth_limits()` 和 `clear_access_list()` 只移除这些带标记的条目。安全配置文件不带标记：`reset_to_defaults()` 还会删除除 `default` 之外的所有安全配置文件，启用全部 DHCP 服务器并把租约时间设为 10 分钟，同时启用无线接口。因此它可能删除测试运行之前就已存在于路由器上的配置文件。如果同时提供 `baseline_ssid` 和 `baseline_pass`，它还会创建一个 `baseline` WPA2 配置文件，并把它和该 SSID 应用到 `wireless_interfaces` 中的每个接口（为 `None` 时应用到所有无线接口）。
 
 ## 示例
 
@@ -139,4 +139,5 @@ router.wait_for_wireless_ready("wlan1")
 
 - 每个方法都是对路由器的一次 REST 调用，因此失败会表现为连接错误或 HTTP 错误，而不是仪器错误。
 - `reboot()` 在设计上会断开连接。请在它之后始终先调用 `wait_for_ready()`，再发出后续调用。
-- 清理方法只移除带测试标记的状态，因此在共用的实验台路由器上，可以安全地放在 `finally` 块中调用。
+- `remove_firewall_rules()`、`remove_bandwidth_limits()` 和 `clear_access_list()` 只移除带测试标记的状态，因此在共用的实验台路由器上，可以安全地放在 `finally` 块中调用。`reset_to_defaults()` 则不然：它会删除未带标记的安全配置文件。
+- `wait_for_ready()` 和 `wait_for_wireless_ready()` 在超时后会抛出 `TimeoutError`。

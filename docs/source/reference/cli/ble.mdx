@@ -114,11 +114,13 @@ lager ble disconnect AA:BB:CC:DD:EE:FF
 
 ### Scan Results
 
-The scan command prints a table, then the same devices as a JSON list after a `JSON Output:` line. The table has:
-- Device name (if advertised)
+The scan command prints `Found N device(s)`, then a table, then the same devices as a JSON list after a `JSON Output:` line. The table has:
+- Device name (if advertised; otherwise the address)
 - Device address (MAC address format)
 - RSSI (signal strength in dBm)
-- Service UUIDs, only with `--verbose`
+- Service UUIDs, only with `--verbose`. The table shows the first three, each cut to its first 8 characters followed by `...`, and `(+N more)` for the rest. The JSON list then has the full `uuids` of each device
+
+If the scan finds nothing, it prints `No BLE devices found!`, or `No devices found matching filter criteria!` when a name filter is set, and exits with code 0. A `--timeout` outside 0.1 to 300 exits with code 2.
 
 ### Device Info
 
@@ -128,7 +130,7 @@ The info command shows:
 - The first three characteristics of each service, with their properties (for example `read` or `notify`)
 - The full box reply as JSON, after a `JSON Output:` line
 
-The connect command prints `[OK] Connected to ADDRESS`, the number of services, and the first three services. The disconnect command prints `[OK] Disconnected from ADDRESS`.
+The connect command prints `[OK] Connected to ADDRESS`, the number of services, and the first three services, each with its UUID cut to 8 characters followed by `...`. Then it prints the box reply as JSON after a `JSON Output:` line. The disconnect command prints `[OK] Disconnected from ADDRESS`, a `Note:` line if the box sends one, and the box reply as JSON after a `JSON Output:` line.
 
 ---
 

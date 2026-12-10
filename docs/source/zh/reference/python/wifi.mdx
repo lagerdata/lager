@@ -95,7 +95,7 @@ for name, info in interfaces.items():
 **返回：** 一个以接口名称为键的 `dict`，每个值包含：
 - `interface` - 接口名称
 - `ssid` - 已连接的网络名称，或 'Not Connected'
-- `state` - 'Connected' 或 'Disconnected'
+- `state` - 'Connected' 或 'Disconnected'。当 `iwconfig` 没有列出任何无线接口而 `nmcli` 可用时，返回的字典只含一个 `wlan0` 条目，其 `state` 为 'Available'，`ssid` 为 'Available (nmcli detected)'。如果检测失败，`state` 为 'Interface detection failed'；发生异常时，则在 `error` 键下返回 `state` 为 'Failed' 的条目
 
 ### `disconnect_wifi(interface='wlan0')`
 

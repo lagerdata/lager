@@ -226,7 +226,8 @@ CLI 在联系 Box 之前检查每个值。未通过检查的值会在 stderr 打
 |------|----------|
 | `soc` | 0 到 100 |
 | `voc`、`batt-full`、`batt-empty` | 0 或更大 |
-| `capacity`、`ovp`、`ocp` | 大于 0 |
+| `capacity`、`ovp` | 大于 0 |
+| `ocp` | CLI 要求大于 0。之后 Box 只接受 0.001 到 6.1，超出该范围的值会被拒绝 |
 | `current-limit` | 0.001 到 6.0 |
 
 不是数字的值同样以退出码 1 退出。`mode` 的值如果不是 `static` 或 `dynamic`，则以退出码 2 退出。
@@ -250,6 +251,9 @@ lager battery NETNAME model [PARTNUMBER] [OPTIONS]
 - `18650` - 标准锂离子电芯
 - `nimh` - 镍氢电池
 - `lead-acid` - 铅酸电池
+- `nicd` - 镍镉电池
+- 1 到 9 的槽位编号
+- 固件内置型号：`LI_ION4_2`、`NIMH1_2`、`NICD1_2`、`LEAD_ACID12` 或 `NIMH12`
 - 来自您自己电池库的自定义型号
 
 ### `models`
@@ -336,17 +340,10 @@ lager battery NETNAME state [OPTIONS]
 
 **输出示例：**
 ```
-Battery State:
-  Mode: static
-  SOC: 80%
-  VOC: 3.7V
-  Voltage Range: 3.0V - 4.2V
-  Capacity: 2.5Ah
-  Current Limit: 1.5A
-  OVP: 4.5V
-  OCP: 2.0A
-  Output: Enabled
+Channel 1: ON, Mode: Static, Model: slot 1, SOC: 80.0%, Voltage: 3.7V, Current: 0.0A
 ```
+
+仪器没有返回的读数显示为 `n/a`。`Mode` 为 `Static`、`Dynamic` 或 `OFF`。要查看全部限值和保护触发状态，请使用 `--json`：其 `state` 对象包含 `ocp_limit`、`ovp_limit`、`current_limit`、`capacity`、`volt_full`、`volt_empty`、`ocp_tripped` 和 `ovp_tripped`。
 
 ### `enable`
 
