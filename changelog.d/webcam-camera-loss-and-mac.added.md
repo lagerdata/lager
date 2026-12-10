@@ -1,0 +1,3 @@
+- A Mac Box's webcam has a name, modes and `snapshot --full-res`, as on a Linux Box, and a mode the camera does not offer is refused.
+- A Mac Box's webcam controls can be set from the viewer page and with `set_control` and `lock_controls`: exposure, focus, gain, brightness, contrast, saturation, sharpness, backlight compensation and power line frequency. White balance cannot be set on a Mac.
+- A Mac Box's webcam stream asks macOS for camera access itself, and `lager webcam NET status` says when access is waiting or denied, and where to allow it.

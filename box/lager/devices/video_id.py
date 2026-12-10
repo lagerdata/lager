@@ -101,6 +101,25 @@ def usb_video_devices(v4l_root: Path = V4L_ROOT) -> List[dict]:
     return devices
 
 
+def address_for_node(node: str, v4l_root: Path = V4L_ROOT) -> Optional[str]:
+    """The address that finds the camera behind *node* again.
+
+    For a camera that leaves and comes back, e.g. after a USB reset, under
+    another ``/dev/videoN``. *node* may be a link such as
+    ``/dev/v4l/by-id/...``. The address is the camera's serial when it has
+    one, else its USB port, as in the schemes above. None when no USB camera
+    is behind *node*.
+    """
+    name = Path(node).resolve().name
+    for device in usb_video_devices(v4l_root):
+        if device["node"] == f"/dev/{name}":
+            if device["serial"]:
+                return "USB0::0x%s::0x%s::%s::INSTR" % (
+                    device["vid"], device["pid"], device["serial"])
+            return PORT_ADDRESS_PREFIX + device["port_path"]
+    return None
+
+
 def resolve_video_device(address: Optional[str], saved: str,
                          v4l_root: Path = V4L_ROOT) -> str:
     """The device node to open for a webcam net.

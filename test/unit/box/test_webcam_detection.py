@@ -349,6 +349,34 @@ class ResolveVideoDeviceTests(unittest.TestCase):
     def test_an_address_in_neither_scheme_uses_the_saved_node(self):
         self.assertEqual(self._resolve("TCPIP0::10.0.0.5::INSTR"), "/dev/video9")
 
+    def _address(self, node):
+        return video_id.address_for_node(node, v4l_root=self.sysfs.v4l)
+
+    def test_a_node_is_addressed_by_its_cameras_serial(self):
+        self.sysfs.add_camera("2-3", "046d", "085e", serial="C25D8A09", nodes=4)
+        self.assertEqual(self._address("/dev/video0"), "USB0::0x046d::0x085e::C25D8A09::INSTR")
+
+    def test_a_camera_with_no_serial_is_addressed_by_its_port(self):
+        self.sysfs.add_camera("1-1.4", "dead", "beef", nodes=2)
+        self.assertEqual(self._address("/dev/video0"), "usb-port:1-1.4")
+
+    def test_a_node_with_no_usb_camera_has_no_address(self):
+        self.sysfs.add_platform_node()
+        self.assertIsNone(self._address("/dev/video0"))
+        self.assertIsNone(self._address("/dev/video7"))
+
+    def test_the_address_finds_the_camera_again_under_another_number(self):
+        # Taken while the camera is video0. It comes back as video4: the old
+        # node was still open when it re-enumerated.
+        self.sysfs.add_camera("2-3", "046d", "085e", serial="C25D8A09", nodes=4)
+        address = self._address("/dev/video0")
+        (Path(self._tmp.name) / "after").mkdir()
+        back = FakeSysfs(Path(self._tmp.name) / "after")
+        back._next_node = 4
+        back.add_camera("2-3", "046d", "085e", serial="C25D8A09", nodes=4)
+        self.assertEqual(video_id.resolve_video_device(address, "/dev/video0", v4l_root=back.v4l),
+                         "/dev/video4")
+
 
 if __name__ == "__main__":
     unittest.main()

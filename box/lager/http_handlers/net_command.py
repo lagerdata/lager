@@ -966,7 +966,7 @@ def _webcam_stream_detail(base):
     detail = {key: view.get(key) for key in (
         "zoom", "x", "y", "rotate", "flip_h", "flip_v", "region", "width", "height")}
     detail.update({key: info.get(key) for key in (
-        "model", "fps", "frame_age", "capturing", "mode", "mode_error")})
+        "model", "fps", "frame_age", "capturing", "camera_access", "mode", "mode_error")})
     detail["modes"] = modes.get("modes") or []
     mode = detail["mode"]
     detail["full_res"] = (controls.largest_mode(detail["modes"], like=mode)

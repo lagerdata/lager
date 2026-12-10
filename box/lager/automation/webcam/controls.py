@@ -77,6 +77,28 @@ _SAME = 6e-5
 LIST_CONTROLS = "--list-ctrls-menus"
 
 
+# Cameras v4l2-ctl cannot reach are served by a backend registered here for
+# the start of their device name: a Mac's "avfoundation:" cameras, through
+# CoreMediaIO and AVFoundation (lager.host.darwin_camera). A backend has
+# list_modes(device), read_controls(device) -- in parse_controls' form, under
+# the V4L2 names CONTROL_NAMES uses -- write_control(device, name, value)
+# and name(device). Nothing is registered on a Linux Box.
+BACKENDS = {}
+
+
+def _backend(device):
+    for prefix, backend in BACKENDS.items():
+        if str(device).startswith(prefix):
+            return backend
+    return None
+
+
+def camera_name(device):
+    """The camera's name from its backend, or None (Linux reads sysfs instead)."""
+    backend = _backend(device)
+    return backend.name(device) if backend else None
+
+
 def _v4l2(device, *args, run=subprocess.run):
     """stdout of one v4l2-ctl call, or '' if it failed or is not installed."""
     try:
@@ -128,6 +150,9 @@ def parse_modes(text):
 
 
 def list_modes(device, run=subprocess.run):
+    backend = _backend(device)
+    if backend:
+        return backend.list_modes(device)
     return parse_modes(_v4l2(device, "--list-formats-ext", run=run))
 
 
@@ -217,6 +242,9 @@ def _is_on(logical, entry):
 
 def read_controls(device, run=subprocess.run):
     """The camera's controls, parsed, from one v4l2-ctl call."""
+    backend = _backend(device)
+    if backend:
+        return backend.read_controls(device)
     return parse_controls(_v4l2(device, LIST_CONTROLS, run=run))
 
 
@@ -291,6 +319,9 @@ def _write(device, logical, value, controls, run):
     value = _coerce(logical, entry, value)
     if value is None:
         return False
+    backend = _backend(device)
+    if backend:
+        return backend.write_control(device, name, value)
     try:
         result = run(["v4l2-ctl", "-d", device, "-c", f"{name}={value}"],
                      capture_output=True, text=True, timeout=V4L2_TIMEOUT)

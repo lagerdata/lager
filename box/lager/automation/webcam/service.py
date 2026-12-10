@@ -32,6 +32,18 @@ BASE_PORT = 8086
 # its own (lager.host.darwin_webcam).
 STREAM_BIND = "0.0.0.0"
 STREAM_PYTHON = "python3"
+# How long start_stream waits for a new stream to accept connections.
+STREAM_READY_TIMEOUT_S = 10.0
+
+
+def _log_tail(port: int, lines: int = 5) -> str:
+    """The last lines of a stream's log, for an error about it."""
+    try:
+        with open(f"/tmp/webcam_stream_{port}.log", "r") as f:
+            tail = [line.strip() for line in f.readlines()[-lines:] if line.strip()]
+    except OSError:
+        return "no log"
+    return " | ".join(tail) or "the log is empty"
 
 
 def device_exists(video_device: str) -> bool:
@@ -253,14 +265,37 @@ class WebcamService:
         self.state.add_stream(net_name, video_device, port, pid,
                               source=source, started_by=started_by)
 
-        # Give server a moment to start
-        time.sleep(1)
+        # Return once the stream answers, so a snapshot sent right after
+        # start reaches it. A Mac's stream takes longer than a second to
+        # load OpenCV and AVFoundation.
+        self._wait_until_serving(port, pid)
 
         return {
             "url": f"http://{box_ip}:{port}/",
             "port": port,
             "already_running": False
         }
+
+    def _wait_until_serving(self, port: int, pid: int, timeout: float = STREAM_READY_TIMEOUT_S) -> None:
+        """Wait until the stream on ``port`` accepts a connection.
+
+        Raises RuntimeError, with the end of the stream's log, when its
+        process ends first. A stream still not listening at ``timeout`` is
+        left to come up: the caller's next request reports it if not.
+        """
+        import socket
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                with socket.create_connection((stream_host(), port), timeout=0.5):
+                    return
+            except OSError:
+                pass
+            if not self._is_process_alive(pid, port):
+                raise RuntimeError("The webcam stream on port %d ended as it started: %s"
+                                   % (port, _log_tail(port)))
+            time.sleep(0.1)
 
     def stop_stream(self, net_name: str) -> bool:
         """
@@ -366,6 +401,9 @@ class WebcamService:
         # scope page's. The Dockerfile copies the whole static/ tree.
         static_dir = str(Path(__file__).resolve().parents[2] / "static" / "webcam")
         controls_path = str(Path(__file__).resolve().with_name("controls.py"))
+        video_id_path = str(Path(__file__).resolve().parents[2] / "devices" / "video_id.py")
+        darwin_webcam_path = str(Path(__file__).resolve().parents[2] / "host" / "darwin_webcam.py")
+        darwin_camera_path = str(Path(__file__).resolve().parents[2] / "host" / "darwin_camera.py")
         state_path = str(self.state.state_file)
         bind = STREAM_BIND
         settings_path = str(self.state.settings_file)
@@ -408,6 +446,141 @@ import importlib.util as _importlib_util
 _controls_spec = _importlib_util.spec_from_file_location("webcam_controls", "{controls_path}")
 controls = _importlib_util.module_from_spec(_controls_spec)
 _controls_spec.loader.exec_module(controls)
+# The camera's USB identity, to find it again under another /dev/videoN.
+_video_id_spec = _importlib_util.spec_from_file_location("webcam_video_id", "{video_id_path}")
+video_id = _importlib_util.module_from_spec(_video_id_spec)
+_video_id_spec.loader.exec_module(video_id)
+
+# A camera whose reads fail for this long is gone: unplugged, or reset on
+# its USB port. The capture thread lets it go, so that it can come back.
+READ_FAIL_S = 2.0
+# With no frame for this long, the measured rate is 0, not the last one.
+FPS_STALE_S = 2.0
+
+# How to find this camera again if it leaves and comes back under another
+# number. Worked out now, while it is here.
+# On Linux: its serial, or its USB port. None when no USB camera is behind
+# the node.
+CAMERA_ADDRESS = (video_id.address_for_node(VIDEO_DEVICE)
+                  if VIDEO_DEVICE.startswith("/dev/") else None)
+# On a Mac: its AVFoundation unique ID. avfoundation:N is a place in a
+# sorted list of the cameras there are, so with this camera unplugged N
+# is another camera, such as the Mac's own. None when it cannot be told.
+CAMERA_UNIQUE_ID = None
+darwin_webcam = None
+if VIDEO_DEVICE.startswith("avfoundation:"):
+    try:
+        _darwin_spec = _importlib_util.spec_from_file_location(
+            "webcam_darwin", "{darwin_webcam_path}")
+        darwin_webcam = _importlib_util.module_from_spec(_darwin_spec)
+        _darwin_spec.loader.exec_module(darwin_webcam)
+        CAMERA_UNIQUE_ID = darwin_webcam.unique_ids()[int(VIDEO_DEVICE.split(":", 1)[1])]
+    except Exception as err:
+        print("Camera %s will not be found again if it is unplugged: %s"
+              % (VIDEO_DEVICE, err), file=sys.stderr)
+    # Modes, name and image controls through AVFoundation and CoreMediaIO,
+    # under the names controls.py uses for v4l2-ctl's.
+    try:
+        _camera_spec = _importlib_util.spec_from_file_location(
+            "webcam_darwin_camera", "{darwin_camera_path}")
+        darwin_camera = _importlib_util.module_from_spec(_camera_spec)
+        _camera_spec.loader.exec_module(darwin_camera)
+        # Pinned to this stream's camera: unplugged, its index is another
+        # camera, and status must not show that one's name and modes.
+        controls.BACKENDS["avfoundation:"] = darwin_camera.Backend(
+            darwin_webcam.unique_ids, pinned=CAMERA_UNIQUE_ID)
+    except Exception as err:
+        print("Camera %s has no modes or controls here: %s" % (VIDEO_DEVICE, err),
+              file=sys.stderr)
+    # This stream asks for camera access itself (ask_camera_access); OpenCV's
+    # own request blocks, and cannot be answered off the main thread.
+    os.environ["OPENCV_AVFOUNDATION_SKIP_AUTH"] = "1"
+
+# macOS: whether this process may use the camera. None on Linux, where
+# nothing asks. "waiting" while the person at the Mac has not answered.
+CAMERA_ACCESS_STATES = {{0: "waiting", 1: "restricted", 2: "denied", 3: "granted"}}
+camera_access = None
+
+def camera_access_status():
+    """AVFoundation's answer for this process now, as CAMERA_ACCESS_STATES names it."""
+    import AVFoundation
+    status = AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(
+        AVFoundation.AVMediaTypeVideo)
+    return CAMERA_ACCESS_STATES.get(int(status), "unknown")
+
+def ask_camera_access():
+    """Note this process's camera access, and ask for it if never asked.
+
+    macOS shows its dialog once; the answer comes back on another thread.
+    A Linux stream, or a Mac without pyobjc, asks nothing.
+    """
+    global camera_access
+    if not VIDEO_DEVICE.startswith("avfoundation:"):
+        return
+    try:
+        import AVFoundation
+        camera_access = camera_access_status()
+    except Exception:
+        return
+    if camera_access != "waiting":
+        return
+
+    def answered(granted):
+        global camera_access
+        camera_access = "granted" if granted else "denied"
+    AVFoundation.AVCaptureDevice.requestAccessForMediaType_completionHandler_(
+        AVFoundation.AVMediaTypeVideo, answered)
+
+def camera_access_problem():
+    """Why the camera may not be opened now, or None. Re-read each time, so
+    access given in System Settings while the stream runs is used at once."""
+    global camera_access
+    if camera_access is None:
+        return None
+    try:
+        camera_access = camera_access_status()
+    except Exception:
+        return None
+    if camera_access == "granted":
+        return None
+    if camera_access == "waiting":
+        return "macOS is asking whether %s may use the camera: answer the dialog on the Mac" % sys.executable
+    return ("macOS does not let %s use the camera: allow it under System Settings > "
+            "Privacy & Security > Camera" % sys.executable)
+
+ask_camera_access()
+
+def find_camera():
+    """Point VIDEO_DEVICE at the camera's node as it is now.
+
+    False when the camera is not on the box. The kernel gives a camera
+    that comes back the lowest free number, which is not its old one while
+    anything still holds the old node open; a Mac numbers its cameras by
+    their place in a list, which changes when one is unplugged.
+    """
+    global VIDEO_DEVICE
+    if CAMERA_UNIQUE_ID is not None:
+        try:
+            ids = darwin_webcam.unique_ids()
+        except Exception:
+            return True     # the list cannot be read: open the camera as it is
+        if CAMERA_UNIQUE_ID not in ids:
+            return False
+        node = "avfoundation:%d" % ids.index(CAMERA_UNIQUE_ID)
+        found = CAMERA_UNIQUE_ID
+    elif CAMERA_ADDRESS is not None:
+        try:
+            node = video_id.resolve_video_device(CAMERA_ADDRESS, VIDEO_DEVICE)
+        except video_id.VideoDeviceNotFound:
+            return False
+        found = CAMERA_ADDRESS
+    else:
+        return True
+    if os.path.realpath(node) != os.path.realpath(VIDEO_DEVICE):
+        print("Camera %s is now %s (was %s)" % (found, node, VIDEO_DEVICE),
+              file=sys.stderr)
+        VIDEO_DEVICE = node
+    return True
 
 # The view: pan, rotation and flips as controls.merge_view keeps them, the
 # zoom, and render_gen. One reentrant lock guards all three, so no reader
@@ -567,9 +740,18 @@ def update_fps():
             fps_start_time = current_time
 
 def get_fps():
-    """Get current FPS (thread-safe)."""
+    """Get current FPS (thread-safe).
+
+    0 when no frame came for FPS_STALE_S: the rate is only worked out every
+    30 frames, so without this a camera that stopped would keep its last one.
+    """
     with fps_lock:
-        return current_fps
+        fps = current_fps
+    with frame_lock:
+        last = last_frame_at
+    if last is None or time.time() - last > FPS_STALE_S:
+        return 0.0
+    return fps
 
 def restart_fps_count():
     """Start the frame count again, keeping the rate measured so far.
@@ -584,6 +766,9 @@ def restart_fps_count():
 
 def camera_model():
     """The camera's name as the kernel reports it, or None."""
+    name = controls.camera_name(VIDEO_DEVICE)
+    if name:
+        return name
     try:
         # Resolved first, so a /dev/v4l/by-id/... link names its videoN.
         node = os.path.realpath(VIDEO_DEVICE).rsplit("/", 1)[-1]
@@ -797,6 +982,10 @@ def transform(frame, state):
 
 def open_camera(mode):
     """The device opened in ``mode``, or None."""
+    problem = camera_access_problem()
+    if problem:
+        print("ERROR: " + problem, file=sys.stderr)
+        return None
     if VIDEO_DEVICE.startswith("avfoundation:"):
         # macOS: the camera's index among AVFoundation's video devices.
         cap = cv2.VideoCapture(int(VIDEO_DEVICE.split(":", 1)[1]), cv2.CAP_AVFOUNDATION)
@@ -1081,11 +1270,17 @@ def start_capture():
         cap = None
         try:
             mode, _error = get_mode()
+            if not find_camera():
+                print("ERROR: Camera %s is not on the box"
+                      % (CAMERA_UNIQUE_ID or CAMERA_ADDRESS), file=sys.stderr)
+                return
             cap = open_camera(mode)
             if cap is None:
-                print("ERROR: Could not open video device {video_device}", file=sys.stderr)
+                print("ERROR: Could not open video device %s" % VIDEO_DEVICE, file=sys.stderr)
                 return
             apply_saved_controls()
+            # When a read last worked, or the camera was (re)opened.
+            last_read_ok = time.time()
             while True:
                 # Read before anything that decides what this frame shows, so
                 # a change made while it is read or encoded leaves it marked
@@ -1106,21 +1301,32 @@ def start_capture():
                     # snapshot asked for from here on waits for a new one.
                     bump_gen()
                     if cap is None:
-                        print("ERROR: Could not reopen video device {video_device}", file=sys.stderr)
+                        print("ERROR: Could not reopen video device %s" % VIDEO_DEVICE, file=sys.stderr)
                         return
+                    last_read_ok = time.time()
                     continue
                 with mode_lock:
                     wanted, requested_mode = requested_mode, None
                 if wanted and wanted != mode:
                     cap, mode = switch_mode(cap, mode, wanted)
                     if cap is None:
-                        print("ERROR: Could not reopen video device {video_device}", file=sys.stderr)
+                        print("ERROR: Could not reopen video device %s" % VIDEO_DEVICE, file=sys.stderr)
                         return
+                    last_read_ok = time.time()
                     continue
                 ret, raw = cap.read()
                 if not ret:
+                    if time.time() - last_read_ok > READ_FAIL_S:
+                        # Gone, not slow: a read waits for the next frame,
+                        # and fails at once on a device that has left. The
+                        # node is let go below, and the next request for a
+                        # frame looks for the camera again.
+                        print("ERROR: %s delivered no frame for %.0f s; closing it"
+                              % (VIDEO_DEVICE, READ_FAIL_S), file=sys.stderr)
+                        return
                     time.sleep(0.05)
                     continue
+                last_read_ok = time.time()
                 state = render_state()
                 frame = transform(raw, state)
                 update_fps()
@@ -1141,6 +1347,16 @@ def start_capture():
         finally:
             if cap is not None:
                 cap.release()
+            # The newest frame is from a camera nobody reads any more: a
+            # snapshot must not pass it off as the picture now. last_frame_at
+            # stays, so /api/info tells how long ago the camera last sent one.
+            with frame_condition:
+                latest_jpeg = None
+                latest_raw = None
+                frame_condition.notify_all()
+            # get_fps says 0 while no frame comes. The count starts again,
+            # so the gap does not go into the rate when the camera is back.
+            restart_fps_count()
             # No frame comes without this thread. The next request for one
             # starts another: the camera may be back by then.
             with capture_started_lock:
@@ -1597,6 +1813,8 @@ class StreamingHandler(BaseHTTPRequestHandler):
                 # for a frame, so no frame yet means either that nobody has
                 # asked (False) or that the camera sends nothing (True).
                 "capturing": capturing,
+                # macOS only: whether this process may use the camera.
+                "camera_access": camera_access,
                 "view": get_view(),
                 "mode": get_mode()[0],
                 "mode_error": get_mode()[1],
@@ -1626,7 +1844,11 @@ class StreamingHandler(BaseHTTPRequestHandler):
                         while frame_seq == last_seq:
                             # 5s timeout protects against a stalled capture
                             # thread holding viewers indefinitely.
-                            frame_condition.wait(timeout=5.0)
+                            if not frame_condition.wait(timeout=5.0):
+                                # No frame for 5 s. If the capture thread
+                                # ended (its camera went away), start
+                                # another: the camera may be back.
+                                start_capture()
                         jpeg_bytes = latest_jpeg
                         last_seq = frame_seq
                     if jpeg_bytes is None:
@@ -1655,7 +1877,31 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 server = ThreadedHTTPServer(("{bind}", {port}), StreamingHandler)
 remove_stale_recordings()
 print("Webcam server started on port {port}", file=sys.stderr)
-server.serve_forever()
+
+def main_run_loop():
+    """A Cocoa run loop for the main thread, or None where there is none.
+
+    macOS changes a process's list of cameras, which OpenCV opens an index
+    of, only through its main run loop. Without one the list stays as it was
+    when the stream started: a camera that is unplugged looks attached, and
+    once plugged back in it is never found. Measured on a Mac with a BRIO.
+    """
+    if not VIDEO_DEVICE.startswith("avfoundation:"):
+        return None
+    try:
+        from Foundation import NSDate, NSRunLoop
+    except ImportError:
+        return None
+    return lambda: NSRunLoop.currentRunLoop().runUntilDate_(
+        NSDate.dateWithTimeIntervalSinceNow_(1.0))
+
+spin = main_run_loop()
+if spin is None:
+    server.serve_forever()
+else:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    while True:
+        spin()
 '''
 
         # Write script to a temporary file

@@ -809,6 +809,25 @@ class TestStatus:
         assert ('  Frames: none yet. The camera opens for the first snapshot or viewer'
                 in output)
 
+    def test_a_camera_that_stopped_is_not_shown_at_its_old_rate(self):
+        # Frames came, then the camera went away and the stream let it go.
+        self.value['stream'].update(frame_age=42.5, fps=0.0, capturing=False)
+        _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert ('  Frames: none for 42.5 s. The camera stopped delivering; the next '
+                'snapshot or viewer looks for it again') in output
+
+    def test_a_mac_stream_without_camera_access_says_where_to_allow_it(self):
+        self.value['stream'].update(frame_age=None, fps=0.0, capturing=False, camera_access='denied')
+        _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+        assert ('  Camera access: denied. macOS has not let the stream use the camera: allow it '
+                'under System Settings > Privacy & Security > Camera') in output
+
+    def test_granted_or_linux_access_is_not_mentioned(self):
+        for access in ('granted', None):
+            self.value['stream']['camera_access'] = access
+            _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
+            assert 'Camera access' not in output
+
     def test_an_open_camera_that_delivers_nothing_is_told_apart(self):
         self.value['stream'].update(frame_age=None, fps=0.0, capturing=True)
         _result, output = _invoke(['cam1', 'status', '--box', 'bench'])
