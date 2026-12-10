@@ -469,6 +469,58 @@ class RelayTests(unittest.TestCase):
                 resp = session.post(self.url + "/invoke", json={"function": "f", "n": n}, timeout=10)
                 self.assertEqual(resp.json()["echo"]["n"], n)
 
+    def test_a_bad_content_length_is_refused_and_ends_the_connection(self):
+        # On a keep-alive connection the bytes after a request whose length
+        # cannot be trusted have no known framing. Read as a further request
+        # they would let a body smuggle a call the caller never framed as one.
+        smuggled = ("POST /invoke HTTP/1.1\r\nHost: x\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+        for length in ("abc", "-1", f"-{len(smuggled)}"):
+            with self.subTest(length=length):
+                before = len(self.agent_app.seen_headers)
+                with socket.create_connection(("127.0.0.1", self.relay.port), timeout=5) as c:
+                    c.sendall(f"POST /invoke HTTP/1.1\r\nHost: x\r\n"
+                              f"Content-Length: {length}\r\n\r\n{smuggled}".encode())
+                    reply = b""
+                    while True:
+                        data = c.recv(4096)
+                        if not data:
+                            break
+                        reply += data
+                self.assertTrue(reply.startswith(b"HTTP/1.1 400"), reply[:80])
+                self.assertEqual(reply.count(b"HTTP/1.1 "), 1, reply)
+                self.assertEqual(len(self.agent_app.seen_headers), before)
+
+    def test_a_transfer_encoding_request_is_refused_and_ends_the_connection(self):
+        # The relay frames bodies by Content-Length only. A chunked body it
+        # did not decode would stay on the stream, and a request embedded in
+        # it would be read and forwarded as a further keep-alive call.
+        smuggled = ("POST /invoke HTTP/1.1\r\nHost: x\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+        size_line = f"{len(smuggled):x}\r\n"
+        chunked = f"{size_line}{smuggled}\r\n0\r\n\r\n"
+        cases = {
+            "chunked only": "Transfer-Encoding: chunked\r\n",
+            "chunked with a short Content-Length": (
+                f"Transfer-Encoding: chunked\r\nContent-Length: {len(size_line)}\r\n"),
+        }
+        for name, framing in cases.items():
+            with self.subTest(framing=name):
+                before = len(self.agent_app.seen_headers)
+                with socket.create_connection(("127.0.0.1", self.relay.port), timeout=5) as c:
+                    c.sendall((f"POST /invoke HTTP/1.1\r\nHost: x\r\n"
+                               f"Content-Type: application/json\r\n{framing}\r\n"
+                               f"{chunked}").encode())
+                    reply = b""
+                    while True:
+                        data = c.recv(4096)
+                        if not data:
+                            break
+                        reply += data
+                self.assertTrue(reply.startswith(b"HTTP/1.1 400"), reply[:80])
+                self.assertEqual(reply.count(b"HTTP/1.1 "), 1, reply)
+                self.assertEqual(len(self.agent_app.seen_headers), before)
+
 
 class WorkerHidapiTests(unittest.TestCase):
     """hidapi must first be called from the worker's main thread (macOS keeps

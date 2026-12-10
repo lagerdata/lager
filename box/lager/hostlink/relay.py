@@ -301,9 +301,23 @@ def make_handler(link: Link):
                        json.dumps(payload).encode("utf-8"))
 
         def _handle(self) -> None:
+            if self.headers.get("Transfer-Encoding") is not None:
+                # The relay frames a body by Content-Length only. A chunked
+                # body would be left on the stream and read as further
+                # keep-alive requests, so refuse it and drop the connection.
+                self.close_connection = True
+                self._send_json(400, protocol.error_body(
+                    protocol.ERR_BAD_REQUEST,
+                    "Transfer-Encoding is not supported; send a Content-Length"))
+                return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
+                if length < 0:
+                    raise ValueError(length)
             except ValueError:
+                # The rest of the stream has no known framing now, so it must
+                # not be read as a further keep-alive request.
+                self.close_connection = True
                 self._send_json(400, protocol.error_body(
                     protocol.ERR_BAD_REQUEST, "Invalid Content-Length header"))
                 return

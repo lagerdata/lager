@@ -168,6 +168,14 @@ _VALUE_LIMITS: Dict[Tuple[str, str], str] = {
     ("power-supply-2q", "ovp"): "max_voltage",
     ("power-supply-2q", "current"): "max_current",
     ("power-supply-2q", "ocp"): "max_current",
+    # Keysight E36000 driver setters, callable directly over /invoke.
+    ("power-supply", "set_voltage"): "max_voltage",
+    ("power-supply", "set_current"): "max_current",
+    # The trip setters POST /supply/command calls for its ovp and ocp actions.
+    ("power-supply", "set_overvoltage_protection_value"): "max_voltage",
+    ("power-supply", "set_overcurrent_protection_value"): "max_current",
+    ("power-supply-2q", "set_overvoltage_protection_value"): "max_voltage",
+    ("power-supply-2q", "set_overcurrent_protection_value"): "max_current",
     # Battery simulators. There is no `voltage` setter -- the cell profile is
     # described by open-circuit and full/empty terminal voltages instead, and
     # every one of them can present a damaging potential to the DUT.
@@ -177,9 +185,35 @@ _VALUE_LIMITS: Dict[Tuple[str, str], str] = {
     ("battery", "ovp"): "max_voltage",
     ("battery", "current_limit"): "max_current",
     ("battery", "ocp"): "max_current",
+    # Keithley driver setters, callable directly over /invoke. POST
+    # /battery/command calls these, not the dispatcher's names above.
+    ("battery", "set_ovp"): "max_voltage",
+    ("battery", "set_ocp"): "max_current",
+    ("battery", "set_voc"): "max_voltage",
+    ("battery", "set_volt_full"): "max_voltage",
+    ("battery", "set_volt_empty"): "max_voltage",
+    ("battery", "set_current_limit"): "max_current",
     # Electronic loads take their setpoint positionally: set_current(2.0).
     ("eload", "set_current"): "max_current",
     ("eload", "set_voltage"): "max_voltage",
+    # The driver's own setters, which set_current/set_voltage wrap.
+    ("eload", "current"): "max_current",
+    ("eload", "voltage"): "max_voltage",
+}
+
+# Setters whose setpoint parameter is named for the quantity rather than
+# ``value``: set_current(current=9.0) must be read the same as set_current(9.0).
+_SETPOINT_KWARGS: Dict[str, str] = {
+    "set_current": "current",
+    "set_voltage": "voltage",
+}
+
+# Setters that take a mode and its setpoint together, as (kind, value).
+# POST /net/command programs an electronic load with apply_setpoint("cc", 2.0).
+# Only the kinds named here have a ceiling. Resistance and power setpoints
+# (cr, cp) take no value check and are not rate limited.
+_KIND_SETPOINT_LIMITS: Dict[Tuple[str, str], Dict[str, str]] = {
+    ("eload", "apply_setpoint"): {"cc": "max_current", "cv": "max_voltage"},
 }
 
 # Deliberately absent: the `solar` role. Its driver surface is irradiance,
@@ -284,7 +318,8 @@ def is_guarded(role: Optional[str], function_name: str) -> bool:
     """True when this (role, function) is subject to any interlock."""
     if not role:
         return False
-    if (role, function_name) in _VALUE_LIMITS or function_name in _PROTECTION_OFF:
+    if ((role, function_name) in _VALUE_LIMITS or (role, function_name) in _KIND_SETPOINT_LIMITS
+            or function_name in _PROTECTION_OFF):
         return True
     return role in _GUARDED_ROLES and function_name in _RATE_LIMITED_FUNCTIONS
 
@@ -346,6 +381,20 @@ def extract_value(args: Any, kwargs: Any) -> Optional[float]:
         return None
 
 
+def _kind_and_value(args: Any, kwargs: Any) -> Tuple[Optional[str], Optional[float]]:
+    """Pull ``(kind, value)`` out of a call such as ``apply_setpoint("cc", 2.0)``.
+
+    The kind is lowercased, as the driver reads it. Either part may be passed
+    by keyword. The value is None when it is not a number.
+    """
+    positional = list(args) if isinstance(args, (list, tuple)) else []
+    named = kwargs if isinstance(kwargs, dict) else {}
+    kind = named.get("kind", positional[0] if positional else None)
+    value = named.get("value", positional[1] if len(positional) > 1 else None)
+    kind = kind.lower() if isinstance(kind, str) else None
+    return kind, _coerce_float(value)
+
+
 def check(
     net_name: Optional[str],
     function_name: str,
@@ -390,9 +439,23 @@ def check(
             raise ProtectionOffRefused(
                 net_name or "", ceiling_key, float(ceiling), function_name)
 
+    kind_limits = _KIND_SETPOINT_LIMITS.get((resolved_role or "", function_name))
+    if kind_limits is not None:
+        kind, requested = _kind_and_value(args, kwargs)
+        kind_limit_key = kind_limits.get(kind)
+        if kind_limit_key is None:
+            return
+        _enforce(net_name or "", function_name, limits, kind_limit_key, requested)
+        _check_rate(net_name or "", function_name)
+        return
+
     limit_key = _VALUE_LIMITS.get((resolved_role or "", function_name))
     if limit_key is not None:
-        _enforce(net_name or "", function_name, limits, limit_key, extract_value(args, kwargs))
+        requested = extract_value(args, kwargs)
+        setpoint_kwarg = _SETPOINT_KWARGS.get(function_name)
+        if requested is None and setpoint_kwarg and isinstance(kwargs, dict):
+            requested = _coerce_float(kwargs.get(setpoint_kwarg))
+        _enforce(net_name or "", function_name, limits, limit_key, requested)
 
     # The power setters take the protection trips inline -- voltage(value=3.7,
     # ovp=30.0) sets a 30 V trip while the setpoint itself looks harmless.
@@ -493,6 +556,7 @@ class UnidentifiedNet(Exception):
 _POSSIBLY_GUARDED_FUNCTIONS = frozenset(
     set(_RATE_LIMITED_FUNCTIONS)
     | {function for _, function in _VALUE_LIMITS}
+    | {function for _, function in _KIND_SETPOINT_LIMITS}
     | set(_PROTECTION_OFF)
 )
 

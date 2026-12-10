@@ -194,10 +194,14 @@ class USB202ADC(ADCBase):
 
         finally:
             # Always disconnect and release device
+            # Separate tries: a disconnect() that raises (unit unplugged
+            # mid-operation) must not skip release() and leak the handle.
             try:
-                if daq_device:
-                    _debug("Disconnecting from USB-202")
-                    daq_device.disconnect()
-                    daq_device.release()
+                _debug("Disconnecting from USB-202")
+                daq_device.disconnect()
             except Exception as e:
-                _debug(f"Error during cleanup: {e}")
+                _debug(f"Error during disconnect: {e}")
+            try:
+                daq_device.release()
+            except Exception as e:
+                _debug(f"Error during release: {e}")

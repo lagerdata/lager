@@ -291,6 +291,8 @@ class AardvarkI2C(I2CBase):
             List of received bytes
         """
         self._validate_address(address)
+        if num_bytes < 0:
+            raise I2CBackendError(f"num_bytes must not be negative: {num_bytes}")
         if num_bytes > MAX_BYTES_PER_TRANSACTION:
             raise I2CBackendError(
                 f"Read size {num_bytes} exceeds maximum of "
@@ -441,6 +443,8 @@ class AardvarkI2C(I2CBase):
                 f"Write size {num_tx} exceeds maximum of "
                 f"{MAX_BYTES_PER_TRANSACTION} bytes."
             )
+        if num_bytes < 0:
+            raise I2CBackendError(f"num_bytes must not be negative: {num_bytes}")
         if num_bytes > MAX_BYTES_PER_TRANSACTION:
             raise I2CBackendError(
                 f"Read size {num_bytes} exceeds maximum of "
