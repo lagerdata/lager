@@ -1,0 +1,1 @@
+- Starting a box with `start_box.sh` now removes the old box images an image change leaves behind, and the images of the old multi-container runtime, whoever started it. Boxes no longer fill their disks with one old image per update.

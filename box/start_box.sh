@@ -1605,6 +1605,39 @@ rm -f "$_RUN_ERR"
 echo "Lager Box container started"
 echo ""
 
+# --- BEGIN image cleanup (extracted verbatim by test/unit/box/test_image_cleanup.py) ---
+# Reclaim the disk an image change leaves behind. Building or pulling a new
+# `lager` image moves the tag off the one the box ran before; that image is
+# left untagged and used by no container, ~5 GB each. Some callers prune
+# afterwards and some never did, and boxes updated by the latter were found
+# carrying a dozen and more of them, until the disk filled. Doing it here, once the new container is up, covers every
+# caller. A failed `docker run` exits above, so its fallback image survives.
+#
+#  - `image prune -f` removes DANGLING images only. Never `-a`: that would also
+#    delete the layers backing the current `lager` image.
+#  - The build cache is deliberately left alone: it is what makes the next
+#    update take about a minute instead of 10-20. On Docker 29 / BuildKit 0.26,
+#    `builder prune --filter until=...` removed nothing and `--keep-storage`
+#    removed the newest build's cache first, so no prune here can keep "what
+#    the last build used". Clearing it is a separate, deliberate step
+#    (`docker builder prune -af`) for a disk that is actually full.
+#  - The `lagerdata/*` images belong to the multi-container runtime the single
+#    `lager` container replaced. They are still tagged, so no prune reaches
+#    them. `rmi` without -f refuses an image a container still uses.
+#
+# Best effort throughout: the box is up, and nothing here may change that.
+cleanup_replaced_images() {
+    local t=""
+    command -v timeout >/dev/null 2>&1 && t="timeout 300"
+    echo "Removing replaced images..."
+    $t docker image prune -f >/dev/null 2>&1 || true
+    $t docker rmi lagerdata/controller >/dev/null 2>&1 || true
+    $t docker rmi lagerdata/gatewaypy3 >/dev/null 2>&1 || true
+    $t docker rmi lagerdata/rtc >/dev/null 2>&1 || true
+}
+cleanup_replaced_images
+# --- END image cleanup ---
+
 # Install user-requested pip packages from box_config.json into the running
 # container. The renderer above already wrote /etc/lager/user_requirements.txt
 # from BoxConfig.pip_packages; here we apply it. Skipped when the file has no
