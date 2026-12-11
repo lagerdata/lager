@@ -1,5 +1,0 @@
-- The `lager i2c` reference gives exit code 2 for a `write` with no data or empty data. It also states that `transfer` refuses `--data` together with `--data-file`.
-- The `lager ble` reference describes the real `scan`, `connect` and `disconnect` output: the device count, the empty-scan messages, the JSON reply, and UUIDs cut to 8 characters followed by `...`.
-- The `lager battery` reference shows the real one-line `state` output and lists the `nicd` alias, slot numbers and built-in models that `model` accepts. It also gives the 0.001 to 6.1 A box range for `ocp`.
-- The CI guide shows `lager debug flash --bin FILE,ADDRESS`, and the Troubleshooting steps for `lager supply clear-ovp` and `clear-ocp` include `--box`.
-- The Python reference corrects the U3 DAC readback, `get_wifi_status()` states, the router `wait_for_wireless_ready()` and `reset_to_defaults()` scope, and the USB `recover()` scope.

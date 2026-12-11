@@ -12,6 +12,164 @@ A change adds its entry as a file under [changelog.d/](changelog.d/README.md), n
      changelog.d/ instead (see changelog.d/README.md); the release moves
      those files into a version section here. -->
 
+## [0.70.0] - 2026-12-10
+
+### Added
+
+- `lager webcam NET view` shows the zoom, pan and orientation of a running stream, and changes them in one step: `--zoom`, `--zoom-by`, `--center`, `--pan`, `--region`, `--rotate`, `--flip-h`, `--flip-v` and `--reset`. It names each value that it had to clamp. The Python API has the same as `view()` and `set_view()`.
+- `lager webcam NET status` shows if the stream runs, the capture mode, the frame rate, the age of the newest frame, and the part of the picture on screen.
+- `lager webcam NET snapshot` can save a part of the picture and leave the stream as it is: `--region`, or `--center` with `--zoom`. `--full-res` takes the frame at the camera's largest resolution, `--max-size` scales it down, `--grid` draws a coordinate grid, and `--fresh` waits for a frame that the camera took after the command started. In JSON mode the output describes the frame. `snapshot()` in the Python API takes the same options.
+
+- A Mac Box's webcam has a name, modes and `snapshot --full-res`, as on a Linux Box, and a mode the camera does not offer is refused.
+- A Mac Box's webcam controls can be set from the viewer page and with `set_control` and `lock_controls`: exposure, focus, gain, brightness, contrast, saturation, sharpness, backlight compensation and power line frequency. White balance cannot be set on a Mac.
+- A Mac Box's webcam stream asks macOS for camera access itself, and `lager webcam NET status` says when access is waiting or denied, and where to allow it.
+
+- `lager webcam NET record` saves a short video of a running stream as an MP4 file: `--duration` (0.5 to 60 seconds), `--fps`, `--max-size` and `--out`. The video shows what the stream shows and keeps the time of the scene. A recording stops when its file is 64 MB, and the command says so. The output gives the number of camera frames in the video, and in JSON mode it describes the video. The Python API has the same as `record()`.
+
+### Changed
+
+- The CLI reference now describes the JSON output of `audio`, `router` and `whoami`, and the `--json` net listings of `adc`, `gpi` and `thermocouple`. It also covers the `--json` flag of `logic` and `scope`, and the listing columns of `custom`.
+- The `diagnose` reference page now gives the `--type` rule, the USB fields, the exit codes and the 404 note. The `ssh` page covers `Ctrl-C`, a missing `ssh` client and a local Mac box.
+- The `login` reference page notes that you can give one credential and get a prompt for the other. The Chinese CLI reference pages match.
+
+- The Python HSM reference now has Method Reference sections for `echo`, `blink`, `get_object_info`, `get_public_key` and `delete_object`. It also gives the 1 to 16 domain range and the default key capabilities.
+- The `install-wheel` reference page states the 20 MB wheel size limit. It also says the box stops the uninstall and install steps after 300 seconds.
+- The `energy` reference page states that `read --duration` and `stats --duration` take a finite value greater than 0, and exit with code 2 otherwise.
+- The supply examples in the interacting-with-nets guide pass `--yes`. The guide says when a missing `--yes` exits with code 8. The Chinese pages match.
+
+- The `lager i2c` reference gives exit code 2 for a `write` with no data or empty data. It also states that `transfer` refuses `--data` together with `--data-file`.
+- The `lager ble` reference describes the real `scan`, `connect` and `disconnect` output: the device count, the empty-scan messages, the JSON reply, and UUIDs cut to 8 characters followed by `...`.
+- The `lager battery` reference shows the real one-line `state` output and lists the `nicd` alias, slot numbers and built-in models that `model` accepts. It also gives the 0.001 to 6.1 A box range for `ocp`.
+- The CI guide shows `lager debug flash --bin FILE,ADDRESS`, and the Troubleshooting steps for `lager supply clear-ovp` and `clear-ocp` include `--box`.
+- The Python reference corrects the U3 DAC readback, `get_wifi_status()` states, the router `wait_for_wireless_ready()` and `reset_to_defaults()` scope, and the USB `recover()` scope.
+
+- The Rust reference now covers lager-net 0.16. A new Audio page documents the audio net, and the Box Setup page documents the GPIO power-up level calls. The BLE sniffer page gives the 502 status for a failed capture. The examples pin `lager-net` 0.16, and the Chinese pages match.
+
+### Fixed
+
+- `lager solar <net> irradiance <value>` and `lager solar <net> resistance <value>` on an EA solar simulator report an error when the write fails. Before, the command printed the requested value (or the old read-back) as if the set had happened; it now fails with the error the write raised.
+- `lager.pause(interactive=True)` stops its inspection console and removes the partly written breakpoint state file when the breakpoint fails to start, for example on a label that is not JSON-serializable. Before, the console kept serving the script's variables for the rest of the run.
+- A box lock file whose holder is missing or empty reads as unlocked. Before, `lager boxes lock`, `lager boxes unlock` and the lock heartbeat failed or refused on every call until a forced unlock.
+- The box's USB instrument lock (`lager.util.device_lock`) keeps the lock when it cannot write its PID into the lock file, for example on a full `/tmp`. Before, the open waited out the whole timeout and failed with "locked by another process".
+- `POST /python` on the box answers a `timeout` field that is not a non-negative integer with 400 and starts no job. Before, a non-integer was answered 500, and a negative value started a job that exited 125 at once.
+- A `box_config.json` that is not valid UTF-8 is reported as invalid JSON by the box-config renderers, and the docker-args renderer writes its empty arrays as for any other unreadable config. A last-applied snapshot with the same damage reads as no snapshot instead of failing `restore-applied` and `applied-show` with a traceback.
+
+- `PUT /nets/<name>` and `POST /nets/power-up` on the box answer 400 to a JSON body that is not an object. Before, a list, string or number body was answered 500. An empty list, an empty string, `0` or `false` sent to `POST /nets/power-up` ran the plan; these bodies are answered 400 now.
+- `PUT /nets/<name>` answers 400 to a `name`, `role` or `instrument` that is not a string, and writes nothing. Before, a list `name` was saved, and every later saved-net lookup on the box failed.
+- `POST /uart/net/stream` on the box answers 400 to a body that is not a valid JSON object. It also answers 400 to an `overrides` value that is not an object. Before, each was answered 500.
+- `lager nets state` shows each LabJack net's own read error when the GPIO, ADC and DAC groups of one device fail for different reasons. Before, every unreadable net showed the error of the first group that failed. The box's `POST /labjack/batch_read` response adds an `X-Lager-Device-Errors` header that maps each net to its error.
+- The BluFi client used by `lager blufi` drops a whole message when one of its fragments fails its checksum. Before, the client parsed a truncated message, or put the bad message's bytes in front of the next one. The read sequence also wraps after 255, so long sessions no longer log a false sequence mismatch on every frame.
+
+- An I2C `read` or `transfer` with a negative byte count is refused with an error. This applies to the box's `POST /net/command` and to a box script that calls `I2CNet.read` or `write_read` on an Aardvark net. Before, an Aardvark ran an address-only transaction and returned no data as a success.
+- The macOS host relay answers 400 and closes the connection for a negative `Content-Length` or any `Transfer-Encoding` header. It also closes the connection after any other bad `Content-Length`. Before, bytes after such a request could be read and forwarded as a further request on the same connection.
+- The Keithley battery simulator setters used by `lager battery` (`soc`, `voc`, `batt-full`, `batt-empty`, `capacity`, `current-limit`, `esr`, `ovp` and `ocp`) refuse NaN, infinity and values that are not numbers, and write nothing to the instrument. A valid value is sent as the number it was parsed to. Before, a NaN value passed every range check and was sent to the instrument.
+- The MCC USB-202 ADC, DAC and GPIO drivers release the uldaq device handle after each read or write, also when disconnecting from the unit fails. Before, a failed disconnect, for example after an unplug, kept the handle open until the process ended.
+
+- **A `.lager` whose top level is not a JSON object no longer crashes the CLI.**
+  A file such as `["x"]`, or a `DEVENV` or `DEBUG` entry that is not an object,
+  made `lager defaults` and other commands fail with an internal AttributeError.
+  Such a file now reads as empty, and `lager devenv` and `lager exec` name the
+  problem instead.
+  `lager python` also skips an `includes` entry whose source is not a string.
+- **`lager debug` refuses a signed or underscored address or size.** `memrd`
+  and `--erase-start` read `-16` as address -16, and `--erase-size 0x1_0` was
+  read as 16. A sign or an underscore in these values is now a usage error.
+- **`lager exec` and `lager devenv terminal --attach` use `/bin/bash` when the
+  `.lager` DEVENV `shell` is empty.** Docker was handed an empty command and
+  failed with an error that did not name the setting.
+- **`lager i2c` and `lager spi --fill` refuse hex input that is not hex
+  digits.** A sign, an underscore or a doubled `0x` prefix was accepted, so
+  `lager i2c` sent `+5` as 0x05 and `--fill 0x1_0` sent 0x10. These now exit 2.
+- **`lager box-config audit` handles more `--since` and `--tail` input.** A very
+  long `--since` such as `1000000d` lists every entry instead of a traceback, a
+  malformed `--since` fails before the box is contacted, and a negative `--tail`
+  is a usage error. Entry timestamps without a UTC offset are read as UTC.
+- **`lager whoami --help` describes what it prints.** It claimed to show when
+  each session expires and which boxes each server gates; the text output shows
+  the server, the account and whether the session works. Gated boxes appear
+  with `lager --output json whoami`.
+
+- **A group-level `--box` now reaches the subcommand in `lager supply`,
+  `eload`, `battery`, `scope`, `logic` and `usb`.** A command such as
+  `lager supply --box B supply1 enable --yes` used `--box` only to list nets,
+  so the subcommand acted on the default box. A subcommand's own `--box` still
+  wins.
+- **`lager spi read` and `lager spi transfer` refuse a negative NUM_WORDS.** A
+  negative count is now a usage error (exit 2), as it is for the `lager i2c`
+  byte counts.
+- **The box refuses a negative SPI word count.** A `transfer` dropped words
+  from the end of the data, and a `read` ran an empty transaction, and both
+  reported success. The box HTTP route and the `SPINet` Python API now return
+  an error instead.
+- **`lager debug gdbserver --rtt-channel` refuses a negative channel.** A
+  negative channel could stream another probe's RTT output. It is now a usage
+  error.
+- **`lager box-config pip add` accepts a version spec with several clauses.**
+  A spec such as `requests<3,>=2` was looked up on PyPI as `requests<3,`, so
+  it was reported as not found and refused. The lookup now uses the bare
+  package name.
+
+- **`lager python` no longer hangs when a script sends a large object with
+  `lager.output()`.** The box sends an object larger than about 1 KB in
+  several stream frames, and the CLI looped on the partial object at full CPU.
+  It now waits for the rest of the object.
+- **`lager uart --sessions` reports an error when it cannot read the box's
+  reply.** An error status or a reply that is not a session list printed
+  "No UART sessions are active" and exited 0. It now exits 1, and JSON mode
+  writes the error envelope instead of an empty session list.
+- **`lager python --continue`, `lager python --console` and `lager router
+  add-net` report a box reply that is not a JSON object as an error.** An
+  HTML page or a JSON array in the reply ended these commands with a Python
+  traceback.
+- **`lager adc`, `thermocouple`, `dac`, `watt` and the `lager eload` mode
+  commands report a missing reading as an error.** The box sends a NaN or
+  infinite reading as null, and these commands ended with a Python traceback.
+  They now exit 1 with an error that names the quantity and the net.
+- **A net name with `#` or `?` no longer changes or deletes a different
+  net.** `lager router add-net`, `lager nets delete`, `lager nets
+  set-power-up` and the Net Manager sent the name in the URL unquoted. The box
+  read only the part before the `#` or `?`, so it could delete the net with
+  that shorter name.
+- **`lager python --label` refuses a label key that ends in a newline.** The
+  box dropped such a label from the run record without a message. The CLI now
+  refuses it as a usage error.
+
+- A webcam snapshot taken right after a zoom, pan, turn or mode change shows the change. Before, it could be a frame from before the change.
+- When a webcam stream is turned or flipped while zoomed in, the same part of the picture stays in view.
+- `lager webcam NET <unknown command>` names the unknown command. Before, the error named the net.
+- A webcam stream's `/api/zoom/set` and `/api/pan/set` ignore `nan`. Before, the zoom went to the maximum and the pan to the edge.
+- A webcam stream whose capture stopped, because the camera did not open again after a mode change, starts to capture again on the next request for a frame. Before, it had no frames until the stream was stopped and started.
+- When a box is too old to have a `lager webcam` command, the command exits `9` and names the update to run. Before, it exited `2` with `Unknown action`.
+
+- A webcam stream finds its camera again after the camera is unplugged or reset on its USB port, even under another `/dev/videoN`. Before, the stream had no frames until it was stopped and the camera replugged.
+- While a webcam stream's camera is away, `lager webcam NET snapshot` is refused instead of returning the last frame, and `lager webcam NET status` reports 0 fps and says the camera stopped delivering.
+- On a Mac Box, a webcam stream follows its camera by its AVFoundation ID, so it never opens the Mac's own camera in place of an unplugged one.
+- `lager webcam NET start` returns once the stream answers, so a snapshot sent right after it works. Before, a snapshot on a Mac Box could fail with "connection refused".
+
+### Security
+
+- The macOS host agent holds at most 1024 objects (nets, drivers, sessions and iterators) for one script, and refuses to open more with a `RuntimeError`. Before, a script could grow the agent's memory without bound. A refused net or driver is never built, so it claims no instrument.
+
+- A net's `max_voltage` and `max_current` ceilings now cover the box routes the CLI uses for these settings. They cover `POST /supply/command` `ovp` and `ocp`, the `lager battery` `voc`, `batt-full`, `batt-empty` and `current-limit` setters, and `lager eload` `cc` and `cv`. Before, these settings were sent to the instrument even above the net's ceiling.
+- The ceilings also cover driver methods called directly over the box's `/invoke`: an e-load's `current()` and `voltage()`, a Keysight supply's `set_voltage()` and `set_current()`, and a Keithley battery's `set_ovp()` and `set_ocp()`. A setpoint given by keyword, such as `set_current(current=9.0)`, is checked like a positional one. Nets with no ceiling are not affected.
+- The box's MCC USB-202 GPIO driver reads the keys of its state cache file, `/tmp/usb202_gpio_cache.json`, as literal values and skips any other key. Before, each key was passed to `eval`, so a local user who could write that file could run code in the box process.
+
+- **`lager install --ip <mac> --firewall-allow <CIDR>` puts a pf firewall in
+  front of the Box's ports.** Ports 9000, 8301, 8100, 8765 and 8085 then
+  accept connections only from that Mac, Docker Desktop's VM network and the
+  listed networks. A launchd job loads the rules again at every boot, and
+  `lager uninstall` removes both. Without the option, nothing changes: the
+  ports stay open to that Mac's network, with a warning.
+- **`lager update` keeps the firewall state of a Box on a remote Mac.** It
+  loads the existing pf anchor again and adds none.
+  `lager update --firewall-allow <CIDR>` writes the anchor with the given
+  networks. On a Linux Box, `--firewall-allow` is a usage error.
+- **On a Mac, a Box at a loopback address is this Mac's Box only when a Box
+  is installed on this Mac.** Any Box saved at `127.0.0.1`, `localhost` or
+  `::1` counted, including one reached through a port forward. With no local
+  install, `lager install`, `lager update`, `lager uninstall`, `lager ssh` and
+  other commands that use SSH now stop with an error for such a Box.
+
 ## [0.69.0] - 2026-12-07
 
 ### Added

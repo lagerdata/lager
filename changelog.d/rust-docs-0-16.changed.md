@@ -1,1 +1,0 @@
-- The Rust reference now covers lager-net 0.16. A new Audio page documents the audio net, and the Box Setup page documents the GPIO power-up level calls. The BLE sniffer page gives the 502 status for a failed capture. The examples pin `lager-net` 0.16, and the Chinese pages match.
