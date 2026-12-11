@@ -35,6 +35,7 @@ from ...core.net_helpers import (
     validate_net_exists,
     display_nets,
     echo_box_request_failure,
+    json_object,
     validate_positive_parameters,
     validate_protection_limits,
     parse_value_with_negatives,
@@ -128,10 +129,10 @@ def _run_backend(ctx, box, action: str, *, as_json: bool = False, **params):
         click.secho(f"Error: supply request to box failed: {e}", fg='red', err=True)
         raise SystemExit(1)
 
-    try:
-        result = response.json()
-    except ValueError:
-        problem = f"box returned a non-JSON response (HTTP {response.status_code})."
+    result = json_object(response)
+    if result is None:
+        problem = (f"box returned a reply that is not a JSON object "
+                   f"(HTTP {response.status_code}).")
         if as_json:
             raise LagerError(problem)
         click.secho(f"Error: {problem}", fg='red', err=True)

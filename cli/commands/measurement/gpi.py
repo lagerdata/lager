@@ -23,6 +23,7 @@ from ...core.net_helpers import (
     list_nets_by_role,
     display_nets_table,
     post_net_command,
+    reading_float,
     validate_net_exists,
 )
 
@@ -95,7 +96,7 @@ def gpi(ctx, box, wait_for, timeout, scan_rate, scans_per_read, poll_interval,
         result = post_net_command(
             ctx, box_ip, netname, "wait_for_level", role="gpio",
             quiet=True, http_timeout=http_timeout, **wait_params)
-        elapsed = float(result.get("value"))
+        elapsed = reading_float(result.get("value"), netname, "elapsed time")
         if as_json:
             click.echo(json.dumps({
                 "netname": netname, "level": wait_for, "elapsed_s": elapsed,

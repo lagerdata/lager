@@ -32,6 +32,7 @@ from ...core.net_helpers import (
     validate_net_exists,
     display_nets,
     echo_box_request_failure,
+    json_object,
     NET_HTTP_PORT,
     NET_ROLES,
 )
@@ -82,10 +83,10 @@ def _run_backend(ctx, box, action: str, *, as_json: bool = False, **params):
         click.secho(f"Error: battery request to box failed: {e}", fg='red', err=True)
         raise SystemExit(1)
 
-    try:
-        result = response.json()
-    except ValueError:
-        problem = f"box returned a non-JSON response (HTTP {response.status_code})."
+    result = json_object(response)
+    if result is None:
+        problem = (f"box returned a reply that is not a JSON object "
+                   f"(HTTP {response.status_code}).")
         if as_json:
             raise LagerError(problem)
         click.secho(f"Error: {problem}", fg='red', err=True)
@@ -138,11 +139,9 @@ def _battery_command_request(ctx, box, action: str, timeout: int = 30, **params)
             raise connection_error(exc, host=box_ip)
         raise
     if response.status_code != 200:
-        body = ""
-        try:
-            body = response.json().get('error', '')
-        except Exception:
-            pass
+        body = (json_object(response) or {}).get('error') or ''
+        if not isinstance(body, str):
+            body = str(body)
         if response.status_code == 400 and 'Unknown action' in body:
             raise LagerError(
                 f"The box does not support the battery '{action}' action yet.",
@@ -153,7 +152,12 @@ def _battery_command_request(ctx, box, action: str, timeout: int = 30, **params)
             f"Box battery endpoint returned HTTP {response.status_code}.",
             cause=body or None,
         )
-    result = response.json()
+    result = json_object(response)
+    if result is None:
+        raise LagerError(
+            f"The box at {box_ip} sent a battery reply that is not a JSON object.",
+            cause=(response.text or '')[:200] or None,
+        )
     if not result.get('success'):
         raise LagerError(result.get('error', 'Unknown error'))
     return result

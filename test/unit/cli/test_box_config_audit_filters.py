@@ -112,3 +112,81 @@ class NaiveEntryTimestamp(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIsNone(result.exception)
         self.assertEqual(json.loads(result.output)["entries"], naive)
+
+
+class OddAuditReplies(unittest.TestCase):
+    """A reply that is not an object, or entries that are not objects,
+    raised AttributeError out of `.get` and printed a traceback."""
+
+    def _run(self, reply, argv=()):
+        backend = _Backend(reply)
+        with patch.object(box_config_cli, "_resolve_box", return_value=BOX_IP), \
+             patch.object(box_config_cli, "_run_box_config_py", side_effect=backend):
+            return CliRunner().invoke(box_config_cli.box_config, ["audit", *argv])
+
+    def test_a_non_object_reply_lists_no_entries(self):
+        result = self._run(["not", "an", "object"])
+        self.assertIsNone(result.exception, result.output)
+        self.assertIn("No audit entries.", result.output)
+
+    def test_a_non_list_entries_value_lists_no_entries(self):
+        result = self._run({"entries": "oops"})
+        self.assertIsNone(result.exception, result.output)
+        self.assertIn("No audit entries.", result.output)
+
+    def test_non_object_entries_are_skipped(self):
+        reply = {"entries": ["junk", 3, ENTRIES[1]]}
+        for argv in ((), ("--verb", "set-applied-hash"), ("--since", "1000000d")):
+            result = self._run(reply, argv)
+            self.assertIsNone(result.exception, (argv, result.output))
+            self.assertIn("set-applied-hash", result.output)
+            self.assertNotIn("junk", result.output)
+
+
+
+class _VerbBackend:
+    """Answers each shim verb with its own reply."""
+
+    def __init__(self, replies):
+        self.replies = replies
+
+    def __call__(self, ctx, box, verb, *args, **kwargs):
+        return json.dumps(self.replies.get(verb, {}))
+
+
+def _invoke_verbs(replies, argv):
+    with patch.object(box_config_cli, "_resolve_box", return_value=BOX_IP), \
+         patch.object(box_config_cli, "_resolve_boxes", return_value=[BOX_IP]), \
+         patch.object(box_config_cli, "_run_box_config_py",
+                      side_effect=_VerbBackend(replies)):
+        return CliRunner().invoke(box_config_cli.box_config, argv)
+
+
+class ConfigFileNotAnObject(unittest.TestCase):
+    """`show` sends box_config.json as it is on disk. A hand-edited file that
+    holds valid JSON but not an object used to end every command that reads
+    the config with an AttributeError traceback. It is now an error naming
+    the file, never read as empty (a writing command would replace it)."""
+
+    COMMANDS = (["show"], ["show", "--json"], ["mount", "list"],
+                ["sysctl", "list"], ["diff"], ["status"])
+
+    def test_each_command_names_the_file(self):
+        for bad in (["not", "an", "object"], "text", 5):
+            for argv in self.COMMANDS:
+                result = _invoke_verbs({verbs.SHOW: bad}, argv)
+                self.assertEqual(result.exit_code, 1, (bad, argv, result.output))
+                self.assertIn(f"box_config.json on {BOX_IP} is not a JSON object",
+                              result.output, (bad, argv))
+                self.assertNotIsInstance(result.exception, AttributeError, (bad, argv))
+
+    def test_no_config_file_is_unchanged(self):
+        result = _invoke_verbs({verbs.SHOW: None}, ["show"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("No box_config.json", result.output)
+
+    def test_diff_reads_a_non_object_snapshot_as_none(self):
+        for bad in (["x"], "text", 5):
+            result = _invoke_verbs({verbs.SHOW: {}, verbs.APPLIED_SHOW: bad}, ["diff"])
+            self.assertIsNone(result.exception, (bad, result.output))
+            self.assertIn("No pending changes since last apply.", result.output)
