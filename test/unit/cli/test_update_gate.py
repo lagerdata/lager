@@ -24,6 +24,7 @@ from cli.commands.utility.update import (
     _build_hash_mismatch,
     _build_hash_shell_cmd,
     _deployed_version_stale,
+    _format_duration,
     _docker_build_line_summary,
     _parse_probe_output,
     _deps_preview,
@@ -278,6 +279,11 @@ class TestRebuildGateVerdict:
     @pytest.mark.parametrize('facts', [{}, {'LAGER_RUNNING': ''}])
     def test_unknown_liveness_fails_open(self, facts):
         assert _rebuild_gate_verdict(facts, **IN_SYNC) == 'skip'
+
+    def test_turning_usb202_on_or_off_rebuilds_an_in_sync_box(self):
+        # The library is in the image or not, so the choice needs a build.
+        assert _rebuild_gate_verdict(
+            {'LAGER_RUNNING': '1'}, **IN_SYNC, usb202_change=True) == 'rebuild'
 
     @pytest.mark.parametrize('override', [
         dict(git_sync_confirmed=False),
@@ -777,25 +783,31 @@ class TestBoxImageRef:
 
 
 class TestBoxImagePullEnabled:
-    def test_off_by_default(self):
-        assert _box_image_pull_enabled(False, env={}) is False
+    # On by default: a pulled update skips the long on-box build and leaves no
+    # build cache behind. The env var reads as `lager install` reads it.
+    def test_on_by_default(self):
+        assert _box_image_pull_enabled(False, env={}) is True
+
+    def test_an_empty_value_is_the_default(self):
+        for val in ('', '  '):
+            assert _box_image_pull_enabled(False, env={'LAGER_BOX_IMAGE_PULL': val}) is True
 
     def test_flag_enables(self):
         assert _box_image_pull_enabled(True, env={}) is True
+        assert _box_image_pull_enabled(True, env={'LAGER_BOX_IMAGE_PULL': '0'}) is True
 
     def test_env_enables(self):
         for val in ('1', 'true', 'TRUE', 'yes'):
             assert _box_image_pull_enabled(False, env={'LAGER_BOX_IMAGE_PULL': val})
 
-    def test_env_junk_does_not_enable(self):
-        for val in ('0', 'no', '', 'maybe'):
+    def test_any_other_value_turns_it_off(self):
+        for val in ('0', 'no', 'maybe'):
             assert not _box_image_pull_enabled(False, env={'LAGER_BOX_IMAGE_PULL': val})
 
     def test_the_words_install_reads_as_off_are_off_here_too(self):
-        # `lager install` starts from on and turns its pull off for exactly
-        # the values that fail to turn this one on. `false` is the spelling
-        # that used to mean opposite things in the two commands: it left the
-        # install pull ON while turning the update pull OFF.
+        # `lager install` turns its pull off for exactly the values that fail
+        # to turn this one on. `false` is the spelling that used to mean
+        # opposite things in the two commands.
         for val in ('false', 'FALSE', 'off', 'No'):
             assert not _box_image_pull_enabled(False, env={'LAGER_BOX_IMAGE_PULL': val})
 
@@ -1175,3 +1187,46 @@ class TestHostCaStep:
         assert 'benchtest@192.0.2.4' in warning
         assert warning.endswith(
             'sudo apt-get update && sudo apt-get install -y --only-upgrade ca-certificates')
+
+
+class TestUsb202Option:
+    """USB-202 support is opt-in per box (see box.Dockerfile)."""
+
+    def test_probe_reports_the_marker(self):
+        script = _probe_shell_script()
+        assert '[ -f /etc/lager/with_usb202 ]' in script
+        assert 'LAGER_PROBE_WITH_USB202=1' in script and 'LAGER_PROBE_WITH_USB202=0' in script
+
+    def test_build_passes_the_choice_and_start_records_it(self):
+        import sys
+        src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
+        assert "f'--build-arg LAGER_USB202={\"1\" if usb202_on else \"0\"} '" in src
+        assert "' --with-usb202' if with_usb202 else ' --without-usb202'" in src
+        # A box with it on never takes the pre-built image, which lacks it.
+        assert 'if image_ref and usb202_on:' in src
+
+    def test_a_pulled_update_clears_the_build_cache_and_a_build_keeps_it(self):
+        import sys
+        src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
+        i = src.index("log('Clearing build cache (box runs a pre-built image)...'")
+        assert src.rindex('if pulled:', 0, i) > src.rindex("log('Cleaning up old images...'", 0, i)
+        assert "'docker builder prune -af >/dev/null 2>&1; true'" in src
+
+    @pytest.mark.parametrize('args, message', [
+        (['--with-usb202', '--without-usb202'], 'mutually exclusive'),
+        (['--pull', '--with-usb202'], 'leaves the USB-202 library out'),
+    ])
+    def test_conflicting_flags_are_refused(self, args, message):
+        from click.testing import CliRunner
+        from cli.commands.utility.update import update
+        result = CliRunner().invoke(update, ['--box', 'X', *args])
+        assert result.exit_code == 2
+        assert message in result.output
+
+
+class TestFormatDuration:
+    @pytest.mark.parametrize('seconds, text', [
+        (0, '0s'), (59.9, '59s'), (60, '1m 00s'), (192, '3m 12s'), (3725, '1h 02m 05s'),
+    ])
+    def test_formats(self, seconds, text):
+        assert _format_duration(seconds) == text

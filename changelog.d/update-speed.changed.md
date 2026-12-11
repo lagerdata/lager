@@ -1,0 +1,3 @@
+- `lager update` pulls the pre-built box image for a release tag by default, as `lager install` does, so an update no longer builds the image on the box, and it clears the build cache that earlier builds left on the box. `--no-pull`, or `LAGER_BOX_IMAGE_PULL=0`, builds on the box instead.
+- The box image leaves out the MCC USB-202 library, whose build was the slowest step of an on-box build. `lager update --with-usb202` builds it in for a box that uses a USB-202, and later updates keep it; `--without-usb202` takes it out again.
+- `lager update` ends by saying how long the update took.

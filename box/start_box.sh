@@ -29,10 +29,16 @@
 # mode becomes --no-publish (marker written). Without that, a reinstall on a
 # box whose marker had been deleted republished the ports, collided with the
 # proxy, and left the box with no lager container.
+#
+# --with-usb202 / --without-usb202 turn the MCC USB-202 library on or off for
+# this box. It is left out of the image by default (see box.Dockerfile); the
+# choice persists in /etc/lager/with_usb202 so every later build keeps it, and
+# a box that has it on always builds, because the pre-built image lacks it.
 
 set -e
 
 NO_PUBLISH="${LAGER_NO_PUBLISH:-}"
+WITH_USB202_ARG=""
 EXPLICIT_PUBLISH=""
 PREFLIGHT=""
 for arg in "$@"; do
@@ -40,6 +46,8 @@ for arg in "$@"; do
         --no-publish) NO_PUBLISH=1 ;;
         --publish) EXPLICIT_PUBLISH=1 ;;
         --preflight) PREFLIGHT=1 ;;
+        --with-usb202) WITH_USB202_ARG=1 ;;
+        --without-usb202) WITH_USB202_ARG=0 ;;
     esac
 done
 
@@ -92,6 +100,24 @@ if [ -n "$NO_PUBLISH" ]; then
     touch "$NO_PUBLISH_MARKER" 2>/dev/null || \
         echo "[WARNING] Could not write $NO_PUBLISH_MARKER — no-publish mode will not survive a plain restart"
 fi
+
+# --- BEGIN usb202 option (extracted verbatim by test/unit/box/test_usb202_option.py) ---
+# The marker records the box's choice; an explicit flag changes it. Written
+# best effort like the no_publish marker: if it cannot be written the flag
+# still applies to this run.
+USB202_MARKER="${LAGER_USB202_MARKER:-/etc/lager/with_usb202}"
+if [ "$WITH_USB202_ARG" = "1" ]; then
+    touch "$USB202_MARKER" 2>/dev/null || \
+        echo "[WARNING] Could not write $USB202_MARKER: USB-202 support will not survive the next update"
+elif [ "$WITH_USB202_ARG" = "0" ]; then
+    rm -f "$USB202_MARKER" 2>/dev/null || true
+fi
+if [ "$WITH_USB202_ARG" = "1" ] || { [ -z "$WITH_USB202_ARG" ] && [ -f "$USB202_MARKER" ]; }; then
+    WITH_USB202=1
+else
+    WITH_USB202=0
+fi
+# --- END usb202 option ---
 
 # Ensure standard paths are available (needed when run via SSH or cron)
 export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
@@ -398,6 +424,12 @@ use_prebuilt_box_image() {
 # condition, which suppresses `set -e` for its whole body. That is exactly what
 # lets a failed pull fall through instead of killing the deploy, and it is also
 # why every step inside it checks its own status explicitly.
+# The published image is built without the USB-202 library, so a box that
+# has it on never pulls.
+if [ -n "${LAGER_BOX_IMAGE:-}" ] && [ "$WITH_USB202" = "1" ]; then
+    echo "  USB-202 support is on for this box; building instead of pulling the pre-built image."
+    LAGER_BOX_IMAGE=""
+fi
 if [ -n "${LAGER_SKIP_BUILD:-}" ]; then
     echo "[1/1] Skipping build (LAGER_SKIP_BUILD set; image already built by caller)"
     IMAGE_SOURCE_DESC="supplied by the caller"
@@ -416,7 +448,7 @@ else
     # the cargo/pip layers), which require BuildKit. Docker >= 23 enables it by
     # default; force it on so this path also works on 18.09–22 boxes and never
     # falls back to the legacy builder (which errors on `--mount`).
-    DOCKER_BUILDKIT=1 docker build -f docker/box.Dockerfile -t lager .
+    DOCKER_BUILDKIT=1 docker build --build-arg "LAGER_USB202=$WITH_USB202" -f docker/box.Dockerfile -t lager .
     echo "Lager Box container built successfully!"
     IMAGE_SOURCE_DESC="built on this box"
     # Clear any registry provenance left by an earlier pull. Without this the
