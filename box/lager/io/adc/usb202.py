@@ -133,7 +133,7 @@ class USB202ADC(ADCBase):
             RuntimeError: If uldaq library not available or device not found
         """
         if get_daq_device_inventory is None:
-            raise RuntimeError(f"uldaq library not available: {_ULDAQ_ERR}")
+            raise RuntimeError(f"USB-202 support is not in this box's image ({_ULDAQ_ERR}). Turn it on with: lager update --with-usb202")
 
         devices = get_daq_device_inventory(InterfaceType.USB)
 
@@ -168,7 +168,7 @@ class USB202ADC(ADCBase):
             Exception: For USB-202 communication errors
         """
         if DaqDevice is None:
-            raise RuntimeError(f"uldaq library not available: {_ULDAQ_ERR}")
+            raise RuntimeError(f"USB-202 support is not in this box's image ({_ULDAQ_ERR}). Turn it on with: lager update --with-usb202")
 
         device_descriptor = self._get_device()
         daq_device = DaqDevice(device_descriptor)

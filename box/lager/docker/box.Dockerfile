@@ -78,6 +78,17 @@ RUN arch="$(dpkg --print-architecture)" \
 # MCC uldaq C library -- required by uldaq Python bindings for USB-202 DAQ devices
 # See: https://github.com/mccdaq/uldaq
 #
+# OPT-IN. Built only with `--build-arg LAGER_USB202=1`, which `lager update
+# --with-usb202` passes and which start_box.sh passes on a box that carries
+# /etc/lager/with_usb202. It was the single slowest step of a cold build (~35%,
+# nearly five minutes on a typical box) for one instrument few boxes have, so
+# the default image -- and the pre-built image boxes pull -- leaves it out. A
+# box without it still imports lager's USB-202 drivers: they guard the uldaq
+# import and say the library is missing only when a USB-202 net is used.
+#
+# The ARG is declared here, not at the top, so flipping it rebuilds only this
+# layer and the ones after it.
+#
 # Pinned to a release tag, not the default branch: an unpinned --depth 1 clone
 # means two boxes built a week apart can get different library code with no
 # change in this repo. v1.2.1 is upstream's latest release (Mar 2022) and is
@@ -101,13 +112,15 @@ RUN arch="$(dpkg --print-architecture)" \
 #
 # MIT, so the notice has to travel with the library, and the source tree does
 # not stay in the image. `install` fails the build if a new tag drops LICENSE.
-RUN apt-get update && apt-get install -y autoconf automake libtool libusb-1.0-0-dev flex bison \
+ARG LAGER_USB202=0
+RUN if [ "$LAGER_USB202" != "1" ]; then echo "Skipping the USB-202 (uldaq) library: LAGER_USB202 is not 1"; exit 0; fi \
+	&& apt-get update && apt-get install -y autoconf automake libtool libusb-1.0-0-dev flex bison \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& git clone --depth 1 --branch v1.2.1 https://github.com/mccdaq/uldaq.git /tmp/uldaq \
 	&& cd /tmp/uldaq \
 	&& autoreconf -i \
 	&& ./configure \
-	&& make \
+	&& make -j"$(nproc)" \
 	&& make install \
 	&& ldconfig \
 	&& install -D -m 0644 /tmp/uldaq/LICENSE /usr/share/licenses/lager/vendor/uldaq.txt \
@@ -132,7 +145,7 @@ RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
 # Separate from LJM above and not a substitute for it: LJM drives the T-series
 # and does not talk to the U3 at all, while the Exodriver drives the U3 and does
 # not talk to the T7. A box with both LabJack families needs both libraries.
-# libusb-1.0-0-dev is already installed by the uldaq block above.
+# libusb-1.0-0-dev is already installed by the base apt layer at the top.
 #
 # Builds liblabjackusb directly rather than running the repo's install.sh:
 # that script also installs 90-labjack.rules and prods udev, which is both

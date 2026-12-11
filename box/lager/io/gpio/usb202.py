@@ -96,7 +96,7 @@ class USB202GPIO(GPIOBase):
             RuntimeError: If uldaq library not available or device not found
         """
         if get_daq_device_inventory is None:
-            raise RuntimeError(f"uldaq library not available: {_ULDAQ_ERR}")
+            raise RuntimeError(f"USB-202 support is not in this box's image ({_ULDAQ_ERR}). Turn it on with: lager update --with-usb202")
 
         devices = get_daq_device_inventory(InterfaceType.USB)
 
@@ -248,7 +248,7 @@ class USB202GPIO(GPIOBase):
             return cached['value']
 
         if DaqDevice is None:
-            raise RuntimeError(f"uldaq library not available: {_ULDAQ_ERR}")
+            raise RuntimeError(f"USB-202 support is not in this box's image ({_ULDAQ_ERR}). Turn it on with: lager update --with-usb202")
 
         device_descriptor = self._get_device()
         daq_device = DaqDevice(device_descriptor)
@@ -307,7 +307,7 @@ class USB202GPIO(GPIOBase):
             Exception: For USB-202 communication errors
         """
         if DaqDevice is None:
-            raise RuntimeError(f"uldaq library not available: {_ULDAQ_ERR}")
+            raise RuntimeError(f"USB-202 support is not in this box's image ({_ULDAQ_ERR}). Turn it on with: lager update --with-usb202")
 
         # Parse level
         if isinstance(level, str):

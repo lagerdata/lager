@@ -374,19 +374,21 @@ _BoxImageResult = collections.namedtuple(
 def _box_image_pull_enabled(flag, env=None):
     """Whether a GHCR pull may be attempted at all.
 
-    OFF by default, deliberately. This path changes how the most load-bearing
-    command in the fleet obtains the code it runs, and it soaks on Lager's own
-    boxes before any customer box sees it. ``--pull`` opts a single run in;
-    ``LAGER_BOX_IMAGE_PULL=1`` opts a whole shell in for bulk testing.
-
-    When the soak is done, flip the default here and delete this function.
-    ``--no-pull`` is the switch that outlives it -- it is what routes the
-    fleet around a bad published image without shipping a CLI release.
+    ON by default. A pulled update skips the 10-20 minute on-box build, and
+    leaves no build cache behind to fill the disk. ``LAGER_BOX_IMAGE_PULL``
+    reads exactly as `lager install` reads it: unset leaves the default on,
+    1/true/yes (any case) turn it on, and any other value turns it off.
+    ``--pull`` forces it on for one run; ``--no-pull`` (handled by the
+    caller) is the switch that routes the fleet around a bad published image
+    without shipping a CLI release.
     """
     if flag:
         return True
     env = os.environ if env is None else env
-    return env.get('LAGER_BOX_IMAGE_PULL', '').strip().lower() in ('1', 'true', 'yes')
+    value = env.get('LAGER_BOX_IMAGE_PULL')
+    if value is None or not value.strip():
+        return True
+    return value.strip().lower() in ('1', 'true', 'yes')
 
 
 def _box_image_ref_for_version(target_version):
@@ -1483,6 +1485,7 @@ fi
 __HOST_CLI_PROBE__
 __HOST_PACKAGES_PROBE__
 echo "LAGER_PROBE_ETC_VERSION=$(cat /etc/lager/version 2>/dev/null)"
+if [ -f /etc/lager/with_usb202 ]; then echo "LAGER_PROBE_WITH_USB202=1"; else echo "LAGER_PROBE_WITH_USB202=0"; fi
 '''
     return (
         script
@@ -1696,7 +1699,7 @@ def _build_hash_mismatch(new_hash, stored_hash):
 
 def _rebuild_gate_verdict(facts, *, git_sync_confirmed, needs_pull,
                           needs_flatten, hash_mismatch, force,
-                          daemon_needs_build=False):
+                          daemon_needs_build=False, usb202_change=False):
     """Decide whether the update can stop before the container rebuild.
 
     Returns:
@@ -1723,6 +1726,10 @@ def _rebuild_gate_verdict(facts, *, git_sync_confirmed, needs_pull,
     if not git_sync_confirmed or needs_pull or needs_flatten or hash_mismatch or force:
         return 'rebuild'
     if daemon_needs_build:
+        return 'rebuild'
+    # Turning USB-202 support on or off changes what the image holds, so it
+    # needs a build even when the code is in sync.
+    if usb202_change:
         return 'rebuild'
     if facts.get('LAGER_RUNNING', '') == '0':
         return 'container-down'
@@ -1831,6 +1838,17 @@ _PROGRESS_TOTAL_STEPS = 21
 
 
 
+def _format_duration(seconds):
+    """`45s`, `3m 07s` or `1h 02m 05s`: how the progress bar and the final
+    summary both say how long an update took."""
+    elapsed = int(seconds)
+    if elapsed < 60:
+        return f"{elapsed}s"
+    if elapsed < 3600:
+        return f"{elapsed // 60}m {elapsed % 60:02d}s"
+    return f"{elapsed // 3600}h {(elapsed % 3600) // 60:02d}m {elapsed % 60:02d}s"
+
+
 class ProgressBar:
     """Simple progress bar for tracking update steps.
 
@@ -1926,18 +1944,7 @@ class ProgressBar:
 
     def _format_elapsed_time(self):
         """Format elapsed time as human-readable string."""
-        elapsed = int(time.time() - self.start_time)
-        if elapsed < 60:
-            return f"{elapsed}s"
-        elif elapsed < 3600:
-            minutes = elapsed // 60
-            seconds = elapsed % 60
-            return f"{minutes}m {seconds:02d}s"
-        else:
-            hours = elapsed // 3600
-            minutes = (elapsed % 3600) // 60
-            seconds = elapsed % 60
-            return f"{hours}h {minutes:02d}m {seconds:02d}s"
+        return _format_duration(time.time() - self.start_time)
 
     def _terminal_cols(self):
         """Best-effort terminal width. Falls back to 80 on detection failure
@@ -2049,7 +2056,7 @@ def _undetermined_exit_code(check):
 
 def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
                   pull=False, no_pull=False, skip_picoscope=False, fork=None,
-                  firewall_allow=()):
+                  firewall_allow=(), with_usb202=None):
     """Core update logic behind `lager update`.
 
     Not a Click command itself — the thin Click wrapper at the bottom of this
@@ -2060,6 +2067,8 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     and it forces a clean rebuild (wiping the cached image and the cargo/npm
     persistence volumes) so no stale layer or toolchain survives the retry.
     """
+    # Measured from here, so the summary's "in 3m 12s" covers the whole run.
+    _update_started = time.monotonic()
     from ...box_storage import update_box_version
     from ... import __version__ as cli_version
 
@@ -2770,6 +2779,11 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             click.echo(probe_result.stderr.strip(), err=True)
         ctx.exit(_undetermined_exit_code(check))
     facts = _parse_probe_output(probe_result.stdout)
+    # USB-202 support (opt-in; see box.Dockerfile). The box's marker holds its
+    # choice; --with-usb202 / --without-usb202 change it.
+    usb202_was_on = facts.get('WITH_USB202') == '1'
+    usb202_on = usb202_was_on if with_usb202 is None else with_usb202
+    usb202_change = usb202_on != usb202_was_on
 
     # A Mac that was never saved as one (installed from another machine, or
     # its record deleted) is still a Mac. It has no ~/box checkout, so the
@@ -3213,7 +3227,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         # estimate with an optimistic one. Only offered where the alternative
         # is the ~6 min path, and only when a pull will actually be attempted.
         _pull_est = None
-        if not (force or no_pull) and _box_image_pull_enabled(pull):
+        if not (force or no_pull or usb202_on) and _box_image_pull_enabled(pull):
             if _box_image_ref_for_version(target_version):
                 _pull_est = '~2 min (pull ~1 GB, or ~6 min if it misses)'
 
@@ -3297,11 +3311,15 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             click.echo(f'  Scope daemon: will rebuild ({_reason})')
         elif _scope_warning:
             click.secho(f'  Scope daemon: {_scope_warning}', fg='yellow')
+        if usb202_on or usb202_change:
+            click.echo(f'  USB-202:    {"on" if usb202_on else "off"}'
+                       f'{" (will change, rebuilds the image)" if usb202_change else ""}')
         click.echo(f'  Estimated:  {est}')
         click.echo()
 
         will_change = (
-            force or commits_behind != 0 or commits_ahead != 0
+            usb202_change
+            or force or commits_behind != 0 or commits_ahead != 0
             or deps_rebuild_certain or container_down or deploy_stale
             or host_cli_will_change or _daemon_check or _sdk_install
         )
@@ -3871,6 +3889,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         hash_mismatch=hash_mismatch,
         force=force,
         daemon_needs_build=daemon_build_wanted,
+        usb202_change=usb202_change,
     )
     _box_v = ''   # assigned for real below whenever _gate stays 'skip'
     _tree_v = ''  # ditto; the host-CLI reconcile compares against it
@@ -4045,7 +4064,11 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     image_ref = None if (force or no_pull) else _box_image_ref_for_version(target_version)
     if image_ref and not _box_image_pull_enabled(pull):
         log(f'Pre-built image exists for {target_version}; '
-            'pass --pull to use it (building locally)')
+            'LAGER_BOX_IMAGE_PULL turns pulling off (building locally)')
+        image_ref = None
+    if image_ref and usb202_on:
+        log('USB-202 support is on for this box; the pre-built image leaves it '
+            'out (building locally)')
         image_ref = None
 
     pulled = None
@@ -4337,7 +4360,9 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         ssh_cmd.extend(_ssh_mux_opts)
         ssh_cmd.extend([ssh_host,
              'cd ~/box/lager && '
-             'DOCKER_BUILDKIT=1 docker build -f docker/box.Dockerfile -t lager .'])
+             'DOCKER_BUILDKIT=1 docker build '
+             f'--build-arg LAGER_USB202={"1" if usb202_on else "0"} '
+             '-f docker/box.Dockerfile -t lager .'])
 
         build_output_lines = []
         # Always read the build stream so non-verbose mode can still surface a
@@ -4478,6 +4503,19 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     )
     log_status('OK', 'green')
 
+    # A pulled image makes the build cache from earlier on-box builds dead
+    # weight -- the next update pulls again -- and a box that built for months
+    # was found holding 35-56 GB of it. A box that builds (a branch, a missed
+    # pull, USB-202 support on) keeps its cache: it is what makes the next
+    # build take minutes rather than 10-20. Best effort.
+    if pulled:
+        log('Clearing build cache (box runs a pre-built image)...', nl=False)
+        _prune = run_ssh_command_with_output(
+            'docker builder prune -af >/dev/null 2>&1; true',
+            timeout_secs=900,
+        )
+        log_status('OK' if _prune.returncode == 0 else 'skipped', 'green')
+
     # Step 10: Create the on-box directories needed before the container
     # starts — /etc/lager (start_box.sh writes here) and the customer-binaries
     # mount point (the container runs as www-data and writes uploaded binaries
@@ -4598,8 +4636,14 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         # this the image was built twice per update. The remaining timeout
         # budget now covers `docker run` + any user pip/cargo/npm installs
         # (box_config), not a from-scratch build.
+        # The USB-202 flag, when given, is recorded by start_box.sh in the box's
+        # marker, so later updates (and the dashboard) keep the choice.
+        _usb202_arg = ''
+        if with_usb202 is not None:
+            _usb202_arg = ' --with-usb202' if with_usb202 else ' --without-usb202'
         result = run_ssh_command_with_output(
-            'cd ~/box && chmod +x start_box.sh && LAGER_SKIP_BUILD=1 ./start_box.sh',
+            'cd ~/box && chmod +x start_box.sh && LAGER_SKIP_BUILD=1 ./start_box.sh'
+            + _usb202_arg,
             timeout_secs=600
         )
 
@@ -4930,7 +4974,8 @@ fi
     _to_version = box_cli_version or target_version
     click.echo()
     click.secho(
-        f'{box_name} updated to version {_to_version} ({target_version})',
+        f'{box_name} updated to version {_to_version} ({target_version}) '
+        f'in {_format_duration(time.monotonic() - _update_started)}',
         fg='green', bold=True,
     )
     if _host_cli_failure:
@@ -4973,6 +5018,8 @@ def _update_options(fn):
         click.option('--pull', is_flag=True, help='Pull the pre-built box image from GHCR for a release tag instead of building it on the box (falls back to a local build on any miss)'),
         click.option('--no-pull', is_flag=True, help='Never pull a pre-built image; always build on the box'),
         click.option('--skip-picoscope', is_flag=True, help='Do not install the PicoTech SDK on a box that has none'),
+        click.option('--with-usb202', is_flag=True, help='Build the MCC USB-202 library into this box\'s image, and keep it on later updates. The pre-built image leaves it out, so a box with it on always builds on the box'),
+        click.option('--without-usb202', is_flag=True, help='Leave the MCC USB-202 library out of this box\'s image from now on (the default)'),
         click.option('--fork', metavar='OWNER/REPO', default=None, help='Deploy --version from a public GitHub fork (e.g. octocat/lager) instead of lagerdata/lager. Requires --version; always builds on the box. The box goes back to lagerdata on the next update without --fork'),
         click.option('--firewall-allow', 'firewall_allow', multiple=True, type=NetworkParamType(), help="Box on a remote Mac only, repeatable: write and load a pf firewall anchor so that only loopback, Docker Desktop's VM network and this network (CIDR) reach the Box's ports, replacing any earlier list. Without it, an update loads that Mac's anchor again if it has one and adds none. An error for a Linux Box"),
     ]):
@@ -4984,10 +5031,17 @@ def _update_options(fn):
 @click.pass_context
 @_update_options
 def update(ctx, box, yes, version, verbose, check, force, pull, no_pull,
-           skip_picoscope, fork, firewall_allow):
+           skip_picoscope, with_usb202, without_usb202, fork, firewall_allow):
     """Update box code from GitHub repository"""
     if pull and no_pull:
         raise click.UsageError('--pull and --no-pull are mutually exclusive')
+    if with_usb202 and without_usb202:
+        raise click.UsageError('--with-usb202 and --without-usb202 are mutually exclusive')
+    if pull and with_usb202:
+        raise click.UsageError(
+            '--pull and --with-usb202 are mutually exclusive: the pre-built image '
+            'leaves the USB-202 library out'
+        )
     if pull and fork:
         raise click.UsageError(
             '--pull and --fork are mutually exclusive: pre-built images exist '
@@ -4998,4 +5052,5 @@ def update(ctx, box, yes, version, verbose, check, force, pull, no_pull,
         box=box, yes=yes, version=version, verbose=verbose, check=check, force=force,
         pull=pull, no_pull=no_pull, skip_picoscope=skip_picoscope, fork=fork,
         firewall_allow=firewall_allow,
+        with_usb202=True if with_usb202 else (False if without_usb202 else None),
     )
