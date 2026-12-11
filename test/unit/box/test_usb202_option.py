@@ -89,9 +89,13 @@ class DockerfileUsb202Test(unittest.TestCase):
         clone = text.index('git clone --depth 1 --branch v1.2.1 https://github.com/mccdaq/uldaq.git')
         self.assertLess(arg, run)
         self.assertLess(run, clone)
-        # Declared just before its step, not at the top, so earlier layers
-        # stay cached whichever way it is set.
-        self.assertGreater(arg, text.index('RUN apt-get update && apt-get install -y ca-certificates'))
+        # Declared just before its step, late in the file: after every slow
+        # layer (Rust, pip) and before lager's own files, so flipping it
+        # rebuilds only this step and the quick ones after it. At the top it
+        # took the Rust and pip layers with it (7m 38s to turn it on).
+        self.assertGreater(arg, text.index('cargo install defmt-print'))
+        self.assertGreater(arg, text.rindex('pip3 install'))
+        self.assertLess(run, text.index('COPY *.py /app/lager/lager/'))
 
     def test_compiles_on_every_core(self):
         self.assertIn('make -j"$(nproc)"', _read(_DOCKERFILE))
