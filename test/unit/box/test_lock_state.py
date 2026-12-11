@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -176,6 +177,15 @@ class TestAcquire:
         code, body = lock_state.acquire(user="")
         assert code == 400
 
+    @pytest.mark.parametrize("user", [5, ["alice"], {"name": "alice"}, True])
+    def test_non_string_user_is_400(self, lock_state, user):
+        # A non-string holder was written to disk and answered 200, but the
+        # reader ignores such a record, so the box stayed unlocked.
+        code, body = lock_state.acquire(user=user)
+        assert code == 400
+        assert not lock_state._test_lock_file.exists()
+        assert lock_state.status()[1]["locked"] is False
+
     def test_normalize_ttl_accepts_string_null(self, lock_state):
         code, body = lock_state.acquire(
             user="alice", holder_type="user", ttl_seconds="null",
@@ -297,9 +307,24 @@ class TestTTL:
         assert body["locked"] is True
         assert body["user"] == "alice"
 
-    def test_naive_timestamp_is_read_as_utc(self, lock_state):
+    def test_naive_timestamp_is_read_as_utc(self, lock_state, request):
         # A record written without a UTC offset used to raise TypeError
         # (aware minus naive) on every read, so every lock route failed.
+        # Run west of UTC: on a UTC host (or east of it) a naive stamp read
+        # as local time also reads as expired, so the test could not tell.
+        if not hasattr(time, "tzset"):
+            pytest.skip("needs time.tzset to pin the local zone")
+        old_tz = os.environ.get("TZ")
+
+        def _restore_tz():
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+        request.addfinalizer(_restore_tz)
+        os.environ["TZ"] = "EST+5"
+        time.tzset()
         lock_state.acquire(user="alice", holder_type="ci", ttl_seconds=10)
         path = lock_state._test_lock_file
         data = json.loads(path.read_text())

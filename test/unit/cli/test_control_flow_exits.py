@@ -342,6 +342,41 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                 except Exception:
                     ctx.exit(1)
             """, False),
+        # Only a raise that lets the caught control flow through counts:
+        # `raise RuntimeError(...)` turns the exit into a crash, and a `raise`
+        # inside a function defined in the handler does not run there.
+        'control_flow_handler_raises_something_else': ("""
+            from click.exceptions import Abort, Exit
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (Exit, Abort):
+                    raise RuntimeError('boom')
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'control_flow_handler_raise_in_nested_def': ("""
+            from click.exceptions import Abort, Exit
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (Exit, Abort):
+                    def later():
+                        raise
+                    return later
+                except Exception:
+                    ctx.exit(1)
+            """, True),
+        'control_flow_handler_reraises_bound_name': ("""
+            from click.exceptions import Abort, Exit
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except (Exit, Abort) as exc:
+                    raise exc
+                except Exception:
+                    ctx.exit(1)
+            """, False),
         'no_control_flow_in_body': ("""
             def f(ctx):
                 try:
@@ -357,6 +392,16 @@ class TheCheckerDetectsTheBadShapes(unittest.TestCase):
                     ctx.exit(1)
             """, False),
     }
+
+    if sys.version_info >= (3, 11):
+        # `except* Exception` catches Exit and Abort just as `except` does.
+        CASES['except_star'] = ("""
+            def f(ctx):
+                try:
+                    ctx.exit(2)
+                except* Exception:
+                    pass
+            """, True)
 
     def test_each_case(self):
         runner = CliRunner()
