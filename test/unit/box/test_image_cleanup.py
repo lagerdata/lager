@@ -1,18 +1,19 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 """
-start_box.sh reclaims the images and build cache an image change leaves behind.
+start_box.sh reclaims the images an image change leaves behind.
 
 Building or pulling a new `lager` image leaves the previous one untagged and
 used by no container. Boxes updated by a caller that never pruned afterwards
-were found carrying a dozen and more such images (~5 GB each) plus tens of GB
-of build cache, until the disk filled.
+were found carrying a dozen and more such images (~5 GB each), until the disk
+filled.
 
 The block runs here verbatim, extracted by its BEGIN/END sentinels, against a
 fake `docker` on PATH that records its calls. What is pinned:
-  * it prunes dangling images, week-old build cache, and the legacy
-    multi-container images -- and never with `-a` or `rmi -f`, which would
-    delete the cache a code-only update rebuilds from, or an image in use;
+  * it prunes dangling images and the legacy multi-container images -- and
+    never with `-a` or `rmi -f`, which would delete the current image's layers
+    or an image in use;
+  * it leaves the build cache alone, which keeps the next update fast;
   * it exits 0 and attempts every line even when docker fails;
   * it runs after the new container starts, never before.
 """
@@ -30,7 +31,6 @@ _TOPIC = 'image cleanup'
 
 _EXPECTED_CALLS = [
     'image prune -f',
-    'builder prune -f --filter until=168h',
     'rmi lagerdata/controller',
     'rmi lagerdata/gatewaypy3',
     'rmi lagerdata/rtc',
@@ -100,7 +100,7 @@ class ImageCleanupTest(unittest.TestCase):
         with open(self.log, encoding='utf-8') as f:
             return f.read().splitlines()
 
-    def test_reclaims_dangling_images_stale_cache_and_legacy_images(self):
+    def test_reclaims_dangling_and_legacy_images(self):
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._calls(), _EXPECTED_CALLS)
@@ -118,6 +118,10 @@ class ImageCleanupTest(unittest.TestCase):
         result = self._run(with_timeout=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._calls(), _EXPECTED_CALLS)
+
+    def test_leaves_the_build_cache_alone(self):
+        code = '\n'.join(line.split('#', 1)[0] for line in _extract().splitlines())
+        self.assertNotIn('builder prune', code)
 
     def test_never_removes_everything_or_forces_an_image_in_use(self):
         block = _extract()

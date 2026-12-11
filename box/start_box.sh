@@ -1578,15 +1578,17 @@ echo ""
 # `lager` image moves the tag off the one the box ran before; that image is
 # left untagged and used by no container, ~5 GB each. Some callers prune
 # afterwards and some never did, and boxes updated by the latter were found
-# carrying a dozen and more of them plus tens of GB of build cache, until the
-# disk filled. Doing it here, once the new container is up, covers every
+# carrying a dozen and more of them, until the disk filled. Doing it here, once the new container is up, covers every
 # caller. A failed `docker run` exits above, so its fallback image survives.
 #
 #  - `image prune -f` removes DANGLING images only. Never `-a`: that would also
-#    delete the layers backing the current `lager` image, which are the cache
-#    a code-only update rebuilds from in ~90 s instead of ~6 min.
-#  - `builder prune --filter until=168h` drops build cache unused for a week;
-#    what this build just used survives.
+#    delete the layers backing the current `lager` image.
+#  - The build cache is deliberately left alone: it is what makes the next
+#    update take about a minute instead of 10-20. On Docker 29 / BuildKit 0.26,
+#    `builder prune --filter until=...` removed nothing and `--keep-storage`
+#    removed the newest build's cache first, so no prune here can keep "what
+#    the last build used". Clearing it is a separate, deliberate step
+#    (`docker builder prune -af`) for a disk that is actually full.
 #  - The `lagerdata/*` images belong to the multi-container runtime the single
 #    `lager` container replaced. They are still tagged, so no prune reaches
 #    them. `rmi` without -f refuses an image a container still uses.
@@ -1597,7 +1599,6 @@ cleanup_replaced_images() {
     command -v timeout >/dev/null 2>&1 && t="timeout 300"
     echo "Removing replaced images..."
     $t docker image prune -f >/dev/null 2>&1 || true
-    $t docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
     $t docker rmi lagerdata/controller >/dev/null 2>&1 || true
     $t docker rmi lagerdata/gatewaypy3 >/dev/null 2>&1 || true
     $t docker rmi lagerdata/rtc >/dev/null 2>&1 || true
