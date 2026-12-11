@@ -338,10 +338,14 @@ def acquire(
         (409, {"error", "lock"}) when the box is locked by someone
         else.
 
-        (400, {"error"}) when ``user`` is empty.
+        (400, {"error"}) when ``user`` is empty or not a string.
     """
     if not user:
         return 400, {'error': 'user is required'}
+    if not isinstance(user, str):
+        # _read_lock ignores a record whose user is not a string, so
+        # storing one would answer 200 and leave the box unlocked.
+        return 400, {'error': 'user must be a string'}
 
     legacy = holder_type is _UNSET and ttl_seconds is _UNSET
     if legacy:

@@ -54,14 +54,39 @@ def _names(node):
     return []
 
 
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
+
+def _walk_scope(nodes):
+    """ast.walk over `nodes`, not descending into nested functions or classes:
+    a `raise` in a `def` inside the handler does not run when it does."""
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, _SCOPES):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _passes_on(raise_node, bound):
+    """True if this `raise` lets the caught control flow through: a bare
+    `raise`, `raise <the name it was bound to>`, or a new Exit/Abort."""
+    if raise_node.exc is None:
+        return True
+    if bound and isinstance(raise_node.exc, ast.Name) and raise_node.exc.id == bound:
+        return True
+    return _kind(raise_node) is not None
+
+
 def reraises(handler):
-    """True if a `raise` appears anywhere in the handler's body.
+    """True if the handler's own body can raise the control flow again.
 
     `except (Exit, Abort): pass` (or `return`) names the control flow but
     still cancels it, so only a handler that can raise again lets it through.
+    `raise RuntimeError(...)` does not: it turns the exit into a crash.
     """
-    module = ast.Module(body=handler.body, type_ignores=[])
-    return any(isinstance(n, ast.Raise) for n in ast.walk(module))
+    return any(isinstance(n, ast.Raise) and _passes_on(n, handler.name)
+               for n in _walk_scope(handler.body))
 
 
 def catches_control_flow(handler):
@@ -69,6 +94,7 @@ def catches_control_flow(handler):
 
 
 BROAD = {'Exception', 'BaseException', 'RuntimeError'}
+_TRY_NODES = tuple(t for t in (ast.Try, getattr(ast, 'TryStar', None)) if t)
 
 
 def is_broad(handler):
@@ -118,7 +144,8 @@ def findings(roots):
             except (SyntaxError, UnicodeDecodeError):
                 continue  # compileall in the same job owns syntax
             for node in ast.walk(tree):
-                if not isinstance(node, ast.Try):
+                # `except* Exception` (3.11+) catches Exit and Abort too.
+                if not isinstance(node, _TRY_NODES):
                     continue
                 broad = next((i for i, h in enumerate(node.handlers) if is_broad(h)), None)
                 if broad is None:

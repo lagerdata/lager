@@ -1,0 +1,1 @@
+- A box's `POST /lock` refuses a `user` that is not a string with 400. Before, it answered 200 and reported the box locked, but the stored lock was ignored, so the box stayed unlocked for everyone.

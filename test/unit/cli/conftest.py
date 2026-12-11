@@ -5,6 +5,18 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _no_pypi_update_check(monkeypatch):
+    """Keep the once-a-day PyPI version check off in every CLI test.
+
+    Invoking the root `cli` schedules the check when the cache file in the
+    home directory is missing or stale, so without this a test run would make
+    a live request that depends on the age of a file outside the repo. CI sets
+    the same variable. Tests of the check itself call its functions directly.
+    """
+    monkeypatch.setenv('LAGER_NO_UPDATE_CHECK', '1')
+
+
+@pytest.fixture(autouse=True)
 def _output_mode_reset(monkeypatch):
     """Start every test in text mode with prompts allowed.
 
