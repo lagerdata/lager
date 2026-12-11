@@ -1,1 +1,0 @@
-- The macOS host agent holds at most 1024 objects (nets, drivers, sessions and iterators) for one script, and refuses to open more with a `RuntimeError`. Before, a script could grow the agent's memory without bound. A refused net or driver is never built, so it claims no instrument.
