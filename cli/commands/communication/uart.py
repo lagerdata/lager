@@ -70,8 +70,13 @@ def _fetch_uart_nets(ctx: click.Context, box_ip: str) -> list[dict]:
                                 headers=auth_headers_for_box(box_ip))
         response = _check_gateway(response, box_ip)
         if response.status_code == 200:
-            data = response.json()
-            return data.get('nets', [])
+            data = json_object(response)
+            nets = data.get('nets', []) if data is not None else None
+            if not isinstance(nets, list):
+                click.echo(f"Error: The box at {box_ip}:9000 did not return its nets: "
+                           "the reply is not a JSON object with a list of nets", err=True)
+                return []
+            return nets
         else:
             click.echo(f"Error: Box returned status {response.status_code}", err=True)
             return []

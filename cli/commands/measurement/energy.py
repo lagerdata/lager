@@ -19,6 +19,7 @@ from ...core.net_helpers import (
     display_nets,
     fmt_si,
     post_net_command,
+    reading_float,
     validate_net_exists,
 )
 
@@ -35,22 +36,27 @@ def _require_netname(ctx):
 
 def _print_energy(netname, result):
     """Full energy breakdown (J/Wh, C/Ah) — matches the pre-:9000 output."""
-    dur = result["duration_s"]
-    click.secho(f"Energy '{netname}' ({dur:.1f}s integration):", fg="green")
-    click.echo(f"  Energy:  {fmt_si(result['energy_j'], 'J')}  "
-               f"({fmt_si(result['energy_wh'], 'Wh')})")
-    click.echo(f"  Charge:  {fmt_si(result['charge_c'], 'C')}  "
-               f"({fmt_si(result['charge_ah'], 'Ah')})")
+    # The box sends a NaN or infinite reading as null; name it, not a traceback.
+    r = {key: reading_float(result.get(key), netname, key)
+         for key in ("duration_s", "energy_j", "energy_wh", "charge_c", "charge_ah")}
+    click.secho(f"Energy '{netname}' ({r['duration_s']:.1f}s integration):", fg="green")
+    click.echo(f"  Energy:  {fmt_si(r['energy_j'], 'J')}  "
+               f"({fmt_si(r['energy_wh'], 'Wh')})")
+    click.echo(f"  Charge:  {fmt_si(r['charge_c'], 'C')}  "
+               f"({fmt_si(r['charge_ah'], 'Ah')})")
 
 
 def _print_stats(netname, result):
     """Per-quantity mean/min/max/std — matches the pre-:9000 output."""
-    dur = result["duration_s"]
+    dur = reading_float(result.get("duration_s"), netname, "duration_s")
     click.secho(f"Stats '{netname}' ({dur:.1f}s):", fg="cyan")
     for label, key, unit in (("Current", "current", "A"),
                              ("Voltage", "voltage", "V"),
                              ("Power", "power", "W")):
-        s = result[key]
+        # A null quantity or field (NaN/inf on the box) is an error, not a traceback.
+        raw = result.get(key) if isinstance(result.get(key), dict) else {}
+        s = {f: reading_float(raw.get(f), netname, f"{key} {f}")
+             for f in ("mean", "min", "max", "std")}
         click.echo(f"  {label:<9s} mean={fmt_si(s['mean'], unit):<14s}"
                    f"min={fmt_si(s['min'], unit):<14s}"
                    f"max={fmt_si(s['max'], unit):<14s}"

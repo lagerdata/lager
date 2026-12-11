@@ -193,6 +193,25 @@ def _parse_response(raw: str, ctx: click.Context) -> Any:
         ctx.exit(1)
 
 
+def _show_config(ctx: click.Context, resolved: str, **kwargs) -> Optional[dict]:
+    """The box's box_config.json as a dict, or None when the box has none.
+
+    `show` sends the file as it is on disk, so a hand-edited file can hold
+    valid JSON that is not an object (a list, a string, a number). Every
+    caller reads it with `.get`, so say which file is wrong instead of
+    ending with a traceback, and never treat it as empty: a command that
+    writes the config would then replace the file without a word.
+    """
+    payload = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW, **kwargs), ctx)
+    if payload is None or isinstance(payload, dict):
+        return payload
+    from ...errors import die
+    die(f"box_config.json on {resolved} is not a JSON object.",
+        cause=f"/etc/lager/box_config.json holds a JSON {type(payload).__name__}.",
+        fixes=["Fix the file on the box so it holds one JSON object",
+               f"lager box-config init --box {resolved}"])
+
+
 def _print_errors(errors: list[str]) -> None:
     for i, err in enumerate(errors, start=1):
         click.secho(f"  {i}. {err}", fg="red", err=True)
@@ -215,8 +234,7 @@ def _list_field(
     in that case, mirroring the diff printer's convention.
     """
     resolved = _resolve_box(ctx, box)
-    raw = _run_box_config_py(ctx, resolved, verbs.SHOW)
-    payload = _parse_response(raw, ctx) or {}
+    payload = _show_config(ctx, resolved) or {}
     items = payload.get(key)
     if items is None:
         items = {} if key == "sysctl" else []
@@ -259,13 +277,11 @@ def show_cmd(
     if as_json and len(targets) > 1:
         out = {}
         for resolved in targets:
-            raw = _run_box_config_py(ctx, resolved, verbs.SHOW)
-            out[resolved] = _parse_response(raw, ctx)
+            out[resolved] = _show_config(ctx, resolved)
         click.echo(json.dumps(out, indent=2))
         return
     for i, resolved in enumerate(targets):
-        raw = _run_box_config_py(ctx, resolved, verbs.SHOW)
-        payload = _parse_response(raw, ctx)
+        payload = _show_config(ctx, resolved)
         if payload is None and as_json:
             from ...output import echo_json
             echo_json({"box": resolved, "config": None,
@@ -747,8 +763,10 @@ def audit_cmd(
     # small enough that doing this client-side is cheaper than expanding
     # the shim's wire protocol for every new filter dimension.
     raw = _run_box_config_py(ctx, resolved, verbs.AUDIT_TAIL, str(tail_n))
-    payload = _parse_response(raw, ctx) or {}
-    entries = payload.get("entries", [])
+    payload = _parse_response(raw, ctx)
+    entries = payload.get("entries") if isinstance(payload, dict) else None
+    # Skip anything that is not an entry object, as the other listings do.
+    entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
     if cutoff is not None:
         entries = [
             e for e in entries
@@ -780,8 +798,11 @@ def audit_cmd(
 @click.pass_context
 def diff_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
     resolved = _resolve_box(ctx, box)
-    current = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW), ctx) or {}
+    current = _show_config(ctx, resolved) or {}
     applied = _parse_response(_run_box_config_py(ctx, resolved, verbs.APPLIED_SHOW), ctx)
+    # An applied snapshot that is not an object reads as no snapshot.
+    if not isinstance(applied, dict):
+        applied = None
     diff = _compute_diff(current, applied)
     if as_json:
         click.echo(json.dumps(diff, indent=2))
@@ -821,7 +842,7 @@ def status_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None:
 
 
 def _status_one(ctx: click.Context, resolved: str) -> dict:
-    show = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW), ctx)
+    show = _show_config(ctx, resolved)
     if show is None:
         return {"box": resolved, "exists": False}
     cur_hash = _parse_response(_run_box_config_py(ctx, resolved, verbs.HASH), ctx).get("hash")
@@ -870,7 +891,7 @@ def export_cmd(ctx: click.Context, path: str, box: Optional[str]) -> None:
     `import` for gitops workflows — check the file into a repo, edit, then
     push back with `import`."""
     resolved = _resolve_box(ctx, box)
-    payload = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW), ctx)
+    payload = _show_config(ctx, resolved)
     if payload is None:
         from ...errors import die
         from ... import exit_codes
@@ -933,7 +954,7 @@ def edit_cmd(ctx: click.Context, box: Optional[str]) -> None:
     import tempfile
 
     resolved = _resolve_box(ctx, box)
-    payload = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW), ctx) or {}
+    payload = _show_config(ctx, resolved) or {}
     # $EDITOR / $VISUAL win when set. Otherwise prefer nano (modeless, no
     # arcane modal commands required) when it's on PATH, falling back to
     # vi which is universally available on POSIX boxes.
@@ -1018,7 +1039,7 @@ def copy_cmd(ctx: click.Context, src: str, dst: str, yes: bool) -> None:
             fg="red", err=True,
         )
         ctx.exit(1)
-    payload = _parse_response(_run_box_config_py(ctx, src_resolved, verbs.SHOW), ctx)
+    payload = _show_config(ctx, src_resolved)
     if payload is None:
         click.secho(f"No box_config.json on {src_resolved}.", fg="red", err=True)
         ctx.exit(1)
@@ -1353,8 +1374,7 @@ def _apply_one(
         # Read-only preview: no preflight (which mkdirs/chowns), no apt/sysctl,
         # no bounce, no set-applied-hash. Same `show`/`applied-show` round-trips
         # the `diff` command uses.
-        current = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW,
-                                        allow_ssh_fallback=True), ctx) or {}
+        current = _show_config(ctx, resolved, allow_ssh_fallback=True) or {}
         applied = _parse_response(_run_box_config_py(ctx, resolved, verbs.APPLIED_SHOW,
                                         allow_ssh_fallback=True), ctx)
         diff = _compute_diff(current, applied)
@@ -1381,8 +1401,7 @@ def _apply_one(
         # it to the next container start unchecked: the renderer honors host
         # from any start once the applied snapshot records it. Only a real
         # apply, which checks reachability first, may make that switch.
-        switch_show = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW,
-                                        allow_ssh_fallback=True), ctx) or {}
+        switch_show = _show_config(ctx, resolved, allow_ssh_fallback=True) or {}
         switch_applied = _parse_response(
             _run_box_config_py(ctx, resolved, verbs.APPLIED_SHOW,
                                allow_ssh_fallback=True), ctx)
@@ -1407,8 +1426,7 @@ def _apply_one(
     # apt packages may be needed by services the container talks to, and
     # sysctl values must be in place so first-packet routing works the
     # moment the container comes up.
-    current_show = _parse_response(_run_box_config_py(ctx, resolved, verbs.SHOW,
-                                        allow_ssh_fallback=True), ctx) or {}
+    current_show = _show_config(ctx, resolved, allow_ssh_fallback=True) or {}
     applied_snapshot = _parse_response(
         _run_box_config_py(ctx, resolved, verbs.APPLIED_SHOW,
                                         allow_ssh_fallback=True), ctx
@@ -1878,8 +1896,7 @@ def _preflight_mounts(ctx: click.Context, resolved: str, *, recursive: bool) -> 
     should abort apply. An SSH transport failure is NOT one: could-not-verify is
     not verified-bad, so it warns and lets the apply proceed.
     """
-    raw = _run_box_config_py(ctx, resolved, verbs.SHOW)
-    payload = _parse_response(raw, ctx) or {}
+    payload = _show_config(ctx, resolved) or {}
     mounts = payload.get("mounts") or []
     if not mounts:
         return True

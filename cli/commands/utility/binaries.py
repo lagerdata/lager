@@ -15,6 +15,7 @@ import requests
 from pathlib import Path
 from ...box_storage import resolve_and_validate_box
 from ...context import get_default_box
+from ...core.net_helpers import json_object
 from ...core.group_usage import LagerGroup
 
 # Container path where customer binaries are mounted
@@ -198,8 +199,11 @@ def list_binaries(ctx, box):
         response = _check_gateway(response, resolved_ip)
 
         if response.status_code == 200:
-            result = response.json()
-            binaries_list = result.get('binaries', [])
+            result = json_object(response)
+            binaries_list = result.get('binaries', []) if result is not None else None
+            if not isinstance(binaries_list, list):
+                die(f"the box at {resolved_ip} did not return its binaries list.",
+                    cause="The reply is not a JSON object with a list of binaries.")
             from ...output import errors_as_json, emit
             if errors_as_json():
                 emit({'box': box, 'host_path': result.get('host_path'),
@@ -280,9 +284,14 @@ def remove(ctx, binary_name, box, yes):
                                 headers=auth_headers_for_box(resolved_ip))
         response = _check_gateway(response, resolved_ip)
         if response.status_code == 200:
-            result = response.json()
-            binaries_list = [b.get('name') for b in result.get('binaries', [])]
-            if binary_name not in binaries_list:
+            # An unreadable or non-object reply skips the pre-check, as a
+            # failed request does; the remove endpoint reports the outcome.
+            result = json_object(response)
+            entries = result.get('binaries', []) if result is not None else None
+            if not isinstance(entries, list) or not all(isinstance(b, dict) for b in entries):
+                entries = None
+            binaries_list = [b.get('name') for b in entries or []]
+            if entries is not None and binary_name not in binaries_list:
                 click.secho(f"Error: Binary '{binary_name}' not found on {box}", fg='red', err=True)
                 if binaries_list:
                     click.echo("\nAvailable binaries:")

@@ -34,6 +34,7 @@ from ...core.net_group import NetGroup
 from ...core.net_helpers import (
     NET_HTTP_PORT,
     display_nets,
+    json_object,
     post_net_command,
     resolve_box,
     resolve_box_locked,
@@ -117,10 +118,7 @@ def _download(box_ip: str, box_path: str) -> bytes:
     except requests.RequestException as e:
         raise click.ClickException(f"Download of {box_path} failed: {e}") from e
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("error") or resp.text
-        except ValueError:
-            detail = resp.text
+        detail = (json_object(resp) or {}).get("error") or resp.text
         raise click.ClickException(
             f"Download of {box_path} failed: HTTP {resp.status_code} {detail}".strip())
     content = resp.content

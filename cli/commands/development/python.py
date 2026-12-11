@@ -297,10 +297,7 @@ def _download_one(session, box, box_path, local):
                     # 'error' key; a bare Flask HTML 404 means the route
                     # itself is absent — an old box image without the
                     # :9000 download-file endpoint.
-                    try:
-                        error_msg = resp.json().get('error')
-                    except ValueError:
-                        error_msg = None
+                    error_msg = (json_object(resp) or {}).get('error')
                     if error_msg:
                         click.secho(f'Failed to download {box_path}: {error_msg}', fg='red', err=True)
                     else:
@@ -310,10 +307,7 @@ def _download_one(session, box, box_path, local):
                             fg='red', err=True,
                         )
                 else:
-                    try:
-                        error_msg = resp.json().get('error', resp.text)
-                    except ValueError:
-                        error_msg = resp.text
+                    error_msg = (json_object(resp) or {}).get('error', resp.text)
                     click.secho(f'Failed to download {box_path}: HTTP {resp.status_code} - {error_msg}', fg='red', err=True)
                 return False
 
@@ -717,12 +711,10 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
         box_label = dut_name or box_ip
         # The id we need is the one we minted and sent, so a response we cannot
         # read costs us nothing but the confirmation.
-        data = None
-        try:
-            data = resp.json()
-        except Exception:
-            pass
-        process_id = (data or {}).get('lager_process_id') or lager_process_id
+        # A reply that is not an object (an HTML page, an array, null) is
+        # one we cannot read; the handoff below treats it as unconfirmed.
+        data = json_object(resp) or {}
+        process_id = data.get('lager_process_id') or lager_process_id
         reattach = f'lager python --reattach {process_id} --box {box_label}'
         kill = f'lager python --kill {process_id} --box {box_label}'
         from ...output import emit, wants_json

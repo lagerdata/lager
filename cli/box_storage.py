@@ -713,7 +713,12 @@ def _check_box_lock(ip, box_name, read_only=False, unreachable_exits=False):
                     f"Run: lager update --box {display}",
                 )
         elif resp.status_code == 200:
-            data = resp.json()
+            # A reply that is not a JSON object (an HTML page, an array, null)
+            # skips the check, as an unparseable reply already does: the
+            # command then fails or succeeds on its own, like any other
+            # unreadable lock state, instead of ending with a traceback.
+            from .core.net_helpers import json_object
+            data = json_object(resp) or {}
             if data.get('locked'):
                 locked_by = data.get('user', 'unknown')
                 if not _lock_held_by_self(locked_by):
@@ -1047,10 +1052,8 @@ def acquire_box_lock(
         pre = requests.get(_lock_url(ip), timeout=5, **_gateway_kwargs(ip))
         pre = _check_gateway(pre, ip)
         if pre.status_code == 200:
-            try:
-                pre_data = pre.json()
-            except ValueError:
-                pre_data = {}
+            from .core.net_helpers import json_object
+            pre_data = json_object(pre) or {}
             # Not raw equality: the stored holder can end in the pid of an
             # earlier process of this job, be the plain user of a `lager boxes
             # lock` reservation, or be a holder another tool wrote.
@@ -1096,10 +1099,10 @@ def acquire_box_lock(
             return ('unreachable', None)
 
         if resp.status_code == 200:
-            try:
-                data = resp.json()
-            except ValueError:
-                data = {}
+            # A reply that is not a JSON object (an HTML page, an array, null)
+            # reads as an older server that does not echo previous_user.
+            from .core.net_helpers import json_object
+            data = json_object(resp) or {}
             previous_holder = data.get('previous_user')
             if previous_holder is None:
                 # Box doesn't echo previous_user (older server). The GET
@@ -1114,11 +1117,11 @@ def acquire_box_lock(
             return (state, data)
 
         if resp.status_code == 409:
-            try:
-                data = resp.json()
-            except ValueError:
-                data = {}
-            lock_info = data.get('lock', {}) or {}
+            from .core.net_helpers import json_object
+            data = json_object(resp) or {}
+            lock_info = data.get('lock')
+            if not isinstance(lock_info, dict):
+                lock_info = {}
             other = lock_info.get('user', 'unknown')
 
             # A 409 naming a lock that is ours means the pre-acquire GET raced,
@@ -1237,11 +1240,9 @@ def release_box_lock(ip, holder, *, quiet=True, retry_seconds=0,
 
         if not quiet:
             if failure is None:
-                try:
-                    data = resp.json()
-                    detail = data.get('error') or data
-                except ValueError:
-                    detail = resp.text
+                from .core.net_helpers import json_object
+                data = json_object(resp)
+                detail = (data.get('error') or data) if data is not None else resp.text
                 failure = f"Failed to release lock on {ip} (HTTP {resp.status_code}): {detail}"
             click.secho(f"Warning: {failure}", fg='yellow', err=True)
         return False

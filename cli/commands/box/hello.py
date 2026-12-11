@@ -12,6 +12,7 @@ import requests
 from ...box_storage import resolve_and_validate_box_with_name
 from ...core.net_group import BoxCommand
 from ...core.utils import looks_like_release_tag
+from ...core.net_helpers import json_object
 
 
 def _ref_suffix(box_ref, box_version=None):
@@ -100,7 +101,8 @@ def hello(ctx, box, as_json):
         box_version = None
         box_ref = None
         if version_response.status_code == 200:
-            data = version_response.json()
+            # An HTML page, an array or null reads as an unknown version.
+            data = json_object(version_response) or {}
             box_version = data.get('version') or data.get('box_version')
             if box_version == 'unknown':
                 box_version = None
