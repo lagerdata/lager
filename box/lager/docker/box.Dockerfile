@@ -75,44 +75,6 @@ RUN arch="$(dpkg --print-architecture)" \
 # The SDK library is at /opt/picoscope/lib/libps2000.so on the host
 # This avoids the systemd reload error that occurs when installing in Docker
 
-# MCC uldaq C library -- required by uldaq Python bindings for USB-202 DAQ devices
-# See: https://github.com/mccdaq/uldaq
-#
-# Pinned to a release tag, not the default branch: an unpinned --depth 1 clone
-# means two boxes built a week apart can get different library code with no
-# change in this repo. v1.2.1 is upstream's latest release (Mar 2022) and is
-# what the unpinned clone was already producing (libuldaq.so.1.2.1).
-#
-# KNOWN UPSTREAM DEFECT, deliberately NOT suppressed: this build emits ~30
-# copies of one -Wstringop-overflow warning from usb/Usb9837x.cpp, where
-# Cmd_ReadDevMultipleRegs writes 16-byte registers at offsets 53..469 of a
-# 64-byte stack struct -- the first write already runs past the end and every
-# later one is entirely outside it. GCC unrolls the loop, hence the repetition.
-#
-# It is a real stack overrun, not a false positive. lager's own drivers cannot
-# reach it (we drive only the USB-202: io/{adc,dac,gpio}/usb202.py), but the
-# uldaq Python package is installed on every box and a user script with a
-# DT9837 attached could call into it. A -Wno-stringop-overflow here would hide
-# a memory-safety bug rather than close it, so the warnings stay: noisy once
-# per image build, and honest. Fixing it means patching upstream source at
-# build time or dropping the library -- upstream has not released since 2022.
-#
-# flex/bison stay in this layer only (autoreconf); not needed at runtime.
-#
-# MIT, so the notice has to travel with the library, and the source tree does
-# not stay in the image. `install` fails the build if a new tag drops LICENSE.
-RUN apt-get update && apt-get install -y autoconf automake libtool libusb-1.0-0-dev flex bison \
-	&& rm -rf /var/lib/apt/lists/* \
-	&& git clone --depth 1 --branch v1.2.1 https://github.com/mccdaq/uldaq.git /tmp/uldaq \
-	&& cd /tmp/uldaq \
-	&& autoreconf -i \
-	&& ./configure \
-	&& make \
-	&& make install \
-	&& ldconfig \
-	&& install -D -m 0644 /tmp/uldaq/LICENSE /usr/share/licenses/lager/vendor/uldaq.txt \
-	&& rm -rf /tmp/uldaq
-
 # LabJack LJM SDK, downloaded at build time. MIT; the library bundles Boost
 # (BSL-1.0) and gRPC (Apache-2.0), and the installer's license.txt carries all
 # three. The image ships that file, so `install` fails the build if a new
@@ -132,7 +94,7 @@ RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
 # Separate from LJM above and not a substitute for it: LJM drives the T-series
 # and does not talk to the U3 at all, while the Exodriver drives the U3 and does
 # not talk to the T7. A box with both LabJack families needs both libraries.
-# libusb-1.0-0-dev is already installed by the uldaq block above.
+# libusb-1.0-0-dev is already installed by the base apt layer at the top.
 #
 # Builds liblabjackusb directly rather than running the repo's install.sh:
 # that script also installs 90-labjack.rules and prods udev, which is both
@@ -324,6 +286,59 @@ RUN chmod +x /usr/local/bin/start-services.sh
 # The daemon binary is mounted from the host at runtime via start_box.sh
 # Location: /home/lagerdata/third_party/oscilloscope-daemon -> /usr/local/bin/oscilloscope-daemon
 # Build instructions: cd box/oscilloscope-daemon && ./build_daemon.sh
+
+# MCC uldaq C library -- required by uldaq Python bindings for USB-202 DAQ devices
+# See: https://github.com/mccdaq/uldaq
+#
+# OPT-IN. Built only with `--build-arg LAGER_USB202=1`, which `lager update
+# --with-usb202` passes and which start_box.sh passes on a box that carries
+# /etc/lager/with_usb202. It was the single slowest step of a cold build (~35%,
+# nearly five minutes on a typical box) for one instrument few boxes have, so
+# the default image -- and the pre-built image boxes pull -- leaves it out. A
+# box without it still imports lager's USB-202 drivers: they guard the uldaq
+# import and say the library is missing only when a USB-202 net is used.
+#
+# Placed late, after every slow layer and just before lager's own files, with
+# its ARG declared here rather than at the top: flipping the switch then
+# rebuilds only this layer and the quick ones after it. Early in the file it
+# took the Rust and pip layers with it (measured: 7m 38s to turn it on).
+#
+# Pinned to a release tag, not the default branch: an unpinned --depth 1 clone
+# means two boxes built a week apart can get different library code with no
+# change in this repo. v1.2.1 is upstream's latest release (Mar 2022) and is
+# what the unpinned clone was already producing (libuldaq.so.1.2.1).
+#
+# KNOWN UPSTREAM DEFECT, deliberately NOT suppressed: this build emits ~30
+# copies of one -Wstringop-overflow warning from usb/Usb9837x.cpp, where
+# Cmd_ReadDevMultipleRegs writes 16-byte registers at offsets 53..469 of a
+# 64-byte stack struct -- the first write already runs past the end and every
+# later one is entirely outside it. GCC unrolls the loop, hence the repetition.
+#
+# It is a real stack overrun, not a false positive. lager's own drivers cannot
+# reach it (we drive only the USB-202: io/{adc,dac,gpio}/usb202.py), but the
+# uldaq Python package is installed on every box and a user script with a
+# DT9837 attached could call into it. A -Wno-stringop-overflow here would hide
+# a memory-safety bug rather than close it, so the warnings stay: noisy once
+# per image build, and honest. Fixing it means patching upstream source at
+# build time or dropping the library -- upstream has not released since 2022.
+#
+# flex/bison stay in this layer only (autoreconf); not needed at runtime.
+#
+# MIT, so the notice has to travel with the library, and the source tree does
+# not stay in the image. `install` fails the build if a new tag drops LICENSE.
+ARG LAGER_USB202=0
+RUN if [ "$LAGER_USB202" != "1" ]; then echo "Skipping the USB-202 (uldaq) library: LAGER_USB202 is not 1"; exit 0; fi \
+	&& apt-get update && apt-get install -y autoconf automake libtool libusb-1.0-0-dev flex bison \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& git clone --depth 1 --branch v1.2.1 https://github.com/mccdaq/uldaq.git /tmp/uldaq \
+	&& cd /tmp/uldaq \
+	&& autoreconf -i \
+	&& ./configure \
+	&& make -j"$(nproc)" \
+	&& make install \
+	&& ldconfig \
+	&& install -D -m 0644 /tmp/uldaq/LICENSE /usr/share/licenses/lager/vendor/uldaq.txt \
+	&& rm -rf /tmp/uldaq
 
 # License notices, in the image because the image is published.
 #

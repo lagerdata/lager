@@ -515,6 +515,9 @@ def ensure_host_packages(
 # the archive's GPG signatures, not TLS, so the upgrade is sound even while
 # the store it replaces still trusts the compromised CA.
 
+# Package lists younger than this are reused rather than refreshed.
+CA_LISTS_MAX_AGE_MIN = 360
+
 CA_CERTIFICATES_MANUAL_FIX = (
     "sudo apt-get update && sudo apt-get install -y --only-upgrade ca-certificates"
 )
@@ -531,9 +534,17 @@ def upgrade_ca_certificates(
     `--only-upgrade` never installs the package on a host that lacks it."""
     runner = ssh_runner or default_ssh_runner
     version = "dpkg-query -W -f='${Version}' ca-certificates 2>/dev/null"
+    # Refresh the package lists only when they are older than
+    # CA_LISTS_MAX_AGE_MIN. The refresh was most of this step's time on every
+    # update (~4 s measured), and Ubuntu's daily apt timer usually keeps the
+    # lists fresh anyway; a distrusted CA still drops out within hours.
+    fresh = (
+        "find /var/lib/apt/lists -maxdepth 1 -name '*InRelease' "
+        f"-mmin -{CA_LISTS_MAX_AGE_MIN} 2>/dev/null | grep -q ."
+    )
     cmd = (
         f"_before=$({version}); "
-        "sudo -n apt-get update -qq && "
+        f"{{ {fresh} || sudo -n apt-get update -qq; }} && "
         "sudo -n DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 "
         "apt-get install -y -qq --only-upgrade ca-certificates >/dev/null && "
         f'echo "LAGER_CA_BEFORE=$_before" && echo "LAGER_CA_AFTER=$({version})"'

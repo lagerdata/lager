@@ -20,9 +20,11 @@ lager update [OPTIONS]
 | `--yes` | Skip confirmation prompt |
 | `--check` | Dry run: report what will change without modifying the box |
 | `--force` | Update even if the box reports it is already up to date, and force a clean rebuild (wipes the cached image and the cargo/npm volumes) |
-| `--pull` | Pull the pre-built box image from GHCR for a release tag instead of building on the box (falls back to a local build on any miss) |
+| `--pull` | Pull the pre-built box image for a release tag even when `LAGER_BOX_IMAGE_PULL` turns pulling off (falls back to a local build on any miss) |
 | `--no-pull` | Never pull a pre-built image; always build on the box |
 | `--skip-picoscope` | Do not install the PicoTech SDK on a box that has none |
+| `--with-usb202` | Build the MCC USB-202 library into this box's image, and keep it on later updates. See [USB-202 support](#usb-202-support). |
+| `--without-usb202` | Leave the MCC USB-202 library out of this box's image from now on (the default) |
 | `--fork OWNER/REPO` | Deploy `--version` from a public GitHub fork (e.g. `octocat/lager`) instead of `lagerdata/lager`. Requires `--version`. See [Deploying from a fork](#deploying-from-a-fork). |
 | `--firewall-allow CIDR` | Box on a remote Mac only, repeatable. Write and load the pf firewall anchor with these networks, replacing any earlier list. Without it, an update loads that Mac's anchor again if it has one and adds none. See [A Box on a remote Mac](/source/reference/cli/install#a-box-on-a-remote-mac). A usage error for a Linux Box |
 | `--verbose` / `-v` | Show detailed output (default shows progress bar) |
@@ -31,6 +33,25 @@ lager update [OPTIONS]
 `lager update` targets one box per invocation. To update several, loop over them
 in your shell — the `--all` flag and its multi-box loop were removed in v0.18.2.
 </Note>
+
+## USB-202 support
+
+The library for the MCC USB-202 DAQ is not in the box image by default. It
+builds from source, and that build was the slowest step of a cold image build,
+about five minutes. A box without it runs as usual, and a USB-202 net on it
+reports that the library is missing.
+
+To turn it on for a box, run:
+
+```bash
+lager update --box my-box --with-usb202
+```
+
+The box keeps the choice: later updates from the CLI or a control plane build
+it in again. Turning it on or off rebuilds the image even when the box code is
+already current. A box with it on always builds on the box, because the
+published image leaves the library out. `--without-usb202` turns it off again.
+`--pull` together with `--with-usb202` is a usage error.
 
 ## Pre-built box images
 
@@ -46,20 +67,21 @@ behavior. A miss can be a branch target rather than a release tag, an unpublishe
 tag, an unreachable registry, or a mismatched image.
 
 <Note>
-For `lager update`, pulling is **off by default**. It changes how the most
-load-bearing command in the fleet obtains the code it runs, so it soaks on
-Lager's own boxes first. Pass `--pull` to opt a single run in. To opt in a whole
-shell, set `LAGER_BOX_IMAGE_PULL` to `1`, `true` or `yes` (in any letter case).
-Any other value leaves the pull off.
-
-This differs from [`lager install`](/source/reference/cli/install), which already
-uses a pre-built image for a release tag by default. `--no-pull` works the same
-way on both. It is the switch that routes a fleet around a bad published image,
-and it needs no CLI release.
+Pulling is **on by default**, as for [`lager install`](/source/reference/cli/install).
+A pulled update skips the on-box build, which takes 10 to 20 minutes from a cold
+cache, and leaves no build cache behind on the box. To turn it off for a whole
+shell, set `LAGER_BOX_IMAGE_PULL` to any value other than `1`, `true` or `yes`,
+for example `0`. `--no-pull` turns it off for one run. It is the switch that
+routes a fleet around a bad published image, and it needs no CLI release.
 </Note>
 
 More rules for the update pull:
 
+- If your computer cannot reach the registry, for example on an office network
+  that inspects HTTPS traffic, the update asks the box to look up the image
+  instead. The box is the machine that pulls it.
+- A box with [USB-202 support](#usb-202-support) on never pulls. The published
+  image leaves the USB-202 library out, so that box always builds.
 - `--force` never pulls. It always builds the image on the box.
 - `--pull` together with `--no-pull` is a usage error.
 - The pull runs before the update stops the container, so the box keeps serving
@@ -237,7 +259,7 @@ The update command performs the following steps (shown in progress bar):
 2. **Inspect and Fetch** - Read the box state, upgrade the host's `ca-certificates` package, then fetch the target version. A box without the `box-config` sudo grant gets the upgrade in Host Setup, after the grant is written
 3. **Pull Updates** - Check out the target version on the box
 4. **Host Setup** - Check the udev rules, the modprobe blacklists, the sudoers files, the host packages (BlueZ), the PicoTech SDK and the host CLI. A missing host package is installed without a password prompt. A box with no PicoTech SDK headers in `/opt/picoscope/include` gets the PicoScope driver packages from PicoTech's apt repo, as `lager install` installs them. The update then rebuilds the scope daemon with PicoScope support. `--skip-picoscope` leaves the SDK out. Adding the repo asks for the sudo password once on a box installed before v0.55.0. If an install is not possible, the update prints the command to run on the box and continues
-5. **Image Pull** - With `--pull` and a release tag, pull the pre-built image
+5. **Image Pull** - For a release tag, pull the pre-built image (unless pulling is off or the box has USB-202 support on)
 6. **Container Stop and Build** - Stop the running container, then build the image on the box if the update did not pull one
 7. **Directories** - Set up the directories that the container mounts, such as the custom binaries directory
 8. **Version Update** - Record the version in `/etc/lager/version` and the deployed ref in `/etc/lager/ref`
