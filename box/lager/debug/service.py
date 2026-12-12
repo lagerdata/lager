@@ -2079,12 +2079,15 @@ class DebugService:
 
             logger.info("Service started successfully")
 
-            # Serve forever
+            # Serve until a signal asks serve_forever() to return.
             self.server.serve_forever()
 
         except Exception as e:
             logger.error(f"Failed to start service: {e}", exc_info=True)
             sys.exit(1)
+
+        self.server.server_close()
+        logger.info("Service stopped")
 
     def stop(self):
         """Stop the debug service."""
@@ -2098,10 +2101,20 @@ class DebugService:
         logger.info("Service stopped")
 
     def _handle_signal(self, signum, frame):
-        """Handle shutdown signals."""
+        """Handle shutdown signals.
+
+        The handler runs in the main thread, which is the thread inside
+        serve_forever(). shutdown() waits for serve_forever() to return, so
+        calling it here waited on itself forever: the service never exited on
+        SIGTERM, and every container stop sat out Docker's 10-second timeout
+        before the SIGKILL (measured: 11 s of each box update). It is asked
+        from another thread instead; serve_forever() then returns to start(),
+        which closes the server.
+        """
         logger.info(f"Received signal {signum}, shutting down")
-        self.stop()
-        sys.exit(0)
+        self.running = False
+        if self.server:
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
 
 
 def main():

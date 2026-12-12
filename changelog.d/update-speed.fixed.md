@@ -1,0 +1,1 @@
+- The box's debug service exits as soon as it is asked to stop. It used to wait until Docker killed it, so every container stop, and so every `lager update`, took 10 seconds longer than it needed to.
