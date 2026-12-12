@@ -430,6 +430,24 @@ class CaCertificates(unittest.TestCase):
         self.assertIn("apt-get install -y -qq --only-upgrade ca-certificates", calls[0])
         self.assertNotIn("sudo env", calls[0])
 
+    def test_recent_package_lists_skip_the_refresh(self):
+        # The refresh ran on every update; lists younger than six hours are reused.
+        runner, calls = _scripted_runner([(0, "", "")])
+        ops.upgrade_ca_certificates("1.2.3.4", ssh_runner=runner)
+        self.assertIn("-mmin -360", calls[0])
+        self.assertIn("|| sudo -n apt-get update -qq; } && ", calls[0])
+
+    def test_the_freshness_check_decides_the_refresh_in_a_real_shell(self):
+        import os, subprocess, tempfile
+        runner, calls = _scripted_runner([(0, "", "")])
+        ops.upgrade_ca_certificates("1.2.3.4", ssh_runner=runner)
+        fresh = calls[0].split("{ ", 1)[1].split(" || ", 1)[0]
+        with tempfile.TemporaryDirectory() as lists:
+            probe = fresh.replace("/var/lib/apt/lists", lists)
+            self.assertNotEqual(subprocess.run(["bash", "-c", probe]).returncode, 0)
+            open(os.path.join(lists, "archive_dists_jammy_InRelease"), "w").close()
+            self.assertEqual(subprocess.run(["bash", "-c", probe]).returncode, 0)
+
     def test_a_new_version_is_reported_as_an_upgrade(self):
         runner, _ = _scripted_runner(
             [(0, "LAGER_CA_BEFORE=20240203\nLAGER_CA_AFTER=20260816ubuntu0.24.04.1\n", "")])

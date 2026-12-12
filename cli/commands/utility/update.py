@@ -466,6 +466,46 @@ def _resolve_image_digest(image_ref, *, http=requests):
     return digest, 'ok'
 
 
+_DIGEST_RE = re.compile(r'^sha256:[0-9a-f]{64}$')
+
+
+def _resolve_image_digest_on_box_cmd(image_ref):
+    """Shell command that resolves ``image_ref`` to its digest FROM THE BOX.
+
+    The fallback for an operator machine that cannot reach ghcr.io when the box
+    can. Seen on a client network whose office traffic is TLS-inspected: the
+    laptop's `requests` (certifi's bundle, not the OS store) failed with an
+    SSLError while every box reached ghcr.io directly. The box is the machine
+    that has to pull, so asking it tests the right network anyway. Same
+    anonymous token flow and Accept list as ``_resolve_image_digest``; prints
+    the digest, or nothing.
+    """
+    repo, _, tag = image_ref.rpartition(':')
+    repo_path = repo.split('/', 1)[1] if '/' in repo else repo
+    accept = ', '.join(_MANIFEST_ACCEPT)
+    return (
+        'command -v curl >/dev/null 2>&1 || exit 0; '
+        f"T=$(curl -fsS --max-time 8 'https://ghcr.io/token?scope=repository:{repo_path}:pull&service=ghcr.io' "
+        r"""2>/dev/null | sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p'); """
+        '[ -n "$T" ] || exit 0; '
+        f'curl -fsSI --max-time 8 -H "Authorization: Bearer $T" -H \'Accept: {accept}\' '
+        f"'https://ghcr.io/v2/{repo_path}/manifests/{tag}' 2>/dev/null "
+        r"""| tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p'"""
+    )
+
+
+def _resolve_image_digest_on_box(ssh_runner, image_ref):
+    """``(digest, reason)`` like ``_resolve_image_digest``, asked of the box."""
+    try:
+        res = ssh_runner(_resolve_image_digest_on_box_cmd(image_ref), timeout_secs=30)
+    except (subprocess.SubprocessError, OSError) as exc:
+        return None, f'box could not be asked ({type(exc).__name__})'
+    digest = (res.stdout or '').strip().splitlines()[-1:] or ['']
+    if _DIGEST_RE.match(digest[0]):
+        return digest[0], 'ok'
+    return None, 'the box could not resolve it either'
+
+
 def _digest_ref(image_ref, digest):
     """``repo:tag`` + digest -> the immutable ``repo@sha256:...`` reference."""
     return f'{image_ref.rpartition(":")[0]}@{digest}'
@@ -4078,6 +4118,13 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             progress.update("Resolving image...")
         log(f'Resolving {image_ref}...', nl=False)
         _digest, _why = _resolve_image_digest(image_ref)
+        if not _digest and _why.startswith('registry unreachable'):
+            # This machine cannot reach ghcr.io; the box, which is what pulls,
+            # often can (a TLS-inspecting office network, a proxy). Ask it.
+            log_status(f'miss here ({_why}); asking the box', 'yellow')
+            log(f'Resolving {image_ref} on the box...', nl=False)
+            _digest, _why = _resolve_image_digest_on_box(
+                run_ssh_command_with_output, image_ref)
         if not _digest:
             _miss = _why
             log_status(f'miss ({_why})', 'yellow')

@@ -77,6 +77,9 @@ routes a fleet around a bad published image, and it needs no CLI release.
 
 More rules for the update pull:
 
+- If your computer cannot reach the registry, for example on an office network
+  that inspects HTTPS traffic, the update asks the box to look up the image
+  instead. The box is the machine that pulls it.
 - A box with [USB-202 support](#usb-202-support) on never pulls. The published
   image leaves the USB-202 library out, so that box always builds.
 - `--force` never pulls. It always builds the image on the box.
