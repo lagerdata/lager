@@ -24,6 +24,8 @@ from cli.commands.utility.update import (
     _build_hash_mismatch,
     _build_hash_shell_cmd,
     _deployed_version_stale,
+    _resolve_image_digest_on_box,
+    _resolve_image_digest_on_box_cmd,
     _format_duration,
     _docker_build_line_summary,
     _parse_probe_output,
@@ -1230,3 +1232,59 @@ class TestFormatDuration:
     ])
     def test_formats(self, seconds, text):
         assert _format_duration(seconds) == text
+
+
+class TestResolveOnTheBox:
+    """When this machine cannot reach ghcr.io, the box is asked instead.
+
+    Seen on a client network: the laptop's TLS-inspected office traffic failed
+    with SSLError while every box reached ghcr.io directly."""
+
+    DIGEST = 'sha256:' + 'c' * 64
+
+    class _Res:
+        def __init__(self, stdout):
+            self.stdout = stdout
+            self.returncode = 0
+
+    def test_returns_the_digest_the_box_prints(self):
+        calls = []
+        def runner(cmd, timeout_secs=None):
+            calls.append(cmd)
+            return self._Res(self.DIGEST + '\n')
+        digest, why = _resolve_image_digest_on_box(runner, 'ghcr.io/lagerdata/lager-box:v0.70.0')
+        assert (digest, why) == (self.DIGEST, 'ok')
+        assert 'manifests/v0.70.0' in calls[0]
+
+    @pytest.mark.parametrize('stdout', ['', 'sha256:abc', 'garbage', 'sha256:' + 'C' * 64])
+    def test_anything_but_a_digest_is_a_miss(self, stdout):
+        digest, why = _resolve_image_digest_on_box(
+            lambda cmd, timeout_secs=None: self._Res(stdout), 'ghcr.io/lagerdata/lager-box:v0.70.0')
+        assert digest is None and 'could not resolve' in why
+
+    def test_a_failed_ssh_is_a_miss_not_a_crash(self):
+        import subprocess
+        def runner(cmd, timeout_secs=None):
+            raise subprocess.TimeoutExpired(cmd, 30)
+        digest, why = _resolve_image_digest_on_box(runner, 'ghcr.io/lagerdata/lager-box:v0.70.0')
+        assert digest is None and 'TimeoutExpired' in why
+
+    def test_the_command_runs_in_a_shell_and_prints_the_header_value(self, tmp_path):
+        # A fake curl: the token call answers JSON, the HEAD answers headers.
+        import os, stat, subprocess
+        curl = tmp_path / 'curl'
+        curl.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in *token*) echo \'{"token":"t0k"}\' ;;\n'
+            f'*manifests*) printf \'HTTP/2 200\\r\\ndocker-content-digest: {self.DIGEST}\\r\\n\\r\\n\' ;; esac\n')
+        curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
+        out = subprocess.run(
+            ['bash', '-c', _resolve_image_digest_on_box_cmd('ghcr.io/lagerdata/lager-box:v0.70.0')],
+            env={**os.environ, 'PATH': f'{tmp_path}:{os.environ["PATH"]}'},
+            capture_output=True, text=True, check=True)
+        assert out.stdout.strip() == self.DIGEST
+
+    def test_only_an_unreachable_registry_asks_the_box(self):
+        import sys
+        src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
+        assert "if not _digest and _why.startswith('registry unreachable'):" in src
