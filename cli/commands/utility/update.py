@@ -883,10 +883,21 @@ _BUILD_HASH_GIT_SOURCE_PREFIX = 'box/lager'
 # until someone ran an update. What this file decides is only whether the
 # daemon is stale, so the "already up to date" early exit cannot skip
 # start_box.sh and strand it. The digest below is therefore computed in two
-# places; `test_update_scope_daemon.py` runs both over one tree and requires
-# them to agree, because silent drift would mean update always forces the
-# rebuild path and start_box.sh always declines to build.
+# places (here and box/oscilloscope_daemon.sh, which start_box.sh sources);
+# `test_update_scope_daemon.py` runs both over one tree and requires them to
+# agree, because silent drift would mean update always forces the rebuild
+# path and start_box.sh always declines to build.
+#
+# The one thing this file does beyond deciding: on a pulled update it RUNS
+# that same script, before the box stops, against the pulled image (see
+# `_daemon_prebuild_cmd`). It calls the box's copy rather than carrying a
+# copy of the build, so there is still exactly one implementation.
 _DAEMON_SOURCE_DIR = '~/box/oscilloscope-daemon'
+# The script that builds it, relative to ~/box. start_box.sh sources it.
+_DAEMON_SCRIPT = 'oscilloscope_daemon.sh'
+# Its exit statuses when run on its own.
+_DAEMON_SCRIPT_FAILED = 1
+_DAEMON_SCRIPT_SKIPPED = 2
 # Where the box records the hash of the sources its binary was built from.
 # start_box.sh writes it; this reads it to decide whether the daemon is
 # stale. It sits beside the binary rather than in /etc/lager because the
@@ -900,7 +911,8 @@ _DAEMON_VOLUMES = ('lager-daemon-cargo', 'lager-daemon-target')
 # PicoScope family whose headers are installed and leaves the others out, so
 # any one family is enough; with none the build can only fail -- and,
 # recording no hash, fail again on every update. Keep these identical to
-# `picotech_headers_present` and `oscilloscope_source_hash` in start_box.sh;
+# `picotech_headers_present` and `oscilloscope_source_hash` in
+# box/oscilloscope_daemon.sh;
 # `test_update_scope_daemon.py` runs both and compares.
 _DAEMON_SDK_INCLUDE = '/opt/picoscope/include'
 # One of these is enough for build.rs to build a family.
@@ -973,7 +985,7 @@ _PICOTECH_USB_VENDOR = '0ce9'
 _USB_SYSFS_DEVICES = '/sys/bus/usb/devices'
 # What `lager install` puts on a box, from PicoTech's apt repo; each ships its
 # family's headers under /opt/picoscope/include. Keep identical to Step 4.5 of
-# setup_and_deploy_box.sh and to start_box.sh.
+# setup_and_deploy_box.sh and to oscilloscope_daemon.sh.
 _PICOTECH_APT_REPO = 'https://labs.picotech.com/picoscope7/debian/'
 _PICOTECH_APT_PACKAGES = (
     'libps2000', 'libps2000a', 'libps3000a', 'libps4000a', 'libps5000a',
@@ -982,7 +994,7 @@ _PICOTECH_APT_PACKAGES = (
 # Product ids whose family is certain. The daemon identifies a model by asking
 # the driver, not from the id, so this maps only what has been seen on
 # hardware; any other id gets the whole set. Keep identical to
-# `picotech_packages_needed` in start_box.sh.
+# `picotech_packages_needed` in oscilloscope_daemon.sh.
 _PICOTECH_PRODUCT_PACKAGES = {
     '1007': 'libps2000',
 }
@@ -993,7 +1005,8 @@ def _pico_products_shell_cmd(sysfs=_USB_SYSFS_DEVICES):
     devices, sorted and space-separated; nothing when there are none.
 
     Reads sysfs because the box host need not have usbutils. Keep identical to
-    `picotech_products` in start_box.sh; a test runs both and compares.
+    `picotech_products` in oscilloscope_daemon.sh; a test runs both and
+    compares.
     """
     return (
         f'for d in {sysfs}/*; do '
@@ -1006,7 +1019,7 @@ def _pico_products_shell_cmd(sysfs=_USB_SYSFS_DEVICES):
 
 def _picotech_packages_needed(products):
     """The packages to install for these product ids, in the same order
-    `picotech_packages_needed` in start_box.sh prints them."""
+    `picotech_packages_needed` in oscilloscope_daemon.sh prints them."""
     needed = []
     for pid in sorted(set(products)):
         package = _PICOTECH_PRODUCT_PACKAGES.get(pid)
@@ -1160,6 +1173,38 @@ def _daemon_needs_build(facts, *, force):
         return True, 'Rust sources or PicoTech headers changed'
     return False, 'daemon up to date'
 
+
+
+def _daemon_prebuild_cmd(image):
+    """Shell snippet: build the daemon from `image` while the box still serves.
+
+    For a pulled update whose daemon is stale. Without it the build happened
+    inside start_box.sh, after Step 8 had stopped the container -- 22 s of a
+    39 s outage on one measured update. Run first, it records the hash, and
+    start_box.sh then finds the daemon current and does not build.
+
+    `image` is the pulled digest reference, because the binary has to match
+    the glibc of the image it will run in, and that image is not tagged
+    `lager` until after the stop. The old container is unaffected: the build
+    renames the new binary over the old, so it keeps its own inode.
+
+    Exits _DAEMON_SCRIPT_SKIPPED when the tree has no such script (a target
+    version that predates it); start_box.sh then builds as it always did.
+    """
+    return (
+        f'cd ~/box && if [ -f {_DAEMON_SCRIPT} ]; then '
+        f'LAGER_DAEMON_IMAGE={shlex.quote(image)} bash ./{_DAEMON_SCRIPT}; '
+        f'else exit {_DAEMON_SCRIPT_SKIPPED}; fi'
+    )
+
+
+def _daemon_prebuild_verdict(returncode):
+    """What the pre-stop daemon build came to, for the operator."""
+    if returncode == 0:
+        return 'OK', 'green'
+    if returncode == _DAEMON_SCRIPT_SKIPPED:
+        return 'skipped (start will build it)', 'yellow'
+    return 'FAILED (start will retry)', 'yellow'
 
 def _relative_to_box(tilde_path):
     """`~/box/lager/...` -> `lager/...`, the form both hashers feed sha256sum.
@@ -4319,6 +4364,27 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         click.echo('Nothing was stopped; the box still runs its current lager container.', err=True)
         ctx.exit(1)
     log_status('OK', 'green')
+
+    # Step 7e: build a stale scope daemon while the box still serves. Only on
+    # a pulled update: a build update has no new image until after the stop.
+    # Here, after the port preflight, so the only way out between this and
+    # the stop is a failure of the stop itself. Never fatal -- on any failure
+    # start_box.sh builds it during the start, as it always did.
+    if pulled and daemon_build_wanted:
+        if progress:
+            progress.update("Building scope daemon...")
+        log('Building scope daemon (box still serving)...', nl=False)
+        try:
+            _daemon_res = run_ssh_command_with_output(
+                _daemon_prebuild_cmd(_digest_ref(image_ref, pulled.digest)),
+                timeout_secs=900,
+            )
+            _daemon_rc, _daemon_out = _daemon_res.returncode, _daemon_res.stdout
+        except (subprocess.SubprocessError, OSError) as exc:
+            _daemon_rc, _daemon_out = _DAEMON_SCRIPT_FAILED, type(exc).__name__
+        log_status(*_daemon_prebuild_verdict(_daemon_rc))
+        if verbose and _daemon_rc not in (0, _DAEMON_SCRIPT_SKIPPED) and _daemon_out:
+            click.echo(_daemon_out, err=True)
 
     # Step 8: Stop containers
     if progress:

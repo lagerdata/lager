@@ -79,7 +79,7 @@ BUILDX_SHA256_ARM_V6="5938b81dc6203361bb984e961fc0afbcdc2bf05c5a666ec093ea99e612
 # installs (see STEP 4.5 for the packages and the repository).
 # PICOSCOPE_HEADERS_CHECK exits 0 when build.rs has at least one family to
 # build. Keep its rule identical to `picotech_headers_present` in
-# box/start_box.sh; a test runs both over the same trees and compares.
+# box/oscilloscope_daemon.sh; a test runs both over the same trees and compares.
 PICOSCOPE_PACKAGES="libps2000 libps2000a libps3000a libps4000a libps5000a libps6000a libpsospa"
 PICOSCOPE_HEADERS_CHECK='i=/opt/picoscope/include; for h in libps2000/ps2000.h libps2000a/ps2000aApi.h libps4000a/ps4000aApi.h libps5000a/ps5000aApi.h; do [ -f "$i/$h" ] && exit 0; done; [ -f "$i/libps3000a/ps3000aApi.h" ] || exit 1; for d in libps3000a libps4000a libps5000a libps6000a libpsospa; do [ -f "$i/$d/PicoConnectProbes.h" ] && exit 0; done; exit 1'
 

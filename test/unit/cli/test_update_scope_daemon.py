@@ -11,11 +11,13 @@ commit whose Rust it had never compiled, nothing reported the gap, and a
 freshly provisioned box had no daemon at all -- plugging in a PicoScope did
 nothing, which is the failure this exists to prevent.
 
-The build itself lives in `start_box.sh`, because that is the one path
-`lager install`, `lager update`, `box config apply` and a manual restart all
-share. What `update.py` owns is narrower and tested here: noticing that the
-daemon is stale, so `lager update` cannot take its "already up to date"
-early exit and skip start_box.sh entirely.
+The build itself lives in `box/oscilloscope_daemon.sh`, which `start_box.sh`
+sources, because that is the one path `lager install`, `lager update`, `box
+config apply` and a manual restart all share. What `update.py` owns is
+narrower and tested here: noticing that the daemon is stale, so `lager
+update` cannot take its "already up to date" early exit and skip
+start_box.sh entirely -- and, on a pulled update, running that same script
+before the box stops, so the build does not count as downtime.
 
 Two properties are load-bearing here, and both are easy to break by
 "simplifying" the hash bookkeeping:
@@ -61,21 +63,25 @@ def _repo_file(*parts):
     return os.path.join(repo, *parts)
 
 
-def _start_box_function(name):
-    """One function's definition from start_box.sh, to run in isolation."""
-    with open(_repo_file('box', 'start_box.sh')) as handle:
+_DAEMON_SCRIPT = _repo_file('box', 'oscilloscope_daemon.sh')
+
+
+def _daemon_script_function(name):
+    """One function's definition from oscilloscope_daemon.sh, to run in
+    isolation."""
+    with open(_DAEMON_SCRIPT) as handle:
         text = handle.read()
     body = text[text.index(f'{name}() {{'):]
     return body[:body.index('\n}\n') + 3]
 
 
-def _start_box_assignment(name):
-    """One `NAME="..."` line from start_box.sh."""
-    with open(_repo_file('box', 'start_box.sh')) as handle:
+def _daemon_script_assignment(name):
+    """One `NAME="..."` line from oscilloscope_daemon.sh."""
+    with open(_DAEMON_SCRIPT) as handle:
         for line in handle:
             if line.startswith(f'{name}='):
                 return line.rstrip('\n')
-    raise AssertionError(f'{name} not found in start_box.sh')
+    raise AssertionError(f'{name} not found in oscilloscope_daemon.sh')
 
 
 def _setup_script_assignment(name):
@@ -231,7 +237,8 @@ class DaemonHashIsNotTheBuildHash(unittest.TestCase):
 class TheTwoHashImplementationsAgree(unittest.TestCase):
     """The digest is computed twice, in two languages, and must not drift.
 
-    start_box.sh computes it locally to decide whether to rebuild;
+    oscilloscope_daemon.sh (which start_box.sh sources) computes it locally
+    to decide whether to rebuild;
     update.py computes it over SSH to decide whether `lager update` may take
     its "already up to date" early exit. If they disagree, the update forces
     the rebuild path on every run and start_box.sh then declines to build --
@@ -274,11 +281,12 @@ class TheTwoHashImplementationsAgree(unittest.TestCase):
         return result.stdout.strip()
 
     def shell_side(self):
-        """Run start_box.sh's `oscilloscope_source_hash` in isolation."""
+        """Run oscilloscope_daemon.sh's `oscilloscope_source_hash` in
+        isolation."""
         script = (
             f'OSCILLOSCOPE_SRC="{self.src}"\n'
             f'OSCILLOSCOPE_SDK_INCLUDE="{self.sdk}"\n'
-            f'{_start_box_function("oscilloscope_source_hash")}\n'
+            f'{_daemon_script_function("oscilloscope_source_hash")}\n'
             'oscilloscope_source_hash\n'
         )
         result = subprocess.run(['bash', '-c', script],
@@ -309,7 +317,8 @@ class TheTwoHashImplementationsAgree(unittest.TestCase):
 
 
 class StartBoxBuildsWhenStale(unittest.TestCase):
-    """Exercise start_box.sh's daemon block with a stubbed `docker`.
+    """Exercise oscilloscope_daemon.sh, sourced as start_box.sh sources it,
+    with a stubbed `docker`.
 
     The block decides whether to compile, and gets three things right or the
     box pays for it on every container start: it must build when there is no
@@ -335,9 +344,16 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
         with open(fake_docker, 'w') as handle:
             handle.write(
                 '#!/bin/sh\n'
-                'if [ "$1" = "image" ]; then exit 0; fi\n'
+                'if [ "$1" = "image" ]; then\n'
+                '  echo "$3" >> "$DOCKER_INSPECTED"\n'
+                '  [ -n "$FAKE_NO_IMAGE" ] && exit 1\n'
+                '  exit 0\n'
+                'fi\n'
                 'if [ "$1" = "run" ]; then\n'
-                '  echo called >> "$DOCKER_MARKER"\n'
+                '  prev=; for a; do\n'
+                '    [ "$a" = sh ] && { echo "$prev" >> "$DOCKER_MARKER"; break; }\n'
+                '    prev=$a\n'
+                '  done\n'
                 '  [ -n "$FAKE_BUILD_FAILS" ] && exit 1\n'
                 '  printf FAKE > "$THIRD_PARTY_DIR/.oscilloscope-daemon.new"\n'
                 '  exit 0\n'
@@ -346,16 +362,12 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
             )
         os.chmod(fake_docker, 0o755)
 
-        here = os.path.abspath(__file__)
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(here))))
-        with open(os.path.join(repo, 'box', 'start_box.sh')) as handle:
-            text = handle.read()
-        begin = text.index('OSCILLOSCOPE_SRC="${SCRIPT_DIR}/oscilloscope-daemon"')
-        # Anchored to column zero: the same condition appears indented
-        # *inside* the block, and matching that one truncates it mid-`if`.
-        end = text.index('\nif [ -f "$OSCILLOSCOPE_DAEMON" ]; then', begin)
-        self.block = text[begin:end]
+        self.inspected = os.path.join(self.home, 'docker-inspected')
+        # A copy beside the stand-in sources: the script finds them next to
+        # itself, as it finds ~/box/oscilloscope-daemon on a box.
+        with open(_DAEMON_SCRIPT) as handle:
+            self.block = handle.read()
+        self.script = os.path.join(self.home, 'oscilloscope_daemon.sh')
 
         # The block skips the build without the PicoTech headers, so point
         # it at a stand-in SDK that has every family's.
@@ -376,6 +388,8 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
         self.assertIn(default, self.block)
         self.block = self.block.replace(
             default, f'USB_SYSFS_DEVICES="{self.sysfs}"')
+        with open(self.script, 'w') as handle:
+            handle.write(self.block)
 
     def attach(self, *devices):
         shutil.rmtree(self.sysfs)
@@ -387,27 +401,48 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
         with open(path, 'w') as handle:
             handle.write('/* header */\n')
 
-    def run_block(self, fail=False):
-        # `set -e` matches start_box.sh, and matters: under it a non-zero
-        # exit from a command substitution aborts the script, so a box could
-        # fail to start over a daemon it did not even need.
-        script = (
-            f'set -eu\n'
-            f'SCRIPT_DIR="{self.home}"\n'
-            f'THIRD_PARTY_DIR="{self.third_party}"\n'
-            f'OSCILLOSCOPE_DAEMON="$THIRD_PARTY_DIR/oscilloscope-daemon"\n'
-            f'{self.block}\n'
-        )
+    def env(self, fail=False, no_image=False, **extra):
         env = dict(
             os.environ,
             PATH=self.bin_dir + os.pathsep + os.environ['PATH'],
             DOCKER_MARKER=self.marker,
+            DOCKER_INSPECTED=self.inspected,
             THIRD_PARTY_DIR=self.third_party,
         )
+        env.pop('LAGER_DAEMON_IMAGE', None)
+        env.update(extra)
         if fail:
             env['FAKE_BUILD_FAILS'] = '1'
-        return subprocess.run(['bash', '-c', script], env=env,
+        if no_image:
+            env['FAKE_NO_IMAGE'] = '1'
+        return env
+
+    def run_block(self, fail=False, no_image=False):
+        """Source the script, as start_box.sh does."""
+        # `set -e` matches start_box.sh, and matters: under it a non-zero
+        # exit from a command substitution aborts the script, so a box could
+        # fail to start over a daemon it did not even need. `-u` catches a
+        # variable the script reads without setting.
+        script = (
+            'set -eu\n'
+            'LAGER_DAEMON_IMAGE=lager\n'
+            f'source "{self.script}"\n'
+            'echo "daemon=$OSCILLOSCOPE_DAEMON"\n'
+        )
+        return subprocess.run(['bash', '-c', script],
+                              env=self.env(fail=fail, no_image=no_image),
                               capture_output=True, text=True)
+
+    def run_alone(self, image=None, fail=False, no_image=False):
+        """Run the script on its own, as `lager update` does before a stop."""
+        extra = {'LAGER_DAEMON_IMAGE': image} if image else {}
+        return subprocess.run(['bash', self.script],
+                              env=self.env(fail=fail, no_image=no_image, **extra),
+                              capture_output=True, text=True)
+
+    def images_built_from(self):
+        with open(self.marker) as handle:
+            return handle.read().split()
 
     @property
     def built(self):
@@ -585,15 +620,133 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
         self.assertTrue(self.built)
         self.assertEqual(self.binary(), 'FAKE')
 
+    def test_sourced_it_builds_from_the_lager_image_and_names_the_binary(self):
+        result = self.run_block()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.images_built_from(), ['lager'])
+        self.assertIn(
+            f'daemon={os.path.join(self.third_party, "oscilloscope-daemon")}',
+            result.stdout)
+
+    def test_alone_it_builds_from_the_image_it_is_given(self):
+        """`lager update` hands it the pulled digest ref, which is not yet
+        tagged `lager` while the old container is still serving."""
+        ref = 'ghcr.io/example/lager-box@sha256:' + 'a' * 64
+        result = self.run_alone(image=ref)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.images_built_from(), [ref])
+        with open(self.inspected) as handle:
+            self.assertEqual(handle.read().split(), [ref])
+        self.assertEqual(self.binary(), 'FAKE')
+
+    def test_a_build_alone_leaves_the_following_start_nothing_to_do(self):
+        """The point of running it before the stop: the start after it
+        finds the hash current and does not build with the box down."""
+        self.run_alone(image='pulled@sha256:' + 'b' * 64)
+        os.remove(self.marker)
+        result = self.run_block()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.built, 'start_box.sh rebuilt a current daemon')
+
+    def test_alone_a_current_daemon_exits_zero(self):
+        self.run_alone()
+        os.remove(self.marker)
+        result = self.run_alone()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.built)
+
+    def test_alone_a_failed_build_exits_one(self):
+        result = self.run_alone(fail=True)
+        self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_FAILED)
+        self.assertIsNone(self.hash_file())
+
+    def test_alone_a_missing_image_exits_two_and_builds_nothing(self):
+        result = self.run_alone(image='gone@sha256:' + 'c' * 64, no_image=True)
+        self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_SKIPPED)
+        self.assertFalse(self.built)
+
+    def test_alone_absent_sources_exit_two(self):
+        shutil.rmtree(self.src)
+        result = self.run_alone()
+        self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_SKIPPED)
+        self.assertFalse(self.built)
+
+    def test_sourced_a_failed_build_does_not_stop_the_caller(self):
+        result = self.run_block(fail=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('daemon=', result.stdout)
+
+
+class StartBoxSourcesTheDaemonScript(unittest.TestCase):
+    """start_box.sh owns no copy of the build: it sources the one script, and
+    always against the `lager` tag its `docker run` starts, whatever the
+    environment says."""
+
+    def setUp(self):
+        with open(_repo_file('box', 'start_box.sh')) as handle:
+            self.text = handle.read()
+
+    def test_the_build_is_not_duplicated_in_start_box_sh(self):
+        for name in ('build_oscilloscope_daemon()', 'oscilloscope_source_hash()',
+                     'picotech_headers_present()', 'cargo build'):
+            self.assertNotIn(name, self.text)
+
+    def test_it_sources_the_script_with_the_lager_image(self):
+        source = self.text.index('source "$SCRIPT_DIR/oscilloscope_daemon.sh"')
+        pin = self.text.rindex('LAGER_DAEMON_IMAGE=lager\n', 0, source)
+        self.assertNotIn('\nfi', self.text[pin:source])
+        # And mounts the binary it names afterwards.
+        self.assertLess(source, self.text.index(
+            'OSCILLOSCOPE_MOUNT="-v $OSCILLOSCOPE_DAEMON:'))
+
+
+class UpdateBuildsTheDaemonBeforeTheStop(unittest.TestCase):
+    """`lager update` runs the box's own oscilloscope_daemon.sh on a pulled
+    update, before Step 8 stops the container."""
+
+    def test_the_command_runs_the_boxs_script_with_the_pulled_image(self):
+        ref = 'ghcr.io/example/lager-box@sha256:' + 'd' * 64
+        cmd = _update._daemon_prebuild_cmd(ref)
+        self.assertIn('cd ~/box', cmd)
+        self.assertIn(f'LAGER_DAEMON_IMAGE={ref} bash ./oscilloscope_daemon.sh', cmd)
+
+    def test_a_tree_without_the_script_skips(self):
+        """A target version older than the script: start_box.sh builds."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        os.makedirs(os.path.join(home, 'box'))
+        result = subprocess.run(
+            ['sh', '-c', _update._daemon_prebuild_cmd('x@sha256:' + 'e' * 64)],
+            env=dict(os.environ, HOME=home), capture_output=True, text=True)
+        self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_SKIPPED)
+
+    def test_the_verdicts(self):
+        verdict = _update._daemon_prebuild_verdict
+        self.assertEqual(verdict(0), ('OK', 'green'))
+        self.assertIn('skipped', verdict(_update._DAEMON_SCRIPT_SKIPPED)[0])
+        self.assertIn('FAILED', verdict(_update._DAEMON_SCRIPT_FAILED)[0])
+        self.assertIn('FAILED', verdict(255)[0])
+
+    def test_it_runs_after_the_preflight_and_before_the_stop(self):
+        with open(_repo_file('cli', 'commands', 'utility', 'update.py')) as handle:
+            text = handle.read()
+        prebuild = text.index('_daemon_prebuild_cmd(_digest_ref(')
+        self.assertLess(text.index('./start_box.sh --preflight'), prebuild)
+        self.assertLess(prebuild, text.index("'docker stop lager pigpio"))
+        # Only for a pulled image: a build update has none before the stop.
+        guard = text.rindex('\n    if ', 0, prebuild)
+        self.assertIn('pulled and daemon_build_wanted',
+                      text[guard:text.index('\n', guard + 1)])
+
 
 class TheHeaderChecksAgree(unittest.TestCase):
-    """start_box.sh, update.py and the deploy script must agree on whether
-    the SDK is there.
+    """oscilloscope_daemon.sh, update.py and the deploy script must agree on
+    whether the SDK is there.
 
-    If update.py saw headers that start_box.sh does not, every `lager
-    update` would take the rebuild path for a build start_box.sh then
+    If update.py saw headers that oscilloscope_daemon.sh does not, every
+    `lager update` would take the rebuild path for a build the script then
     skips: the loop the header check exists to break. If the deploy script
-    accepted a tree start_box.sh rejects, `lager install` would report the
+    accepted a tree the daemon script rejects, `lager install` would report the
     SDK installed on a box that never gets a daemon.
     """
 
@@ -621,11 +774,12 @@ class TheHeaderChecksAgree(unittest.TestCase):
         return result.stdout.strip()
 
     def shell_side(self):
-        """Run start_box.sh's `picotech_headers_present` in isolation."""
+        """Run oscilloscope_daemon.sh's `picotech_headers_present` in
+        isolation."""
         script = (
             'set -eu\n'
             f'OSCILLOSCOPE_SDK_INCLUDE="{self.include}"\n'
-            f'{_start_box_function("picotech_headers_present")}\n'
+            f'{_daemon_script_function("picotech_headers_present")}\n'
             'if picotech_headers_present; then echo 1; else echo 0; fi\n'
         )
         result = subprocess.run(['bash', '-c', script],
@@ -649,7 +803,7 @@ class TheHeaderChecksAgree(unittest.TestCase):
     def assert_both(self, expected, *headers):
         self.install(*headers)
         self.assertEqual(self.python_side(), expected, f'update.py, {headers}')
-        self.assertEqual(self.shell_side(), expected, f'start_box.sh, {headers}')
+        self.assertEqual(self.shell_side(), expected, f'oscilloscope_daemon.sh, {headers}')
         self.assertEqual(self.deploy_side(), expected,
                          f'setup_and_deploy_box.sh, {headers}')
 
@@ -685,9 +839,9 @@ class TheHeaderChecksAgree(unittest.TestCase):
 
 
 class TheDeviceChecksAgree(unittest.TestCase):
-    """start_box.sh and update.py must agree on which PicoScopes are attached
-    and what to install for them, or one names a package the other does not,
-    or warns where the other stays quiet."""
+    """oscilloscope_daemon.sh and update.py must agree on which PicoScopes
+    are attached and what to install for them, or one names a package the
+    other does not, or warns where the other stays quiet."""
 
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -705,10 +859,10 @@ class TheDeviceChecksAgree(unittest.TestCase):
         script = (
             'set -eu\n'
             f'USB_SYSFS_DEVICES="{self.sysfs}"\n'
-            f'{_start_box_assignment("PICOTECH_APT_PACKAGES")}\n'
-            f'{_start_box_function("picotech_products")}\n'
-            f'{_start_box_function("picotech_device_attached")}\n'
-            f'{_start_box_function("picotech_packages_needed")}\n'
+            f'{_daemon_script_assignment("PICOTECH_APT_PACKAGES")}\n'
+            f'{_daemon_script_function("picotech_products")}\n'
+            f'{_daemon_script_function("picotech_device_attached")}\n'
+            f'{_daemon_script_function("picotech_packages_needed")}\n'
             f'{call}\n'
         )
         result = subprocess.run(['bash', '-c', script],
@@ -720,7 +874,7 @@ class TheDeviceChecksAgree(unittest.TestCase):
         _make_sysfs(self.sysfs, *devices)
         self.assertEqual(self.python_products(), products, f'update.py, {devices}')
         self.assertEqual(self.shell('picotech_products'), products,
-                         f'start_box.sh, {devices}')
+                         f'oscilloscope_daemon.sh, {devices}')
         self.assertEqual(
             self.shell('if picotech_device_attached; then echo 1; else echo 0; fi'),
             '1' if products else '0')
@@ -729,7 +883,7 @@ class TheDeviceChecksAgree(unittest.TestCase):
                 ' '.join(_update._picotech_packages_needed(products.split())),
                 packages, f'update.py packages, {devices}')
             self.assertEqual(self.shell('picotech_packages_needed'), packages,
-                             f'start_box.sh packages, {devices}')
+                             f'oscilloscope_daemon.sh packages, {devices}')
 
     def test_both_see_a_2000_series_scope(self):
         self.assert_both('1007', 'libps2000', '1d6b:0002', '0ce9:1007', '1366:0101')
@@ -752,7 +906,8 @@ class TheDeviceChecksAgree(unittest.TestCase):
         self.assertEqual(self.shell('picotech_products'), '')
 
     def test_the_product_maps_agree(self):
-        """Every id update.py maps is mapped the same way in start_box.sh."""
+        """Every id update.py maps is mapped the same way in
+        oscilloscope_daemon.sh."""
         for pid, package in _update._PICOTECH_PRODUCT_PACKAGES.items():
             with self.subTest(pid=pid):
                 shutil.rmtree(self.sysfs, ignore_errors=True)
@@ -786,19 +941,20 @@ class TheSdkPackageListsAgree(unittest.TestCase):
         self.assertEqual(tuple(install.split()[-len(_update._PICOTECH_APT_PACKAGES):]),
                          _update._PICOTECH_APT_PACKAGES)
 
-    def test_start_box_lists_the_same_packages_and_repo(self):
-        line = _start_box_assignment('PICOTECH_APT_PACKAGES')
+    def test_the_daemon_script_lists_the_same_packages_and_repo(self):
+        line = _daemon_script_assignment('PICOTECH_APT_PACKAGES')
         self.assertEqual(tuple(line.split('=', 1)[1].strip('"').split()),
                          _update._PICOTECH_APT_PACKAGES)
-        line = _start_box_assignment('PICOTECH_APT_REPO')
+        line = _daemon_script_assignment('PICOTECH_APT_REPO')
         self.assertEqual(line.split('=', 1)[1].strip('"'),
                          _update._PICOTECH_APT_REPO)
 
     def test_no_message_says_to_build_the_daemon_by_hand(self):
         """start_box.sh builds it; telling an operator to build and copy it
         sends them down a path that predates that."""
-        with open(_repo_file('box', 'start_box.sh')) as handle:
-            self.assertNotIn('Build and copy', handle.read())
+        for script in ('start_box.sh', 'oscilloscope_daemon.sh'):
+            with open(_repo_file('box', script)) as handle:
+                self.assertNotIn('Build and copy', handle.read(), script)
 
     def test_every_mapped_package_is_one_the_deploy_installs(self):
         for package in _update._PICOTECH_PRODUCT_PACKAGES.values():
