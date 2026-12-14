@@ -293,6 +293,46 @@ class TestMergeOrAppendCatalogSafety(unittest.TestCase):
         self.assertIn('/dev/ttyUSB5', existing['channels']['uart'])
 
 
+class TestSerialPortInstrumentTty(unittest.TestCase):
+    """An instrument controlled over a CDC serial port (the GW Instek
+    PEL-3000) is not a uart, but its entry still lists its tty so the arm
+    probe leaves that port alone."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scanner = _load_scanner()
+
+    def setUp(self):
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: _rmtree(tmpdir))
+        fake = _FakeSysfs(tmpdir, vid='2184', pid='000d', serial='GES160052',
+                          num_interfaces=1, bus_name='1-1.4', tty_start=2)
+
+        import pathlib
+        real_path = pathlib.Path
+
+        def _path_shim(*args, **kw):
+            if args and args[0] == '/sys/bus/usb/devices':
+                return real_path(fake.sys_bus)
+            if args and args[0] == '/sys/class/tty':
+                return real_path(fake.sys_class_tty)
+            return real_path(*args, **kw)
+
+        original_Path = self.scanner.Path
+        self.scanner.Path = _path_shim  # type: ignore[attr-defined]
+        self.addCleanup(lambda: setattr(self.scanner, 'Path', original_Path))
+
+    def test_pel3000_entry_is_an_eload_with_its_tty(self):
+        entries = [e for e in self.scanner.scan_usb() if e['name'] == 'GWInstek_PEL3000']
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry['serial'], 'GES160052')
+        self.assertEqual(entry['net_type'], ['eload'])
+        self.assertEqual(entry['channels'], {'eload': ['1']})
+        self.assertEqual(entry['tty_path'], '/dev/ttyUSB2')
+        self.assertEqual(entry['tty_paths'], ['/dev/ttyUSB2'])
+
+
 def _rmtree(path):
     import shutil
     try:

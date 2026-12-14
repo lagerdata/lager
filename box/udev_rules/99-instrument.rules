@@ -161,6 +161,12 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="2230", MODE="0660", GROUP="lager"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1ab1", ATTRS{idProduct}=="0451", MODE="0660", GROUP="lager"
 ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usbtmc", ATTRS{idVendor}=="1ab1", ATTRS{idProduct}=="0451", RUN+="/bin/sh -c 'echo %k > /sys/bus/usb/drivers/usbtmc/unbind 2>/dev/null || true'"
 
+# GW Instek PEL-3000 / PEL-3000E Electronic Load: VID=0x2184, PID=0x000d
+# USB CDC serial (/dev/ttyACM*), not USB-TMC. Its interface reports the
+# AT-command protocol, so ModemManager is told to leave the tty alone.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2184", ATTRS{idProduct}=="000d", MODE="0660", GROUP="lager"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2184", ATTRS{idProduct}=="000d", ENV{ID_MM_DEVICE_IGNORE}="1"
+
 # Siglent SDM3065X Digital Multimeter: VID=0xf4ec, PID=0x1203
 SUBSYSTEM=="usb", ATTRS{idVendor}=="f4ec", ATTRS{idProduct}=="1203", MODE="0660", GROUP="lager"
 ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usbtmc", ATTRS{idVendor}=="f4ec", ATTRS{idProduct}=="1203", RUN+="/bin/sh -c 'echo %k > /sys/bus/usb/drivers/usbtmc/unbind 2>/dev/null || true'"

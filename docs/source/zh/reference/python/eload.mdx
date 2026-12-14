@@ -31,6 +31,16 @@ from lager import Net, NetType
 | `measured_current()` | 读取实测电流（返回浮点数） |
 | `measured_power()` | 读取实测功率（返回浮点数） |
 
+GW Instek PEL-3000 另外还有以下方法：
+
+| 方法 | 说明 |
+|--------|-------------|
+| `von(value)` | 设置或读取 Von，即负载开始汲取电流时的输入电压（V） |
+| `von_latch(enabled)` | 设置或读取 Von 锁存（bool） |
+| `current_range()` | 读取电流量程：`High`、`Mid` 或 `Low` |
+| `protection_status()` | 读取当前生效的保护状态（str 列表） |
+| `errors()` | 清空并返回仪器的错误队列（str 列表） |
+
 ## 方法参考
 
 ### `Net.get(name, type=NetType.ELoad)`
@@ -173,6 +183,9 @@ print(state['mode'], state['measured_current'], state['input_enabled'])
 | `input_enabled` | `True`、`False`；无法识别的应答为 `None` |
 | `measured_voltage`、`measured_current`、`measured_power` | 实测值 |
 | `current_setting`、`voltage_setting`、`resistance_setting`、`power_setting` | 仅当前模式对应的设定值 |
+| `von`、`von_latch`、`current_range`、`protection` | 仅 PEL-3000：分别与 `von()`、`von_latch()`、`current_range()` 和 `protection_status()` 的返回值相同 |
+
+PEL-3000 报告的 `mode` 为 `CC`、`CV`、`CR` 或 `CP`。在它的前面板上选择 +CV 模式后，它报告 `CCCV`、`CRCV` 或 `CPCV`。
 
 ### `get_input_state()`
 
@@ -196,6 +209,39 @@ print(f"V={v:.2f}V, I={i:.3f}A, P={p:.3f}W")
 ```
 
 **返回：** `float` - 测量值
+
+### `von(value=None)` / `von_latch(enabled=None)`
+
+仅 PEL-3000。Von 是负载开始汲取电流时的输入电压。锁存打开时，输入电压回落到 Von 以下后负载继续汲取电流；锁存关闭时，负载停止汲取。
+
+```python
+eload.von(2.5)          # 在 2.5 V 时开始汲取电流
+eload.von_latch(False)  # 低于 2.5 V 时再次停止
+print(eload.von(), eload.von_latch())
+```
+
+### `protection_status()`
+
+仅 PEL-3000。返回当前生效的保护状态，没有时返回空列表。某个状态只在持续期间列出。
+
+| 代码 | 状态 |
+|------|-----------|
+| `OV` | 过压 |
+| `OC` | 过流 |
+| `OP` | 过功率 |
+| `OT` | 过温 |
+| `UV` | 欠压 |
+| `EXT` | 外部告警 |
+| `REV` | 输入电压反接 |
+
+```python
+if eload.protection_status():
+    eload.disable()
+```
+
+### `current_range()` / `errors()`
+
+仅 PEL-3000。`current_range()` 返回 `High`、`Mid` 或 `Low`；负载为每个量程分别保存设定值，超出量程的设定值会被拒绝。`errors()` 清空仪器的错误队列并返回其中的条目，没有错误时返回空列表。每次设置都已检查错误队列并在出错时抛出异常，所以 `errors()` 用于诊断。
 
 ## 负载模式
 
@@ -293,6 +339,7 @@ psu.disable()
 | 厂商 | 型号 | 特性 |
 |--------------|-------|----------|
 | Rigol | DL3021（DL3000 系列） | CC/CV/CR/CP 模式 |
+| GW Instek | PEL-3000、PEL-3000E 系列 | CC/CV/CR/CP 模式，Von，保护状态 |
 
 ## 说明
 

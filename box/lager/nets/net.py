@@ -171,6 +171,8 @@ def mapper_factory(net, device_type, net_info):
             device_type = 'rigol_dp800'
         elif 'rigol_dl' in instr or 'dl3000' in instr:
             device_type = 'rigol_dl3000'
+        elif 'pel30' in re.sub(r'[\s_-]', '', instr):
+            device_type = 'gwinstek_pel3000'
         elif 'keysight' in instr and 'e36' in instr:
             device_type = 'keysight_e36000'
         elif 'siglent_spd1' in instr:
@@ -197,8 +199,10 @@ def mapper_factory(net, device_type, net_info):
         # mapper. The device_type is forwarded to hardware_service as the
         # module name (lager.power.supply.*).
         return RigolDP800FunctionMapper(net, Device(device_type, net_info))
-    elif device_type in ("rigol_dl3000", "rigol_dl3021"):
-        # Use explicit mapper for consistent API behavior
+    elif device_type in ("rigol_dl3000", "rigol_dl3021", "gwinstek_pel3000"):
+        # The PEL-3000 exposes the same method surface as the DL3021, so it
+        # reuses the DL3000 function mapper; methods only it has (von,
+        # protection_status, errors) pass through the mapper's __getattr__.
         from .mappers.rigol_dl3000 import RigolDL3000FunctionMapper
         return RigolDL3000FunctionMapper(net, Device(device_type, net_info))
     elif device_type in ("keithley", "keithley_2", "keithley_3"):
@@ -554,6 +558,8 @@ class Net:
                     instrument_lower = item['instrument'].lower()
                     if 'rigol_dl' in instrument_lower or 'dl3' in instrument_lower:
                         net.device_type = 'rigol_dl3021'
+                    elif 'pel30' in re.sub(r'[\s_-]', '', instrument_lower):
+                        net.device_type = 'gwinstek_pel3000'
                     else:
                         raise RuntimeError(f'Unknown eload device type: {item["instrument"]}')
 

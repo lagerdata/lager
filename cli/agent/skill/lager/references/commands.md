@@ -281,6 +281,8 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager eload [NET_NAME] cp [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant power mode in watts (W). Options: `--box`.
 - `lager eload [NET_NAME] cr [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant resistance mode in ohms. Options: `--box`.
 - `lager eload [NET_NAME] cv [VALUE]` · **actuate** (reads with no value) · JSON -- Set (or read) constant voltage mode in volts (V). Options: `--box`.
+- `lager eload [NET_NAME] disable` · **actuate** · JSON -- Turn the load input off. Options: `--box`, `--yes`.
+- `lager eload [NET_NAME] enable` · **actuate** · JSON -- Turn the load input on. Options: `--box`, `--yes`.
 - `lager eload [NET_NAME] state` · **read** · JSON -- Display electronic load state. Options: `--box`.
 
 ## energy

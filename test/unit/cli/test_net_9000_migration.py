@@ -573,7 +573,8 @@ _ELOAD_STATE = {
 }
 
 
-def _invoke_eload(argv, *, value):
+def _invoke_eload(argv, *, value, message="ok", net={"name": "NET1"},
+                  input=None, exit_code=0):
     mod = importlib.import_module("cli.commands.power.eload")
     calls: list[dict] = []
 
@@ -581,7 +582,7 @@ def _invoke_eload(argv, *, value):
                   http_timeout="default", **params):
         calls.append({"netname": netname, "action": action, "role": role,
                       "quiet": quiet, "params": params})
-        return {"success": True, "value": value, "message": "ok"}
+        return {"success": True, "value": value, "message": message}
 
     with ExitStack() as stack:
         for _p in _resolver_patchers(mod):
@@ -590,9 +591,10 @@ def _invoke_eload(argv, *, value):
         stack.enter_context(patch.object(mod, "require_netname", lambda ctx, role: "NET1"))
         stack.enter_context(patch.object(mod, "display_nets", lambda *a, **k: None))
         stack.enter_context(patch.object(mod, "get_default_net", lambda ctx, t: None))
-        result = CliRunner().invoke(mod.eload, argv, obj=_Obj(),
+        stack.enter_context(patch.object(mod, "validate_net_exists", lambda *a, **k: net))
+        result = CliRunner().invoke(mod.eload, argv, obj=_Obj(), input=input,
                                     catch_exceptions=False)
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == exit_code, result.output
     return result, calls
 
 
@@ -686,6 +688,61 @@ class TestRoleSpecificOutput:
         assert data["netname"] == "NET1"
         assert data["mode"] == "CC"
         assert data["current_setting"] == 0.5
+
+    def test_eload_state_prints_von_and_protection_when_reported(self):
+        state = dict(_ELOAD_STATE, von=0.0, von_latch=True, protection=["OV"])
+        result, _ = _invoke_eload(["NET1", "state", "--box", "b"], value=state)
+        assert "Von: 0.000 V" in result.output
+        assert "Protection: OV" in result.output
+
+    def test_eload_state_prints_the_setting_in_a_plus_cv_mode(self):
+        state = dict(_ELOAD_STATE, mode="CCCV")
+        result, _ = _invoke_eload(["NET1", "state", "--box", "b"], value=state)
+        assert "Current Setting: 0.500 A" in result.output
+
+    def test_eload_state_omits_von_and_protection_for_a_dl3021(self):
+        result, _ = _invoke_eload(["NET1", "state", "--box", "b"], value=_ELOAD_STATE)
+        assert "Von:" not in result.output
+        assert "Protection:" not in result.output
+
+    @pytest.mark.parametrize("action", ["enable", "disable"])
+    def test_eload_input_switch_with_yes(self, action):
+        result, calls = _invoke_eload(
+            ["NET1", action, "--yes", "--box", "b"], value=None,
+            message=f"Input {action}d")
+        assert calls == [{"netname": "NET1", "action": action, "role": "eload",
+                          "quiet": True, "params": {}}]
+        assert f"Input {action}d" in result.output
+
+    def test_eload_enable_json(self):
+        result, _ = _invoke_eload(
+            ["NET1", "enable", "--yes", "--json", "--box", "b"], value=None)
+        assert json.loads(result.stdout) == {
+            "netname": "NET1", "action": "enable", "input_enabled": True}
+
+    def test_eload_enable_asks_first(self):
+        result, calls = _invoke_eload(
+            ["NET1", "enable", "--box", "b"], value=None, input="y\n")
+        assert "Enable the load input?" in result.output
+        assert [c["action"] for c in calls] == ["enable"]
+
+    def test_eload_enable_declined_sends_nothing(self):
+        _, calls = _invoke_eload(
+            ["NET1", "enable", "--box", "b"], value=None, input="n\n",
+            exit_code=7)
+        assert calls == []
+
+    def test_eload_enable_without_an_answer_needs_yes(self):
+        result, calls = _invoke_eload(
+            ["NET1", "enable", "--json", "--box", "b"], value=None, input="",
+            exit_code=8)
+        assert calls == []
+        assert result.stdout == ""
+
+    def test_eload_enable_on_a_missing_net_sends_nothing(self):
+        _, calls = _invoke_eload(
+            ["NET1", "enable", "--yes", "--box", "b"], value=None, net=None)
+        assert calls == []
 
 
 # --------------------------------------------------------------------------- #

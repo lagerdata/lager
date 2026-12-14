@@ -185,6 +185,9 @@ SUPPORTED_USB: Dict[str, Dict] = {
     "Plugable_USB_Hub":  {"vid": "2230", "pid": "5411", "net_type": ["usb"]},
     # eload
     "Rigol_DL3021":      {"vid": "1ab1", "pid": "0e11", "net_type": ["eload"]},
+    # The whole PEL-3000 / PEL-3000E series shares 2184:000d. It is a USB CDC
+    # ACM port, not USB-TMC; the driver finds its ttyACM from the serial.
+    "GWInstek_PEL3000":  {"vid": "2184", "pid": "000d", "net_type": ["eload"]},
     # dmm. PID 0x1203 is from a plain SDM3065X. Older Siglent firmware
     # enumerates as 0xee38, which is shared with other Siglent instruments and
     # so is not matched here. The driver checks *IDN? on open either way.
@@ -411,6 +414,7 @@ CHANNEL_MAPS: Dict[str, Dict[str, List[str]]] = {
     # downstream tier's four external sockets are exposed.
     "Plugable_USB_Hub":       {"usb": ["1", "2", "3", "4"]},
     "Rigol_DL3021":           {"eload": ["1"]},
+    "GWInstek_PEL3000":       {"eload": ["1"]},
     "Siglent_SDM3065X":       {"dmm": ["1"]},
     "Yocto_Watt":             {"watt-meter": ["0"]},
     "Joulescope_JS220":       {"watt-meter": ["0"], "energy-analyzer": ["0"]},
@@ -444,6 +448,9 @@ _VID_ONLY_VENDORS: Dict[str, str] = {
 }
 
 _PICO_VID = "0ce9"
+
+# Instruments controlled over their own USB CDC serial port (not a uart net).
+_SERIAL_PORT_INSTRUMENTS = frozenset({"GWInstek_PEL3000"})
 
 # scan_usb's marker for "the daemon has not been asked yet", since None is a
 # real answer (no daemon).
@@ -1076,6 +1083,15 @@ def scan_usb() -> List[dict]:
                     entry["channels"] = {
                         k: v for k, v in entry["channels"].items() if k != "uart"
                     }
+        elif meta_name in _SERIAL_PORT_INSTRUMENTS:
+            # Not a uart, but the tty is the instrument's control port. Listing
+            # it puts it in the arm probe's exclusion set (list_instruments).
+            ttys = (_get_ttys_for_usb_serial(serial) if serial
+                    else _get_ttys_for_usb_device(dev)) or []
+            if ttys:
+                ttys.sort(key=lambda t: (t.get("interface", 0), t.get("path", "")))
+                entry["tty_path"] = ttys[0]["path"]
+                entry["tty_paths"] = [t["path"] for t in ttys]
 
         # One dock = one instrument = one address = one lock key. A Plugable
         # dock cascades two identical hubs; surfacing both would show the dock
