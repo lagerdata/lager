@@ -433,6 +433,28 @@ class DfuRouteTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn('firmware', resp.get_json()['error'])
 
+    def test_non_string_firmware_is_400(self):
+        with patch.object(usb_handler, '_run_dfu_util') as run:
+            for firmware in (123, ['AAAA'], {'b64': 'AAAA'}, True):
+                resp = self.client.post('/usb/dfu', json={
+                    'action': 'download', 'params': {'firmware': firmware}})
+                self.assertEqual(resp.status_code, 400, firmware)
+                self.assertIn('firmware', resp.get_json()['error'])
+        run.assert_not_called()
+
+    def test_non_string_filename_is_400(self):
+        with patch.object(usb_handler, '_run_dfu_util') as run:
+            for filename in (5, ['app.bin'], {'name': 'app.bin'}):
+                resp = self.client.post('/usb/dfu', json={
+                    'action': 'download',
+                    'params': {
+                        'firmware': base64.b64encode(b'fw').decode(),
+                        'filename': filename,
+                    }})
+                self.assertEqual(resp.status_code, 400, filename)
+                self.assertIn('filename', resp.get_json()['error'])
+        run.assert_not_called()
+
     def test_invalid_action_is_400(self):
         resp = self.client.post('/usb/dfu', json={'action': 'upload'})
         self.assertEqual(resp.status_code, 400)

@@ -459,3 +459,16 @@ def test_an_object_refused_at_the_cap_is_closed_only_when_owned(agent, monkeypat
         net_rpc._register(result)
     assert not result.closed
     assert net_rpc._objects == {}
+
+
+@pytest.mark.parametrize("path", [net_rpc.OPEN_PATH, net_rpc.OPEN_DRIVER_PATH,
+                                  net_rpc.CALL_PATH, net_rpc.CLOSE_PATH])
+@pytest.mark.parametrize("body", [[1, 2], "net", 3])
+def test_a_body_that_is_not_an_object_is_refused(agent, path, body):
+    assert agent.client.post(path, json=body).status_code == 400
+
+
+@pytest.mark.parametrize("path", [net_rpc.CALL_PATH, net_rpc.CLOSE_PATH])
+def test_a_handle_that_is_a_list_is_refused(agent, path):
+    body = {"handle": ["h"], "attr": "read"}
+    assert agent.client.post(path, json=body).status_code == 400

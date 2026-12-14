@@ -172,6 +172,20 @@ def _bad(message):
     return jsonify(protocol.error_body(protocol.ERR_BAD_REQUEST, message)), 400
 
 
+def _body():
+    """The JSON request body as a dict ({} when empty), or None when it is
+    some other JSON value, which every route answers 400."""
+    data = request.get_json(silent=True)
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
+
+
+def _bad_handle(handle) -> bool:
+    """A JSON list or object cannot be a handle; looking it up would raise."""
+    return isinstance(handle, (list, dict))
+
+
 def install(app: Flask) -> Flask:
     """Add the routes. The agent's token guard already covers them."""
 
@@ -188,7 +202,9 @@ def install(app: Flask) -> Flask:
 
     @app.route(OPEN_PATH, methods=["POST"])
     def _hostlink_net_open():
-        data = request.get_json(silent=True) or {}
+        data = _body()
+        if data is None:
+            return _bad("Body must be a JSON object.")
         name, role = data.get("name"), data.get("role")
         if not isinstance(name, str) or not isinstance(role, str):
             return _bad("Body must name a net and its role.")
@@ -202,7 +218,9 @@ def install(app: Flask) -> Flask:
 
     @app.route(OPEN_DRIVER_PATH, methods=["POST"])
     def _hostlink_net_open_driver():
-        data = request.get_json(silent=True) or {}
+        data = _body()
+        if data is None:
+            return _bad("Body must be a JSON object.")
         try:
             dispatcher = _dispatcher(data.get("module"), data.get("class"))
         except (ValueError, ImportError) as exc:
@@ -219,11 +237,15 @@ def install(app: Flask) -> Flask:
 
     @app.route(CALL_PATH, methods=["POST"])
     def _hostlink_net_call():
-        data = request.get_json(silent=True) or {}
+        data = _body()
+        if data is None:
+            return _bad("Body must be a JSON object.")
         attr = data.get("attr")
         if not isinstance(attr, str) or (attr.startswith("_")
                                          and attr not in _ALLOWED_DUNDERS):
             return _bad("Body must name a public attribute.")
+        if _bad_handle(data.get("handle")):
+            return _bad("Body must name a net handle.")
         with _lock:
             entry = _objects.get(data.get("handle"))
         if entry is None:
@@ -250,7 +272,11 @@ def install(app: Flask) -> Flask:
 
     @app.route(CLOSE_PATH, methods=["POST"])
     def _hostlink_net_close():
-        data = request.get_json(silent=True) or {}
+        data = _body()
+        if data is None:
+            return _bad("Body must be a JSON object.")
+        if _bad_handle(data.get("handle")):
+            return _bad("Body must name a net handle.")
         with _lock:
             entry = _objects.pop(data.get("handle"), None)
         if entry is not None:

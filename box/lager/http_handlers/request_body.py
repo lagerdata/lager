@@ -13,6 +13,7 @@ it here and answers 400 with one of the messages below.
 from __future__ import annotations
 
 import json
+import math
 
 from flask import request
 
@@ -58,3 +59,26 @@ def params_object(data, key='params'):
     if not isinstance(params, dict):
         return None, PARAMS_NOT_OBJECT
     return params, None
+
+
+MONITOR_INTERVAL_DEFAULT = 1.0
+MONITOR_INTERVAL_MIN = 0.1
+MONITOR_INTERVAL_MAX = 3600.0
+
+
+def monitor_interval(value):
+    """A monitor's poll interval in seconds, from a client-supplied value.
+
+    Missing, non-numeric and non-finite values mean the default; anything
+    else is clamped to ``[MONITOR_INTERVAL_MIN, MONITOR_INTERVAL_MAX]``. The
+    interval ends up in ``threading.Event.wait``, which raises OverflowError
+    for ``inf`` or a huge number -- outside the monitor loop's error handling,
+    so the thread died and the session stopped updating with no error sent.
+    """
+    try:
+        interval = float(MONITOR_INTERVAL_DEFAULT if value is None else value)
+    except (TypeError, ValueError):
+        return MONITOR_INTERVAL_DEFAULT
+    if not math.isfinite(interval):
+        return MONITOR_INTERVAL_DEFAULT
+    return max(MONITOR_INTERVAL_MIN, min(interval, MONITOR_INTERVAL_MAX))

@@ -1,0 +1,4 @@
+- `POST /usb/dfu` answers HTTP 400 instead of 500 when a `download` request gives `firmware` or `filename` as a JSON value that is not a string.
+- The host agent's net routes (`/v1/net/open`, `/v1/net/open_driver`, `/v1/net/call`, `/v1/net/close`) answer 400 to a request body that is a JSON list, string or number, or that names a list or object as the net handle. Before, they answered 500.
+- `/ble/command` answers 400 when a numeric parameter such as `timeout` or `max_messages` is a list, an object or infinite, instead of 502 as if the Bluetooth adapter had failed.
+- The box's supply and battery monitor sessions (`lager supply <net> tui`, `lager battery <net> tui`) no longer stop updating when a client sends an `interval` of `inf` or a very large number. Such values made the monitor thread exit with an unreported OverflowError; non-finite intervals now fall back to 1 s and others are capped at one hour.

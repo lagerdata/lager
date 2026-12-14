@@ -128,6 +128,35 @@ class BlufiConnectTimeoutTest(unittest.TestCase):
                 conn.assert_not_called()
 
 
+class BleNumericParamTypeTest(unittest.TestCase):
+    """A non-number or infinite count is a 400, not a 502 hardware fault."""
+
+    def _status(self, action, params):
+        with patch.object(ble_handler, "require_no_ble_session"), \
+                patch.object(ble_handler, "run_bleak") as run:
+            body, status = ble_handler.handle_command(
+                {"action": action, "params": params})
+        run.assert_not_called()
+        return body, status
+
+    def test_a_non_number_timeout_is_answered_400(self):
+        for timeout in ([1], {"s": 1}):
+            with self.subTest(timeout=timeout):
+                body, status = self._status(
+                    "read", {"address": ADDR, "char": "2a00", "timeout": timeout})
+                self.assertEqual(status, 400, body)
+                self.assertIn("timeout", body["error"])
+
+    def test_a_non_number_or_infinite_max_messages_is_answered_400(self):
+        for count in ([1], float("inf")):
+            with self.subTest(max_messages=count):
+                body, status = self._status(
+                    "notify",
+                    {"address": ADDR, "char": "2a00", "max_messages": count})
+                self.assertEqual(status, 400, body)
+                self.assertIn("max_messages", body["error"])
+
+
 class BleAddressTypeTest(unittest.TestCase):
     def test_a_non_string_address_is_a_value_error(self):
         for address in (123, ["AA"], {"a": 1}):

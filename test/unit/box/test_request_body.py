@@ -48,5 +48,39 @@ class JsonObjectBodyTests(unittest.TestCase):
                              (None, request_body.NOT_JSON), body)
 
 
+
+class MonitorIntervalTests(unittest.TestCase):
+    """The supply and battery monitors pass this to threading.Event.wait,
+    which raises OverflowError for inf or a huge float -- outside the
+    monitor loop's try, so the thread died silently."""
+
+    def test_non_finite_and_huge_values_are_usable_wait_timeouts(self):
+        import threading
+        for raw in ("inf", float("inf"), "-inf", "nan", float("nan"), 1e300, "1e300"):
+            interval = request_body.monitor_interval(raw)
+            self.assertTrue(
+                request_body.MONITOR_INTERVAL_MIN <= interval
+                <= request_body.MONITOR_INTERVAL_MAX, (raw, interval))
+            event = threading.Event()
+            event.set()
+            event.wait(interval)  # must not raise OverflowError
+
+    def test_ordinary_values(self):
+        mi = request_body.monitor_interval
+        self.assertEqual(mi(None), 1.0)
+        self.assertEqual(mi("2"), 2.0)
+        self.assertEqual(mi(0.5), 0.5)
+        self.assertEqual(mi(0), request_body.MONITOR_INTERVAL_MIN)
+        self.assertEqual(mi(-3), request_body.MONITOR_INTERVAL_MIN)
+        self.assertEqual(mi("fast"), 1.0)
+        self.assertEqual(mi([1]), 1.0)
+
+    def test_monitor_handlers_use_the_helper(self):
+        handlers = _PATH.parent
+        for name in ("supply.py", "battery.py"):
+            src = (handlers / name).read_text()
+            self.assertIn("interval = monitor_interval(data.get('interval'))", src, name)
+
+
 if __name__ == "__main__":
     unittest.main()

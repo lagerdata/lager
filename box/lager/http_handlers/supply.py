@@ -20,7 +20,7 @@ from lager.exceptions import SupplyBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
 from .battery import _device_error_message
-from .request_body import NOT_OBJECT, json_object_body, params_object
+from .request_body import NOT_OBJECT, json_object_body, monitor_interval, params_object
 from .state import (
     active_supply_sessions,
     active_supply_sessions_lock,
@@ -453,10 +453,7 @@ def register_supply_socketio(socketio: SocketIO) -> None:
             # Coerce once at ingestion: a string interval (e.g. "2") would
             # otherwise raise TypeError at max(interval, tick_duration) in
             # the monitor loop and silently kill the monitor thread.
-            try:
-                interval = max(0.1, float(data.get('interval', 1.0)))
-            except (TypeError, ValueError):
-                interval = 1.0
+            interval = monitor_interval(data.get('interval'))
 
             if not netname:
                 emit('error', {'message': 'netname is required'})
