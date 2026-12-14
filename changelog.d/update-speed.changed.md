@@ -4,3 +4,4 @@
 - When your computer cannot reach the image registry (for example, on an office network that inspects HTTPS traffic), `lager update` asks the box to look up the image instead, so the box still pulls it rather than building.
 - `lager update` refreshes the box's package lists for the CA certificates check only when they are more than six hours old, which saves a few seconds on each update.
 - A pulled `lager update` removes the old box image after the box is back up rather than while it is down, and it no longer prints a note about an SSH key that a control plane manages unless you pass `--verbose`.
+- When a pulled `lager update` needs a new oscilloscope daemon, it builds the daemon before it stops the box, while the box still serves, so the box is no longer down for that build.
