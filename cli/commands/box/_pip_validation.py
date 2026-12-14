@@ -11,7 +11,6 @@ regexes; the cost is one extra SSH round-trip on a typo, which is cheap.
 """
 from __future__ import annotations
 
-import json
 import re
 import urllib.error
 import urllib.request

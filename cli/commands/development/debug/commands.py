@@ -6,7 +6,6 @@
 
     Debug an elf file - Updated for direct SSH execution
 """
-import itertools
 import click
 from ....output import json_flag_default
 from click.exceptions import Abort, Exit

@@ -109,7 +109,7 @@ def gpi(ctx, box, wait_for, timeout, scan_rate, scans_per_read, poll_interval,
     else:
         result = post_net_command(ctx, box_ip, netname, "input", role="gpio",
                                   quiet=True)
-        value = int(result.get("value"))
+        value = int(reading_float(result.get("value"), netname, "level"))
         if as_json:
             click.echo(json.dumps({
                 "netname": netname, "value": value, "level": _level_label(value),

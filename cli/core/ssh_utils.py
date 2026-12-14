@@ -8,7 +8,6 @@ This module provides SSH connection pooling using OpenSSH's ControlMaster featur
 which allows multiple SSH commands to reuse a single TCP connection, dramatically
 reducing connection overhead from ~300ms to ~10ms per command.
 """
-import os
 import subprocess
 import tempfile
 import time

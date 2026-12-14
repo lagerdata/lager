@@ -22,6 +22,7 @@ from ...core.net_helpers import (
     list_nets_by_role,
     display_nets_table,
     post_net_command,
+    reading_float,
     split_value_from_net,
     validate_net_exists,
 )
@@ -89,7 +90,7 @@ def gpo(ctx, box, netname, level, hold, as_json):
 
     result = post_net_command(ctx, box_ip, netname, "output", role="gpio",
                               quiet=True, level=level)
-    value = int(result.get("value"))
+    value = int(reading_float(result.get("value"), netname, "level"))
     level_str = _level_label(value)
     toggled = level.lower() == "toggle"
 

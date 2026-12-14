@@ -392,3 +392,20 @@ def test_help_shows_the_dashdash_usage():
     result = CliRunner().invoke(lease_cmd.lease, ['--help'])
     assert 'Usage: lease [OPTIONS] -- COMMAND [ARGS]...' in result.output
     assert '75' in result.output
+
+
+def test_acquire_reply_without_a_lease_is_a_clear_error(token_client, server):
+    server.acquire = lambda body: response(201, {'unexpected': True})
+    with pytest.raises(LagerError) as err:
+        token_client.acquire('nrf52')
+    assert err.value.exit_code == EXIT_NO_LEASE
+
+
+def test_lease_without_a_box_address_is_released_not_held(token_client, server):
+    lease = server.lease({})
+    lease['box'] = {'id': 'B1', 'name': 'bench-b'}
+    server.acquire = lambda body: response(201, {'lease': lease})
+    with pytest.raises(LagerError) as err:
+        lease_cmd.run_under_lease(token_client, 'nrf52', child('pass'))
+    assert err.value.exit_code == EXIT_NO_LEASE
+    assert server.released

@@ -10,7 +10,6 @@
     Note: GDB tunneling has been removed - GDB debugging uses direct HTTP.
 """
 import functools
-import sys
 import logging
 import click
 import trio

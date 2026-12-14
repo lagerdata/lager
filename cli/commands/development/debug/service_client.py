@@ -16,7 +16,6 @@ therefore always on the far side of the gateway, and ``box/`` ships no
 ``gateway_auth`` module at all — importing one there would break every
 on-box ``lager python`` script. Do not "sync" these two files.
 """
-import json
 import base64
 import os
 import requests

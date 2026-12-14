@@ -9,7 +9,6 @@ Linux Box, over SSH to the machine's own loopback address: one deploy path,
 whichever machine the CLI runs on. A remote install does not come through here.
 """
 import getpass
-import os
 import socket
 import sys
 

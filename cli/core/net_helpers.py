@@ -32,6 +32,7 @@ Example:
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import TYPE_CHECKING
 
@@ -1258,15 +1259,22 @@ def reading_float(value, netname: str, quantity: str) -> float:
 
     The box replaces a NaN or infinite reading with null before it sends the
     reply, so a reply can succeed with ``"value": null``. ``float(None)``
-    would end the command with a traceback. ``quantity`` names what was read
+    would end the command with a traceback, as would a string, list or object
+    that is not a number. ``quantity`` names what was read
     ("voltage", "temperature", ...) for the message.
     """
-    if value is None:
+    number = None
+    if value is not None and not isinstance(value, (bool, list, dict)):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = None
+    if number is None or not math.isfinite(number):
         from ..errors import die
         die(f"box returned no {quantity} reading for net '{netname}'",
             cause="The instrument's reading was not a finite number "
-                  "(NaN or infinity), which the box sends as null.")
-    return float(value)
+                  f"(the box sent {value!r}).")
+    return number
 
 
 def split_value_from_net(box_ip: str, netname: str | None, value: str | None,

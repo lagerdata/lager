@@ -14,7 +14,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import shutil
 from pathlib import Path
 from importlib import resources
 from ...address_utils import validate_ip_or_hostname, VALID_FORMATS_CHEATSHEET

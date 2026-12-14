@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
 import re
 from collections import defaultdict
 from ...sort_utils import natural_sort_key
