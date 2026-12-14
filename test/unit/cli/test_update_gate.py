@@ -1288,3 +1288,26 @@ class TestResolveOnTheBox:
         import sys
         src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
         assert "if not _digest and _why.startswith('registry unreachable'):" in src
+
+
+class TestPulledUpdateDowntime:
+    """A pulled update keeps image deletion out of the time the box is down."""
+
+    @staticmethod
+    def _src():
+        import sys
+        return open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
+
+    def test_the_old_image_is_not_deleted_while_the_box_is_down(self):
+        # Deleting ~5 GB cost ~4 s of downtime; the tag moves instead.
+        src = self._src()
+        assert "_rmi_old = '' if pulled else 'docker rmi lager 2>/dev/null || true; '" in src
+
+    def test_a_pulled_update_cleans_up_after_the_box_is_verified(self):
+        src = self._src()
+        verify = src.index("log('Verifying...', nl=False)")
+        deferred = src.index("    if pulled:\n        _clean_up_images()")
+        start = src.index("log('Starting lager container...', nl=False)")
+        assert start < verify < deferred
+        # A build still cleans up before it starts the container.
+        assert src.index("    if not pulled:\n        _clean_up_images()") < start
