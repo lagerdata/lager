@@ -5,6 +5,8 @@ description: 从 Box 上的摄像头启动 MJPEG 串流
 
 启动和停止连接在 Box 上的 USB 摄像头的 MJPEG 视频串流。之后，人或者视觉工具就可以在测试运行时观察被测设备。
 
+从 Box 软件 0.70.0 和 lager-net 0.17 起，测试还可以近距离查看：缩放、平移和旋转串流画面，抓取画面一部分的静态图，以及录制一段简短的 MP4 视频。
+
 ## 句柄
 
 ```rust
@@ -24,7 +26,16 @@ let cam = lager.webcam("cam1");
 | `status()` | 是否有串流在运行，以及在哪里 |
 | `url()` | 串流的 URL；没有串流在运行时为 `None` |
 | `snapshot()` | 从运行中的串流取一帧 JPEG |
+| `snapshot_with()` | 按选项抓取一张 JPEG 静态图：画面的一部分、全分辨率、坐标网格（Box 0.70.0+） |
+| `view()` | 串流的缩放、平移和方向（Box 0.70.0+） |
+| `set_view()` | 修改串流的缩放、平移和方向（Box 0.70.0+） |
+| `record()` | 串流的一段简短 MP4 视频（Box 0.70.0+） |
+| `status_detail()` | `status()`，外加对运行中串流的描述（Box 0.70.0+） |
 | `start_as()` | 启动串流，并记录是谁启动的 |
+
+`AsyncWebcam` 有相同的方法，形式为 `async fn`。
+
+**位置是画面的比例。** `(0, 0)` 是左上角，`(1, 1)` 是右下角，在任何分辨率和缩放下都一样。
 
 ## 类型
 
@@ -42,8 +53,71 @@ pub struct WebcamStatus {
     pub video_device: Option<String>,   // e.g. "/dev/video0"
     pub source: Option<String>,         // which surface started the stream (box 0.47.0+)
     pub started_by: Option<String>,     // who started it
+    pub stream: Option<WebcamStreamDetail>,   // status_detail() only
+}
+
+pub struct WebcamRegion { pub x1: f64, pub y1: f64, pub x2: f64, pub y2: f64 }
+// WebcamRegion::new(x1, y1, x2, y2), WebcamRegion::full()
+
+pub enum Rotation { Deg0, Deg90, Deg180, Deg270 }   // clockwise
+
+#[derive(Default)]
+pub struct ViewChange {
+    pub zoom: Option<f64>,          // 1 to 4
+    pub zoom_by: Option<f64>,       // multiply the zoom; greater than 0
+    pub x: Option<f64>,             // center on this position
+    pub y: Option<f64>,
+    pub dx: Option<f64>,            // move by this many screen widths
+    pub dy: Option<f64>,            // move by this many screen heights
+    pub region: Option<WebcamRegion>,   // zoom and pan to show this part
+    pub rotate: Option<Rotation>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub reset: bool,                // back to 1x and the middle first
+}
+
+pub struct WebcamView {
+    pub zoom: f64,
+    pub x: f64,
+    pub y: f64,
+    pub rotate: u16,                // 0, 90, 180 or 270
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub region: Option<WebcamRegion>,   // the part of the picture on screen
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub clamped: Vec<String>,       // fields the box pulled into range
+}
+
+#[derive(Default)]
+pub struct SnapshotOptions {
+    pub region: Option<WebcamRegion>,
+    pub center: Option<(f64, f64)>, // with zoom
+    pub zoom: Option<f64>,          // with center; 1 to 32
+    pub full_res: bool,             // the camera's largest resolution
+    pub max_size: Option<u32>,      // longer side in pixels; 16 or more
+    pub grid: bool,                 // draw a coordinate grid
+    pub fresh: bool,                // a frame taken after the request
+}
+
+pub struct WebcamSnapshot {
+    pub jpeg: Vec<u8>,
+    pub frame: Option<SnapshotFrame>,   // what the still shows
+}
+
+pub struct RecordOptions {
+    pub duration_s: f64,            // 0.5 to 60; RecordOptions::new(s), default 5
+    pub fps: Option<f64>,           // 1 to 60
+    pub max_size: Option<u32>,      // longer side in pixels; default 640
+}
+
+pub struct WebcamRecording {
+    pub mp4: Vec<u8>,
+    pub video: RecordedVideo,       // size, rate, frames, stalls, truncated
 }
 ```
+
+`SnapshotFrame`、`RecordedVideo` 和 `WebcamStreamDetail` 还有更多字段，详见 [docs.rs/lager-net](https://docs.rs/lager-net)。
 
 ## 方法参考
 
@@ -77,6 +151,79 @@ cam.start()?;
 std::fs::write("target/bench.jpg", cam.snapshot()?).expect("write the frame");
 ```
 
+### `snapshot_with(options: &SnapshotOptions) -> Result<WebcamSnapshot>`
+
+抓取一张 JPEG 静态图，并在 `frame` 中描述它显示的内容。画面一部分的静态图保留摄像头自身的像素，而且不会改变串流。
+
+- `region`：只取画面的这一部分。
+- `center` 加 `zoom`：放大某一个点，最多放大 32 倍。
+- `full_res`：以摄像头的最大分辨率取帧。摄像头切换模式时，串流会停止 2 到 4 秒。
+- `max_size`：把静态图缩小到长边为这么多像素。
+- `grid`：画出坐标网格，标注的是 `region` 所用的比例。
+- `fresh`：等待一帧在请求之后拍摄的画面。
+
+```rust
+use lager::{SnapshotOptions, WebcamRegion};
+
+let still = cam.snapshot_with(&SnapshotOptions {
+    region: Some(WebcamRegion::new(0.4, 0.3, 0.6, 0.5)),
+    full_res: true,
+    ..Default::default()
+})?;
+std::fs::write("target/led.jpg", &still.jpeg).expect("write the still");
+```
+
+不设置任何选项时，它等于 `snapshot()` 加上描述。这些选项需要 Box 软件 0.70.0 或更高版本。较旧的 Box 会忽略它们，因此该调用会以 `Error::UnsupportedByBox` 失败，而不会返回错误的画面。
+
+### `view() -> Result<WebcamView>`
+
+串流的缩放、平移和方向，以及屏幕上显示的画面部分。
+
+### `set_view(change: &ViewChange) -> Result<WebcamView>`
+
+修改串流的视图，并返回修改后的视图。设置的字段一步生效。这个修改对所有观看该串流的人都有效，并且 Box 会为该 Net 保留它。
+
+```rust
+use lager::{Rotation, ViewChange};
+
+let view = cam.set_view(&ViewChange {
+    zoom: Some(2.0),
+    x: Some(0.25),
+    y: Some(0.5),
+    rotate: Some(Rotation::Deg180),
+    ..Default::default()
+})?;
+if !view.clamped.is_empty() {
+    println!("the box adjusted {:?}", view.clamped);
+}
+```
+
+缩放超出 1 到 4，或者中心太靠近边缘时，Box 会把它调整到最接近的可用值。`clamped` 列出它调整过的每个字段。有些字段不能同时使用：`zoom` 与 `zoom_by`、`x` 与 `dx`、`y` 与 `dy`，以及 `region` 与上述任何字段。该 crate 会以 `Error::InvalidArgument` 拒绝这样的修改，什么都不会改变。
+
+要查看画面的一部分而不改变串流，请使用 `snapshot_with()`。
+
+### `record(options: &RecordOptions) -> Result<WebcamRecording>`
+
+录制一段简短的 MP4 视频，内容是串流显示的画面，带有它的缩放、平移和方向。录制结束时该调用返回。
+
+```rust
+use lager::RecordOptions;
+
+let rec = cam.record(&RecordOptions::new(10.0))?;
+std::fs::write("target/boot.mp4", &rec.mp4).expect("write the video");
+if let Some(why) = &rec.video.truncated {
+    println!("the recording stopped early: {why}");
+}
+```
+
+一段录制为 0.5 到 60 秒，每秒 1 到 60 帧。一个串流一次只能进行一段录制。Box 在录制达到 64 MB 时停止，此时 `truncated` 为 `"size"`。Box 跟不上时，`truncated` 为 `"slow"`。
+
+这个调用的预算是录制时长加 30 秒。
+
+### `status_detail() -> Result<WebcamStatus>`
+
+与 `status()` 相同，并且 `stream` 描述运行中的串流：采集模式、摄像头提供的模式、实测帧率和最新一帧的时长，以及视图。没有串流在运行、Box 早于 0.70.0，或者串流在 Box 更新之前启动时，`stream` 为 `None`。
+
 ### `start_as(source: &str, started_by: Option<&str>) -> Result<WebcamStream>`
 
 与 `start()` 相同，并且 Box 会记录是哪个入口启动了串流，以及是谁启动的。`status()` 会在 `source` 和 `started_by` 中报告它们。
@@ -100,6 +247,39 @@ cam.stop()?;
 result?;
 ```
 
+### 开机后近距离查看一个 LED
+
+```rust
+use lager::{LagerBox, SnapshotOptions};
+
+let lager = LagerBox::from_env()?;
+let cam = lager.webcam("cam1");
+cam.start()?;
+
+let still = cam.snapshot_with(&SnapshotOptions {
+    center: Some((0.62, 0.40)),
+    zoom: Some(8.0),
+    fresh: true,
+    ..Default::default()
+})?;
+std::fs::write("target/status-led.jpg", &still.jpeg).expect("write the still");
+
+cam.stop()?;
+```
+
+## 较旧的 Box
+
+| 调用 | 需要的 Box | 在较旧的 Box 上 |
+|---|---|---|
+| `snapshot()` | 0.47.0 | `Error::UnsupportedByBox` |
+| `view()`、`set_view()`、`record()` | 0.70.0 | `Error::UnsupportedByBox` |
+| 设置了任何选项的 `snapshot_with()` | 0.70.0 | `Error::UnsupportedByBox` |
+| `status_detail()` 的 `stream` | 0.70.0 | `stream` 为 `None` |
+
+串流保留它启动时的软件。Box 更新到 0.70.0 之后，更新前启动的串流无法执行这些新调用，它们会以 `Error::StreamRestartRequired` 失败。请停止串流，然后重新启动。
+
+该 crate 在发送请求之前，会按 Box 的限制检查每个参数。Box 会拒绝的值以 `Error::InvalidArgument` 失败。
+
 ## 受支持的硬件
 
 | 摄像头 | 备注 |
@@ -109,5 +289,5 @@ result?;
 ## 说明
 
 - **串流 URL 指向的是客户端访问到的那个 Box 地址。** 在一个网络上取得的 URL 未必能在另一个网络上解析，因此不要把它跨环境保存下来。
-- 要观看串流，请让一个 MJPEG 消费端（浏览器、VLC、OpenCV）去访问那个 URL。要在测试中保存一帧，请调用 `snapshot()`。
+- 要观看串流，请让一个 MJPEG 消费端（浏览器、VLC、OpenCV）去访问那个 URL。要在测试中保存一帧，请调用 `snapshot()` 或 `snapshot_with()`。要保存一段简短的视频，请调用 `record()`。
 - 请务必在清理阶段调用 `stop()`。运行中的串流会一直占用摄像头。在同一个 Net 上再次启动会报告那个正在运行的串流；而使用同一台摄像头的另一个 Net 上的串流，在这一个停止之前会被拒绝。
