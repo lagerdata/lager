@@ -61,10 +61,13 @@ class NormalizeExitCode(unittest.TestCase):
         """Whatever comes back, the CLI must not call sys.exit() with a
         negative value: the shell renders it as 256-N, which is what turned a
         SIGKILL into 247."""
-        for raw in (0, 1, 124, 137, -2, -9, -15, -64, None):
+        for raw in (0, 1, 124, 137, -2, -9, -15, -64):
             result = normalize_exit_code(raw)
-            if result != FAILED_TO_RETRIEVE_EXIT_CODE:
-                self.assertGreaterEqual(result, 0, f'{raw} -> {result}')
+            self.assertGreaterEqual(result, 0, f'{raw} -> {result}')
+        # Only -1 and None may come back as FAILED_TO_RETRIEVE_EXIT_CODE; any
+        # other input that lands there has been turned negative, not mapped.
+        for raw in (-1, None):
+            self.assertEqual(normalize_exit_code(raw), FAILED_TO_RETRIEVE_EXIT_CODE)
 
 
 if __name__ == '__main__':

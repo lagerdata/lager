@@ -106,9 +106,14 @@ class TestAutoLockRelease:
         })
         with mock.patch(
             'cli.box_storage.release_box_lock', side_effect=RuntimeError('boom'),
-        ):
+        ) as rb:
             # Must NOT propagate; signal handlers depend on this.
             cli_python._auto_lock_release('boom')
+            # A failed release still counts as done: the atexit hook that
+            # runs after a signal handler must not try again.
+            cli_python._auto_lock_release('atexit')
+        rb.assert_called_once_with('10.0.0.1', 'alice')
+        assert cli_python._AUTO_LOCK_STATE['released'] is True
 
     def test_atexit_registered(self):
         # atexit doesn't expose a clean way to list handlers; assert via the

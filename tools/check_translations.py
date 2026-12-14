@@ -498,6 +498,9 @@ def main() -> int:
 
     if args.record:
         path = Path(args.record).resolve()
+        if not path.is_relative_to(SOURCE):
+            print(f'{args.record} is not under docs/source/', file=sys.stderr)
+            return 1
         rel = path.relative_to(SOURCE)
         lang = rel.parts[0] if rel.parts[0] in LANGUAGES else None
         stamped = 0

@@ -55,3 +55,19 @@ def test_non_importerror_in_subpackage_outside_baseline_fails(tmp_path):
     assert result.returncode == 1
     assert "BAD new import failure: fakepkg.broken" in result.stdout
     assert "RuntimeError: boom" in result.stdout
+
+
+def test_subpackage_exiting_at_import_does_not_end_the_check(tmp_path):
+    # pkgutil.walk_packages routes only Exception subclasses to onerror, so a
+    # SystemExit raised by a subpackage __init__ ended the whole walk with
+    # that exit status: `raise SystemExit(0)` passed the check green with no
+    # reconciliation done at all.
+    exiting = tmp_path / "fakepkg" / "exits"
+    exiting.mkdir(parents=True)
+    (exiting / "__init__.py").write_text("raise SystemExit(0)\n")
+    (exiting / "inner.py").write_text("")
+    result = _run(tmp_path, ["fakepkg.missing_dep"])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "BAD new import failure: fakepkg.broken" in result.stdout
+    assert "BAD new import failure: fakepkg.exits" in result.stdout
+    assert "SystemExit: 0" in result.stdout

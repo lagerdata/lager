@@ -141,3 +141,15 @@ def test_the_checkout_location_does_not_make_a_page_procedural(
 
     assert 'length' in found.get('docs/source/getting-started/page.mdx', [])
     assert 'length' not in found.get('docs/source/reference/page.mdx', [])
+
+
+# A fence closes only on a line of the same character, at least as long, with
+# no info string. prose_paragraphs() flipped on every ``` or ~~~ line, so a
+# ```` block that shows a ``` sample, or a ``` line inside a ~~~ block, ended
+# the fence early and the code after it was checked as prose.
+@pytest.mark.parametrize('text', [
+    '````md\n```bash\nyou should run this\n```\n````\n',
+    '~~~\n```\nyou should run this\n~~~\n',
+])
+def test_a_nested_fence_does_not_end_the_outer_one(text):
+    assert list(tool.prose_paragraphs(text, is_mdx=True)) == []

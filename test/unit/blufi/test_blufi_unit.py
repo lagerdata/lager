@@ -126,12 +126,21 @@ class TestBlufiAES:
         assert ct1 != ct2
 
     def test_known_vector(self):
-        """AES-128 CFB with all-zero key/IV -- first block XORs plaintext with AES(key, IV)."""
-        plaintext = b"\x00" * 16
+        """AES-128 CFB with all-zero key/IV -- first block XORs plaintext with AES(key, IV).
+
+        Pin the bytes: the roundtrip tests pass for any self-inverse mode
+        (OFB, CTR, CFB8), so only a known answer checks that this is the
+        CFB-128 the device firmware speaks. AES-128(0^128, 0^128) is
+        66e94bd4ef8a2c3b884cfa59ca342b2e (FIPS-197 zero-key vector); the
+        second block, AES(C1) ^ P2, separates CFB from OFB."""
+        plaintext = bytes(range(32))
         ct = BlufiAES(self.KEY, self.IV).encrypt(plaintext)
-        # Ciphertext of zeros is the raw AES block output
-        assert len(ct) == 16
-        assert ct != plaintext  # should not be identity
+        assert ct.hex() == (
+            "66e849d7eb8f2a3c8045f052c6392521"
+            "4accf1be6ae82b294d4d3c0a85ace012"
+        )
+        zero_block = BlufiAES(self.KEY, self.IV).encrypt(b"\x00" * 16)
+        assert zero_block.hex() == "66e94bd4ef8a2c3b884cfa59ca342b2e"
 
     def test_empty_data(self):
         ct = BlufiAES(self.KEY, self.IV).encrypt(b"")

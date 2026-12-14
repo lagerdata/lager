@@ -54,6 +54,16 @@ class ValidatePositiveFiniteTests(unittest.TestCase):
         with self.assertRaises(click.BadParameter):
             validate_positive_parameters(voltage=-1.0)
 
+    def test_negative_message_names_the_unit(self):
+        # Voltage and OVP are volts; current and OCP are amps.
+        for name, unit in (('voltage', 'V'), ('ovp', 'V'),
+                           ('current', 'A'), ('ocp', 'A')):
+            with self.subTest(name=name):
+                with self.assertRaises(click.BadParameter) as ctx:
+                    validate_positive_parameters(**{name: -1.5})
+                self.assertIn(f'must be positive, got -1.5{unit}',
+                              ctx.exception.message)
+
 
 if __name__ == '__main__':
     unittest.main()
