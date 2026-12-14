@@ -25,6 +25,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 | `UnsupportedByBox { message }` | 端点存在，但这台 Box 的软件太旧 |
 | `NotSupportedByBox { feature, details }` | 该 crate 根本没有对应的路由 |
 | `Decode(String)` | 响应无法解析 |
+| `InvalidArgument(String)` | Box 会拒绝的参数，在请求之前就被发现 |
+| `StreamRestartRequired { message }` | 摄像头串流是在较旧的 Box 软件上启动的 |
 | `AuthRequired { box_host, auth_url, message }` | Box 受网关保护，而且没有可用的凭据 |
 | `Config(String)` | 客户端侧的配置问题 |
 | `Stream(String)` | 流式会话（UART 或 RTT）失败 |
@@ -106,6 +108,7 @@ Box 对它不提供的路由，会用三种方式之一回应：HTTP 501、带�
 | `DebugNet::halt()`, `Arm::get_acceleration()` | 0.60.0 |
 | `dmm()`, the GATT methods on `ble()`, JTAG on `DebugNet::connect_with()` | 0.62.0 |
 | `admin()` metadata, bench manifest and drivers | 0.46.0, 0.50.0 and 0.59.0 |
+| `Webcam::view()`, `set_view()`, `record()`, `snapshot_with()` with options | 0.70.0 |
 
 `erase_range()`、`halt()` 和 JTAG 连接在发送任何内容之前，会先检查调试服务的功能。因此旧 Box 会在碰到目标之前就以这个变体失败。
 
@@ -166,6 +169,18 @@ refused by the net's safety settings: {message}
 ```text
 could not decode box response: {msg}
 ```
+
+### `InvalidArgument(String)`
+
+该 crate 在发送请求之前，会按 Box 的限制检查部分参数。不是有限数或超出范围的数字会在这里失败，不能同时使用的选项也一样。消息使用 Box 自己的措辞，而 Box 不会收到请求。lager-net 0.17 为摄像头调用新增。
+
+```text
+invalid argument: {msg}
+```
+
+### `StreamRestartRequired { message }`
+
+Box 的版本足够新，但摄像头串流是在 Box 更新之前启动的。串流保留它启动时的软件，因此没有新的视图、静态图选项和录制功能。请停止串流，然后重新启动。消息会指出该 Net。lager-net 0.17 新增。
 
 ### `AuthRequired { box_host, auth_url, message }`
 

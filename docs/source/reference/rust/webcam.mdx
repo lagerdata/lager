@@ -6,6 +6,10 @@ description: Start an MJPEG stream from a camera on the box
 Start and stop an MJPEG video stream from a USB camera attached to the box. A
 person or a vision tool can then watch the DUT while a test runs.
 
+From box software 0.70.0 and lager-net 0.17, a test can also look closely. It can
+zoom, pan and turn the stream, take a still of part of the picture, and record a
+short MP4 video.
+
 ## Handle
 
 ```rust
@@ -25,7 +29,17 @@ let cam = lager.webcam("cam1");
 | `status()` | Whether a stream is running, and where |
 | `url()` | The stream URL, or `None` when nothing is running |
 | `snapshot()` | One JPEG frame from the running stream |
+| `snapshot_with()` | One JPEG still with options: part of the picture, full resolution, a grid (box 0.70.0+) |
+| `view()` | The stream's zoom, pan and orientation (box 0.70.0+) |
+| `set_view()` | Change the stream's zoom, pan and orientation (box 0.70.0+) |
+| `record()` | A short MP4 video of the stream (box 0.70.0+) |
+| `status_detail()` | `status()`, plus a description of the running stream (box 0.70.0+) |
 | `start_as()` | Start the stream, and record who started it |
+
+`AsyncWebcam` has the same methods, as `async fn`.
+
+**Positions are fractions of the picture.** `(0, 0)` is the top left and `(1, 1)`
+is the bottom right, at every resolution and zoom.
 
 ## Types
 
@@ -43,8 +57,72 @@ pub struct WebcamStatus {
     pub video_device: Option<String>,   // e.g. "/dev/video0"
     pub source: Option<String>,         // which surface started the stream (box 0.47.0+)
     pub started_by: Option<String>,     // who started it
+    pub stream: Option<WebcamStreamDetail>,   // status_detail() only
+}
+
+pub struct WebcamRegion { pub x1: f64, pub y1: f64, pub x2: f64, pub y2: f64 }
+// WebcamRegion::new(x1, y1, x2, y2), WebcamRegion::full()
+
+pub enum Rotation { Deg0, Deg90, Deg180, Deg270 }   // clockwise
+
+#[derive(Default)]
+pub struct ViewChange {
+    pub zoom: Option<f64>,          // 1 to 4
+    pub zoom_by: Option<f64>,       // multiply the zoom; greater than 0
+    pub x: Option<f64>,             // center on this position
+    pub y: Option<f64>,
+    pub dx: Option<f64>,            // move by this many screen widths
+    pub dy: Option<f64>,            // move by this many screen heights
+    pub region: Option<WebcamRegion>,   // zoom and pan to show this part
+    pub rotate: Option<Rotation>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub reset: bool,                // back to 1x and the middle first
+}
+
+pub struct WebcamView {
+    pub zoom: f64,
+    pub x: f64,
+    pub y: f64,
+    pub rotate: u16,                // 0, 90, 180 or 270
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub region: Option<WebcamRegion>,   // the part of the picture on screen
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub clamped: Vec<String>,       // fields the box pulled into range
+}
+
+#[derive(Default)]
+pub struct SnapshotOptions {
+    pub region: Option<WebcamRegion>,
+    pub center: Option<(f64, f64)>, // with zoom
+    pub zoom: Option<f64>,          // with center; 1 to 32
+    pub full_res: bool,             // the camera's largest resolution
+    pub max_size: Option<u32>,      // longer side in pixels; 16 or more
+    pub grid: bool,                 // draw a coordinate grid
+    pub fresh: bool,                // a frame taken after the request
+}
+
+pub struct WebcamSnapshot {
+    pub jpeg: Vec<u8>,
+    pub frame: Option<SnapshotFrame>,   // what the still shows
+}
+
+pub struct RecordOptions {
+    pub duration_s: f64,            // 0.5 to 60; RecordOptions::new(s), default 5
+    pub fps: Option<f64>,           // 1 to 60
+    pub max_size: Option<u32>,      // longer side in pixels; default 640
+}
+
+pub struct WebcamRecording {
+    pub mp4: Vec<u8>,
+    pub video: RecordedVideo,       // size, rate, frames, stalls, truncated
 }
 ```
+
+`SnapshotFrame`, `RecordedVideo` and `WebcamStreamDetail` have more fields. See
+[docs.rs/lager-net](https://docs.rs/lager-net) for each one.
 
 ## Method Reference
 
@@ -82,6 +160,96 @@ cam.start()?;
 std::fs::write("target/bench.jpg", cam.snapshot()?).expect("write the frame");
 ```
 
+### `snapshot_with(options: &SnapshotOptions) -> Result<WebcamSnapshot>`
+
+Capture one JPEG still, and a description of what it shows in `frame`. A still of
+part of the picture keeps the camera's own pixels and does not change the stream.
+
+- `region`: only this part of the picture.
+- `center` with `zoom`: zoom in on a point, up to 32 times closer.
+- `full_res`: take the frame at the camera's largest resolution. The stream stops
+  for 2 to 4 seconds while the camera changes mode.
+- `max_size`: scale the still down to this many pixels on its longer side.
+- `grid`: draw a coordinate grid, labeled in the fractions that `region` takes.
+- `fresh`: wait for a frame that the camera took after the request.
+
+```rust
+use lager::{SnapshotOptions, WebcamRegion};
+
+let still = cam.snapshot_with(&SnapshotOptions {
+    region: Some(WebcamRegion::new(0.4, 0.3, 0.6, 0.5)),
+    full_res: true,
+    ..Default::default()
+})?;
+std::fs::write("target/led.jpg", &still.jpeg).expect("write the still");
+```
+
+With no options set, this is `snapshot()` plus the description. The options need
+box software 0.70.0 or later. An older box ignores them, so the call fails with
+`Error::UnsupportedByBox` and does not return the wrong picture.
+
+### `view() -> Result<WebcamView>`
+
+The stream's zoom, pan and orientation, and the part of the picture on screen.
+
+### `set_view(change: &ViewChange) -> Result<WebcamView>`
+
+Change the stream's view, and return the view that resulted. The fields that are
+set apply in one step. The change is for everyone who watches the stream, and the
+box keeps it for the net.
+
+```rust
+use lager::{Rotation, ViewChange};
+
+let view = cam.set_view(&ViewChange {
+    zoom: Some(2.0),
+    x: Some(0.25),
+    y: Some(0.5),
+    rotate: Some(Rotation::Deg180),
+    ..Default::default()
+})?;
+if !view.clamped.is_empty() {
+    println!("the box adjusted {:?}", view.clamped);
+}
+```
+
+The box pulls a zoom outside 1 to 4, or a center too near an edge, to the nearest
+value that works. `clamped` names each field it changed. Some fields do not go
+together: `zoom` with `zoom_by`, `x` with `dx`, `y` with `dy`, and `region` with
+any of those. The crate refuses such a change with `Error::InvalidArgument`, and
+nothing changes.
+
+To look at part of the picture without changing the stream, use
+`snapshot_with()`.
+
+### `record(options: &RecordOptions) -> Result<WebcamRecording>`
+
+Record a short MP4 video of what the stream shows, with its zoom, pan and
+orientation. The call returns when the recording is over.
+
+```rust
+use lager::RecordOptions;
+
+let rec = cam.record(&RecordOptions::new(10.0))?;
+std::fs::write("target/boot.mp4", &rec.mp4).expect("write the video");
+if let Some(why) = &rec.video.truncated {
+    println!("the recording stopped early: {why}");
+}
+```
+
+A recording is 0.5 to 60 seconds, at 1 to 60 frames per second. A stream makes one
+recording at a time. The box stops a recording at 64 MB, and then `truncated` is
+`"size"`. When the box cannot keep up, `truncated` is `"slow"`.
+
+This call gets a budget of the duration plus 30 seconds.
+
+### `status_detail() -> Result<WebcamStatus>`
+
+Like `status()`, and `stream` describes the running stream. It gives the capture
+mode, the modes the camera offers, the measured frame rate and the age of the
+newest frame. It also gives the view. `stream` is `None` when no stream runs, on a
+box older than 0.70.0, and for a stream that started before a box update.
+
 ### `start_as(source: &str, started_by: Option<&str>) -> Result<WebcamStream>`
 
 Like `start()`, and the box records which surface started the stream, and who.
@@ -106,6 +274,42 @@ cam.stop()?;
 result?;
 ```
 
+### Look closely at an LED after boot
+
+```rust
+use lager::{LagerBox, SnapshotOptions};
+
+let lager = LagerBox::from_env()?;
+let cam = lager.webcam("cam1");
+cam.start()?;
+
+let still = cam.snapshot_with(&SnapshotOptions {
+    center: Some((0.62, 0.40)),
+    zoom: Some(8.0),
+    fresh: true,
+    ..Default::default()
+})?;
+std::fs::write("target/status-led.jpg", &still.jpeg).expect("write the still");
+
+cam.stop()?;
+```
+
+## Older boxes
+
+| Call | Needs box | On an older box |
+|---|---|---|
+| `snapshot()` | 0.47.0 | `Error::UnsupportedByBox` |
+| `view()`, `set_view()`, `record()` | 0.70.0 | `Error::UnsupportedByBox` |
+| `snapshot_with()` with any option set | 0.70.0 | `Error::UnsupportedByBox` |
+| `status_detail()`'s `stream` | 0.70.0 | `stream` is `None` |
+
+A stream keeps the software that it started with. After a box update to 0.70.0, a
+stream that started before the update cannot do the new calls. They fail with
+`Error::StreamRestartRequired`. Stop the stream and start it again.
+
+The crate checks each argument against the limits of the box before it sends a
+request. A value that the box refuses fails with `Error::InvalidArgument`.
+
 ## Supported Hardware
 
 | Camera | Notes |
@@ -118,7 +322,8 @@ result?;
   one network does not always resolve from another, so do not persist it across
   environments.
 - To watch the stream, point an MJPEG consumer (a browser, VLC, OpenCV) at the URL.
-  To keep one frame from a test, call `snapshot()`.
+  To keep one frame from a test, call `snapshot()` or `snapshot_with()`. To keep a
+  short video, call `record()`.
 - Always `stop()` in teardown. A running stream holds the camera open. A start on the
   same net reports the running stream. A stream on a different net that uses the same
   camera is refused until this one stops.
