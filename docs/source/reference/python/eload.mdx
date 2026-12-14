@@ -31,6 +31,16 @@ The Net-based API provides methods that can either get or set values. When calle
 | `measured_current()` | Read measured current (returns float) |
 | `measured_power()` | Read measured power (returns float) |
 
+A GW Instek PEL-3000 has these as well:
+
+| Method | Description |
+|--------|-------------|
+| `von(value)` | Set or read Von, the input voltage at which the load starts to sink (V) |
+| `von_latch(enabled)` | Set or read the Von latch (bool) |
+| `current_range()` | Read the current range: `High`, `Mid` or `Low` |
+| `protection_status()` | Read the active protection conditions (list of str) |
+| `errors()` | Drain and return the instrument's error queue (list of str) |
+
 ## Method Reference
 
 ### `Net.get(name, type=NetType.ELoad)`
@@ -177,6 +187,9 @@ print(state['mode'], state['measured_current'], state['input_enabled'])
 | `input_enabled` | `True`, `False`, or `None` for an unrecognized reply |
 | `measured_voltage`, `measured_current`, `measured_power` | Measured values |
 | `current_setting`, `voltage_setting`, `resistance_setting`, `power_setting` | The setting for the active mode only |
+| `von`, `von_latch`, `current_range`, `protection` | PEL-3000 only: as returned by `von()`, `von_latch()`, `current_range()` and `protection_status()` |
+
+A PEL-3000 reports `mode` as `CC`, `CV`, `CR` or `CP`. After a +CV mode is chosen on its front panel, it reports `CCCV`, `CRCV` or `CPCV`.
 
 ### `get_input_state()`
 
@@ -200,6 +213,39 @@ print(f"V={v:.2f}V, I={i:.3f}A, P={p:.3f}W")
 ```
 
 **Returns:** `float` - Measured value
+
+### `von(value=None)` / `von_latch(enabled=None)`
+
+PEL-3000 only. Von is the input voltage at which the load starts to sink. With the latch on, the load keeps sinking after the input falls back below Von; with it off, it stops.
+
+```python
+eload.von(2.5)          # start sinking at 2.5 V
+eload.von_latch(False)  # stop again below 2.5 V
+print(eload.von(), eload.von_latch())
+```
+
+### `protection_status()`
+
+PEL-3000 only. Returns the protection conditions active now, or an empty list when there are none. A condition is listed only while it lasts.
+
+| Code | Condition |
+|------|-----------|
+| `OV` | Over voltage |
+| `OC` | Over current |
+| `OP` | Over power |
+| `OT` | Over temperature |
+| `UV` | Under voltage |
+| `EXT` | External alarm |
+| `REV` | Reverse input voltage |
+
+```python
+if eload.protection_status():
+    eload.disable()
+```
+
+### `current_range()` / `errors()`
+
+PEL-3000 only. `current_range()` returns `High`, `Mid` or `Low`; the load keeps a separate setpoint per range, and a setpoint above the range is rejected. `errors()` drains the instrument's error queue and returns the entries, empty when there are none. Every set already checks the queue and raises on an error, so `errors()` is for diagnosis.
 
 ## Load Modes
 
@@ -297,6 +343,7 @@ psu.disable()
 | Manufacturer | Model | Features |
 |--------------|-------|----------|
 | Rigol | DL3021 (DL3000 series) | CC/CV/CR/CP modes |
+| GW Instek | PEL-3000, PEL-3000E series | CC/CV/CR/CP modes, Von, protection status |
 
 ## Notes
 

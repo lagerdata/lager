@@ -224,6 +224,8 @@ _ACTUATE = _paths('''
     eload cp
     eload cr
     eload cv
+    eload disable
+    eload enable
     exec
     gpo
     hsm blink

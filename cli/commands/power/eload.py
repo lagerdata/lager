@@ -10,6 +10,8 @@ Usage:
     lager eload [NET_NAME] cv 12.0   -> set constant voltage to 12V
     lager eload [NET_NAME] cr 100    -> set constant resistance to 100 ohms
     lager eload [NET_NAME] cp 10     -> set constant power to 10W
+    lager eload [NET_NAME] enable    -> turn the load input on
+    lager eload [NET_NAME] disable   -> turn the load input off
     lager eload [NET_NAME] state     -> display electronic load state
 """
 from __future__ import annotations
@@ -28,12 +30,14 @@ from ...core.net_helpers import (
     resolve_box,
     group_box,
     resolve_box_locked,
+    validate_net_exists,
     display_nets,
     post_net_command,
     reading_float,
     NET_ROLES,
 )
 from ...context import get_default_net
+from ...output import confirm
 
 
 ELOAD_ROLE = NET_ROLES["eload"]  # "eload"
@@ -117,19 +121,29 @@ def _print_eload_state(state: dict) -> None:
     click.secho(
         f"  Measured Power: {state['measured_power']:.3f} W", fg="green")
 
-    if mode == "CC" and "current_setting" in state:
+    # A PEL-3000 in a +CV mode reports CCCV, CRCV or CPCV.
+    base_mode = str(mode)[:2]
+    if base_mode == "CC" and "current_setting" in state:
         click.secho(
             f"  Current Setting: {state['current_setting']:.3f} A", fg="green")
-    elif mode == "CV" and "voltage_setting" in state:
+    elif base_mode == "CV" and "voltage_setting" in state:
         click.secho(
             f"  Voltage Setting: {state['voltage_setting']:.3f} V", fg="green")
-    elif mode == "CR" and "resistance_setting" in state:
+    elif base_mode == "CR" and "resistance_setting" in state:
         click.secho(
             f"  Resistance Setting: {state['resistance_setting']:.3f} Ω",
             fg="green")
-    elif mode in ("CW", "CP") and "power_setting" in state:
+    elif base_mode in ("CW", "CP") and "power_setting" in state:
         click.secho(
             f"  Power Setting: {state['power_setting']:.3f} W", fg="green")
+
+    # Reported only by loads whose driver reads them (the GW Instek PEL-3000).
+    if state.get("von") is not None:
+        click.secho(f"  Von: {state['von']:.3f} V", fg="green")
+    if "protection" in state:
+        tripped = state.get("protection") or []
+        click.secho(f"  Protection: {', '.join(tripped) or 'None'}",
+                    fg="red" if tripped else "green")
 
 
 def _locked_box(ctx, box):
@@ -187,6 +201,7 @@ def eload(ctx, netname, box):
 eload.net_examples = [
     "lager eload eload1 cc 0.5 --box <BOX>",
     "lager eload eload1 cv 3.3 --box <BOX>",
+    "lager eload eload1 enable --box <BOX>",
     "lager eload eload1 state --box <BOX>",
     "lager eload eload1 cc 0.5 --json --box <BOX>",
     "lager eload --box <BOX>                (list electronic load nets)",
@@ -246,6 +261,45 @@ def cp(ctx, value, box, as_json):
     resolved_box = _locked_box(ctx, box)
     netname = require_netname(ctx, "eload")
     _run_eload(ctx, resolved_box, netname, "cp", value, as_json)
+
+
+def _switch_input(ctx, box, yes, as_json, action):
+    """Turn the load input on (action "enable") or off ("disable")."""
+    resolved_box = _locked_box(ctx, box)
+    netname = require_netname(ctx, "eload")
+    # Check the net before asking, so a missing net exits 3.
+    if validate_net_exists(ctx, resolved_box, netname, ELOAD_ROLE) is None:
+        return
+    confirm(f"{action.title()} the load input?", default=False, yes=yes,
+            err=as_json or None)
+    result = post_net_command(ctx, resolved_box, netname, action,
+                              role="eload", quiet=True)
+    if as_json:
+        click.echo(json.dumps({
+            "netname": netname,
+            "action": action,
+            "input_enabled": action == "enable",
+        }))
+    else:
+        click.secho(result.get("message") or f"Input {action}d", fg="green")
+
+
+@eload.command()
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@_mode_options
+@click.pass_context
+def enable(ctx, box, yes, as_json):
+    """Turn the load input on"""
+    _switch_input(ctx, box, yes, as_json, "enable")
+
+
+@eload.command()
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@_mode_options
+@click.pass_context
+def disable(ctx, box, yes, as_json):
+    """Turn the load input off"""
+    _switch_input(ctx, box, yes, as_json, "disable")
 
 
 @eload.command()

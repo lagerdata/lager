@@ -1,7 +1,7 @@
 {
   "zh": {
     "getting-started/adding-first-lager-box.mdx": "440a28b7c557d651dbc5eb0c3095f731f52e45b8400138970098284627cf4cd8",
-    "getting-started/architecture.mdx": "53960e07f9109e972d0a30ae7a28dfbfc82bf5f1b682458ba54fb2abddf62fb6",
+    "getting-started/architecture.mdx": "9657421620296b86c177df945e44a8cb08f9751a3c3a1255323c7c148f11b741",
     "getting-started/first-test.mdx": "6e63e2e2ba320687c4864c1db909512f9dcc87be64d28ea265a04c0bb86fc1f5",
     "getting-started/glossary.mdx": "3d04c858693abe22593fa4e0e88b0410167b9078492869f4f4a7627799bd1e7d",
     "getting-started/interacting-with-nets.mdx": "b3f947d1578a85820a38c45ce2161ef137c64f976914195ba7036c660dad0e0e",
@@ -31,7 +31,7 @@
     "reference/cli/dmm.mdx": "7617634bc2e3442bc27cdee53282d0823e4f5902af5faff2d4ae4b6d91b93f24",
     "reference/cli/drivers.mdx": "b9507f591487d505afbb04782f64f23106371a73e14610640c5c1ba0643c9740",
     "reference/cli/dut.mdx": "935dd814c6199543cd424b12f2d378f5d0e7441c597161d72f6a64ec6a32ae0e",
-    "reference/cli/eload.mdx": "af6d13b67720c1664b1de2615ecf391d0e4d1e6d88e587458841c1c37644b9cd",
+    "reference/cli/eload.mdx": "04d1e7599f63fb0b68880b7d85897a28786b17f4208e44b16080c0e5296835e4",
     "reference/cli/energy.mdx": "4d2ebcb31ff0fddb2fc4541820b6a379bfb7eeae2b1577d9a5384607b49a8de5",
     "reference/cli/exec.mdx": "2470d0857646d57d6b99ea5cc9c42f6dcadcf0302311591a4305c1b0da774270",
     "reference/cli/gpi.mdx": "d91b1f952eff2fe5fcdeaa699c681fca1be9c8c3961a56c55a50f29b7d8cdd30",
@@ -41,14 +41,14 @@
     "reference/cli/i2c.mdx": "6bee825890b57ab0c142f53602896a6053b189ff00863f2d372f568409d84b84",
     "reference/cli/install-wheel.mdx": "f40ffdd94d84399ab17cbe0e209803e6856b03b3eeba5340e540d67f71c43570",
     "reference/cli/install.mdx": "45b319cecbedd018839ddcdc40092def62dc62205a13f1319527e7642d3574d0",
-    "reference/cli/instruments.mdx": "1fb93222f6022a746de8a0fcc92420698a5f46010183b81dedc5e3a68a0e84ad",
+    "reference/cli/instruments.mdx": "92048be8e74c452f27225e231f7aeeeb97d561719974b1673f8ec782d757aa71",
     "reference/cli/lager-file.mdx": "28b644fa8183ecf41580b1ca4b7df5122342ee0c696475cf88b3852a74ace104",
     "reference/cli/lease.mdx": "bf09bdd5ca1b835158e7c0cc9b8034922af81252f011845cf2d157d3399ce8b9",
     "reference/cli/locking.mdx": "9466826481f47514465c3af8598fbfefe2dce425e14f42b8d2e0105e71443d12",
     "reference/cli/logic.mdx": "87c797c2b756c5a8c6e9a9185cae61ba269db5a2c0313594f58e12e81f060d67",
     "reference/cli/login.mdx": "a44e4c674d6d4d5c8c3c8836c73236062ee01be5068c16ddae1cfa680789b4a6",
     "reference/cli/logs.mdx": "632c7c4821a1ea3d1f3b113ce7855e3ba702892286a114bb34948ee958da9bf1",
-    "reference/cli/nets.mdx": "b920329daf2adf70f040e1a78b5f1a68e30dd6d14d45f87b77b14e3ba6d99135",
+    "reference/cli/nets.mdx": "332986a6690c4e4a83293c3e62e3485fc88853c03d59c5c7ef38b10adb86ae4a",
     "reference/cli/overview.mdx": "c21fa3125c623c6696b00e9304109da95703279b199cf666d067ad9baedcdeb8",
     "reference/cli/python.mdx": "f669e4ce1fd93da35c7cde5569447111fdc8bb26ab1cee09630ab1c5263d32eb",
     "reference/cli/router.mdx": "59f735c9819ae0371383fcedf73bf92b8d2b32bc4bd286acfbf0d32cbcd92264",
@@ -81,7 +81,7 @@
     "reference/python/dac.mdx": "d0c6cd67eda7cb981d5ef9571eabfdb11f25d237086ea367749f68a184ee222c",
     "reference/python/debug.mdx": "cf02520d2f37730e86832b8f89f3f3376b63d8b556180d310d9962b263b6ff5e",
     "reference/python/dmm.mdx": "31603887c33fe84cb7f17d72553363ec6e9058b83b87cc7997ea6110da698cb1",
-    "reference/python/eload.mdx": "58d8d0a48ec543851dfc893906c86379e248224b5f3200d3683e1c7e64893d6b",
+    "reference/python/eload.mdx": "6bcb135a9a07f46968045a89c496473c3805da1cb6caf0c26fdf397c99888b69",
     "reference/python/energy.mdx": "4a270f9d7d3eddad12850cb6836cf3d565ba958e33a72749fde9fdd68bfd008d",
     "reference/python/gpio.mdx": "a3e9212d320dda73882818e1a95e91b375e5fb73bb8466baa980d70870fcdfd0",
     "reference/python/hsm.mdx": "ee1c97cc4118be6f18e294bea4cef6ecc120518dbc44ef74a95f49be5881cd12",
@@ -137,6 +137,6 @@
     "reference/rust/watt.mdx": "e16f8048a2fcfa6d65d6b58eb45d31b86c2aa5e0c2692f15ac28e4083b6b2afe",
     "reference/rust/webcam.mdx": "8e15d91d23e354b12638906915bd88d63ad0e58eff38d36a27c1413a87eb2969",
     "reference/rust/wifi.mdx": "6f39fab94744eca7517ce7d3e1fb2395ca03d163c60cd4236064a06979c90616",
-    "supported-instruments/supported-instruments.mdx": "c537eb2173ccbc998c2192a329609603002bd8bb6fa9d8cc9be947b57cf69149"
+    "supported-instruments/supported-instruments.mdx": "7e853c79b1d33a5ced265171f0c05d353a959b549587d28eedca68868cdbe93d"
   }
 }

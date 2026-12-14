@@ -348,6 +348,19 @@ class TestNetCommandHandler(unittest.TestCase):
         dev.disable.assert_called_once_with()
         dev.enable.assert_not_called()
 
+    def test_eload_gwinstek_pel3000_routes_to_its_module(self):
+        nets = [{"name": "load1", "role": "eload", "instrument": "GWInstek_PEL3000",
+                 "address": "USB0::0x2184::0x000D::GES160052::INSTR", "pin": "1"}]
+        dev = MagicMock()
+        dev.apply_setpoint.return_value = 0.1
+        r, dev = self._run({"netname": "load1", "action": "cc",
+                            "params": {"value": 0.1}}, dev, nets=nets)
+        self.assertEqual(r.status_code, 200)
+        dev.apply_setpoint.assert_called_once_with("cc", 0.1)
+        device_name, net_info = self._DeviceMock.call_args.args
+        self.assertEqual(device_name, "gwinstek_pel3000")
+        self.assertEqual(net_info["address"], "USB0::0x2184::0x000D::GES160052::INSTR")
+
     def test_eload_unsupported_instrument_is_error(self):
         nets = [{"name": "load1", "role": "eload",
                  "instrument": "acme_9000", "address": "USB::x"}]

@@ -181,6 +181,8 @@ def _eload_module_for_instrument(inst: str) -> Optional[str]:
     inst = (inst or "").lower()
     if "rigol" in inst and ("dl3021" in inst or "dl3000" in inst):
         return "rigol_dl3021"
+    if "pel30" in re.sub(r"[\s_-]", "", inst):
+        return "gwinstek_pel3000"
     return None
 
 

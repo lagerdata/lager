@@ -20,7 +20,7 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--help` | 显示帮助信息并退出 |
 
-下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
+下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`enable`、`disable`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
 
 ## 命令
 
@@ -30,6 +30,8 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `cv` | 设置或读取恒压模式（V） |
 | `cr` | 设置或读取恒阻模式（Ω） |
 | `cp` | 设置或读取恒功率模式（W） |
+| `enable` | 打开负载输入 |
+| `disable` | 关闭负载输入 |
 | `state` | 显示电子负载的状态 |
 
 ## 命令参考
@@ -97,6 +99,27 @@ lager eload NET_NAME cp [VALUE] [--box BOX]
 
 在 CP 模式下，电子负载调节电压和电流，以保持恒定的功率耗散。
 
+### `enable` / `disable`
+
+打开或关闭负载输入。设置模式不会改变输入状态，所以先设置模式和值，再执行 `enable`。
+
+```bash
+lager eload NET_NAME enable [--yes] [--box BOX]
+lager eload NET_NAME disable [--yes] [--box BOX]
+```
+
+**选项：**
+- `--yes` - 不询问直接执行。不加它时，命令会先请求确认。无人可以回答时（stdin 不是终端、使用 `--json` 或设置了 `LAGER_NONINTERACTIVE`），命令以退出码 8 退出，不做任何操作。
+
+使用 `--json` 时，命令打印 `{"netname": ..., "action": "enable", "input_enabled": true}`。需要 0.62.0 或更高版本的 Box 软件。
+
+```bash
+lager eload LOAD1 cc 0.5
+lager eload LOAD1 enable --yes
+lager eload LOAD1 state
+lager eload LOAD1 disable --yes
+```
+
 ### `state`
 
 显示电子负载的当前状态。
@@ -117,7 +140,7 @@ Electronic Load State:
   Current Setting: 0.500 A
 ```
 
-最后一行显示当前模式的设置值。使用 `--json` 时，命令打印一个 JSON 对象，包含 `netname` 字段和各状态字段。
+最后一行显示当前模式的设置值。GW Instek PEL-3000 会多显示两行。`Von` 是负载开始汲取电流时的输入电压。`Protection` 列出当前生效的保护状态（`OV`、`OC`、`OP`、`OT`、`UV`、`EXT`、`REV`），没有时显示 `None`。使用 `--json` 时，命令打印一个 JSON 对象，包含 `netname` 字段和各状态字段。对于 PEL-3000，这些字段还包括 `von`、`von_latch`、`current_range` 和 `protection`。
 
 ---
 
@@ -179,11 +202,13 @@ lager eload ELOAD1 state
 | 厂商 | 型号系列 | 特性 |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP 模式，可编程 |
+| GW Instek | PEL-3000、PEL-3000E | CC/CV/CR/CP 模式，Von，保护状态 |
 
 ---
 
 ## 说明
 
+- CLI 对所有负载都按上面的范围检查数值。在这些范围内，以仪器自身的量程为准：PEL-3000 会拒绝超出当前电流量程的设置值，命令会失败并显示仪器的错误信息。
 - Net 名称就是您搭建实验台时分配的名称
 - 用 `lager nets` 查看可用的电子负载 Net
 - 电子负载可能耗散很大的功率，请确保散热充分

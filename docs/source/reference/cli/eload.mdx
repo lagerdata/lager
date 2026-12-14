@@ -20,7 +20,7 @@ With no net name and no default net, `lager eload` lists the electronic load net
 | `--box BOX` | Lager Box name or IP address |
 | `--help` | Show help message and exit |
 
-Every subcommand below (`cc`, `cv`, `cr`, `cp`, `state`) also accepts `--json`, which
+Every subcommand below (`cc`, `cv`, `cr`, `cp`, `enable`, `disable`, `state`) also accepts `--json`, which
 emits a machine-readable JSON object instead of formatted text.
 
 ## Commands
@@ -31,6 +31,8 @@ emits a machine-readable JSON object instead of formatted text.
 | `cv` | Set or read constant voltage mode (V) |
 | `cr` | Set or read constant resistance mode (Ω) |
 | `cp` | Set or read constant power mode (W) |
+| `enable` | Turn the load input on |
+| `disable` | Turn the load input off |
 | `state` | Display electronic load state |
 
 ## Command Reference
@@ -98,6 +100,27 @@ lager eload NET_NAME cp [VALUE] [--box BOX]
 
 In CP mode, the electronic load adjusts voltage and current to maintain constant power dissipation.
 
+### `enable` / `disable`
+
+Turn the load input on or off. Setting a mode does not change the input, so set the mode and value first, then `enable`.
+
+```bash
+lager eload NET_NAME enable [--yes] [--box BOX]
+lager eload NET_NAME disable [--yes] [--box BOX]
+```
+
+**Options:**
+- `--yes` - Act without asking. Without it the command asks for confirmation. With no one to answer (no terminal on stdin, `--json`, or `LAGER_NONINTERACTIVE`), it exits with code 8 and does nothing.
+
+With `--json`, the command prints `{"netname": ..., "action": "enable", "input_enabled": true}`. Needs box software 0.62.0 or later.
+
+```bash
+lager eload LOAD1 cc 0.5
+lager eload LOAD1 enable --yes
+lager eload LOAD1 state
+lager eload LOAD1 disable --yes
+```
+
 ### `state`
 
 Display the current state of the electronic load.
@@ -118,7 +141,7 @@ Electronic Load State:
   Current Setting: 0.500 A
 ```
 
-The last line shows the setting of the active mode. With `--json`, the command prints one JSON object with the `netname` field and the state fields.
+The last line shows the setting of the active mode. A GW Instek PEL-3000 adds two lines. `Von` is the input voltage at which the load starts to sink. `Protection` lists the protection conditions active now (`OV`, `OC`, `OP`, `OT`, `UV`, `EXT`, `REV`), or shows `None`. With `--json`, the command prints one JSON object with the `netname` field and the state fields. For a PEL-3000, these include `von`, `von_latch`, `current_range` and `protection`.
 
 ---
 
@@ -180,11 +203,13 @@ The load maintains constant power dissipation:
 | Manufacturer | Model Series | Features |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP modes, programmable |
+| GW Instek | PEL-3000, PEL-3000E | CC/CV/CR/CP modes, Von, protection status |
 
 ---
 
 ## Notes
 
+- The value ranges above are checked by the CLI for every load. Within them, the instrument's own range applies: a PEL-3000 rejects a setpoint above its current range, and the command fails with the instrument's error.
 - Net names refer to names assigned when setting up your testbed
 - Use `lager nets` to see available e-load nets
 - Electronic loads can dissipate significant power; ensure adequate cooling

@@ -4,12 +4,19 @@
 """Electronic Load dispatcher module using BaseDispatcher pattern."""
 from __future__ import annotations
 
+import re
 from typing import Any, Type
 
 from lager import safety
 from lager.dispatchers.base import BaseDispatcher
 from lager.exceptions import ELoadBackendError, DeviceNotFoundError
 from .eload_net import ELoadNet
+
+
+def _is_gwinstek_pel3000(instrument: str) -> bool:
+    """True for a GW Instek PEL-3000 instrument name (GWInstek_PEL3000, PEL-3031E, ...)."""
+    name = re.sub(r"[\s_-]", "", (instrument or "").lower())
+    return "pel30" in name
 
 
 class ELoadDispatcher(BaseDispatcher):
@@ -27,12 +34,15 @@ class ELoadDispatcher(BaseDispatcher):
         """
         Return the driver class based on the instrument string.
 
-        Currently supports Rigol DL3021 electronic loads.
+        Supports the Rigol DL3021 and the GW Instek PEL-3000 series.
         """
         instrument = (instrument_name or "").lower()
         if "rigol" in instrument and ("dl3021" in instrument or "dl3000" in instrument):
             from .rigol_dl3021 import RigolDL3021
             return RigolDL3021
+        if _is_gwinstek_pel3000(instrument):
+            from .gwinstek_pel3000 import GWInstekPEL3000
+            return GWInstekPEL3000
         raise self._make_error(f"Unsupported electronic load instrument: {instrument_name}")
 
     def _make_error(self, message: str) -> Exception:

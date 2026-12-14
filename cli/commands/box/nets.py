@@ -617,6 +617,7 @@ INSTRUMENT_NET_MAP: dict[str, list[str]] = {
 
     # eload
     "Rigol_DL3021": ["eload"],
+    "GWInstek_PEL3000": ["eload"],
 
     # dmm
     "Siglent_SDM3065X": ["dmm"],
