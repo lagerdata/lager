@@ -33,6 +33,7 @@ import collections
 import concurrent.futures
 import contextlib
 import logging
+import math
 import os
 import re
 import threading
@@ -718,7 +719,18 @@ def _optional_char(params):
 def _number(params, key, default):
     # An explicit 0 is a value to range-check, not a request for the default.
     value = params.get(key)
-    return default if value is None else float(value)
+    if value is None:
+        return default
+    # A list or object made float() raise TypeError, and an infinite count
+    # made int() raise OverflowError; neither is a ValueError, so both were
+    # answered 502 as a hardware fault instead of 400.
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s must be a number, got %r" % (key, value))
+    if not math.isfinite(number):
+        raise ValueError("%s must be a finite number, got %r" % (key, value))
+    return number
 
 
 def _timeout(params, default, key="timeout"):

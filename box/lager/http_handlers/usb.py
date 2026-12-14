@@ -634,6 +634,17 @@ def register_usb_routes(app: Flask) -> None:
                         'success': False,
                         'error': "download requires base64 'firmware' in params",
                     }), 400
+                if not isinstance(firmware_b64, str):
+                    return jsonify({
+                        'success': False,
+                        'error': "'firmware' must be a base64 string",
+                    }), 400
+                filename = params.get('filename')
+                if filename is not None and not isinstance(filename, str):
+                    return jsonify({
+                        'success': False,
+                        'error': "'filename' must be a string",
+                    }), 400
                 try:
                     firmware = base64.b64decode(firmware_b64, validate=True)
                 except (binascii.Error, ValueError) as e:
@@ -647,7 +658,7 @@ def register_usb_routes(app: Flask) -> None:
                         'error': (f'firmware exceeds '
                                   f'{_DFU_MAX_FIRMWARE_BYTES} byte limit'),
                     }), 400
-                suffix = os.path.splitext(params.get('filename') or '')[1] or '.bin'
+                suffix = os.path.splitext(filename or '')[1] or '.bin'
                 if not _DFU_SAFE_SUFFIX_RE.match(suffix):
                     suffix = '.bin'
                 fd, firmware_path = tempfile.mkstemp(

@@ -19,7 +19,7 @@ from lager.dispatchers.helpers import resolve_net_proxy
 from lager.exceptions import BatteryBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
-from .request_body import json_object_body, params_object
+from .request_body import json_object_body, monitor_interval, params_object
 from .state import (
     active_battery_sessions,
     active_battery_sessions_lock,
@@ -486,10 +486,7 @@ def register_battery_socketio(socketio: SocketIO) -> None:
             # Coerce once at ingestion: a string interval (e.g. "2") would
             # otherwise raise TypeError at max(interval, tick_duration) in
             # the monitor loop and silently kill the monitor thread.
-            try:
-                interval = max(0.1, float(data.get('interval', 1.0)))
-            except (TypeError, ValueError):
-                interval = 1.0
+            interval = monitor_interval(data.get('interval'))
 
             if not netname:
                 emit('error', {'message': 'netname is required'})
