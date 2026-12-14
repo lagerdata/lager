@@ -223,7 +223,12 @@ class LeaseClient:
                              cause=_error_text(resp),
                              fixes=['Check the pool name on the Pools page in Stout.'],
                              exit_code=EXIT_NO_LEASE)
-        return _json_or_raise(resp, 'lease a box')['lease']
+        lease = _json_or_raise(resp, 'lease a box').get('lease')
+        if not isinstance(lease, dict) or not lease.get('id'):
+            raise LagerError('The lease server did not return a lease.',
+                             cause=f'HTTP {resp.status_code} with no lease in the reply.',
+                             exit_code=EXIT_NO_LEASE)
+        return lease
 
     def heartbeat(self, lease_id):
         """Keep the lease alive. Returns the reply; raises LeaseEnded.

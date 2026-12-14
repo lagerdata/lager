@@ -91,6 +91,11 @@ def run_under_lease(client, pool, command, *, ttl_seconds=DEFAULT_TTL_SECONDS,
     box = lease.get('box') or {}
     lease_id = lease['id']
     box_label = box.get('name') or box.get('ipAddress')
+    if not box.get('ipAddress') or not lease.get('holder'):
+        _release(client, lease_id, box_label, lease.get('ttlSeconds') or ttl_seconds)
+        raise LagerError('The lease server did not say which box was leased.',
+                         cause='The lease has no box address or holder.',
+                         exit_code=EXIT_NO_LEASE)
     click.secho(f'Leased box {box_label} ({box.get("ipAddress")}) from pool {pool!r}.',
                 fg='green', err=True)
 

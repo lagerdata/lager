@@ -22,8 +22,6 @@ prints the available bits with a note that the box is on a pre-0.20 image.
 
 from __future__ import annotations
 
-import json
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import click

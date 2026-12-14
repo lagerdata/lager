@@ -16,7 +16,6 @@ import os
 import urllib.parse
 import sys
 
-import traceback
 import click
 
 from . import __version__

@@ -346,7 +346,6 @@ class DirectIPSession:
     def kill_python(self, box, lager_process_id, sig=signal.SIGTERM):
         """Kill a running Python process on the box"""
         import requests
-        import json
 
         # Use IP address only (not ssh_host which includes username)
         from ..box_storage import get_python_service_port
