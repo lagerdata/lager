@@ -97,7 +97,8 @@ def control_plane_error(dest: str, *, removed: bool) -> LagerError:
     )
 
 
-def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY) -> bool:
+def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY,
+                     quiet_when_managed: bool = False) -> bool:
     """Register the key in the box's key directory, warning if it fails.
 
     Not fatal. By the time this runs the key is installed and authenticating,
@@ -135,6 +136,11 @@ def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY) -> bool:
     # operator. The key they installed is already loose and already at risk of
     # being swept; the honest instruction is to get it managed properly.
     if box_has_control_plane(dest, key_path=key_path):
+        # `lager update` passes quiet_when_managed outside --verbose: the note
+        # asks nothing of the operator, and printed mid-update it broke the
+        # progress bar on every run against a managed box.
+        if quiet_when_managed:
+            return False
         # No instruction, because there is nothing for the operator to do. The
         # access that lasts on this box is the grant the control plane holds,
         # and it installs their key for them. Telling them to publish a second

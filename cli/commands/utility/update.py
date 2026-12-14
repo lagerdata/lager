@@ -2417,7 +2417,9 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         after the other stopped, which is the drift the shared function
         exists to prevent.
         """
-        register_or_warn(ssh_host, key_path=key_file)
+        # The managed-box note asks nothing of the operator; outside
+        # --verbose it only broke the progress bar.
+        register_or_warn(ssh_host, key_path=key_file, quiet_when_managed=not verbose)
 
     try:
         # First try with the lager_box key if it exists. Same unattended
@@ -4341,9 +4343,14 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         # `force` short-circuits the wipe independently of the build-hash, so
         # report the actual reason rather than always claiming a hash change.
         _wipe_reason = '--force' if force and not hash_mismatch else 'build inputs changed'
+        # A pulled image replaces the old one by moving the `lager` tag; the
+        # old image is reclaimed by the cleanup after the box is back up.
+        # Deleting ~5 GB here cost ~4 s of downtime on every pulled update.
+        _rmi_old = '' if pulled else 'docker rmi lager 2>/dev/null || true; '
         if progress:
-            progress.update("Removing cached image...")
-        log(f'Removing cached image ({_wipe_reason})...', nl=False)
+            progress.update("Resetting build volumes..." if pulled else "Removing cached image...")
+        log(('Resetting build volumes' if pulled else 'Removing cached image')
+            + f' ({_wipe_reason})...', nl=False)
 
         # `--force` also drops the daemon's cargo/target volumes and its
         # recorded hash, so start_box.sh recompiles from cold rather than
@@ -4355,7 +4362,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             f'rm -f {_DAEMON_HASH_FILE}; '
         ) if force else ''
         run_ssh_command_with_output(
-            'docker rmi lager 2>/dev/null || true; '
+            f'{_rmi_old}'
             f'{_daemon_reset}'
             'docker volume rm lager-cargo lager-npm-global 2>/dev/null || true',
             timeout_secs=30
@@ -4541,27 +4548,33 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     # The previous `prune -af --filter "until=24h"` deleted *all* unused images
     # (the `-a`), which wiped exactly those cache layers and forced a full
     # from-scratch rebuild (40+ pip packages, rust toolchain) on every run.
-    if progress:
-        progress.update("Cleaning up images...")
-    log('Cleaning up old images...', nl=False)
-    run_ssh_command_with_output(
-        'docker image prune -f',
-        timeout_secs=30
-    )
-    log_status('OK', 'green')
-
-    # A pulled image makes the build cache from earlier on-box builds dead
-    # weight -- the next update pulls again -- and a box that built for months
-    # was found holding 35-56 GB of it. A box that builds (a branch, a missed
-    # pull, USB-202 support on) keeps its cache: it is what makes the next
-    # build take minutes rather than 10-20. Best effort.
-    if pulled:
-        log('Clearing build cache (box runs a pre-built image)...', nl=False)
-        _prune = run_ssh_command_with_output(
-            'docker builder prune -af >/dev/null 2>&1; true',
-            timeout_secs=900,
+    def _clean_up_images():
+        if progress:
+            progress.update("Cleaning up images...")
+        log('Cleaning up old images...', nl=False)
+        run_ssh_command_with_output(
+            'docker image prune -f',
+            timeout_secs=30
         )
-        log_status('OK' if _prune.returncode == 0 else 'skipped', 'green')
+        log_status('OK', 'green')
+
+        # A pulled image makes the build cache from earlier on-box builds dead
+        # weight -- the next update pulls again -- and a box that built for months
+        # was found holding 35-56 GB of it. A box that builds (a branch, a missed
+        # pull, USB-202 support on) keeps its cache: it is what makes the next
+        # build take minutes rather than 10-20. Best effort.
+        if pulled:
+            log('Clearing build cache (box runs a pre-built image)...', nl=False)
+            _prune = run_ssh_command_with_output(
+                'docker builder prune -af >/dev/null 2>&1; true',
+                timeout_secs=900,
+            )
+            log_status('OK' if _prune.returncode == 0 else 'skipped', 'green')
+
+    # A build needs the old images gone before it reuses the cache; a pulled
+    # update does not, so it cleans up once the box is serving again.
+    if not pulled:
+        _clean_up_images()
 
     # Step 10: Create the on-box directories needed before the container
     # starts — /etc/lager (start_box.sh writes here) and the customer-binaries
@@ -4818,6 +4831,9 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         for line in container_lines:
             click.echo(f'  {line}')
         click.echo()
+
+    if pulled:
+        _clean_up_images()
 
     # Step 13: Install J-Link when the verify call above didn't find it.
     # Failure here is non-fatal — only SEGGER probes are lost; OpenOCD ships

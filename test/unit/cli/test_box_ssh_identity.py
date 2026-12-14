@@ -564,7 +564,7 @@ class OneRegistrationWarningNotTwo(unittest.TestCase):
         import importlib
         src = inspect.getsource(
             importlib.import_module('cli.commands.utility.update'))
-        self.assertIn('register_or_warn(ssh_host, key_path=key_file)', src)
+        self.assertIn('register_or_warn(ssh_host, key_path=key_file, quiet_when_managed=not verbose)', src)
 
 
 class NeitherCommandKeepsAKeyOnAManagedBox(unittest.TestCase):
@@ -1217,7 +1217,7 @@ class ControlPlaneManagedBox(unittest.TestCase):
     about the loose key and asks for nothing.
     """
 
-    def _warn(self, *, managed, registered=False):
+    def _warn(self, *, managed, registered=False, **kwargs):
         from cli.commands.box import ssh_setup
 
         messages = []
@@ -1232,7 +1232,7 @@ class ControlPlaneManagedBox(unittest.TestCase):
                                   lambda _d, **_kw: registered), \
                 mock.patch.object(ssh_setup.click, "secho",
                                   lambda msg, **_kw: messages.append(msg)):
-            result = ssh_setup.register_or_warn("lagerdata@10.0.0.1")
+            result = ssh_setup.register_or_warn("lagerdata@10.0.0.1", **kwargs)
         return result, "\n".join(messages)
 
     def test_control_plane_box_is_told_the_key_is_outside_management(self):
@@ -1242,6 +1242,15 @@ class ControlPlaneManagedBox(unittest.TestCase):
         self.assertIn("outside the control plane", msg)
         # What happens to it, so the note is worth reading.
         self.assertIn("locks the box down", msg)
+
+    def test_update_without_verbose_leaves_the_managed_note_out(self):
+        # The note asks nothing of the operator; mid-update it broke the
+        # progress bar. The actionable unmanaged warning still prints.
+        ok, msg = self._warn(managed=True, quiet_when_managed=True)
+        self.assertFalse(ok)
+        self.assertEqual(msg, "")
+        ok, msg = self._warn(managed=False, quiet_when_managed=True)
+        self.assertIn("did not register", msg)
 
     def test_a_key_already_registered_says_nothing(self):
         """The ordinary hardened box. Its key directory is root-owned, so the
