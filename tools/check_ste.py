@@ -306,13 +306,20 @@ def prose_paragraphs(text: str, is_mdx: bool):
         raw = lines[index]
         stripped = raw.strip()
 
-        if stripped.startswith('```') or stripped.startswith('~~~'):
-            in_fence = not in_fence
+        fence = re.match(r'(`{3,}|~{3,})', stripped)
+        if in_fence:
+            # Closes only on the same character, at least as long, with no
+            # info string: a ``` sample inside a ```` block is content.
+            if (fence and fence.group(1)[0] == in_fence[0]
+                    and len(fence.group(1)) >= len(in_fence)
+                    and not stripped[fence.end():].strip()):
+                in_fence = False
+            continue
+        if fence:
+            in_fence = fence.group(1)
             done = flush()
             if done:
                 yield done
-            continue
-        if in_fence:
             continue
 
         if not stripped:

@@ -128,6 +128,21 @@ def test_record_stamps_an_english_page_that_has_a_translation(tmp_path, monkeypa
     assert "page.mdx" in mod.load_manifest()["zh"]
 
 
+def test_record_rejects_a_path_outside_the_docs_source_tree(tmp_path, monkeypatch, capsys):
+    # A path outside docs/source/ is a usage error: report it and exit 1, not
+    # a ValueError traceback from Path.relative_to.
+    source = tmp_path / "source"
+    source.mkdir()
+    mod = _load(source, monkeypatch)
+    stray = tmp_path / "README.mdx"
+    stray.write_text("# Readme\n")
+    assert _run_record(mod, monkeypatch, tmp_path, stray) == 1
+    out = capsys.readouterr()
+    assert "recorded" not in out.out
+    assert "not under" in out.err
+    assert not (tmp_path / "translations.json").exists()
+
+
 # A top-level `# heading` is a block of its own, the same as `## heading`.
 # Pages such as supported-instruments.mdx use them for their main sections.
 def test_reflow_does_not_join_a_paragraph_onto_a_top_level_heading(tmp_path, monkeypatch):

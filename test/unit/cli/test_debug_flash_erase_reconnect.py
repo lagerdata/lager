@@ -806,8 +806,12 @@ class TestADownloadThatNeverReachedFlashIsNotSuccess:
 class TestAnEraseJLinkNeverConfirmedIsNotSuccess:
     """For an older box, which answers 200 whatever Commander printed."""
 
-    def test_an_erase_started_and_never_confirmed_fails(self):
-        client = FakeClient(erase_output="Erasing selected range...\n")
+    @pytest.mark.parametrize("start", [
+        "Erasing selected range...",
+        "Erasing device...",
+    ])
+    def test_an_erase_started_and_never_confirmed_fails(self, start):
+        client = FakeClient(erase_output=f"{start}\n")
         result = run_erase(client, ["--box", "mybox", "--yes"])
         assert result.exit_code == 1, result.output
         assert "J-Link printed no `Erasing done.` line" in result.output
@@ -815,6 +819,7 @@ class TestAnEraseJLinkNeverConfirmedIsNotSuccess:
 
     @pytest.mark.parametrize("confirmation", [
         "Erasing done.",
+        "Mass erase done.",
         "Flash sectors within Range [0x16000000 - 0x160FFFFF] deleted.",
     ])
     def test_a_confirmed_erase_passes(self, confirmation):

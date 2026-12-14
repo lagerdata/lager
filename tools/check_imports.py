@@ -55,6 +55,27 @@ def load_baseline(path: Path) -> tuple[set[str], set[str]]:
     return exact, prefixes
 
 
+def walk_modules(path, prefix: str):
+    """Yield every module name under ``path``, like pkgutil.walk_packages.
+
+    Each subpackage is imported to recurse into it. A subpackage that fails
+    to import is still yielded, so the loop in main() records the failure.
+    walk_packages is not used: it hands only Exception subclasses to its
+    onerror, so a subpackage raising SystemExit at import ended the whole
+    check with that status -- exit 0 with nothing reconciled.
+    """
+    for info in pkgutil.iter_modules(path, prefix):
+        yield info.name
+        if not info.ispkg:
+            continue
+        try:
+            module = importlib.import_module(info.name)
+        except (Exception, SystemExit):  # noqa: BLE001, S112 - recorded by the import loop
+            continue
+        yield from walk_modules(getattr(module, '__path__', None) or [],
+                                f'{info.name}.')
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--package', required=True)
@@ -88,13 +109,7 @@ def main() -> int:
         exact |= file_exact
         prefixes |= file_prefixes
 
-    # walk_packages imports each subpackage to recurse into it, and without
-    # an onerror it re-raises anything but ImportError, which would end the
-    # whole check on one broken subpackage. Its name is already listed, so
-    # the loop below records the failure.
-    modules = [m.name for m in
-               pkgutil.walk_packages(pkg.__path__, prefix=f'{args.package}.',
-                                     onerror=lambda name: None)]
+    modules = list(walk_modules(pkg.__path__, f'{args.package}.'))
     failures: dict[str, str] = {}
     for name in modules:
         try:
