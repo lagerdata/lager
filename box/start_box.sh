@@ -1458,8 +1458,8 @@ echo ""
 #    replaced it first), and only once `lager` points elsewhere: an unchanged
 #    cached build keeps the same ID, and removing that would untag the live
 #    image.
-#  - `image prune` is limited to dangling images that carry box.Dockerfile's
-#    `lager.box` label. Docker is shared with whatever else runs on the box,
+#  - Other dangling images are removed only when they are lager's (see
+#    LAGER_IMAGE_SWEEP). Docker is shared with whatever else runs on the box,
 #    and an unfiltered prune removed every dangling image, theirs included.
 #    Never `-a`: that would also delete the layers backing the current image.
 #  - The build cache is deliberately left alone: it is what makes the next
@@ -1473,6 +1473,15 @@ echo ""
 #    them. `rmi` without -f refuses an image a container still uses.
 #
 # Best effort throughout: the box is up, and nothing here may change that.
+# lager's own dangling images, all of them: those carrying box.Dockerfile's
+# `lager.box` label, and the ones built before the label existed, known by the
+# command every lager image has started since the first one,
+# /usr/local/bin/start-services.sh. Dangling only (never a named image), and
+# no -f, so Docker refuses any image a container still uses. An image pulled
+# by digest is dangling until it is tagged `lager`, so this never runs between
+# a pull and its tag. Identical in update.py, start_box.sh and
+# setup_and_deploy_box.sh (test_image_cleanup pins it).
+LAGER_IMAGE_SWEEP='docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1; for i in $(docker images -q --filter dangling=true 2>/dev/null); do case "$(docker image inspect --format "{{json .Config.Cmd}}" "$i" 2>/dev/null)" in *"/usr/local/bin/start-services.sh"*) docker rmi "$i" >/dev/null 2>&1;; esac; done; true'
 cleanup_replaced_images() {
     local t="" new_image=""
     command -v timeout >/dev/null 2>&1 && t="timeout 120"
@@ -1485,7 +1494,13 @@ cleanup_replaced_images() {
             fi
             ;;
     esac
-    $t docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true
+    # Under timeout where there is one (each docker call used to be bounded);
+    # without it, in this shell, so the sweep needs nothing beyond docker.
+    if [ -n "$t" ]; then
+        $t sh -c "$LAGER_IMAGE_SWEEP" >/dev/null 2>&1 || true
+    else
+        eval "$LAGER_IMAGE_SWEEP" >/dev/null 2>&1 || true
+    fi
     $t docker rmi lagerdata/controller >/dev/null 2>&1 || true
     $t docker rmi lagerdata/gatewaypy3 >/dev/null 2>&1 || true
     $t docker rmi lagerdata/rtc >/dev/null 2>&1 || true

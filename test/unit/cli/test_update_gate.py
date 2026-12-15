@@ -1283,10 +1283,11 @@ class TestUsb202Option:
         assert '[ "$_old" != "$_new" ]' in cmd
         assert 'docker image prune -f --filter label=lager.box=1' in cmd
         assert ' -a' not in cmd and 'rmi -f' not in cmd
-        # No ID, or one that is not an image ID: the filtered prune only.
+        # No ID, or one that is not an image ID: the sweep of lager's own
+        # dangling images only (see test_image_cleanup).
+        from cli.commands.utility.update import _LAGER_IMAGE_SWEEP
         for odd in ('', 'lager; rm -rf /', 'sha256:short'):
-            assert _image_cleanup_cmd(odd) == (
-                'docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true')
+            assert _image_cleanup_cmd(odd) == _LAGER_IMAGE_SWEEP
 
     def test_the_cleanup_command_keeps_the_live_image(self, tmp_path):
         import os, stat, subprocess

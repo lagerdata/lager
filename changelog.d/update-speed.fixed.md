@@ -1,3 +1,4 @@
 - The box's debug service exits as soon as it is asked to stop. It used to wait until Docker killed it, so every container stop, and so every `lager update`, took 10 seconds longer than it needed to.
 - A pre-built oscilloscope daemon is linked inside the image it is built for, even when its sources have not changed, and a daemon build that cannot replace the old binary reports a failure rather than success. `lager install` no longer warns when it skips the daemon build because there is nothing to build.
 - A slow image cleanup at the end of `lager update` no longer stops the update with a traceback before it records the new version.
+- Each `lager update` and `lager install` now removes all of the box's old, unused lager images, not only the one that update replaced. That includes images left from before this release, so a box that had piled them up gets its disk space back in a single update. Other software's images on the box are never touched.

@@ -1853,6 +1853,22 @@ def _usb202_state(facts, with_usb202):
 
 _DOCKER_IMAGE_ID_RE = re.compile(r'^sha256:[0-9a-f]{64}$')
 
+# lager's own dangling images, all of them: those carrying box.Dockerfile's
+# `lager.box` label, and the ones built before the label existed, known by the
+# command every lager image has started since the first one,
+# /usr/local/bin/start-services.sh. Dangling only (never a named image), and
+# no -f, so Docker refuses any image a container still uses. An image pulled
+# by digest is dangling until it is tagged `lager`, so this never runs between
+# a pull and its tag. Identical in update.py, start_box.sh and
+# setup_and_deploy_box.sh (test_image_cleanup pins it).
+_LAGER_IMAGE_SWEEP = (
+    'docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1; for '
+    'i in $(docker images -q --filter dangling=true 2>/dev/null); do case "'
+    '$(docker image inspect --format "{{json .Config.Cmd}}" "$i" 2>/dev/nul'
+    'l)" in *"/usr/local/bin/start-services.sh"*) docker rmi "$i" >/dev/nul'
+    'l 2>&1;; esac; done; true'
+)
+
 
 def _image_cleanup_cmd(old_image_id):
     """Shell command removing the `lager` image an update replaced.
@@ -1866,11 +1882,9 @@ def _image_cleanup_cmd(old_image_id):
         only once `lager` points elsewhere (an unchanged cached build keeps
         the same ID, and `rmi` of that would untag the live image). No `-f`:
         Docker refuses an image a container still uses.
-      * any other dangling image carrying box.Dockerfile's `lager.box` label,
-        left by an update that could not remove its own.
-
-    Unlabelled lager images from before the label are reached only by the
-    first branch, one per update.
+      * every other dangling lager image (_LAGER_IMAGE_SWEEP): labelled
+        `lager.box`, or from before the label and known by lager's start
+        command, so a box that piled them up is cleared in one update.
     """
     parts = []
     if old_image_id and _DOCKER_IMAGE_ID_RE.match(old_image_id):
@@ -1879,7 +1893,7 @@ def _image_cleanup_cmd(old_image_id):
             "_new=$(docker image inspect --format '{{.Id}}' lager 2>/dev/null); "
             'if [ -n "$_new" ] && [ "$_old" != "$_new" ]; then '
             'docker rmi "$_old" >/dev/null 2>&1 || true; fi')
-    parts.append('docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true')
+    parts.append(_LAGER_IMAGE_SWEEP)
     return '; '.join(parts)
 
 
