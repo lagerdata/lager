@@ -9,7 +9,8 @@
 # unreachable, `docker build` cannot resolve github.com/pypi and the image build
 # dies partway through. systemd-resolved's own resolv.conf names the real upstream
 # servers, so we merge those into daemon.json. configure_docker_dns.py decides
-# which of them Docker can actually use.
+# which of them Docker can actually use, and puts Tailscale's resolver first on a
+# box whose Tailscale DNS is on (see the docstring there).
 #
 # This is an optimization, so it must never leave the box worse off than it found
 # it: if Docker will not come back with the new config, the previous daemon.json is
@@ -31,12 +32,14 @@ DAEMON_JSON="${DAEMON_JSON:-/etc/docker/daemon.json}"
 RESOLV_CONF="${RESOLV_CONF:-/run/systemd/resolve/resolv.conf}"
 STAGED="${STAGED:-/tmp/lager_daemon.json}"
 BACKUP="${BACKUP:-/tmp/lager_daemon.json.bak}"
+TAILSCALE_BIN="${TAILSCALE_BIN:-tailscale}"
 
 rm -f "$STAGED" "$BACKUP" 2>/dev/null || true
 trap 'rm -f "$STAGED" "$BACKUP" 2>/dev/null || true' EXIT
 
 python3 "${SCRIPT_DIR}/configure_docker_dns.py" \
-    --resolv-conf "$RESOLV_CONF" --daemon-json "$DAEMON_JSON" --out "$STAGED"
+    --resolv-conf "$RESOLV_CONF" --daemon-json "$DAEMON_JSON" --out "$STAGED" \
+    --tailscale-bin "$TAILSCALE_BIN"
 
 # Snapshot the current config so a failed restart can be undone. daemon.json is
 # world-readable, so this needs no sudo. Track whether there was one at all.
