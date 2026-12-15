@@ -591,10 +591,23 @@ def _eload(netname, role, action, params):
         dev.disable()
         return _ok("E-load '%s' input disabled" % netname)
 
+    if action in ("range", "von") and dev.device_name != "gwinstek_pel3000":
+        raise ELoadBackendError("E-load '%s' does not support setting %s." % (
+            netname, {"range": "the current range", "von": "Von"}[action]))
+
+    if action == "von":
+        value = _number(params, "value") if params.get("value") is not None else None
+        latch = params.get("latch")
+        if value is not None and value < 0:
+            raise ValueError("Von must be non-negative, got: %s V" % value)
+        if value is None and latch is None:
+            res = dev.read_von()
+        else:
+            res = dev.apply_von(value, None if latch is None else bool(latch))
+        return _ok("Von %s V, latch %s" % (
+            res["von"], {True: "on", False: "off"}.get(res["von_latch"], "unknown")), res)
+
     if action == "range":
-        if dev.device_name != "gwinstek_pel3000":
-            raise ELoadBackendError(
-                "E-load '%s' does not support setting the current range." % netname)
         if params.get("value") is not None:
             res = dev.apply_current_range(str(params["value"]))
         else:

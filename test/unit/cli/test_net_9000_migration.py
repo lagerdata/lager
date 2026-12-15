@@ -762,6 +762,27 @@ class TestRoleSpecificOutput:
             "netname": "NET1", "current_range": "High",
             "current_setting": 1.2, "action": "read"}
 
+    def test_eload_von_set_with_no_latch(self):
+        result, calls = _invoke_eload(
+            ["NET1", "von", "2.5", "--no-latch", "--box", "b"],
+            value={"von": 2.5, "von_latch": False})
+        assert calls[0]["action"] == "von"
+        assert calls[0]["params"] == {"value": 2.5, "latch": False}
+        assert "Von: 2.5 V, latch off" in result.output
+
+    def test_eload_von_read_json(self):
+        result, calls = _invoke_eload(
+            ["NET1", "von", "--json", "--box", "b"],
+            value={"von": 0.0, "von_latch": True})
+        assert calls[0]["params"] == {}
+        assert json.loads(result.stdout) == {
+            "netname": "NET1", "von": 0.0, "von_latch": True, "action": "read"}
+
+    def test_eload_von_out_of_range_sends_nothing(self):
+        _, calls = _invoke_eload(
+            ["NET1", "von", "200", "--box", "b"], value=None, exit_code=1)
+        assert calls == []
+
     def test_eload_range_rejects_an_unknown_name(self):
         _, calls = _invoke_eload(
             ["NET1", "range", "auto", "--box", "b"], value=None, exit_code=2)

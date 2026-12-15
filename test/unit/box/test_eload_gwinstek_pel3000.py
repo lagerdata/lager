@@ -51,6 +51,7 @@ class FakeSCPI:
         ":CRANge?": "High",
         ":VON?": "Latch:ON, 0.00",
         ":STATus:QUEStionable:CONDition?": "0",
+        ":STATus:QUEStionable:EVENt?": "0",
     }
 
     def __init__(self, replies: dict[str, list] | None = None) -> None:
@@ -167,9 +168,22 @@ class TestModeAndSetpoints:
         ("CP", ":MODE CP"), ("CW", ":MODE CP"),
     ])
     def test_mode_set(self, mode, scpi):
-        driver, fake = _driver()
+        driver, fake = _driver({":MODE?": ["CCCV"]})
         driver.mode(mode)
         assert fake.writes() == [scpi]
+
+    def test_mode_already_set_sends_no_write(self):
+        # A :MODE write could turn the input off, so re-asserting the mode must not send one.
+        driver, fake = _driver({":INPut?": ["1"]})
+        driver.mode("CC")
+        assert fake.writes() == []
+
+    @pytest.mark.parametrize("input_reply", ["1", ""])
+    def test_mode_change_refused_unless_the_input_is_known_to_be_off(self, input_reply):
+        driver, fake = _driver({":INPut?": [input_reply]})
+        with pytest.raises(ELoadBackendError, match="input off before changing the mode to CR"):
+            driver.mode("CR")
+        assert fake.writes() == []
 
     def test_mode_read_returns_the_instruments_name(self):
         driver, _ = _driver({":MODE?": ["CCCV"]})
@@ -188,16 +202,21 @@ class TestModeAndSetpoints:
         ("cp", [":MODE CP", ":POWer:VA 1.2"]),
     ])
     def test_apply_setpoint_sets_mode_then_value(self, kind, writes):
-        driver, fake = _driver()
+        driver, fake = _driver({":MODE?": ["CCCV"]})
         driver.apply_setpoint(kind, 1.2)
         assert fake.writes() == writes
+
+    def test_cc_setpoint_with_the_input_on_in_cc_only_writes_the_value(self):
+        driver, fake = _driver({":INPut?": ["1"]})
+        driver.apply_setpoint("cc", 1.2)
+        assert fake.writes() == [":CURRent:VA 1.2"]
 
     def test_apply_setpoint_returns_the_instruments_value(self):
         driver, _ = _driver({":CURRent:VA?": ["0.600"]})
         assert driver.apply_setpoint("cc", 1.2) == pytest.approx(0.6)
 
     def test_refused_write_raises_with_the_instrument_error(self):
-        driver, _ = _driver({":SYSTem:ERRor?": [_NO_ERROR, '-222, "Data out of range"', _NO_ERROR]})
+        driver, _ = _driver({":SYSTem:ERRor?": ['-222, "Data out of range"', _NO_ERROR]})
         with pytest.raises(ELoadBackendError, match="Data out of range"):
             driver.apply_setpoint("cc", 99)
 
@@ -285,6 +304,47 @@ class TestInputVonAndStatus:
     def test_protection_bits(self):
         driver, _ = _driver({":STATus:QUEStionable:CONDition?": ["2049"]})
         assert driver.protection_status() == ["OV", "REV"]
+
+    def test_von_composites(self):
+        driver, fake = _driver({":VON?": ["Latch:OFF, 2.50"]})
+        assert driver.apply_von(2.5, False) == {"von": 2.5, "von_latch": False}
+        assert fake.writes() == [":VON 2.5", ":VON LOFF"]
+        assert driver.read_von() == {"von": 0.0, "von_latch": True}
+
+    def test_apply_von_sets_only_what_is_given(self):
+        driver, fake = _driver()
+        driver.apply_von(latch=True)
+        assert fake.writes() == [":VON LON"]
+
+
+class TestTripStatus:
+
+    def test_poll(self):
+        driver, fake = _driver({":INPut?": ["1"], ":STATus:QUEStionable:EVENt?": ["16"]})
+        assert driver.trip_status() == {
+            "input_enabled": True,
+            "protection": [],
+            "tripped": ["OT"],
+            "measured_current": pytest.approx(1.199),
+            "measured_voltage": pytest.approx(3.998),
+        }
+
+    def test_event_filter_is_set_once_per_session(self):
+        # Every condition must latch in the Event register as it starts.
+        driver, fake = _driver()
+        driver.trip_status()
+        driver.trip_status()
+        assert fake.writes() == [":STATus:QUEStionable:PTRansition 3611"]
+        assert fake.log.count(":STATus:QUEStionable:EVENt?") == 2
+
+    def test_a_trip_that_turned_the_input_off_is_still_named(self):
+        # The condition has cleared; the latched event says what happened.
+        driver, _ = _driver({":INPut?": ["0"], ":STATus:QUEStionable:CONDition?": ["0"],
+                             ":STATus:QUEStionable:EVENt?": ["2"]})
+        status = driver.trip_status()
+        assert status["input_enabled"] is False
+        assert status["protection"] == []
+        assert status["tripped"] == ["OC"]
 
     def test_errors_drains_until_no_error(self):
         driver, _ = _driver({":SYSTem:ERRor?": ['-113, "Undefined header"', _NO_ERROR]})

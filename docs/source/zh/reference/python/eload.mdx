@@ -39,6 +39,7 @@ GW Instek PEL-3000 另外还有以下方法：
 | `von_latch(enabled)` | 设置或读取 Von 锁存（bool） |
 | `current_range(value)` | 设置或读取电流量程：`HIGH` 或 `LOW`（较早的型号还有 `MID`） |
 | `protection_status()` | 读取当前生效的保护状态（str 列表） |
+| `trip_status()` | 一次调用轮询输入、保护状态和测量值（dict） |
 | `errors()` | 清空并返回仪器的错误队列（str 列表） |
 
 ## 方法参考
@@ -77,6 +78,8 @@ eload.mode('CW')  # Constant Power (also 'CP')
 current_mode = eload.mode()
 print(f"Mode: {current_mode}")
 ```
+
+在 PEL-3000 上，切换模式默认会关闭输入。所以 `mode()` 不会发送负载当前已处于的模式；输入打开时切换模式，它抛出 `ELoadBackendError`。
 
 **参数：**
 
@@ -240,6 +243,31 @@ print(eload.von(), eload.von_latch())
 if eload.protection_status():
     eload.disable()
 ```
+
+### `trip_status()`
+
+仅 PEL-3000。供依赖负载一直保持打开的测试使用的一次轮询。它返回一个 dict：
+
+| 键 | 值 |
+|-----|-------|
+| `input_enabled` | `True`、`False`，回复异常时为 `None` |
+| `protection` | 当前生效的保护状态，与 `protection_status()` 相同 |
+| `tripped` | 自上次 `trip_status()` 以来发生过的保护状态，即使已经清除 |
+| `measured_current`、`measured_voltage` | 以 A 和 V 计的测量值 |
+
+保护触发可能关闭输入后自行清除，所以触发后 `protection` 可能为空。`tripped` 仍会列出它。读取会清空 `tripped`，所以打开负载时先轮询一次，丢弃旧事件。负载被拔出或没有响应时会抛出异常：同样按触发处理。
+
+```python
+eload.enable()
+eload.trip_status()  # discard events from before
+# ... run the test step ...
+s = eload.trip_status()
+if not s["input_enabled"] or s["protection"] or s["tripped"] or s["measured_current"] < 1.0:
+    eload.disable()
+    raise RuntimeError(f"load dropped out: {s}")
+```
+
+输入打开时，测量电流远低于设定值，说明负载没有在汲取电流。例如，关闭锁存时输入电压低于 Von。
 
 ### `current_range(value=None)` / `errors()`
 
