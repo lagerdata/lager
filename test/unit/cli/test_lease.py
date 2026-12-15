@@ -409,3 +409,33 @@ def test_lease_without_a_box_address_is_released_not_held(token_client, server):
         lease_cmd.run_under_lease(token_client, 'nrf52', child('pass'))
     assert err.value.exit_code == EXIT_NO_LEASE
     assert server.released
+
+
+def test_heartbeat_interval_follows_the_granted_ttl(monkeypatch):
+    """With no heartbeatIntervalSeconds, the renewal interval comes from the
+    TTL the server granted, not the one asked for: renewing every 600 s a
+    lease the server granted for 60 s lets it lapse under the command."""
+    seen = {}
+
+    class RecordingHeartbeat(lease_cmd.LeaseHeartbeat):
+        def __init__(self, client, lease_id, interval, ttl_seconds):
+            seen['interval'], seen['ttl'] = interval, ttl_seconds
+            super().__init__(client, lease_id, interval, ttl_seconds)
+
+    class StubClient:
+        def acquire(self, pool, ttl_seconds, context):
+            return {'id': 'L1', 'holder': HOLDER, 'ttlSeconds': 60,
+                    'box': {'name': 'bench-b', 'ipAddress': '10.0.0.12'}}
+
+        def heartbeat(self, lease_id):
+            pass
+
+        def release(self, lease_id):
+            pass
+
+    monkeypatch.setattr(lease_cmd, 'LeaseHeartbeat', RecordingHeartbeat)
+    status = lease_cmd.run_under_lease(StubClient(), 'nrf52', child('pass'),
+                                       ttl_seconds=1800)
+    assert status == 0
+    assert seen['ttl'] == 60
+    assert seen['interval'] < seen['ttl']

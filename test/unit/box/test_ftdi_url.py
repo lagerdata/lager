@@ -108,6 +108,15 @@ class InterfaceNumberingTests(unittest.TestCase):
                 with self.assertRaises(ftdi_url.FtdiUrlError):
                     ftdi_url.parse_interface(bad)
 
+    def test_non_ascii_digits_raise_ftdi_url_error(self):
+        # str.isdigit() is true for these, but int() rejects the first with
+        # a plain ValueError and reads the second as 3. Callers catch only
+        # FtdiUrlError, so both must be refused with it.
+        for bad in ("\u00b2", "\u0663"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ftdi_url.FtdiUrlError):
+                    ftdi_url.parse_interface(bad)
+
     def test_url_interface_is_one_based(self):
         """The off-by-one that would silently drive the wrong pins."""
         self.assertEqual(
@@ -139,6 +148,17 @@ class InterfaceNumberingTests(unittest.TestCase):
                 # ...and pyftdi's URL carries that same channel, plus one.
                 url = ftdi_url.build_ftdi_url(pid="6011", interface=ours)
                 self.assertTrue(url.endswith(f"/{openocd_channel + 1}"))
+
+    def test_debug_path_ignores_non_ascii_digits_too(self):
+        # The debug path's twin of parse_interface: a suffix that is not
+        # A-D or an ASCII 0-3 is not a channel, so the device string is
+        # returned whole instead of raising ValueError or picking channel 3.
+        probes = _load_probes()
+        for bad in ("\u00b2", "\u0663"):
+            with self.subTest(bad=bad):
+                device = f"STM32F4x@{bad}"
+                self.assertEqual(probes.parse_device_field(device),
+                                 (device, None))
 
 
 class ChannelValidationTests(unittest.TestCase):

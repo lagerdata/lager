@@ -104,8 +104,9 @@ def run_under_lease(client, pool, command, *, ttl_seconds=DEFAULT_TTL_SECONDS,
     env['LAGER_LOCK_HOLDER'] = lease['holder']
     env['LAGER_LEASE_ID'] = lease_id
 
-    interval = lease.get('heartbeatIntervalSeconds') or max(10, ttl_seconds // 3)
-    heartbeat = LeaseHeartbeat(client, lease_id, interval, lease.get('ttlSeconds') or ttl_seconds)
+    granted_ttl = lease.get('ttlSeconds') or ttl_seconds
+    interval = lease.get('heartbeatIntervalSeconds') or max(10, granted_ttl // 3)
+    heartbeat = LeaseHeartbeat(client, lease_id, interval, granted_ttl)
 
     previous = {}
     child = None

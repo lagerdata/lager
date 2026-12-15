@@ -1,0 +1,3 @@
+- `lager lease` now renews a lease at an interval based on the TTL the lease server granted, not the one requested, so a lease granted a shorter TTL no longer lapses while the command runs.
+- An FTDI interface written with a non-ASCII digit (for example a superscript digit) is now refused with the usual invalid-interface error on gpio nets, and ignored as a channel suffix on debug nets. Before, one such digit raised an unrelated error and another was read as interface D.
+- The `lager dac` reference names its first argument `NET_NAME`, as `lager dac --help` does.

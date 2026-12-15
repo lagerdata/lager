@@ -8,7 +8,7 @@ Control DAC (Digital-to-Analog Converter) output on your device. The DAC command
 ## Syntax
 
 ```bash
-lager dac [OPTIONS] [NET] [VOLTAGE]
+lager dac [OPTIONS] [NET_NAME] [VOLTAGE]
 ```
 
 ## Global Options
@@ -21,8 +21,8 @@ lager dac [OPTIONS] [NET] [VOLTAGE]
 
 ## Arguments
 
-- `NET` - Name of the DAC Net to control. Optional: with no net and no default net, the command lists the DAC nets on the box.
-- `VOLTAGE` - Voltage value in volts to output, from 0 to 5. A value outside that range, or a value that is not a number, fails with exit code 2. When `NET` is given, this happens before the box is contacted.
+- `NET_NAME` - Name of the DAC Net to control. Optional: with no net and no default net, the command lists the DAC nets on the box.
+- `VOLTAGE` - Voltage value in volts to output, from 0 to 5. A value outside that range, or a value that is not a number, fails with exit code 2. When `NET_NAME` is given, this happens before the box is contacted.
 
 ## Supported Hardware
 
