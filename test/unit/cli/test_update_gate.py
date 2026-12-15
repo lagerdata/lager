@@ -1315,7 +1315,8 @@ class TestUsb202Option:
     def test_a_slow_cleanup_never_raises_past_a_good_update(self):
         import sys
         src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
-        body = src[src.index('    def _clean_up_images():'):src.index('    # A build needs the old images gone')]
+        start = src.index('    def _clean_up_images():')
+        body = src[start:src.index('    # Step 10:', start)]
         assert body.count('except subprocess.TimeoutExpired:') == 2
         assert 'if _should_clear_build_cache(pulled, facts):' in body
 
@@ -1396,7 +1397,8 @@ class TestResolveOnTheBox:
 
 
 class TestPulledUpdateDowntime:
-    """A pulled update keeps image deletion out of the time the box is down."""
+    """No update deletes an image while the box is down, and a build happens
+    while the box still serves."""
 
     @staticmethod
     def _src():
@@ -1404,15 +1406,33 @@ class TestPulledUpdateDowntime:
         return open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
 
     def test_the_old_image_is_not_deleted_while_the_box_is_down(self):
-        # Deleting ~5 GB cost ~4 s of downtime; the tag moves instead.
+        # Deleting ~5 GB cost ~4 s of downtime; the tag moves instead. On the
+        # build path it would also delete the image just built.
         src = self._src()
-        assert "_rmi_old = '' if pulled else 'docker rmi lager 2>/dev/null || true; '" in src
+        assert 'docker rmi lager' not in src
 
-    def test_a_pulled_update_cleans_up_after_the_box_is_verified(self):
+    def test_every_update_cleans_up_after_the_box_is_verified(self):
         src = self._src()
         verify = src.index("log('Verifying...', nl=False)")
-        deferred = src.index("    if pulled:\n        _clean_up_images()")
         start = src.index("log('Starting lager container...', nl=False)")
-        assert start < verify < deferred
-        # A build still cleans up before it starts the container.
-        assert src.index("    if not pulled:\n        _clean_up_images()") < start
+        calls = [i for i in range(len(src)) if src.startswith('    _clean_up_images()\n', i)]
+        assert len(calls) == 1 and start < verify < calls[0]
+
+    def test_the_image_is_built_while_the_box_still_serves(self):
+        # A build after the stop was the box down for the whole build, and a
+        # CLI that died mid-build (a laptop that slept) left it with no
+        # container at all. The build now comes before the lock and the stop,
+        # where the pull is.
+        src = self._src()
+        build = src.index("'DOCKER_BUILDKIT=1 docker build '")
+        assert src.index('_box_image_ref_for_version(target_version)') < build
+        assert build < src.index('_release_update_lock = auto_lock_acquire_for_command(')
+        assert build < src.index("'docker stop lager pigpio")
+        assert src.count("'DOCKER_BUILDKIT=1 docker build '") == 1
+
+    def test_a_failed_build_stops_nothing(self):
+        src = self._src()
+        build = src.index("'DOCKER_BUILDKIT=1 docker build '")
+        failure = src[build:src.index('_release_update_lock = auto_lock_acquire_for_command(')]
+        assert 'Nothing was stopped' in failure
+        assert 'start_box.sh' not in failure  # nothing to restart
