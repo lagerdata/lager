@@ -2074,6 +2074,8 @@ class ProgressBar:
     the spinner and puts `done_text` ("Update Complete!") where the count
     was. One line, redrawn in place:
 
+      * A frame rewrapped by a resize is erased whole before the next one
+        (see _clear_previous), so dragging the window leaves no fragments.
       * Fitted to the terminal on every draw. The bar is 28, 20 or 10 cells
         by the terminal's width, so it keeps one size from step to step; a
         label too long for the rest is cut with an ellipsis, and the line
@@ -2110,6 +2112,8 @@ class ProgressBar:
         self.start_time = time.time()
         self._step_started = self.start_time
         self._frame = 0
+        # Visible width of the frame on screen, for _clear_previous.
+        self._drawn = 0
         self._stop_event = threading.Event()
         self._render_thread = None
         self._tty = sys.stdout.isatty()
@@ -2263,13 +2267,27 @@ class ProgressBar:
         count = self._dim(f'{step}/{self.total_steps}')
         return f'{count}  {self.current_task}' if self.current_task else count
 
+    def _clear_previous(self):
+        """Escape sequence that erases the frame on screen, wherever it is.
+
+        A terminal that reflows on resize (Terminal.app, iTerm2, VS Code)
+        rewraps the frame already drawn when the window narrows, so a frame
+        drawn 120 columns wide stands on two rows at 70. Clearing only the
+        cursor's row left the rest behind, a new fragment on every step of a
+        drag. So: as many rows as that frame now takes at this width, cleared
+        bottom up, ending at the start of the top one."""
+        cols = max(1, self._terminal_cols())
+        rows = max(1, -(-self._drawn // cols)) if self._drawn else 1
+        return self.CLEAR_LINE + ('\033[1A' + self.CLEAR_LINE) * (rows - 1) + self.CURSOR_START
+
     def _render(self):
         """Draw the line in place. Held under `_lock` so the redraw thread
         and the main thread cannot interleave their writes."""
         with self._lock:
             line = self._line(self._spinner(), self._fraction(), self._pink,
                               self._step_label())
-            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{line}')
+            sys.stdout.write(self._clear_previous() + line)
+            self._drawn = self._visible_len(line)
             sys.stdout.flush()
 
     def finish(self, success=True):
@@ -2285,7 +2303,8 @@ class ProgressBar:
             else:
                 line = self._line(' ', self._fraction(), self._red,
                                   self._c(self._red, 'Failed'))
-            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{line}\n')
+            sys.stdout.write(self._clear_previous() + line + '\n')
+            self._drawn = 0
             sys.stdout.flush()
 
     def pause(self):
@@ -2294,7 +2313,8 @@ class ProgressBar:
         over it. Pair with `resume()`."""
         self._stop_periodic_thread()
         with self._lock:
-            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}')
+            sys.stdout.write(self._clear_previous())
+            self._drawn = 0
             sys.stdout.flush()
 
     def resume(self):

@@ -422,3 +422,47 @@ class TestUsb202NoticeUnderTheBar:
         block = source[source.rindex("    if usb202_detected:", 0, notice):notice + 300]
         assert block.index("progress.pause()") < block.index("click.secho('USB-202 in use")
         assert "progress.resume()" in block[block.index("click.secho('USB-202 in use"):]
+
+
+class TestAResizeLeavesNoFragments:
+    """A terminal that reflows on resize rewraps the frame already drawn; the
+    next draw must erase every row of it, not only the cursor's."""
+
+    def _bar(self, monkeypatch, cols):
+        from cli.commands.utility.update import ProgressBar
+
+        class Out(io.StringIO):
+            def isatty(self):
+                return False
+        monkeypatch.setattr(sys, 'stdout', Out())
+        bar = ProgressBar(total_steps=21)
+        size = {'cols': cols}
+        monkeypatch.setattr(bar, '_terminal_cols', lambda: size['cols'])
+        return bar, size, sys.stdout
+
+    def test_narrowing_clears_every_row_the_old_frame_now_takes(self, monkeypatch):
+        bar, size, out = self._bar(monkeypatch, 120)
+        bar.update('Upgrading host CA certificates...')   # drawn 119 wide
+        out.seek(0); out.truncate()
+        size['cols'] = 50                                   # 119 wide is now 3 rows
+        bar._render()
+        assert out.getvalue().startswith('\x1b[2K' + '\x1b[1A\x1b[2K' * 2 + '\r')
+
+    def test_same_width_clears_one_row(self, monkeypatch):
+        bar, size, out = self._bar(monkeypatch, 80)
+        bar.update('Pulling image...')
+        out.seek(0); out.truncate()
+        bar._render()
+        assert out.getvalue().startswith('\x1b[2K\r')
+        assert '\x1b[1A' not in out.getvalue()
+
+    def test_after_a_pause_nothing_above_is_erased(self, monkeypatch):
+        # pause() clears the frame; a warning then prints on its own line, and
+        # the next frame must not climb into it.
+        bar, size, out = self._bar(monkeypatch, 120)
+        bar.update('Checking host ports...')
+        bar.pause()
+        out.seek(0); out.truncate()
+        size['cols'] = 40
+        bar._render()
+        assert '\x1b[1A' not in out.getvalue()
