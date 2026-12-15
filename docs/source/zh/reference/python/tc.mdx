@@ -16,6 +16,7 @@ from lager import Net, NetType
 | 方法 | 说明 |
 |--------|-------------|
 | `read()` | 读取温度，单位 °C |
+| `close()` | 关闭 Phidget 连接 |
 
 ## 方法参考
 
@@ -48,6 +49,12 @@ print(f"Temperature: {temp}°C")
 ```
 
 **返回：** `float` - 以摄氏度表示的温度
+
+**抛出：** 如果另一个进程占用同一 Phidget 通道超过 10 秒，抛出 `TimeoutError`。如果设备上缺少 Phidget22 库，抛出 `ThermocoupleBackendError`（来自 `lager.exceptions`）。
+
+### `close()`
+
+关闭 Phidget 连接并释放该通道。脚本无需调用它。对象被垃圾回收时，设备也会关闭该连接。
 
 ## 示例
 

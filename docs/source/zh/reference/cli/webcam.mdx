@@ -116,7 +116,7 @@ lager webcam CAM1 snapshot --box my-lager-box --out frame.jpg
 | `--region X1,Y1,X2,Y2` | 只保存画面的这一部分 |
 | `--center X,Y` 配合 `--zoom N` | 保存以该点为中心、拉近 `N` 倍的部分。`N` 为 1 到 32 |
 | `--full-res` | 以摄像头的最大分辨率采集这一帧 |
-| `--max-size PIXELS` | 把画面缩小到长边为这么多像素 |
+| `--max-size PIXELS` | 把画面缩小到长边为这么多像素。最小值为 16 |
 | `--grid` | 在画面上绘制坐标网格 |
 | `--fresh` | 等待摄像头在命令开始之后拍摄的一帧 |
 
@@ -166,7 +166,7 @@ lager webcam CAM1 record --duration 10 --out clip.mp4 --box my-lager-box
 | `--duration SECONDS` | 录制时长，0.5 到 60 秒。默认为 5 |
 | `--out FILE` | 视频的写入位置（默认 `<NET>-<timestamp>.mp4`） |
 | `--fps N` | 每秒帧数，1 到 60。默认为串流模式的帧率，最高 30 |
-| `--max-size PIXELS` | 视频长边的像素数。默认为 640。更大的画面会被缩小 |
+| `--max-size PIXELS` | 视频长边的像素数。默认为 640。更大的画面会被缩小。最小值为 16 |
 
 该串流必须已经在运行，并且它的摄像头必须送出帧。如果 5 秒内没有新的帧到达，错误信息会以
 `streamer answered 503 (No frame available)` 结尾。一个串流同一时间只进行一次录制。对同一串流的第二个 `record` 会以 `1` 退出，错误信息以

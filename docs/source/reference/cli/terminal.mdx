@@ -41,7 +41,7 @@ These commands are available inside the REPL in addition to all `lager` commands
 | `Tab` | Auto-complete current input |
 | `Up / Down` | Navigate command history |
 | `Ctrl+R` | Search command history |
-| `Ctrl+C` | Cancel current input |
+| `Ctrl+C` | Print a reminder to use `exit`; the terminal keeps running |
 | `Ctrl+D` | Exit terminal |
 
 ## Usage
@@ -69,7 +69,7 @@ The terminal automatically prepends `lager` to each command and executes it thro
 Interactive commands that require their own terminal session are blocked inside the REPL:
 
 - Commands with `tui` subcommands (e.g., `supply tui`, `battery tui`)
-- Interactive UART sessions
+- Interactive UART sessions: a `uart` command that starts with `--box`, or `uart NET_NAME` alone. Other `uart` commands, such as `uart NET_NAME --duration 5`, run
 
 The terminal warns you and suggests running these from a regular shell instead.
 

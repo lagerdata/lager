@@ -137,7 +137,7 @@ people who watch it see no difference.
 | `--region X1,Y1,X2,Y2` | Save only this part of the picture |
 | `--center X,Y` with `--zoom N` | Save the part that is `N` times closer around this point. `N` is 1 to 32 |
 | `--full-res` | Take the frame at the camera's largest resolution |
-| `--max-size PIXELS` | Scale the picture down to this many pixels on its longer side |
+| `--max-size PIXELS` | Scale the picture down to this many pixels on its longer side. The minimum is 16 |
 | `--grid` | Draw a coordinate grid on the picture |
 | `--fresh` | Wait for a frame that the camera took after the command started |
 
@@ -201,7 +201,7 @@ of the file and of the video:
 | `--duration SECONDS` | How long to record, 0.5 to 60 seconds. The default is 5 |
 | `--out FILE` | Where to write the video (default `<NET>-<timestamp>.mp4`) |
 | `--fps N` | Frames per second, 1 to 60. The default is the frame rate of the stream's mode, and 30 at most |
-| `--max-size PIXELS` | The longer side of the video in pixels. The default is 640. A larger picture is scaled down |
+| `--max-size PIXELS` | The longer side of the video in pixels. The default is 640. A larger picture is scaled down. The minimum is 16 |
 
 The stream must already be running, and its camera must deliver frames. If no
 new frame arrives in 5 seconds, the error ends in

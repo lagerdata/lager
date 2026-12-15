@@ -71,6 +71,13 @@ sudoers 中的通配符不匹配 `/`，因此该授权无法越出该目录。�
 
 该密钥位于 `~/.ssh/lager_box`。这个文件名不属于 SSH 的默认身份之一。因此当该密钥存在时，`lager ssh` 会显式传入 `-i ~/.ssh/lager_box`（自 lager 0.28.1 起），已授权的 Box 便可免密码连接。`-i` 会替换 SSH 的默认身份列表，而不是追加到其中，因此 `lager ssh` 还会在 `lager_box` 之后逐一指明您存在的默认密钥，这些密钥是 `id_rsa`、`id_ecdsa`、`id_ed25519` 及它们的 `-sk` 形式。因此，即使 `lager_box` 没有在某台 Box 上被授权，您用自己的密钥授权过的 Box 仍然可以连接。
 
+### 由密钥控制平面管理的 Box
+
+有些 Box 的 SSH 密钥由控制平面管理。在这类 Box 上，`lager ssh-setup` 不会添加它自己的密钥。
+
+- 如果你的某个密钥已经能连上该 Box，命令会提示不需要单独的 Lager 密钥，并以成功状态退出。
+- 如果这台机器上没有任何密钥能连上该 Box，命令会报错 `Not authorizing this machine on <dest> directly.` 并停止。如果它为提出这个问题而安装了一个密钥，会在停止前把该密钥再次移除。请让管理员在控制平面中授予你访问该 Box 的权限，然后再次运行命令。
+
 ---
 
 ## 示例
@@ -92,6 +99,7 @@ lager ssh-setup --box my-lager-box
 | 问题 | 原因 | 解决方法 |
 |-------|-------|-----|
 | `ssh-copy-id was not found` | 未安装 OpenSSH 客户端工具 | 请安装 OpenSSH 客户端，或手动追加密钥（见下文） |
+| `No way to install a key on <dest> from here.` | Box 只接受密钥认证，而你的密钥都连不上它 | 请让已能登录的人添加 `~/.ssh/lager_box.pub`。如果 Box 由控制平面管理，请让管理员授予你访问权限 |
 | `ssh-copy-id ... failed` | 密码不对，或 Box 拒绝了连接 | 请向管理员确认 Box 用户和密码，然后重试 |
 | 密钥已复制但认证仍然失败 | Box 的 `sshd_config` 可能禁用了 `publickey` 认证 | 用 `ssh -i ~/.ssh/lager_box <user>@<box>` 测试，并检查 `sshd_config` |
 | `ssh-copy-id reported success but the key is not in the box's authorized_keys.` | 复制没有真正写入 `~/.ssh/authorized_keys`，例如磁盘已满或主目录只读 | 检查 Box 上的磁盘和主目录，然后手动追加密钥（见下文） |

@@ -16,6 +16,7 @@ from lager import Net, NetType
 | Method | Description |
 |--------|-------------|
 | `read()` | Read temperature in °C |
+| `close()` | Close the Phidget connection |
 
 ## Method Reference
 
@@ -48,6 +49,12 @@ print(f"Temperature: {temp}°C")
 ```
 
 **Returns:** `float` - Temperature in degrees Celsius
+
+**Raises:** `TimeoutError` if another process holds the same Phidget channel for more than 10 s. `ThermocoupleBackendError` (from `lager.exceptions`) when the box does not have the Phidget22 library.
+
+### `close()`
+
+Close the Phidget connection and release the channel. Scripts do not need to call it. The box also closes the connection when the object is garbage collected.
 
 ## Examples
 

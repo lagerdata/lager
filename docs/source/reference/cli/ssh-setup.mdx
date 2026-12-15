@@ -109,6 +109,19 @@ exists (since lager 0.28.1), and an authorized box connects without a password.
 forms. A box you authorized with your own key therefore still connects, even
 when `lager_box` is not authorized there.
 
+### Boxes with a key control plane
+
+Some boxes have a control plane that manages their SSH keys. On such a box,
+`lager ssh-setup` does not add a key of its own.
+
+- If one of your keys already reaches the box, the command prints that no
+  separate Lager key is needed and exits with success.
+- If no key on this machine reaches the box, the command stops with an error
+  (`Not authorizing this machine on <dest> directly.`).
+  If it installed a key to ask the question, it removes that key first.
+  Ask an admin to grant you access to the box in the control plane. Then run
+  the command again.
+
 ---
 
 ## Examples
@@ -130,6 +143,7 @@ lager ssh-setup --box my-lager-box
 | Issue | Cause | Fix |
 |-------|-------|-----|
 | `ssh-copy-id was not found` | OpenSSH client tools are not installed | Install the OpenSSH client, or append the key manually (see below) |
+| `No way to install a key on <dest> from here.` | The box accepts only key authentication, and none of your keys reaches it | Ask someone who can already log in to add `~/.ssh/lager_box.pub`. If a control plane manages the box, ask an admin to grant you access |
 | `ssh-copy-id ... failed` | Wrong password, or the box rejected the connection | Confirm the box user and password with your admin, then retry |
 | Key copied but auth still fails | The box's `sshd_config` may disallow `publickey` auth | Test with `ssh -i ~/.ssh/lager_box <user>@<box>` and check `sshd_config` |
 | `ssh-copy-id reported success but the key is not in the box's authorized_keys.` | The copy did not reach `~/.ssh/authorized_keys`, for example because of a full disk or a read-only home directory | Check the disk and the home directory on the box, then append the key manually (see below) |

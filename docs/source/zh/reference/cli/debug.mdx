@@ -313,7 +313,7 @@ lager debug [NET_NAME] memrd START_ADDR LENGTH [OPTIONS]
 - `--box TEXT` - Lager Box 名称或 IP
 - `--json` - 以 JSON 格式输出结果
 - `--halt` - 读取期间让设备停住
-- `--no-halt` - 让目标继续运行。它会覆盖 DA1469x QSPI XIP 的自动停住。`--halt` 和 `--no-halt` 是两个独立的标志，默认都关闭
+- `--no-halt` - 让目标继续运行。它会覆盖 DA1469x QSPI XIP 的自动停住。`--halt` 和 `--no-halt` 是两个独立的标志，默认都关闭。同时给出两者会失败，输出 `Error: use only one of --halt or --no-halt`，退出码为 1
 - `--no-reset` - **仅 DA1469x。** 跳过 Box 在读取之前执行的复位+停住。运行中的 DA1469x 会禁用 SWD，因此不做复位读取就会失败 —— 只有在芯片空白/已唤醒、且您不想重启它时才使用它
 
 **示例：**
@@ -446,6 +446,8 @@ Name    Net Type  Instrument  Channel      Address
 debug1  debug     J-Link      STM32F407VG  USB::001::002
 debug2  debug     CMSIS-DAP   nRF52840     USB::001::003
 ```
+
+如果该 box 没有 debug net，命令会输出 `No debug nets found on this box.`
 
 ## RTT（实时传输）日志
 
