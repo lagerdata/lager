@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 
 from .spi_base import SPIBase
 from lager.exceptions import SPIBackendError

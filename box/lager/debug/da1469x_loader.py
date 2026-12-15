@@ -50,7 +50,6 @@ issues an extra ``mdw`` per chunk for the same effect.
 
 import logging
 import os
-import re
 import struct
 import tempfile
 import time

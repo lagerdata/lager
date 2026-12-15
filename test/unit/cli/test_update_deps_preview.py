@@ -114,7 +114,7 @@ class TestAgreementWithTheRealGate:
             if verdict == "rebuild" and not needs_pull:
                 # needs_pull is excluded: a pull is reported on the `Code:`
                 # line, and the deps line legitimately says nothing about it.
-                assert status != "cache valid (no rebuild)", (
+                assert not status.startswith("cache valid"), (
                     f"gate rebuilds but preview promises a valid cache: "
                     f"new={new_hash[:4]!r} stored={stored_hash[:4]!r} "
                     f"flatten={needs_flatten} force={force}"
@@ -123,15 +123,19 @@ class TestAgreementWithTheRealGate:
     def test_cache_valid_is_only_claimed_when_the_gate_would_skip(self):
         # The converse, restricted to the inputs the deps line owns: if the
         # preview says the cache is good, nothing in the hash/flatten state
-        # may force a rebuild.
+        # may force a rebuild. Matched by prefix and counted, so a reworded
+        # label cannot skip every check and pass.
+        claims = 0
         for new_hash, stored_hash, needs_flatten in itertools.product(
             [HASH_A, ""], [HASH_A, HASH_B, ""], [False, True],
         ):
             status, _c, _u = _preview(new_hash, stored_hash,
                                       needs_flatten=needs_flatten)
-            if status == "cache valid (no rebuild)":
+            if status.startswith("cache valid"):
+                claims += 1
                 assert not needs_flatten
                 assert not u._build_hash_mismatch(new_hash, stored_hash)
+        assert claims == 1
 
 
 class TestPrecedence:

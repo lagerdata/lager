@@ -21,7 +21,7 @@ should return, so both servers map failures the same way.
 
 import os
 import stat
-from typing import List, Tuple
+from typing import Tuple
 
 # Host path (where files are stored on the box filesystem)
 HOST_BINARIES_DIR = '/home/lagerdata/third_party/customer-binaries'

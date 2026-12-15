@@ -6,8 +6,6 @@ import sys
 import pickle
 import enum
 import traceback
-import itertools
-import shutil
 import re
 import json
 import yaml

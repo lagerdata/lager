@@ -39,7 +39,6 @@ import ast
 import pathlib
 import sys
 
-CONTROL_FLOW = {'Exit', 'Abort'}
 DEFAULT_ROOTS = ['cli']
 
 
@@ -89,10 +88,6 @@ def reraises(handler):
                for n in _walk_scope(handler.body))
 
 
-def catches_control_flow(handler):
-    return bool(CONTROL_FLOW & set(_names(handler.type))) if handler.type else False
-
-
 BROAD = {'Exception', 'BaseException', 'RuntimeError'}
 _TRY_NODES = tuple(t for t in (ast.Try, getattr(ast, 'TryStar', None)) if t)
 
@@ -129,10 +124,6 @@ def _kind(node):
 def _raises(body):
     module = ast.Module(body=body, type_ignores=[])
     return [(node.lineno, k) for node in ast.walk(module) if (k := _kind(node))]
-
-
-def control_flow_lines(body):
-    return sorted({ln for ln, _ in _raises(body)})
 
 
 def findings(roots):

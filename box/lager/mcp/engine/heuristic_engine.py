@@ -12,8 +12,6 @@ back to a generic ``custom`` requirement.
 
 from __future__ import annotations
 
-import re
-from typing import Sequence
 
 from ..schemas.capability import CapabilityGraph, CapabilityNode, CapabilityRole
 from ..schemas.heuristic import (

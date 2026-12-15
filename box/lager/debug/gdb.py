@@ -11,7 +11,6 @@ including architecture detection and GDB controller management.
 import os
 import json
 import time
-import signal
 import logging
 from pygdbmi.gdbcontroller import GdbController
 from pygdbmi.constants import GdbTimeoutError

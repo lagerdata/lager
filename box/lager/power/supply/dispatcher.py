@@ -10,7 +10,7 @@ to the appropriate hardware backend drivers.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Tuple, Type
+from typing import Any, Dict, Type
 
 from lager import safety
 from lager.dispatchers.base import BaseDispatcher

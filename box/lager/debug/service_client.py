@@ -17,7 +17,6 @@ client for the same service. It crosses the gateway and therefore does
 attach a token. The two files have already diverged in their method
 signatures; they are not copies and must not be "synced".
 """
-import json
 import base64
 import requests
 import math

@@ -15,7 +15,6 @@ import io
 import queue
 import struct
 import threading
-import time
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.characteristic import BleakGATTCharacteristic

@@ -10,7 +10,6 @@ This module handles starting and stopping J-Link GDB server processes.
 import os
 import logging
 import subprocess
-from pathlib import Path
 from .mappings import (
     JL_PIDFILE,
     JL_LOGFILE,

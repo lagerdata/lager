@@ -9,7 +9,6 @@ Uses the Yoctopuce API to interface with Yocto-Watt hardware.
 
 from __future__ import annotations
 import threading
-import time
 from typing import Dict
 
 from .watt_net import WattMeterBase
