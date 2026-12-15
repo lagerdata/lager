@@ -2367,7 +2367,17 @@ case "$REPLACED_IMAGE_INFO" in
 esac
 
 # Remove lager's own dangling images while the old containers still run.
-# Limited to box.Dockerfile's `lager.box` label: Docker is shared with whatever
+# lager's own dangling images, all of them: those carrying box.Dockerfile's
+# `lager.box` label, and the ones built before the label existed, known by the
+# command every lager image has started since the first one,
+# /usr/local/bin/start-services.sh. Dangling only (never a named image), and
+# no -f, so Docker refuses any image a container still uses. An image pulled
+# by digest is dangling until it is tagged `lager`, so this never runs between
+# a pull and its tag. Identical in update.py, start_box.sh and
+# setup_and_deploy_box.sh (test_image_cleanup pins it).
+LAGER_IMAGE_SWEEP='docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1; for i in $(docker images -q --filter dangling=true 2>/dev/null); do case "$(docker image inspect --format "{{json .Config.Cmd}}" "$i" 2>/dev/null)" in *"/usr/local/bin/start-services.sh"*) docker rmi "$i" >/dev/null 2>&1;; esac; done; true'
+
+# Limited to lager's own images (LAGER_IMAGE_SWEEP above): Docker is shared with whatever
 # else runs on the box, and an unfiltered prune removed their dangling images
 # too. Never -a: that would also delete images belonging to third-party
 # containers stopped at this moment, which this script cannot re-pull.
@@ -2376,7 +2386,7 @@ esac
 # carries no tag until start_box.sh names it `lager`, so a prune that ran after
 # the pull could reach the image this deploy just downloaded.
 print_info "Removing dangling lager images..."
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true" 2>/dev/null || true
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "$LAGER_IMAGE_SWEEP" 2>/dev/null || true
 print_success "Dangling lager images removed"
 echo ""
 
@@ -2629,7 +2639,7 @@ if [ -n "$REPLACED_IMAGE_ID" ]; then
         "_new=\$(docker image inspect --format '{{.Id}}' lager 2>/dev/null); if [ -n \"\$_new\" ] && [ \"\$_new\" != '${REPLACED_IMAGE_ID}' ]; then docker rmi '${REPLACED_IMAGE_ID}' >/dev/null 2>&1 || true; fi" \
         2>/dev/null || true
 fi
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true" 2>/dev/null || true
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "$LAGER_IMAGE_SWEEP" 2>/dev/null || true
 print_success "Replaced image removed"
 # --- END image and container handoff ---
 

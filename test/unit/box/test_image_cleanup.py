@@ -39,6 +39,7 @@ _NEW = 'sha256:' + 'c' * 64
 _EXPECTED_CALLS = [
     'image inspect --format {{.Id}} lager',
     'image prune -f --filter label=lager.box=1',
+    'images -q --filter dangling=true',
     'rmi lagerdata/controller',
     'rmi lagerdata/gatewaypy3',
     'rmi lagerdata/rtc',
@@ -186,3 +187,78 @@ class ImageCleanupTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# -- the sweep of every dangling lager image ---------------------------------
+
+_SWEEP_FAKE = textwrap.dedent("""\
+    #!/bin/bash
+    echo "$*" >> "$FAKE_DOCKER_LOG"
+    case "$1" in
+      images) printf '%s\\n' labelled oldlager theirs inuse ;;
+      image)
+        case "$*" in
+          *Config.Cmd*labelled) echo '["/usr/local/bin/start-services.sh"]' ;;
+          *Config.Cmd*oldlager) echo '["/usr/local/bin/start-services.sh"]' ;;
+          *Config.Cmd*inuse)    echo '["/usr/local/bin/start-services.sh"]' ;;
+          *Config.Cmd*theirs)   echo '["python3","-m","their_service"]' ;;
+        esac ;;
+      rmi) [ "$2" = inuse ] && { echo "conflict: image is being used" >&2; exit 1; } ;;
+    esac
+    exit 0
+""")
+
+
+class EveryDanglingLagerImageGoes(unittest.TestCase):
+    """One update clears a box that piled up lager images, including ones
+    built before the lager.box label, and leaves everyone else's alone."""
+
+    def _sweeps(self):
+        import re
+        import importlib
+        update = importlib.import_module('cli.commands.utility.update')
+        out = {'update.py': update._LAGER_IMAGE_SWEEP}
+        for name, path in (('start_box.sh', _START_BOX),
+                           ('setup_and_deploy_box.sh', os.path.join(
+                               _REPO, 'cli', 'deployment', 'scripts', 'setup_and_deploy_box.sh'))):
+            with open(path, encoding='utf-8') as f:
+                found = re.findall(r"^LAGER_IMAGE_SWEEP='([^']*)'$", f.read(), re.M)
+            self.assertEqual(len(found), 1, name)
+            out[name] = found[0]
+        return out
+
+    def test_the_three_copies_are_identical(self):
+        sweeps = self._sweeps()
+        self.assertEqual(len(set(sweeps.values())), 1, sweeps)
+
+    def test_it_removes_lagers_dangling_images_and_nothing_else(self):
+        sweep = self._sweeps()['update.py']
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = os.path.join(tmp, 'docker')
+            with open(docker, 'w') as f:
+                f.write(_SWEEP_FAKE)
+            os.chmod(docker, os.stat(docker).st_mode | stat.S_IEXEC)
+            log = os.path.join(tmp, 'log')
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", FAKE_DOCKER_LOG=log)
+            result = subprocess.run(['sh', '-c', sweep], env=env, capture_output=True, text=True)
+            with open(log) as f:
+                calls = f.read().splitlines()
+        self.assertEqual(result.returncode, 0)  # an image in use is not a failure
+        self.assertIn('image prune -f --filter label=lager.box=1', calls)
+        self.assertEqual([c for c in calls if c.startswith('rmi')],
+                         ['rmi labelled', 'rmi oldlager', 'rmi inuse'])
+        self.assertNotIn('rmi theirs', calls)
+        self.assertFalse(any(' -f ' in c or c.endswith(' -f') for c in calls if c.startswith('rmi')))
+
+    def test_install_sweeps_before_the_pre_pull_never_after_it(self):
+        # A digest-pulled image is dangling until it is tagged `lager`, and a
+        # published image starts with start-services.sh too.
+        with open(os.path.join(_REPO, 'cli', 'deployment', 'scripts',
+                               'setup_and_deploy_box.sh'), encoding='utf-8') as f:
+            script = f.read()
+        sweeps = [i for i in range(len(script)) if script.startswith('"$LAGER_IMAGE_SWEEP"', i)]
+        self.assertEqual(len(sweeps), 2)
+        pull = script.index('box_image_prepull_cmd "$BOX_IMAGE_DIGEST_REF"')
+        start = script.index('./start_box.sh${START_BOX_USB202_FLAG}')
+        self.assertLess(sweeps[0], pull)
+        self.assertLess(start, sweeps[1])
