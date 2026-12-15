@@ -140,7 +140,7 @@ def parse_interface(value) -> Optional[int]:
     upper = text.upper()
     if upper in _CHANNEL_LETTER_TO_INDEX:
         return _CHANNEL_LETTER_TO_INDEX[upper]
-    if text.isdigit():
+    if text.isascii() and text.isdigit():
         idx = int(text)
         if 0 <= idx <= 3:
             return idx

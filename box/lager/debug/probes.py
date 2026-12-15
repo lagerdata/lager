@@ -154,7 +154,7 @@ def parse_device_field(device):
     upper = raw.upper()
     if upper in _CHANNEL_LETTER_TO_INDEX:
         return (target, _CHANNEL_LETTER_TO_INDEX[upper])
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit():
         idx = int(raw)
         if 0 <= idx <= 3:
             return (target, idx)
