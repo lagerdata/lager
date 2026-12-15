@@ -301,8 +301,15 @@ class TestAnUnfinishedDeployFails:
 
     def test_a_syntax_error_is_a_failure(self, tmp_path):
         result = self._harness("echo before\nthen\nDEPLOY_FINISHED=1\n", tmp_path)
-        assert result.returncode == 1
-        assert "stopped before its end" in result.stdout
+        # bash 3.2 (macOS) leaves a syntax error's status at 0, which the
+        # EXIT trap turns into 1 with its own message. bash 4+ (Linux CI, the
+        # boxes) exits 2 itself, and the trap leaves that alone. Either way
+        # the deploy must not report success.
+        assert result.returncode in (1, 2), result.returncode
+        if result.returncode == 1:
+            assert "stopped before its end" in result.stdout
+        else:
+            assert "syntax error" in result.stderr
 
     def test_a_finished_run_succeeds(self, tmp_path):
         result = self._harness("echo work\nDEPLOY_FINISHED=1\n", tmp_path)
