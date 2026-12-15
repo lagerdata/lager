@@ -226,6 +226,7 @@ _ACTUATE = _paths('''
     eload cv
     eload disable
     eload enable
+    eload range
     exec
     gpo
     hsm blink
@@ -479,6 +480,7 @@ NOTES = {
     'eload cv': 'reads with no value',
     'eload cr': 'reads with no value',
     'eload cp': 'reads with no value',
+    'eload range': 'reads with no value. A change brings back the CC setpoint that range last had',
     'scope acquire': 'reads with no mode',
     'scope roll': 'reads with no mode',
     'scope trigger holdoff': 'reads with no value',
@@ -527,6 +529,8 @@ READS_WITHOUT = {
     'eload cv': ('value',),
     'eload cr': ('value',),
     'eload cp': ('value',),
+    # No value: the box queries :CRANge? and the CC setpoint.
+    'eload range': ('value',),
     # No mode / seconds: the scope daemon's Get* query.
     'scope acquire': ('mode', 'count'),
     'scope roll': ('mode',),

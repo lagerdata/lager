@@ -20,7 +20,7 @@ With no net name and no default net, `lager eload` lists the electronic load net
 | `--box BOX` | Lager Box name or IP address |
 | `--help` | Show help message and exit |
 
-Every subcommand below (`cc`, `cv`, `cr`, `cp`, `enable`, `disable`, `state`) also accepts `--json`, which
+Every subcommand below (`cc`, `cv`, `cr`, `cp`, `enable`, `disable`, `range`, `state`) also accepts `--json`, which
 emits a machine-readable JSON object instead of formatted text.
 
 ## Commands
@@ -33,6 +33,7 @@ emits a machine-readable JSON object instead of formatted text.
 | `cp` | Set or read constant power mode (W) |
 | `enable` | Turn the load input on |
 | `disable` | Turn the load input off |
+| `range` | Set or read the current range (GW Instek PEL-3000) |
 | `state` | Display electronic load state |
 
 ## Command Reference
@@ -87,6 +88,8 @@ lager eload NET_NAME cr [VALUE] [--box BOX]
 
 In CR mode, the electronic load behaves as a fixed resistance, with current varying according to Ohm's law (I = V/R).
 
+A PEL-3000 does not report an error for a resistance outside its CR range: it sets CR to open, and the load draws no current. lager reads the setting back, so the command fails with exit code 1 and says that the load set CR to open.
+
 ### `cp`
 
 Set or read constant power (CP) mode in watts.
@@ -119,6 +122,32 @@ lager eload LOAD1 cc 0.5
 lager eload LOAD1 enable --yes
 lager eload LOAD1 state
 lager eload LOAD1 disable --yes
+```
+
+### `range`
+
+Set or read the current range of a GW Instek PEL-3000. A PEL-3000E has `high` (to 60 A on a PEL-3031E) and `low` (to 6 A, with finer resolution and accuracy). Older PEL-3000 models also have `mid`.
+
+```bash
+lager eload NET_NAME range [high|low] [--box BOX]
+```
+
+**Arguments:**
+- `high` / `low` - The range to set. If omitted, reads the range.
+
+The input must be off: with the input on, the command fails and changes nothing. The load keeps a separate CC, CR and CP setpoint for each range. A range change brings back the setpoint that range last had, so the command prints it:
+
+```text
+Current range: Low
+CC setting in this range: 0.1 A
+```
+
+Set the value you want after the range change, then `enable`. With `--json`, the command prints `{"netname": ..., "current_range": "Low", "current_setting": 0.1, "action": "set"}`. A box without the software from this release answers that the action is unknown. Other loads answer that they do not support it.
+
+```bash
+lager eload LOAD1 range low
+lager eload LOAD1 cc 0.5
+lager eload LOAD1 enable --yes
 ```
 
 ### `state`
@@ -203,7 +232,7 @@ The load maintains constant power dissipation:
 | Manufacturer | Model Series | Features |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP modes, programmable |
-| GW Instek | PEL-3000, PEL-3000E | CC/CV/CR/CP modes, Von, protection status |
+| GW Instek | PEL-3000, PEL-3000E | CC/CV/CR/CP modes, Von, protection status, current range |
 
 ---
 
