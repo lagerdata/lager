@@ -30,7 +30,6 @@ import signal
 import socket
 import subprocess
 import time
-from pathlib import Path
 
 from .probes import (
     is_da1469x,

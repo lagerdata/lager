@@ -10,7 +10,6 @@ This module contains utility functions for checking J-Link debugger status.
 import logging
 import os
 import time
-from pathlib import Path
 
 from .probes import jlink_pidfile, jlink_logfile
 

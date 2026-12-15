@@ -22,7 +22,6 @@ import time
 import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Dict, Any
-import traceback
 
 # Import all debug functions at startup (once!)
 from lager import safety

@@ -9,7 +9,6 @@ This file should be copied to the lager_box_python container
 import json
 import sys
 import asyncio
-import os
 import traceback
 
 try:

@@ -13,7 +13,6 @@ import os
 import sys
 import re
 import time
-from typing import List
 
 from .gpio_net import GPIOBase
 

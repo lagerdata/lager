@@ -23,7 +23,6 @@ import re
 import select
 import signal
 import socket
-import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs
 import io

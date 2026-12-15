@@ -11,7 +11,7 @@ for Aardvark and FTDI adapters.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from typing import List
 
 from lager.exceptions import SPIBackendError
 

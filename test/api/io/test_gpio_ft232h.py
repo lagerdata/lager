@@ -22,7 +22,8 @@ Hardware:
 - Power: lager supply supply1 voltage 3.3 --yes && lager supply supply1 enable --box <box>
 
 FT232H GPIO capabilities:
-- 16 GPIO pins (AD0-AD7, AC0-AC7) -- AD0-AD2 reserved for I2C
+- 8 GPIO pins (AD0-AD7) -- AD0-AD2 reserved for I2C; ACBUS AC0-AC7 are
+  refused (the async bitbang controller is 8 bits wide)
 - Output levels hold across processes (no channel reset on open or close)
 - USB disconnect recovery with exponential backoff
 - Cannot use GPIO and I2C simultaneously (each claims FTDI interface)
@@ -482,9 +483,7 @@ def test_pin_parsing_valid():
     # Boundary integers
     test_cases = [
         (0, 0, "pin 0 (boundary)"),
-        (15, 15, "pin 15 (boundary)"),
         (7, 7, "pin 7 (last AD)"),
-        (8, 8, "pin 8 (first AC)"),
     ]
     for pin_input, expected, desc in test_cases:
         try:
@@ -515,8 +514,6 @@ def test_pin_parsing_valid():
     named_cases = [
         ("AD4", 4),
         ("ad4", 4),   # case insensitive
-        ("AC0", 8),
-        ("AC7", 15),
     ]
     for pin_name, expected in named_cases:
         try:
@@ -529,6 +526,19 @@ def test_pin_parsing_valid():
         except Exception as e:
             _record(f"pin='{pin_name}'", False, str(e))
             ok = False
+
+    # ACBUS pins parse but are refused: the GPIO controller is 8 bits wide
+    for acbus_pin in (8, 15, "AC0", "AC7"):
+        try:
+            FT232HGPIO(f"test_acbus_{acbus_pin}", acbus_pin)
+            _record(f"pin={acbus_pin!r} (ACBUS) refused", False,
+                    "no error raised")
+            ok = False
+        except Exception as e:
+            passed = "ACBUS" in str(e)
+            _record(f"pin={acbus_pin!r} (ACBUS) refused", passed, str(e))
+            if not passed:
+                ok = False
 
     # Invalid: 16 (out of range)
     try:

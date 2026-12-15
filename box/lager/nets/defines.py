@@ -4,7 +4,6 @@
 """
 Equipment independent constants that gets mapped back to equipment specific constants
 """
-from enum import Enum, auto
 from lager.instrument_wrappers import rigol_mso5000_defines
 from lager.instrument_wrappers import keithley_defines
 

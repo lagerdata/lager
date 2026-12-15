@@ -9,13 +9,9 @@ connect, disconnect, reset, flash, and erase operations.
 """
 
 import os
-import json
 import logging
 import re
-import subprocess
-import tempfile
 import time
-from pathlib import Path
 from .jlink import JLink, commander
 from . import jlink as _jlink_mod
 from .mappings import (
