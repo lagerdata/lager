@@ -16,8 +16,9 @@ sources, because that is the one path `lager install`, `lager update`, `box
 config apply` and a manual restart all share. What `update.py` owns is
 narrower and tested here: noticing that the daemon is stale, so `lager
 update` cannot take its "already up to date" early exit and skip
-start_box.sh entirely -- and, on a pulled update, running that same script
-before the box stops, so the build does not count as downtime.
+start_box.sh entirely -- and running that same script before the box stops,
+against the pulled image or the one built ahead of the stop, so the build
+does not count as downtime.
 
 Two properties are load-bearing here, and both are easy to break by
 "simplifying" the hash bookkeeping:
@@ -753,13 +754,16 @@ class UpdateBuildsTheDaemonBeforeTheStop(unittest.TestCase):
     def test_it_runs_after_the_preflight_and_before_the_stop(self):
         with open(_repo_file('cli', 'commands', 'utility', 'update.py')) as handle:
             text = handle.read()
-        prebuild = text.index('_daemon_prebuild_cmd(_digest_ref(')
+        prebuild = text.index('_daemon_prebuild_cmd(\n')  # the call, not the def
         self.assertLess(text.index('./start_box.sh --preflight'), prebuild)
         self.assertLess(prebuild, text.index("'docker stop lager pigpio"))
-        # Only for a pulled image: a build update has none before the stop.
+        # On both paths: the pulled digest, or the image the build before the
+        # stop just tagged `lager`.
         guard = text.rindex('\n    if ', 0, prebuild)
-        self.assertIn('pulled and daemon_build_wanted',
-                      text[guard:text.index('\n', guard + 1)])
+        self.assertEqual(text[guard:text.index('\n', guard + 1)].strip(),
+                         'if daemon_build_wanted:')
+        self.assertIn("_digest_ref(image_ref, pulled.digest) if pulled else 'lager'",
+                      text[prebuild:prebuild + 200])
 
 
 class TheHeaderChecksAgree(unittest.TestCase):

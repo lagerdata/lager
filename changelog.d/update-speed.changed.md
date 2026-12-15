@@ -15,3 +15,4 @@
 - A reinstall of a saved box on a release ends with one line that gives the version and the time, without next steps, and `lager install` shows the path of its log only after a warning.
 - `lager update`, `lager install` and `lager uninstall` no longer warn that the box is on an older version than the CLI and tell you to update it, since they are the commands that change it.
 - With no `--version`, `lager install` and `lager update` say when a newer release is out than the one that matches your CLI, and how to get it: upgrade the CLI, then run `lager update`.
+- When `lager update` builds the box image instead of pulling it (a box with USB-202 support on, a branch, `--no-pull`, or a pull that failed), it builds while the box keeps running. The box is down only for the restart, a build that fails leaves it running its current version, and an update interrupted during the build no longer leaves the box without a running container.

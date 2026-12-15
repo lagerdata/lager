@@ -3055,9 +3055,15 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     usb202_image_lacks = _usb202.image_lacks
     usb202_detected = _usb202.detected
     if usb202_detected:
+        # The bar is live here ("Inspecting box..."): a line printed over it
+        # is torn in two by the next redraw.
+        if progress:
+            progress.pause()
         click.secho('USB-202 in use on this box (a saved net or an MCC device): '
                     'keeping its library, so this update builds on the box. '
                     'Pass --without-usb202 to leave it out.', fg='yellow', err=True)
+        if progress:
+            progress.resume()
 
     # A Mac that was never saved as one (installed from another machine, or
     # its record deleted) is still a Mac. It has no ~/box checkout, so the
@@ -4525,173 +4531,15 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             )
         ctx.exit(1)
 
-    # Acquire the auto-lock now — the first action below stops the lager
-    # docker container, which would clobber a `lager python` test that's
-    # mid-run. Held through the rest of `_update_logic` (container
-    # rebuild + restart + health probe + J-Link install + version write)
-    # and released on the final success message OR via the atexit hook
-    # registered inside `auto_lock_acquire_for_command` for any
-    # SystemExit / signal path. The imperative variant (not `with`) is
-    # used here because re-indenting ~450 lines of branchy update logic
-    # would be far riskier than registering an atexit release.
-    # The bar stops for the lock: a box that does not answer, or a lock held
-    # by someone else, is reported by the lock code itself, and a line printed
-    # over a live bar is torn in two by its next redraw.
-    if progress:
-        progress.pause()
-    _release_update_lock = auto_lock_acquire_for_command(
-        resolved_box, box_name or resolved_box, 'update',
-        # The release follows the container restart below; see
-        # RELEASE_RETRY_SECONDS for why one attempt was not enough.
-        release_retry_seconds=RELEASE_RETRY_SECONDS,
-    )
-    if progress:
-        progress.resume()
-
-    # Declare the lock outage this command is about to cause. The `lager`
-    # container being stopped on the next line is the process serving the
-    # :9000 lock API our own lock lives in, and it stays gone until Step 11
-    # brings it back and `wait_for_box_ready` confirms /health answers. Every
-    # renewal in between fails for a reason that is not a fault, and left
-    # alone those "failures" accumulate into a warning that the lock is at
-    # risk — printed on every successful update that rebuilds the container.
-    #
-    # Resumed after wait_for_box_ready() succeeds, which is precisely when
-    # :9000 is known to be answering again. Paired imperatively rather than
-    # via `with` because the window spans ~350 lines of branchy logic; the
-    # error paths inside it all end in ctx.exit(), whose atexit release stops
-    # the heartbeat outright, so a suspension that is never resumed cannot
-    # outlive the command.
-    _release_update_lock.suspend()
-
-    # Port preflight, before Step 8 stops anything: start_box.sh settles the
-    # publish mode and exits 5 when another container holds a host port lager
-    # would publish. Stopping first and failing at `docker run` afterwards
-    # left the box with no lager container. A start_box.sh that predates the
-    # flag would run a full start on it, so ask only one that knows it.
-    if progress:
-        progress.update("Checking host ports...")
-    log('Checking host ports...', nl=False)
-    gateway_query = run_ssh_command_with_output(GATEWAY_QUERY, timeout_secs=30)
-    if gateway_query.returncode == 0:
-        warn_gateway_without_config(
-            parse_gateway_query(gateway_query.stdout),
-            lambda msg, **kw: click.secho(msg, err=True, **kw),
-        )
-    preflight = run_ssh_command_with_output(
-        "cd ~/box && if grep -q -- '--preflight' start_box.sh; then "
-        "chmod +x start_box.sh && ./start_box.sh --preflight; fi",
-        timeout_secs=60,
-    )
-    if preflight.returncode == START_BOX_PORT_CONFLICT:
-        if progress:
-            progress.finish(success=False)
-        log_status('FAILED', 'red')
-        log_error('Error: a host port lager publishes is held by another container')
-        if preflight.stdout:
-            click.echo(preflight.stdout, err=True)
-        click.echo('Nothing was stopped; the box still runs its current lager container.', err=True)
-        ctx.exit(1)
-    log_status('OK', 'green')
-
-    # Step 7e: build a stale scope daemon while the box still serves. Only on
-    # a pulled update: a build update has no new image until after the stop.
-    # Here, after the port preflight, so the only way out between this and
-    # the stop is a failure of the stop itself. Never fatal -- on any failure
-    # start_box.sh builds it during the start, as it always did.
-    if pulled and daemon_build_wanted:
-        if progress:
-            progress.update("Building scope daemon...")
-        log('Building scope daemon (box still serving)...', nl=False)
-        try:
-            _daemon_res = run_ssh_command_with_output(
-                _daemon_prebuild_cmd(_digest_ref(image_ref, pulled.digest)),
-                timeout_secs=900,
-            )
-            _daemon_rc, _daemon_out = _daemon_res.returncode, _daemon_res.stdout
-        except (subprocess.SubprocessError, OSError) as exc:
-            _daemon_rc, _daemon_out = _DAEMON_SCRIPT_FAILED, type(exc).__name__
-        log_status(*_daemon_prebuild_verdict(_daemon_rc))
-        if verbose and _daemon_rc not in (0, _DAEMON_SCRIPT_SKIPPED) and _daemon_out:
-            click.echo(_daemon_out, err=True)
-
-    # Step 8: Stop containers
-    if progress:
-        progress.update("Stopping containers...")
-    log('Stopping containers...', nl=False)
-
-    run_ssh_command_with_output(
-        'docker stop lager pigpio 2>/dev/null || true && '
-        'docker rm lager pigpio 2>/dev/null || true',
-        timeout_secs=30
-    )
-    log_status('OK', 'green')
-
-    # Wipe the cached Docker image when build inputs changed (`hash_mismatch`)
-    # so a pip-dependency change in the Dockerfile doesn't reuse a stale layer.
-    # Also wipe the cargo/npm persistence volumes (mounted by start_box.sh) —
-    # a Dockerfile change can move the rust/node toolchain, and a stale volume
-    # would shadow the new image's tree with the old one. `|| true` keeps both
-    # the first-run case (volumes don't exist yet) and the "in use" case
-    # non-fatal; the prior `docker rm` already detached this container.
-    if must_wipe_image:
-        # `force` short-circuits the wipe independently of the build-hash, so
-        # report the actual reason rather than always claiming a hash change.
-        _wipe_reason = '--force' if force and not hash_mismatch else 'build inputs changed'
-        # A pulled image replaces the old one by moving the `lager` tag; the
-        # old image is reclaimed by the cleanup after the box is back up.
-        # Deleting ~5 GB here cost ~4 s of downtime on every pulled update.
-        _rmi_old = '' if pulled else 'docker rmi lager 2>/dev/null || true; '
-        if progress:
-            progress.update("Resetting build volumes..." if pulled else "Removing cached image...")
-        log(('Resetting build volumes' if pulled else 'Removing cached image')
-            + f' ({_wipe_reason})...', nl=False)
-
-        # `--force` also drops the daemon's cargo/target volumes and its
-        # recorded hash, so start_box.sh recompiles from cold rather than
-        # reusing a warm target dir. A hash change alone leaves them: they
-        # are keyed by content, and a warm target is the difference between
-        # a seconds-long rebuild and a ~2 min one.
-        _daemon_reset = (
-            f'docker volume rm {" ".join(_DAEMON_VOLUMES)} 2>/dev/null || true; '
-            f'rm -f {_DAEMON_HASH_FILE}; '
-        ) if force else ''
-        run_ssh_command_with_output(
-            f'{_rmi_old}'
-            f'{_daemon_reset}'
-            'docker volume rm lager-cargo lager-npm-global 2>/dev/null || true',
-            timeout_secs=30
-        )
-        log_status('OK', 'green')
-
-    # Step 9: obtain the `lager` image — promote the pulled one, or build it.
-    if pulled:
-        if progress:
-            progress.update("Tagging image...")
-        log('Tagging pulled image as lager...', nl=False)
-        _pulled_ref = _digest_ref(image_ref, pulled.digest)
-        _tag_res = run_ssh_command_with_output(
-            _docker_tag_cmd(_pulled_ref), timeout_secs=60)
-        if _tag_res.returncode == 0:
-            log_status('OK', 'green')
-            # Drop the digest reference now that `lager` points at the image.
-            # Leaving it attached is what would stop the `docker image prune
-            # -f` below from EVER reclaiming a superseded image: prune removes
-            # only images with no references left, so a lingering digest ref
-            # parks every old ~1 GB release on the box permanently.
-            run_ssh_command_with_output(
-                _docker_untag_cmd(_pulled_ref), timeout_secs=60)
-        else:
-            # Local retag of an image we just verified should not fail. If it
-            # does, build instead rather than starting a box with no image.
-            # The BuildKit preflight was skipped on this path, so that build
-            # may fail too — which lands in the recovery below and restarts
-            # the box on its previous version, the same as any build failure.
-            log_status('FAILED (building instead)', 'yellow')
-            pulled = None
-
+    # Step 8b: build the image BEFORE the lock and BEFORE the containers stop,
+    # the same place the pull above happens and the place `lager install`
+    # builds. The box keeps serving through the build, which is the slow part
+    # (minutes, 10-15 cold); a failed build leaves it exactly as it was; and a
+    # CLI that dies mid-build (a laptop that sleeps) leaves the box running its
+    # current version instead of with no container at all. The new image takes
+    # the `lager` tag; the running container keeps the image it started from,
+    # which becomes dangling and is removed once the new container is up.
     if not pulled:
-        # Step 9b: Rebuild Docker container (the slow part)
         if progress:
             progress.update("Building container...")
         log('Building container (this may take several minutes)...')
@@ -4777,7 +4625,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             # Poison the stored build-inputs hash so the next run can't read this
             # box as up to date: the sentinel never equals a recomputed sha256, so
             # hash_mismatch fires on the retry, blocking the "already at version"
-            # early-exit and forcing a clean image wipe + rebuild. Deleting the
+            # early-exit and forcing a rebuild. Deleting the
             # file would NOT do this — _build_hash_mismatch requires both values
             # non-empty. Best-effort: if the write fails, the liveness gate still
             # catches the dead-container case.
@@ -4786,45 +4634,196 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             except (subprocess.SubprocessError, OSError):
                 pass
 
-            # Step 8 already stopped and removed the containers, so exiting here
-            # would strand the box with no services — the state that previously
-            # made the next run report "already at version" on a dead box. Unless
-            # this run wiped the image (hash change / --force), the previous image
-            # is still tagged `lager` and its baked-in code matches what was
-            # running before the pull, so restart it: the box stays usable on its
-            # prior version while the operator deals with the build failure.
-            restarted = False
-            if not must_wipe_image:
-                click.echo()
-                click.secho('Restarting the box on its previous version...', fg='yellow', err=True)
-                try:
-                    recover = run_ssh_command_with_output(
-                        'cd ~/box && chmod +x start_box.sh && LAGER_SKIP_BUILD=1 ./start_box.sh',
-                        timeout_secs=600,
-                    )
-                    # Exit 3 = container up but post-start installs failed; the
-                    # box is serving, which is all this recovery promises.
-                    restarted = recover.returncode in (0, 3)
-                except (subprocess.SubprocessError, OSError):
-                    restarted = False
-                if restarted:
-                    restarted = wait_for_box_ready(resolved_box, timeout_s=60)
-            if restarted:
-                click.secho(
-                    'The update FAILED and was not applied. The box restarted on '
-                    'its previous version.',
-                    fg='yellow', err=True,
-                )
-            else:
-                click.secho(
-                    'The update FAILED and the box was left with its services '
-                    'stopped. Bring it back up manually with:',
-                    fg='red', err=True,
-                )
-                click.echo(f'  ssh {ssh_host} "cd ~/box && ./start_box.sh"', err=True)
+            # Nothing has been stopped: the build runs before the stop, so the
+            # box still serves its previous version and there is nothing to
+            # restart or recover.
+            click.secho(
+                'The update FAILED and was not applied. Nothing was stopped: the '
+                'box still runs its previous version.',
+                fg='yellow', err=True,
+            )
             ctx.exit(1)
         if verbose:
             click.secho('  Build complete', fg='green')
+
+    # Acquire the auto-lock now — the first action below stops the lager
+    # docker container, which would clobber a `lager python` test that's
+    # mid-run. Held through the rest of `_update_logic` (container
+    # rebuild + restart + health probe + J-Link install + version write)
+    # and released on the final success message OR via the atexit hook
+    # registered inside `auto_lock_acquire_for_command` for any
+    # SystemExit / signal path. The imperative variant (not `with`) is
+    # used here because re-indenting ~450 lines of branchy update logic
+    # would be far riskier than registering an atexit release.
+    # The bar stops for the lock: a box that does not answer, or a lock held
+    # by someone else, is reported by the lock code itself, and a line printed
+    # over a live bar is torn in two by its next redraw.
+    if progress:
+        progress.pause()
+    _release_update_lock = auto_lock_acquire_for_command(
+        resolved_box, box_name or resolved_box, 'update',
+        # The release follows the container restart below; see
+        # RELEASE_RETRY_SECONDS for why one attempt was not enough.
+        release_retry_seconds=RELEASE_RETRY_SECONDS,
+    )
+    if progress:
+        progress.resume()
+
+    # Declare the lock outage this command is about to cause. The `lager`
+    # container being stopped on the next line is the process serving the
+    # :9000 lock API our own lock lives in, and it stays gone until Step 11
+    # brings it back and `wait_for_box_ready` confirms /health answers. Every
+    # renewal in between fails for a reason that is not a fault, and left
+    # alone those "failures" accumulate into a warning that the lock is at
+    # risk — printed on every successful update that rebuilds the container.
+    #
+    # Resumed after wait_for_box_ready() succeeds, which is precisely when
+    # :9000 is known to be answering again. Paired imperatively rather than
+    # via `with` because the window spans ~350 lines of branchy logic; the
+    # error paths inside it all end in ctx.exit(), whose atexit release stops
+    # the heartbeat outright, so a suspension that is never resumed cannot
+    # outlive the command.
+    _release_update_lock.suspend()
+
+    # Port preflight, before Step 8 stops anything: start_box.sh settles the
+    # publish mode and exits 5 when another container holds a host port lager
+    # would publish. Stopping first and failing at `docker run` afterwards
+    # left the box with no lager container. A start_box.sh that predates the
+    # flag would run a full start on it, so ask only one that knows it.
+    if progress:
+        progress.update("Checking host ports...")
+    log('Checking host ports...', nl=False)
+    gateway_query = run_ssh_command_with_output(GATEWAY_QUERY, timeout_secs=30)
+    if gateway_query.returncode == 0:
+        warn_gateway_without_config(
+            parse_gateway_query(gateway_query.stdout),
+            lambda msg, **kw: click.secho(msg, err=True, **kw),
+        )
+    preflight = run_ssh_command_with_output(
+        "cd ~/box && if grep -q -- '--preflight' start_box.sh; then "
+        "chmod +x start_box.sh && ./start_box.sh --preflight; fi",
+        timeout_secs=60,
+    )
+    if preflight.returncode == START_BOX_PORT_CONFLICT:
+        if progress:
+            progress.finish(success=False)
+        log_status('FAILED', 'red')
+        log_error('Error: a host port lager publishes is held by another container')
+        if preflight.stdout:
+            click.echo(preflight.stdout, err=True)
+        click.echo('Nothing was stopped; the box still runs its current lager container.', err=True)
+        ctx.exit(1)
+    log_status('OK', 'green')
+
+    # Step 7e: build a stale scope daemon while the box still serves, against
+    # the image the box is about to run: the pulled digest, or the `lager`
+    # image Step 8b just built. Here, after the port preflight, so the only
+    # way out between this and the stop is a failure of the stop itself. Never
+    # fatal -- on any failure start_box.sh builds it during the start, as it
+    # always did.
+    if daemon_build_wanted:
+        if progress:
+            progress.update("Building scope daemon...")
+        log('Building scope daemon (box still serving)...', nl=False)
+        try:
+            _daemon_res = run_ssh_command_with_output(
+                _daemon_prebuild_cmd(
+                    _digest_ref(image_ref, pulled.digest) if pulled else 'lager'),
+                timeout_secs=900,
+            )
+            _daemon_rc, _daemon_out = _daemon_res.returncode, _daemon_res.stdout
+        except (subprocess.SubprocessError, OSError) as exc:
+            _daemon_rc, _daemon_out = _DAEMON_SCRIPT_FAILED, type(exc).__name__
+        log_status(*_daemon_prebuild_verdict(_daemon_rc))
+        if verbose and _daemon_rc not in (0, _DAEMON_SCRIPT_SKIPPED) and _daemon_out:
+            click.echo(_daemon_out, err=True)
+
+    # Step 8: Stop containers
+    if progress:
+        progress.update("Stopping containers...")
+    log('Stopping containers...', nl=False)
+
+    run_ssh_command_with_output(
+        'docker stop lager pigpio 2>/dev/null || true && '
+        'docker rm lager pigpio 2>/dev/null || true',
+        timeout_secs=30
+    )
+    log_status('OK', 'green')
+
+    # When build inputs changed (`hash_mismatch`) or with --force, wipe the
+    # cargo/npm persistence volumes (mounted by start_box.sh) —
+    # a Dockerfile change can move the rust/node toolchain, and a stale volume
+    # would shadow the new image's tree with the old one. `|| true` keeps both
+    # the first-run case (volumes don't exist yet) and the "in use" case
+    # non-fatal; the prior `docker rm` already detached this container.
+    if must_wipe_image:
+        # `force` short-circuits the wipe independently of the build-hash, so
+        # report the actual reason rather than always claiming a hash change.
+        _wipe_reason = '--force' if force and not hash_mismatch else 'build inputs changed'
+        # No image is deleted here. The new image already holds the `lager`
+        # tag -- pulled and tagged below, or built in Step 8b -- and the old one
+        # is reclaimed by the cleanup once the box is back up. Deleting it here
+        # cost ~4 s of downtime on every pulled update, and on the build path
+        # it would now delete the image just built.
+        if progress:
+            progress.update("Resetting build volumes...")
+        log(f'Resetting build volumes ({_wipe_reason})...', nl=False)
+
+        # `--force` also drops the daemon's cargo/target volumes and its
+        # recorded hash, so start_box.sh recompiles from cold rather than
+        # reusing a warm target dir. A hash change alone leaves them: they
+        # are keyed by content, and a warm target is the difference between
+        # a seconds-long rebuild and a ~2 min one.
+        _daemon_reset = (
+            f'docker volume rm {" ".join(_DAEMON_VOLUMES)} 2>/dev/null || true; '
+            f'rm -f {_DAEMON_HASH_FILE}; '
+        ) if force else ''
+        run_ssh_command_with_output(
+            f'{_daemon_reset}'
+            'docker volume rm lager-cargo lager-npm-global 2>/dev/null || true',
+            timeout_secs=30
+        )
+        log_status('OK', 'green')
+
+    # Step 9: obtain the `lager` image — promote the pulled one, or build it.
+    if pulled:
+        if progress:
+            progress.update("Tagging image...")
+        log('Tagging pulled image as lager...', nl=False)
+        _pulled_ref = _digest_ref(image_ref, pulled.digest)
+        _tag_res = run_ssh_command_with_output(
+            _docker_tag_cmd(_pulled_ref), timeout_secs=60)
+        if _tag_res.returncode == 0:
+            log_status('OK', 'green')
+            # Drop the digest reference now that `lager` points at the image.
+            # Leaving it attached is what would stop the `docker image prune
+            # -f` below from EVER reclaiming a superseded image: prune removes
+            # only images with no references left, so a lingering digest ref
+            # parks every old ~1 GB release on the box permanently.
+            run_ssh_command_with_output(
+                _docker_untag_cmd(_pulled_ref), timeout_secs=60)
+        else:
+            # Local retag of an image we just verified should not fail. If it
+            # does, `lager` still names the previous image, so restart that
+            # rather than build now: a build after the stop is the box down for
+            # minutes, which is what building before the stop exists to avoid.
+            log_status('FAILED', 'red')
+            if progress:
+                progress.finish(success=False)
+            log_error('Error: could not tag the pulled image as lager')
+            recover = run_ssh_command_with_output(
+                'cd ~/box && chmod +x start_box.sh && LAGER_SKIP_BUILD=1 ./start_box.sh',
+                timeout_secs=600,
+            )
+            if recover.returncode in (0, 3) and wait_for_box_ready(resolved_box, timeout_s=60):
+                click.secho('The update FAILED and was not applied. The box restarted on '
+                            'its previous version.', fg='yellow', err=True)
+            else:
+                click.secho('The update FAILED and the box was left with its services '
+                            'stopped. Bring it back up manually with:', fg='red', err=True)
+                click.echo(f'  ssh {ssh_host} "cd ~/box && ./start_box.sh"', err=True)
+            ctx.exit(1)
+
 
     # The build-inputs hash is persisted later (after Step 10 ensures
     # /etc/lager is world-writable) via store_build_hash — writing it here, to a
@@ -4862,11 +4861,6 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         elif pulled and verbose:
             log('Build cache kept: the image replaced was not built on this box. '
                 f'To clear it: ssh {ssh_host} docker builder prune -af')
-
-    # A build needs the old images gone before it reuses the cache; a pulled
-    # update does not, so it cleans up once the box is serving again.
-    if not pulled:
-        _clean_up_images()
 
     # Step 10: Create the on-box directories needed before the container
     # starts — /etc/lager (start_box.sh writes here) and the customer-binaries
@@ -5124,8 +5118,9 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             click.echo(f'  {line}')
         click.echo()
 
-    if pulled:
-        _clean_up_images()
+    # Once the box is serving again, on both paths: the old image is the one
+    # the stopped container ran, dangling now that `lager` names the new one.
+    _clean_up_images()
 
     # Step 13: Install J-Link when the verify call above didn't find it.
     # Failure here is non-fatal — only SEGGER probes are lost; OpenOCD ships

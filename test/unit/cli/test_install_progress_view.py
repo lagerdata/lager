@@ -413,3 +413,12 @@ class TestTheProgressLine:
         # All three places update makes its bar.
         assert source.count("total_steps=_PROGRESS_TOTAL_STEPS, done_text=_bar_done)") == 3
         assert "ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS)" not in source
+
+
+class TestUsb202NoticeUnderTheBar:
+    def test_the_bar_stops_for_the_usb202_notice(self):
+        source = (ROOT / "cli" / "commands" / "utility" / "update.py").read_text()
+        notice = source.index("click.secho('USB-202 in use on this box")
+        block = source[source.rindex("    if usb202_detected:", 0, notice):notice + 300]
+        assert block.index("progress.pause()") < block.index("click.secho('USB-202 in use")
+        assert "progress.resume()" in block[block.index("click.secho('USB-202 in use"):]
