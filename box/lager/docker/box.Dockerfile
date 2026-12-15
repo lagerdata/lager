@@ -452,3 +452,12 @@ USER www-data
 # knows the tag and commit being built. A hardcoded LABEL here went stale the
 # moment it was written and would be mistaken for real provenance by anything
 # that checks the image before deploying it.
+#
+# These two are not provenance: they describe what this Dockerfile built, so
+# any build carries them, and they are last so they cost no cache.
+#   lager.box     marks lager's own images, so cleanup can prune only those
+#                 and leave other images on the box alone.
+#   lager.usb202  1 when the USB-202 library was built in. `lager update`
+#                 compares it with the box's marker, so a box whose image lost
+#                 the library (an older CLI rebuilt it) is rebuilt with it.
+LABEL lager.box="1" lager.usb202="$LAGER_USB202"

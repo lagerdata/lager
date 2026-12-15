@@ -434,7 +434,7 @@ class CaCertificates(unittest.TestCase):
         # The refresh ran on every update; lists younger than six hours are reused.
         runner, calls = _scripted_runner([(0, "", "")])
         ops.upgrade_ca_certificates("1.2.3.4", ssh_runner=runner)
-        self.assertIn("-mmin -360", calls[0])
+        self.assertIn("-mmin +360", calls[0])
         self.assertIn("|| sudo -n apt-get update -qq; } && ", calls[0])
 
     def test_the_freshness_check_decides_the_refresh_in_a_real_shell(self):
@@ -442,11 +442,40 @@ class CaCertificates(unittest.TestCase):
         runner, calls = _scripted_runner([(0, "", "")])
         ops.upgrade_ca_certificates("1.2.3.4", ssh_runner=runner)
         fresh = calls[0].split("{ ", 1)[1].split(" || ", 1)[0]
+        def is_fresh(lists):
+            probe = fresh.replace("/var/lib/apt/lists", lists)
+            return subprocess.run(["bash", "-c", probe]).returncode == 0
+
+        def touch(lists, name, age_hours=0):
+            path = os.path.join(lists, name)
+            open(path, "w").close()
+            when = time.time() - age_hours * 3600
+            os.utime(path, (when, when))
+
+        import time
+        with tempfile.TemporaryDirectory() as lists:
+            self.assertFalse(is_fresh(lists))
+            touch(lists, "archive.ubuntu.com_ubuntu_dists_jammy_InRelease")
+            touch(lists, "security.ubuntu.com_ubuntu_dists_jammy-security_InRelease")
+            self.assertTrue(is_fresh(lists))
+            # One stale distro list is enough to refresh.
+            touch(lists, "archive.ubuntu.com_ubuntu_dists_jammy-updates_InRelease", 7)
+            self.assertFalse(is_fresh(lists))
+
+    def test_a_fresh_third_party_list_does_not_stand_in_for_the_distro(self):
+        import os, subprocess, tempfile, time
+        runner, calls = _scripted_runner([(0, "", "")])
+        ops.upgrade_ca_certificates("1.2.3.4", ssh_runner=runner)
+        fresh = calls[0].split("{ ", 1)[1].split(" || ", 1)[0]
         with tempfile.TemporaryDirectory() as lists:
             probe = fresh.replace("/var/lib/apt/lists", lists)
+            stale = os.path.join(lists, "deb.debian.org_debian_dists_bookworm_InRelease")
+            open(stale, "w").close()
+            old = time.time() - 7 * 3600
+            os.utime(stale, (old, old))
+            open(os.path.join(lists, "download.docker.com_linux_ubuntu_dists_jammy_InRelease"), "w").close()
+            open(os.path.join(lists, "archive.raspberrypi.com_debian_dists_bookworm_InRelease"), "w").close()
             self.assertNotEqual(subprocess.run(["bash", "-c", probe]).returncode, 0)
-            open(os.path.join(lists, "archive_dists_jammy_InRelease"), "w").close()
-            self.assertEqual(subprocess.run(["bash", "-c", probe]).returncode, 0)
 
     def test_a_new_version_is_reported_as_an_upgrade(self):
         runner, _ = _scripted_runner(

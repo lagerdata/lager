@@ -10,9 +10,13 @@ filled.
 
 The block runs here verbatim, extracted by its BEGIN/END sentinels, against a
 fake `docker` on PATH that records its calls. What is pinned:
-  * it prunes dangling images and the legacy multi-container images -- and
-    never with `-a` or `rmi -f`, which would delete the current image's layers
-    or an image in use;
+  * it removes the image this run replaced, by the ID read before the run,
+    and only once `lager` names a different image (removing the live ID
+    would untag it);
+  * it prunes only dangling images carrying the `lager.box` label, since
+    Docker is shared with whatever else runs on the box, and removes the
+    legacy multi-container images -- never with `-a` or `rmi -f`, which would
+    delete the current image's layers or an image in use;
   * it leaves the build cache alone, which keeps the next update fast;
   * it exits 0 and attempts every line even when docker fails;
   * it runs after the new container starts, never before.
@@ -29,8 +33,12 @@ _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'
 _START_BOX = os.path.join(_REPO, 'box', 'start_box.sh')
 _TOPIC = 'image cleanup'
 
+_OLD = 'sha256:' + 'b' * 64
+_NEW = 'sha256:' + 'c' * 64
+
 _EXPECTED_CALLS = [
-    'image prune -f',
+    'image inspect --format {{.Id}} lager',
+    'image prune -f --filter label=lager.box=1',
     'rmi lagerdata/controller',
     'rmi lagerdata/gatewaypy3',
     'rmi lagerdata/rtc',
@@ -65,6 +73,9 @@ _FAKE_DOCKER = textwrap.dedent("""\
     #!/bin/bash
     echo "$*" >> "$FAKE_DOCKER_LOG"
     echo "fake docker noise" >&2
+    if [ "$1 $2" = "image inspect" ] && [ "${FAKE_DOCKER_RC:-0}" = 0 ]; then
+        printf '%s\n' "${FAKE_LAGER_ID:-}"
+    fi
     exit "${FAKE_DOCKER_RC:-0}"
 """)
 
@@ -82,12 +93,14 @@ class ImageCleanupTest(unittest.TestCase):
         self.bin_dir = bin_dir
         self.log = os.path.join(self.tmp.name, 'calls.log')
 
-    def _run(self, rc=0, with_timeout=True):
+    def _run(self, rc=0, with_timeout=True, replaced='', current=_NEW):
         path = self.bin_dir if not with_timeout else f"{self.bin_dir}:{os.environ['PATH']}"
         env = {
             'PATH': path,
             'FAKE_DOCKER_LOG': self.log,
             'FAKE_DOCKER_RC': str(rc),
+            'FAKE_LAGER_ID': current,
+            'REPLACED_IMAGE': replaced,
         }
         # `set -e`, as start_box.sh runs it, so a failure that escaped the
         # block would end the script before the marker.
@@ -118,6 +131,38 @@ class ImageCleanupTest(unittest.TestCase):
         result = self._run(with_timeout=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._calls(), _EXPECTED_CALLS)
+
+    def test_removes_the_replaced_image_by_id(self):
+        result = self._run(replaced=_OLD)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._calls(), _EXPECTED_CALLS[:1] + [f'rmi {_OLD}'] + _EXPECTED_CALLS[1:])
+
+    def test_never_removes_the_image_lager_still_names(self):
+        # A cached build that changed nothing keeps the same ID; `rmi` of it
+        # would untag the image the new container runs.
+        self._run(replaced=_NEW, current=_NEW)
+        self.assertNotIn(f'rmi {_NEW}', self._calls())
+
+    def test_removes_nothing_by_id_when_lager_is_missing_or_the_id_is_odd(self):
+        self._run(replaced=_OLD, current='')
+        self.assertNotIn(f'rmi {_OLD}', self._calls())
+        os.remove(self.log)
+        self._run(replaced='lager; touch INJECTED')
+        self.assertEqual(self._calls(), _EXPECTED_CALLS)
+
+    def test_the_replaced_image_is_read_before_the_image_changes(self):
+        text = _read()
+        read = text.index('REPLACED_IMAGE="${LAGER_REPLACED_IMAGE:-$(docker image inspect')
+        self.assertLess(read, text.index('# 1. Obtain the Lager box container image'))
+
+    def test_prunes_only_lager_images(self):
+        code = [line.split('#', 1)[0] for line in _extract().splitlines()]
+        prunes = [c for c in code if 'image prune' in c]
+        self.assertEqual(len(prunes), 1)
+        self.assertIn('--filter label=lager.box=1', prunes[0])
+        with open(os.path.join(_REPO, 'box', 'lager', 'docker', 'box.Dockerfile'),
+                  encoding='utf-8') as f:
+            self.assertRegex(f.read(), r'(?m)^LABEL lager\.box="1"')
 
     def test_leaves_the_build_cache_alone(self):
         code = '\n'.join(line.split('#', 1)[0] for line in _extract().splitlines())

@@ -341,10 +341,10 @@ jobs:
         shell: bash
 
       - name: Downgrade to previous release (version pin + rollback path)
-        # --pull: until `lager update` pulls by default, this is the only step
-        # that takes update's pre-built-image path on real hardware. A tag with
-        # no published image falls back to a build, so a miss does not fail it.
-        run: lager update --box "$LAGER_BOX" --version "$PREV_TAG" --pull --yes --verbose
+        # No --pull: `lager update` pulls a release tag by default, and this
+        # step takes that default path on real hardware. A tag with no
+        # published image falls back to a build, so a miss does not fail it.
+        run: lager update --box "$LAGER_BOX" --version "$PREV_TAG" --yes --verbose
         shell: bash
 
       - name: Verify box healthy on previous release

@@ -43,6 +43,9 @@ from cli.commands.utility.update import (
     _resolve_image_digest,
     resolve_version_ref,
     _state_file_write_cmd,
+    _image_cleanup_cmd,
+    _should_clear_build_cache,
+    _usb202_state,
 )
 
 
@@ -1207,12 +1210,114 @@ class TestUsb202Option:
         # A box with it on never takes the pre-built image, which lacks it.
         assert 'if image_ref and usb202_on:' in src
 
-    def test_a_pulled_update_clears_the_build_cache_and_a_build_keeps_it(self):
+    @pytest.mark.parametrize('facts, flag, on, change, flag_out', [
+        ({}, None, False, False, None),
+        ({'WITH_USB202': '1', 'IMAGE_USB202': '1'}, None, True, False, None),
+        ({'WITH_USB202': '1', 'IMAGE_USB202': '0'}, None, True, True, None),
+        ({'WITH_USB202': '1', 'IMAGE_USB202': 'none'}, None, True, True, None),
+        ({'WITH_USB202': '1'}, None, True, False, None),
+        ({'WITH_USB202': '0', 'IMAGE_USB202': '1'}, None, False, False, None),
+        ({'USB202_IN_USE': '1'}, None, True, True, True),
+        ({'USB202_IN_USE': '1'}, False, False, False, False),
+        ({}, True, True, True, True),
+        ({'WITH_USB202': '1', 'IMAGE_USB202': '1'}, False, False, True, False),
+    ], ids=['off', 'on-and-in-image', 'marker-on-image-without',
+            'marker-on-image-unlabelled', 'marker-on-image-unknown',
+            'off-image-with-is-harmless', 'in-use-detected', 'in-use-but-flag-off',
+            'flag-on', 'flag-off'])
+    def test_the_marker_is_checked_against_the_image(self, facts, flag, on, change, flag_out):
+        # A box turned on, then rebuilt by an older CLI, kept the marker but
+        # lost the library; --check said in sync. The image label says what
+        # the box has, so a mismatch rebuilds.
+        st = _usb202_state(facts, flag)
+        assert (st.on, st.change, st.flag) == (on, change, flag_out)
+
+    def test_a_usb202_only_change_rebuilds_even_in_sync(self):
+        facts = {'LAGER_RUNNING': '1'}
+        assert _rebuild_gate_verdict(
+            facts, git_sync_confirmed=True, needs_pull=False, needs_flatten=False,
+            hash_mismatch=False, force=False, usb202_change=True) == 'rebuild'
+
+    def test_the_probe_reports_the_image_label_and_detection(self, tmp_path):
+        # Run the probe's own lines against a fake docker and fake box paths.
+        import os, stat, subprocess
+        script = _probe_shell_script()
+        start = script.index('# A box with neither USB-202 marker never chose')
+        snippet = script[start:]  # the probe ends with these lines
+        etc = tmp_path / 'etc'; etc.mkdir()
+        sysfs = tmp_path / 'usb' / '1-1'; sysfs.mkdir(parents=True)
+        (sysfs / 'idVendor').write_text('09db\n')
+        snippet = (snippet.replace('/etc/lager/', f'{etc}/')
+                   .replace('/sys/bus/usb/devices', str(tmp_path / 'usb')))
+        docker = tmp_path / 'docker'
+        docker.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in\n'
+            '  "inspect --format {{.Image}} lager") echo sha256:' + 'b' * 64 + ' ;;\n'
+            '  *lager.usb202*) echo "${LBL}" ;;\n'
+            '  *org.opencontainers.image.version*) echo "${VER}" ;;\n'
+            'esac\n')
+        docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+
+        def facts(**env):
+            out = subprocess.run(['sh', '-c', snippet], capture_output=True, text=True,
+                                 env={**os.environ, 'PATH': f'{tmp_path}:{os.environ["PATH"]}',
+                                      **env})
+            return _parse_probe_output(out.stdout)
+
+        f = facts(LBL='<no value>', VER='<no value>')
+        assert f['USB202_IN_USE'] == '1'
+        assert f['IMAGE_USB202'] == 'none'
+        assert f['IMAGE_ID'] == 'sha256:' + 'b' * 64
+        assert f['IMAGE_PUBLISHED'] == '0'
+        f = facts(LBL='1', VER='v0.70.0')
+        assert (f['IMAGE_USB202'], f['IMAGE_PUBLISHED']) == ('1', '1')
+        # An opt-out stops the detection.
+        (etc / 'without_usb202').write_text('')
+        assert 'USB202_IN_USE' not in facts(LBL='0', VER='')
+
+    def test_cleanup_removes_only_the_replaced_lager_image(self):
+        old = 'sha256:' + 'b' * 64
+        cmd = _image_cleanup_cmd(old)
+        assert f'_old={old}' in cmd and 'docker rmi "$_old"' in cmd
+        assert '[ "$_old" != "$_new" ]' in cmd
+        assert 'docker image prune -f --filter label=lager.box=1' in cmd
+        assert ' -a' not in cmd and 'rmi -f' not in cmd
+        # No ID, or one that is not an image ID: the filtered prune only.
+        for odd in ('', 'lager; rm -rf /', 'sha256:short'):
+            assert _image_cleanup_cmd(odd) == (
+                'docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true')
+
+    def test_the_cleanup_command_keeps_the_live_image(self, tmp_path):
+        import os, stat, subprocess
+        old = 'sha256:' + 'b' * 64
+        log = tmp_path / 'log'
+        docker = tmp_path / 'docker'
+        docker.write_text('#!/bin/sh\necho "$*" >> "$LOG"\n'
+                          'case "$*" in "image inspect"*) echo "$NEW" ;; esac\n')
+        docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+        env = {**os.environ, 'PATH': f'{tmp_path}:{os.environ["PATH"]}', 'LOG': str(log)}
+        subprocess.run(['sh', '-c', _image_cleanup_cmd(old)], env={**env, 'NEW': old}, check=True)
+        assert f'rmi {old}' not in log.read_text()
+        subprocess.run(['sh', '-c', _image_cleanup_cmd(old)],
+                       env={**env, 'NEW': 'sha256:' + 'c' * 64}, check=True)
+        assert f'rmi {old}' in log.read_text()
+
+    @pytest.mark.parametrize('pulled, published, clears', [
+        (True, '0', True), (True, '1', False), (True, None, False), (False, '0', False),
+    ])
+    def test_the_build_cache_is_cleared_only_after_building_lager(self, pulled, published, clears):
+        # BuildKit's prune is host-wide; it runs only when the image replaced
+        # was built on this box, which is lager's cache.
+        facts = {} if published is None else {'IMAGE_PUBLISHED': published}
+        assert _should_clear_build_cache(object() if pulled else None, facts) is clears
+
+    def test_a_slow_cleanup_never_raises_past_a_good_update(self):
         import sys
         src = open(sys.modules[_probe_shell_script.__module__].__file__, encoding='utf-8').read()
-        i = src.index("log('Clearing build cache (box runs a pre-built image)...'")
-        assert src.rindex('if pulled:', 0, i) > src.rindex("log('Cleaning up old images...'", 0, i)
-        assert "'docker builder prune -af >/dev/null 2>&1; true'" in src
+        body = src[src.index('    def _clean_up_images():'):src.index('    # A build needs the old images gone')]
+        assert body.count('except subprocess.TimeoutExpired:') == 2
+        assert 'if _should_clear_build_cache(pulled, facts):' in body
 
     @pytest.mark.parametrize('args, message', [
         (['--with-usb202', '--without-usb202'], 'mutually exclusive'),

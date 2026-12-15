@@ -64,8 +64,10 @@ box takes roughly 14 minutes.
 
 When a pre-built image is available, the deployment pulls it before it stops
 the running containers. The box keeps its services up during the download.
-The old containers stop only after the pull succeeds. The deployment then
-clears the Docker build cache, because the pulled image needs no build.
+The old containers stop only after the pull succeeds. If the image it
+replaces was built on the box, the deployment then clears the Docker build
+cache, because the pulled image needs no build. Docker cannot clear only the
+part that lager made, so this clears all of it.
 
 When no pre-built image is available, or with `--no-pull` or `--fork`, the
 deployment builds the image on the box before it stops the running containers.
@@ -108,7 +110,12 @@ install that works beats a fast one that does not.
 
 A box with USB-202 support on always builds its image, because the pre-built
 image leaves the library out. The install reads that choice from the box, so a
-reinstall keeps it. `--with-usb202` and `--without-usb202` change it.
+reinstall keeps it. `--with-usb202` and `--without-usb202` change it. Some
+boxes never made the choice. If such a box has a saved USB-202 net or an MCC
+device on USB, it keeps the library, and the install tells you so.
+
+After the new container starts, the deployment removes the image it replaced.
+It removes no other images, so the images of other software on the box stay.
 
 When the oscilloscope daemon must be built again, the deployment builds it
 before it stops the running containers. The box keeps its services up during
