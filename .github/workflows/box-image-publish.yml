@@ -5,11 +5,12 @@
 # to GHCR so a box can `docker pull` a release instead of spending ten minutes
 # or more building it.
 #
-# Two consumers, and both fall back to a local build on every miss:
-#   - `lager install` pulls a release tag by default: setup_and_deploy_box.sh
-#     resolves the digest, and box/start_box.sh pulls and verifies it.
-#   - `lager update` pulls only with `--pull` / LAGER_BOX_IMAGE_PULL=1 while
-#     that path soaks (`_acquire_box_image` in cli/commands/utility/update.py).
+# Two consumers, both pulling a release tag by default, and both falling back
+# to a local build on every miss (`--no-pull` / LAGER_BOX_IMAGE_PULL=0 turns
+# the pull off):
+#   - `lager install`: setup_and_deploy_box.sh resolves the digest, and
+#     box/start_box.sh pulls and verifies it.
+#   - `lager update`: `_acquire_box_image` in cli/commands/utility/update.py.
 #
 # The version label below is load-bearing, not decoration: the client refuses
 # to deploy an image whose org.opencontainers.image.version is missing or

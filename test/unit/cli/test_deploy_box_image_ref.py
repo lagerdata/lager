@@ -477,6 +477,10 @@ ssh() {
             if [ "${BOX_RESOLVE_RC:-1}" = 0 ]; then printf '%s\n' "$DIGEST"; return 0; fi
             echo "registry unreachable" >&2; return 1 ;;
         *"/etc/lager/with_usb202"*) return "${USB202_MARKER_RC:-1}" ;;
+        *"/etc/lager/without_usb202"*) return "${USB202_IN_USE_RC:-1}" ;;
+        *"org.opencontainers.image.version"*)
+            if [ -n "${REPLACED_IMAGE_INFO:-}" ]; then printf '%s\n' "$REPLACED_IMAGE_INFO"; fi
+            return 0 ;;
         *"oscilloscope_daemon.sh"*) return "${DAEMON_RC:-0}" ;;
         *"docker info"*) return "${DOCKER_INFO_RC:-0}" ;;
         *"pull --platform"*)
@@ -491,6 +495,7 @@ ssh() {
 _HANDOFF_REPORT = '\necho "HANDOFF=[${LAGER_BOX_IMAGE_ENV}] PREPULLED=${BOX_IMAGE_PREPULLED}"\n'
 
 _DIGEST = "sha256:" + "a" * 64
+_OLD_IMAGE = "sha256:" + "b" * 64
 _TAG = {"BOX_IMAGE_PULL": "1", "BOX_IMAGE_TAG_REF": f"{REGISTRY}:v0.46.2",
         "GIT_VERSION": "v0.46.2", "DIGEST": _DIGEST}
 
@@ -501,6 +506,9 @@ def _step(remote):
     for marker, name in (
         ("resolve-on-box", "resolve-on-box"),
         ("/etc/lager/with_usb202", "usb202-marker"),
+        ("/etc/lager/without_usb202", "usb202-in-use"),
+        ("org.opencontainers.image.version", "replaced-image"),
+        ("docker rmi '", "replaced-image-rmi"),
         ("oscilloscope_daemon.sh", "daemon-prebuild"),
         ("docker info", "daemon-check"),
         ("systemctl show docker", "daemon-diagnosis"),
@@ -544,24 +552,29 @@ class TestImageHandoffRuns:
         return proc, [_step(r) for r in remotes], remotes
 
     def test_a_pulled_image_is_on_the_box_before_the_containers_stop(self, tmp_path):
-        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0")
+        # The image replaced was built on the box (no version label), so its
+        # build cache is lager's and is cleared once the pulled image is there.
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0",
+                                         REPLACED_IMAGE_INFO=f"{_OLD_IMAGE}|<no value>")
         assert proc.returncode == 0, proc.stderr
-        assert steps == ["daemon-check", "image-prune", "usb202-marker", "pre-pull",
-                         "port-preflight", "disk-check", "daemon-prebuild",
-                         "teardown", "build-cache-prune", "start", "image-prune"]
-        assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[-2]
-        assert "LAGER_SKIP_BUILD" not in remotes[-2]
-        assert "LAGER_BOX_IMAGE_VERSION=v0.46.2" in remotes[-2]
+        assert steps == ["daemon-check", "replaced-image", "image-prune", "usb202-marker",
+                         "usb202-in-use", "pre-pull", "port-preflight", "disk-check",
+                         "daemon-prebuild", "teardown", "build-cache-prune", "start",
+                         "replaced-image-rmi", "image-prune"]
+        assert f"LAGER_REPLACED_IMAGE={_OLD_IMAGE}" in remotes[steps.index("start")]
+        assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[steps.index("start")]
+        assert "LAGER_SKIP_BUILD" not in remotes[steps.index("start")]
+        assert "LAGER_BOX_IMAGE_VERSION=v0.46.2" in remotes[steps.index("start")]
         assert "PREPULLED=1" in proc.stdout
 
     def test_a_failed_pull_builds_and_keeps_the_cache(self, tmp_path):
         proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="1")
         assert proc.returncode == 0, proc.stderr
-        assert steps == ["daemon-check", "image-prune", "usb202-marker", "pre-pull",
+        assert steps == ["daemon-check", "replaced-image", "image-prune", "usb202-marker", "usb202-in-use", "pre-pull",
                          "port-preflight", "disk-check", "pre-build", "daemon-prebuild",
                          "teardown", "start", "image-prune"]
-        assert "LAGER_BOX_IMAGE" not in remotes[-2]
-        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
+        assert "LAGER_BOX_IMAGE" not in remotes[steps.index("start")]
+        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[steps.index("start")]
         assert "manifest unknown" in proc.stdout
         assert "PREPULLED=0" in proc.stdout
 
@@ -575,12 +588,11 @@ class TestImageHandoffRuns:
     def test_no_image_means_a_build_with_the_cache_kept(self, tmp_path, env, says):
         proc, steps, remotes = self._run(tmp_path, **env)
         assert proc.returncode == 0, proc.stderr
-        steps = [s for s in steps if s != "resolve-on-box"]
-        assert steps == ["daemon-check", "image-prune", "usb202-marker", "port-preflight",
+        assert [s for s in steps if s != "resolve-on-box"] == ["daemon-check", "replaced-image", "image-prune", "usb202-marker", "usb202-in-use", "port-preflight",
                          "disk-check", "pre-build", "daemon-prebuild", "teardown", "start",
                          "image-prune"]
-        assert "LAGER_BOX_IMAGE" not in remotes[-2]
-        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
+        assert "LAGER_BOX_IMAGE" not in remotes[steps.index("start")]
+        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[steps.index("start")]
         assert says in proc.stdout
         assert not (tmp_path / "INJECTED").exists()
 
@@ -591,7 +603,7 @@ class TestImageHandoffRuns:
         proc, steps, _ = self._run(tmp_path, BOX_IMAGE_PULL="1", BOX_IMAGE_TAG_REF="",
                                    GIT_VERSION="main", BUILD_RC="1")
         assert proc.returncode == 1
-        assert steps == ["daemon-check", "image-prune", "usb202-marker", "port-preflight",
+        assert steps == ["daemon-check", "replaced-image", "image-prune", "usb202-marker", "usb202-in-use", "port-preflight",
                          "disk-check", "pre-build"]
         assert "Nothing was stopped" in proc.stdout
 
@@ -630,7 +642,7 @@ class TestImageHandoffRuns:
                                          BOX_RESOLVE_RC="0", PULL_RC="0")
         assert proc.returncode == 0, proc.stderr
         assert steps.index("resolve-on-box") < steps.index("pre-pull") < steps.index("teardown")
-        assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[-2]
+        assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[steps.index("start")]
         assert "asking the box" in proc.stdout
         assert "PREPULLED=1" in proc.stdout
 
@@ -643,7 +655,7 @@ class TestImageHandoffRuns:
         proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="1", BOX_RESOLVE_RC="1")
         assert proc.returncode == 0, proc.stderr
         assert "pre-pull" not in steps
-        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
+        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[steps.index("start")]
 
     def test_an_unpublished_tag_does_not_ask_the_box(self, tmp_path):
         proc, steps, _ = self._run(tmp_path, **_TAG, RESOLVE_RC="1",
@@ -681,7 +693,65 @@ class TestImageHandoffRuns:
         assert "pre-pull" not in steps
         assert "--build-arg LAGER_USB202=1" in remotes[steps.index("pre-build")]
         assert "USB-202 support is on" in proc.stdout
-        assert remotes[-2].rstrip().endswith("./start_box.sh")
+        assert remotes[steps.index("start")].rstrip().endswith("./start_box.sh")
+
+    def test_a_box_that_uses_a_usb202_keeps_the_library(self, tmp_path):
+        # No marker either way, but a saved net or an MCC device says the box
+        # uses one. Every image before the library was opt-in carried it, so
+        # the install keeps it and has start_box.sh record the marker.
+        proc, steps, remotes = self._run(tmp_path, **_TAG, USB202_IN_USE_RC="0")
+        assert proc.returncode == 0, proc.stderr
+        assert "pre-pull" not in steps
+        assert "--build-arg LAGER_USB202=1" in remotes[steps.index("pre-build")]
+        assert remotes[steps.index("start")].rstrip().endswith("./start_box.sh --with-usb202")
+        assert "USB-202 in use on this box" in proc.stdout
+
+    def test_the_usb202_detection_respects_an_opt_out_and_matches_start_box(self, tmp_path):
+        _, steps, remotes = self._run(tmp_path, **_TAG)
+        check = remotes[steps.index("usb202-in-use")]
+        assert "test ! -f /etc/lager/without_usb202" in check
+        with open(ROOT / "box" / "start_box.sh", encoding="utf-8") as f:
+            start_box = f.read()
+        # The same two tests, so install, update and start_box.sh agree.
+        for needle in ("grep -qiE 'usb-?202'", "grep -qx 09db", "/idVendor"):
+            assert needle in check
+            assert needle in start_box
+
+    def test_a_published_image_keeps_the_build_cache(self, tmp_path):
+        # The image replaced came from the registry: whatever build cache the
+        # box holds is not lager's, and BuildKit's prune cannot tell.
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0",
+                                         REPLACED_IMAGE_INFO=f"{_OLD_IMAGE}|v0.70.0")
+        assert proc.returncode == 0, proc.stderr
+        assert "build-cache-prune" not in steps
+        assert steps[-3:] == ["start", "replaced-image-rmi", "image-prune"]
+
+    def test_an_unknown_replaced_image_keeps_the_cache_and_removes_nothing_by_id(self, tmp_path):
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0")
+        assert proc.returncode == 0, proc.stderr
+        assert "build-cache-prune" not in steps
+        assert "replaced-image-rmi" not in steps
+        assert "LAGER_REPLACED_IMAGE" not in remotes[steps.index("start")]
+
+    def test_every_image_prune_is_limited_to_lager_images(self, tmp_path):
+        _, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0",
+                                      REPLACED_IMAGE_INFO=f"{_OLD_IMAGE}|<no value>")
+        prunes = [r for r, st in zip(remotes, steps) if st == "image-prune"]
+        assert len(prunes) == 2
+        for prune in prunes:
+            assert "docker image prune -f --filter label=lager.box=1" in prune
+            assert " -a" not in prune
+        rmi = remotes[steps.index("replaced-image-rmi")]
+        # Only once `lager` names a different image: rmi of the live ID would
+        # untag it.
+        assert f"!= '{_OLD_IMAGE}'" in rmi
+        assert f"docker rmi '{_OLD_IMAGE}'" in rmi
+        assert "rmi -f" not in rmi
+
+    def test_a_skipped_daemon_prebuild_is_quiet(self, tmp_path):
+        proc, _, _ = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0", DAEMON_RC="2")
+        assert proc.returncode == 0, proc.stderr
+        assert "the start below tries again" not in proc.stdout
 
     def test_a_box_without_it_builds_without_it(self, tmp_path):
         _, steps, remotes = self._run(tmp_path, BOX_IMAGE_PULL="1", BOX_IMAGE_TAG_REF="",
@@ -701,7 +771,7 @@ class TestImageHandoffRuns:
         assert ("pre-pull" in steps) is pulls
         if build_arg:
             assert build_arg in remotes[steps.index("pre-build")]
-        assert remotes[-2].rstrip().endswith(f"./start_box.sh {flag}")
+        assert remotes[steps.index("start")].rstrip().endswith(f"./start_box.sh {flag}")
 
 
 class TestBoxImagePullVocabulary:

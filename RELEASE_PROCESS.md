@@ -165,9 +165,10 @@ Pushing the tag triggers two workflows in parallel:
 - **Release: Publish Box Image** (`.github/workflows/box-image-publish.yml`) builds
   `box/lager/docker/box.Dockerfile`. It pushes
   `ghcr.io/lagerdata/lager-box:vX.Y.Z` (and `:X.Y.Z`), labeled with the tag and the
-  commit it was built from. `lager install` pulls that image by digest for a
-  release tag. `lager update` pulls it only when you pass `--pull`. Both build
-  on the box when no image exists. A box can pull the package anonymously
+  commit it was built from. `lager install` and `lager update` pull that image
+  by digest for a release tag by default. `--no-pull` or
+  `LAGER_BOX_IMAGE_PULL=0` turns that off. Both build on the box when no image
+  exists, and a box with USB-202 support on always builds. A box can pull the package anonymously
   only when the package is **public**. Set that once in the GitHub UI after the
   first successful publish (Packages → lager-box → Package settings).
 
@@ -205,7 +206,11 @@ rebuild is a different, unproven build. (If the workflow is red, the tag has a r
 
 A red box-image publish does **not** block the PyPI upload. `lager install` and
 `lager update` build on the box when no image exists, so a release without an
-image is slower but still works. Fix the publish before you cut the next release.
+image still works, but it is much slower. Pulling is on by default, so every
+box that updates to that release builds on the box. That takes 10 to 20
+minutes from a cold cache, and `lager update` keeps the box down for the
+whole build.
+Fix the publish before you announce the release, and before you cut the next one.
 
 ### 8. Upload to PyPI
 

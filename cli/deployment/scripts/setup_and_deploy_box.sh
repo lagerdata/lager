@@ -2347,16 +2347,37 @@ fi
 print_success "Docker daemon is running"
 echo ""
 
-# Remove dangling images while the old containers still run. Dangling-only (no
-# -a): 'prune -af' would also delete images belonging to third-party containers
-# stopped at this moment, which this script cannot re-pull.
+# The image this deploy replaces: its ID, and whether the publisher built it
+# (it carries the version label) or this box did. Read before anything below
+# moves the `lager` tag. The cleanup after the start removes exactly this
+# image, and the build cache is cleared only when the box had been building.
+REPLACED_IMAGE_INFO=$(ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
+    'docker image inspect --format "{{.Id}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}" lager 2>/dev/null' \
+    2>/dev/null || true)
+REPLACED_IMAGE_ID=""
+REPLACED_IMAGE_PUBLISHED=""
+case "$REPLACED_IMAGE_INFO" in
+    sha256:*)
+        REPLACED_IMAGE_ID="${REPLACED_IMAGE_INFO%%|*}"
+        case "${REPLACED_IMAGE_INFO#*|}" in
+            ''|'<no value>') REPLACED_IMAGE_PUBLISHED=0 ;;
+            *) REPLACED_IMAGE_PUBLISHED=1 ;;
+        esac
+        ;;
+esac
+
+# Remove lager's own dangling images while the old containers still run.
+# Limited to box.Dockerfile's `lager.box` label: Docker is shared with whatever
+# else runs on the box, and an unfiltered prune removed their dangling images
+# too. Never -a: that would also delete images belonging to third-party
+# containers stopped at this moment, which this script cannot re-pull.
 #
 # This runs BEFORE the pre-pull below, never after it. An image pulled by digest
 # carries no tag until start_box.sh names it `lager`, so a prune that ran after
 # the pull could reach the image this deploy just downloaded.
-print_info "Removing dangling Docker images..."
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f >/dev/null 2>&1 || true" 2>/dev/null || true
-print_success "Dangling Docker images removed"
+print_info "Removing dangling lager images..."
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true" 2>/dev/null || true
+print_success "Dangling lager images removed"
 echo ""
 
 # --- BEGIN image pre-pull ---
@@ -2395,10 +2416,19 @@ BOX_IMAGE_DIGEST_REF=""
 # without the library, so a box with it on builds; and the build below has to
 # be told, or a reinstall would quietly drop the library from a box that uses
 # it. Read before the pull, which it decides.
+#
+# A box with neither marker never chose. One that already uses a USB-202 (a
+# saved net naming one, or an MCC device on USB) keeps the library, as every
+# image before it was opt-in did; it is treated as --with-usb202, so
+# start_box.sh records the marker. Same test as usb202_in_use in start_box.sh.
 if [ -n "$WITH_USB202_ARG" ]; then
     USB202_ON="$WITH_USB202_ARG"
 elif ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "test -f /etc/lager/with_usb202" 2>/dev/null; then
     USB202_ON=1
+elif ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "test ! -f /etc/lager/without_usb202 && { grep -qiE 'usb-?202' /etc/lager/saved_nets.json 2>/dev/null || grep -qx 09db /sys/bus/usb/devices/*/idVendor 2>/dev/null; }" 2>/dev/null; then
+    print_warning "USB-202 in use on this box (a saved net or an MCC device): keeping its library, so the image builds on the box. Pass --without-usb202 to leave it out."
+    USB202_ON=1
+    WITH_USB202_ARG=1
 else
     USB202_ON=0
 fi
@@ -2525,8 +2555,13 @@ if [ -n "$BOX_IMAGE_DIGEST_REF" ] && [ "$BOX_IMAGE_PREPULLED" = "1" ]; then
 else
     DAEMON_IMAGE=lager
 fi
-if ! ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
-    "cd ~/box && if [ -f oscilloscope_daemon.sh ]; then LAGER_DAEMON_IMAGE=${DAEMON_IMAGE} bash ./oscilloscope_daemon.sh; fi"; then
+# Exit 0 is current or built, 1 a failed build, 2 skipped (no daemon source
+# or no image to build against), which is not worth a warning.
+DAEMON_PREBUILD_RC=0
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
+    "cd ~/box && if [ -f oscilloscope_daemon.sh ]; then LAGER_DAEMON_IMAGE=${DAEMON_IMAGE} bash ./oscilloscope_daemon.sh; fi" \
+    || DAEMON_PREBUILD_RC=$?
+if [ "$DAEMON_PREBUILD_RC" != "0" ] && [ "$DAEMON_PREBUILD_RC" != "2" ]; then
     print_warning "The oscilloscope daemon did not build ahead of the restart; the start below tries again"
 fi
 
@@ -2549,8 +2584,12 @@ print_success "Lager containers cleaned up"
 
 # The build cache is dead weight only when the pre-built image is already on
 # the box. On the build path it is what lets a rebuild reuse unchanged layers,
-# and pruning it there unconditionally made every install a cold build.
-if [ "$BOX_IMAGE_PREPULLED" = "1" ]; then
+# and pruning it there unconditionally made every install a cold build. It is
+# also host-wide (BuildKit's prune has no label filter), so it is cleared only
+# when the image replaced was built on this box: that is lager's cache, and
+# where tens of GB of it were found. A box that already ran a published image
+# keeps whatever cache it has, which is not lager's.
+if [ "$BOX_IMAGE_PREPULLED" = "1" ] && [ "$REPLACED_IMAGE_PUBLISHED" = "0" ]; then
     print_info "Removing the Docker build cache (the pre-built image needs no build)..."
     ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker builder prune -af >/dev/null 2>&1 || true" 2>/dev/null || true
     print_success "Docker build cache removed"
@@ -2573,7 +2612,11 @@ else
     print_info "Starting containers with the image just built..."
 fi
 echo ""
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "cd ~/box && chmod +x start_box.sh && ${LAGER_BOX_IMAGE_ENV}${LAGER_SKIP_BUILD_ENV}./start_box.sh${START_BOX_USB202_FLAG}"
+LAGER_REPLACED_IMAGE_ENV=""
+if [ -n "$REPLACED_IMAGE_ID" ]; then
+    LAGER_REPLACED_IMAGE_ENV="LAGER_REPLACED_IMAGE=${REPLACED_IMAGE_ID} "
+fi
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "cd ~/box && chmod +x start_box.sh && ${LAGER_REPLACED_IMAGE_ENV}${LAGER_BOX_IMAGE_ENV}${LAGER_SKIP_BUILD_ENV}./start_box.sh${START_BOX_USB202_FLAG}"
 
 # Reclaim the image this deploy replaced. start_box.sh has just moved the
 # `lager` tag onto the new image, which leaves the previous one dangling and
@@ -2581,7 +2624,12 @@ ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "cd ~/box && chmod +x start_box.sh && ${LA
 # pre-pull above cannot reach it: back then the old image still carried the
 # tag. Dangling-only (no -a), for the same reason as that one.
 print_info "Removing the image this deploy replaced..."
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f >/dev/null 2>&1 || true" 2>/dev/null || true
+if [ -n "$REPLACED_IMAGE_ID" ]; then
+    ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
+        "_new=\$(docker image inspect --format '{{.Id}}' lager 2>/dev/null); if [ -n \"\$_new\" ] && [ \"\$_new\" != '${REPLACED_IMAGE_ID}' ]; then docker rmi '${REPLACED_IMAGE_ID}' >/dev/null 2>&1 || true; fi" \
+        2>/dev/null || true
+fi
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true" 2>/dev/null || true
 print_success "Replaced image removed"
 # --- END image and container handoff ---
 

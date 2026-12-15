@@ -1575,6 +1575,32 @@ __HOST_CLI_PROBE__
 __HOST_PACKAGES_PROBE__
 echo "LAGER_PROBE_ETC_VERSION=$(cat /etc/lager/version 2>/dev/null)"
 if [ -f /etc/lager/with_usb202 ]; then echo "LAGER_PROBE_WITH_USB202=1"; else echo "LAGER_PROBE_WITH_USB202=0"; fi
+# A box with neither USB-202 marker never chose; one that already uses the
+# instrument keeps it. Same test as usb202_in_use in start_box.sh.
+if [ ! -f /etc/lager/with_usb202 ] && [ ! -f /etc/lager/without_usb202 ] \
+   && { grep -qiE 'usb-?202' /etc/lager/saved_nets.json 2>/dev/null \
+        || grep -qx 09db /sys/bus/usb/devices/*/idVendor 2>/dev/null; }; then
+  echo "LAGER_PROBE_USB202_IN_USE=1"
+fi
+# What the image in service holds: the container's image, else the `lager`
+# tag. 1/0 from its lager.usb202 label, `none` for an image built before the
+# label existed, absent when docker did not answer (unknown).
+_lager_img=$(docker inspect --format '{{.Image}}' lager 2>/dev/null \
+             || docker image inspect --format '{{.Id}}' lager 2>/dev/null) || _lager_img=""
+if [ -n "$_lager_img" ] \
+   && _lbl=$(docker image inspect --format '{{index .Config.Labels "lager.usb202"}}' "$_lager_img" 2>/dev/null); then
+  case "$_lbl" in 1|0) ;; *) _lbl=none ;; esac
+  echo "LAGER_PROBE_IMAGE_USB202=$_lbl"
+fi
+# The image this update replaces, and whether the publisher built it (it
+# carries the version label) or this box did. Cleanup removes exactly that
+# image, and clears the build cache only when the box had been building.
+if [ -n "$_lager_img" ]; then
+  echo "LAGER_PROBE_IMAGE_ID=$_lager_img"
+  if _ver=$(docker image inspect --format '{{index .Config.Labels "__IMAGE_VERSION_LABEL__"}}' "$_lager_img" 2>/dev/null); then
+    case "$_ver" in ''|'<no value>') echo "LAGER_PROBE_IMAGE_PUBLISHED=0" ;; *) echo "LAGER_PROBE_IMAGE_PUBLISHED=1" ;; esac
+  fi
+fi
 '''
     return (
         script
@@ -1583,6 +1609,7 @@ if [ -f /etc/lager/with_usb202 ]; then echo "LAGER_PROBE_WITH_USB202=1"; else ec
         .replace('__DAEMON_HEADERS_CMD__', _daemon_headers_shell_cmd())
         .replace('__DAEMON_PICO_CMD__', _pico_products_shell_cmd())
         .replace('__BOXCFG_SUDOERS_MARKER__', BOXCFG_SUDOERS_MARKER)
+        .replace('__IMAGE_VERSION_LABEL__', _IMAGE_VERSION_LABEL)
         .replace('__HOST_CLI_PROBE__\n', HOST_CLI_PROBE_SNIPPET)
         .replace('__HOST_PACKAGES_PROBE__\n', host_packages_probe_snippet())
     )
@@ -1784,6 +1811,90 @@ def _build_hash_mismatch(new_hash, stored_hash):
     next run.
     """
     return bool(new_hash) and bool(stored_hash) and new_hash != stored_hash
+
+
+_Usb202State = collections.namedtuple(
+    '_Usb202State', 'flag was_on on change image_lacks detected')
+
+
+def _usb202_state(facts, with_usb202):
+    """The box's USB-202 setting for this run, from the probe and the flag.
+
+    ``flag`` is what to pass to start_box.sh (None: nothing, keep the box's
+    choice). ``change`` means the image must be rebuilt even with the code in
+    sync, for any of three reasons:
+
+      * the flag turns it on or off;
+      * a box with no marker either way already uses a USB-202 (a saved net
+        naming one, or an MCC device on USB). Every image before the library
+        was opt-in carried it, and a pull would drop it silently, so the box
+        is treated as ``--with-usb202`` and start_box.sh records the marker
+        (``detected``). ``--without-usb202`` leaves an opt-out marker, which
+        the probe honours, so this never overrides an explicit choice;
+      * the marker says on but the image in service lacks the library
+        (``image_lacks``). The marker is what the box wants and the image's
+        ``lager.usb202`` label what it has; they part when something other
+        than this CLI rebuilt the image (an older CLI, a manual build). An
+        image from before the label (``none``) counts as lacking it; an
+        unknown one (docker did not answer) does not force a rebuild.
+    """
+    was_on = facts.get('WITH_USB202') == '1'
+    detected = (with_usb202 is None and not was_on
+                and facts.get('USB202_IN_USE') == '1')
+    if detected:
+        with_usb202 = True
+    on = was_on if with_usb202 is None else with_usb202
+    image_lacks = on and facts.get('IMAGE_USB202') in ('0', 'none')
+    return _Usb202State(
+        flag=with_usb202, was_on=was_on, on=on,
+        change=on != was_on or image_lacks,
+        image_lacks=image_lacks, detected=detected)
+
+
+_DOCKER_IMAGE_ID_RE = re.compile(r'^sha256:[0-9a-f]{64}$')
+
+
+def _image_cleanup_cmd(old_image_id):
+    """Shell command removing the `lager` image an update replaced.
+
+    Scoped to lager's own images. Docker on a box is shared: other services
+    and the customer's own work keep images there, and the host-wide
+    `docker image prune -f` this replaced removed every dangling image on
+    the box, theirs included. So:
+
+      * the replaced image, by the ID the probe read before the update, and
+        only once `lager` points elsewhere (an unchanged cached build keeps
+        the same ID, and `rmi` of that would untag the live image). No `-f`:
+        Docker refuses an image a container still uses.
+      * any other dangling image carrying box.Dockerfile's `lager.box` label,
+        left by an update that could not remove its own.
+
+    Unlabelled lager images from before the label are reached only by the
+    first branch, one per update.
+    """
+    parts = []
+    if old_image_id and _DOCKER_IMAGE_ID_RE.match(old_image_id):
+        parts.append(
+            f"_old={old_image_id}; "
+            "_new=$(docker image inspect --format '{{.Id}}' lager 2>/dev/null); "
+            'if [ -n "$_new" ] && [ "$_old" != "$_new" ]; then '
+            'docker rmi "$_old" >/dev/null 2>&1 || true; fi')
+    parts.append('docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true')
+    return '; '.join(parts)
+
+
+def _should_clear_build_cache(pulled, facts):
+    """Whether a pulled update should clear the box's build cache.
+
+    The build cache is host-wide: BuildKit's prune has no label filter, so
+    `docker builder prune -af` takes every build's cache, the customer's
+    included. It is worth that only when the box had been building lager
+    (the image replaced lacks the publisher's version label), which is where
+    35-56 GB of it was found. A box that already ran a published image has
+    nothing of lager's left in it to clear, and an unknown image is left
+    alone.
+    """
+    return bool(pulled) and facts.get('IMAGE_PUBLISHED') == '0'
 
 
 def _rebuild_gate_verdict(facts, *, git_sync_confirmed, needs_pull,
@@ -2936,9 +3047,17 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     facts = _parse_probe_output(probe_result.stdout)
     # USB-202 support (opt-in; see box.Dockerfile). The box's marker holds its
     # choice; --with-usb202 / --without-usb202 change it.
-    usb202_was_on = facts.get('WITH_USB202') == '1'
-    usb202_on = usb202_was_on if with_usb202 is None else with_usb202
-    usb202_change = usb202_on != usb202_was_on
+    _usb202 = _usb202_state(facts, with_usb202)
+    with_usb202 = _usb202.flag
+    usb202_was_on = _usb202.was_on
+    usb202_on = _usb202.on
+    usb202_change = _usb202.change
+    usb202_image_lacks = _usb202.image_lacks
+    usb202_detected = _usb202.detected
+    if usb202_detected:
+        click.secho('USB-202 in use on this box (a saved net or an MCC device): '
+                    'keeping its library, so this update builds on the box. '
+                    'Pass --without-usb202 to leave it out.', fg='yellow', err=True)
 
     # A Mac that was never saved as one (installed from another machine, or
     # its record deleted) is still a Mac. It has no ~/box checkout, so the
@@ -3403,6 +3522,13 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             # rebuild.
             container_status = 'running a STALE build (will rebuild and restart)'
             est = '~90s (cached build)'
+        elif usb202_change and commits_behind == 0 and commits_ahead == 0 \
+                and not deps_rebuild_certain:
+            # Code in sync, but the image must gain or lose the USB-202
+            # library: one late layer rebuilds (about 3 min to add, under a
+            # minute to drop) and the container restarts on the new image.
+            container_status = 'will restart (image rebuild for USB-202)'
+            est = '~3 min (build)' if usb202_on else '~1 min (build)'
         elif commits_behind == 0 and commits_ahead == 0 and not deps_rebuild_certain:
             container_status = 'no restart needed'
             est = '~5s'
@@ -3467,8 +3593,15 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         elif _scope_warning:
             click.secho(f'  Scope daemon: {_scope_warning}', fg='yellow')
         if usb202_on or usb202_change:
-            click.echo(f'  USB-202:    {"on" if usb202_on else "off"}'
-                       f'{" (will change, rebuilds the image)" if usb202_change else ""}')
+            if usb202_image_lacks and usb202_on == usb202_was_on:
+                _usb202_note = ' (the image lacks it, rebuilds the image)'
+            elif usb202_detected:
+                _usb202_note = ' (in use on this box, rebuilds the image)'
+            elif usb202_change:
+                _usb202_note = ' (will change, rebuilds the image)'
+            else:
+                _usb202_note = ''
+            click.echo(f'  USB-202:    {"on" if usb202_on else "off"}{_usb202_note}')
         click.echo(f'  Estimated:  {est}')
         click.echo()
 
@@ -4698,40 +4831,37 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     # possibly www-data-owned file, failed silently and left a stale hash that
     # forced a rebuild on every subsequent run.
 
-    # Reclaim disk from *superseded* images while preserving the build cache.
-    #
-    # `prune -f` removes only DANGLING images — the now-untagged orphans left
-    # behind when this build retagged `lager`. The layers backing the current
-    # `lager` image are NOT dangling, so they survive and serve as cache for
-    # the next update. Because box.Dockerfile copies source code only after the
-    # heavy apt/pip/rust layers, a code-only update then reuses all of
-    # that work and finishes in ~1-2 min instead of rebuilding from scratch.
-    #
-    # The previous `prune -af --filter "until=24h"` deleted *all* unused images
-    # (the `-a`), which wiped exactly those cache layers and forced a full
-    # from-scratch rebuild (40+ pip packages, rust toolchain) on every run.
+    # Reclaim disk from the image this update replaced, and nothing else; see
+    # _image_cleanup_cmd. The build cache is kept unless the box had been
+    # building and now runs a pre-built image; see _should_clear_build_cache.
     def _clean_up_images():
         if progress:
             progress.update("Cleaning up images...")
         log('Cleaning up old images...', nl=False)
-        run_ssh_command_with_output(
-            'docker image prune -f',
-            timeout_secs=30
-        )
-        log_status('OK', 'green')
-
-        # A pulled image makes the build cache from earlier on-box builds dead
-        # weight -- the next update pulls again -- and a box that built for months
-        # was found holding 35-56 GB of it. A box that builds (a branch, a missed
-        # pull, USB-202 support on) keeps its cache: it is what makes the next
-        # build take minutes rather than 10-20. Best effort.
-        if pulled:
-            log('Clearing build cache (box runs a pre-built image)...', nl=False)
-            _prune = run_ssh_command_with_output(
-                'docker builder prune -af >/dev/null 2>&1; true',
-                timeout_secs=900,
+        try:
+            _rm = run_ssh_command_with_output(
+                _image_cleanup_cmd(facts.get('IMAGE_ID', '')),
+                timeout_secs=120,
             )
-            log_status('OK' if _prune.returncode == 0 else 'skipped', 'green')
+            log_status('OK' if _rm.returncode == 0 else 'skipped', 'green')
+        except subprocess.TimeoutExpired:
+            # The box is serving (or about to be); a slow cleanup must not
+            # turn a good update into a traceback that skips writing the version.
+            log_status('skipped (timed out)', 'yellow')
+
+        if _should_clear_build_cache(pulled, facts):
+            log('Clearing build cache (box now runs a pre-built image)...', nl=False)
+            try:
+                _prune = run_ssh_command_with_output(
+                    'docker builder prune -af >/dev/null 2>&1; true',
+                    timeout_secs=900,
+                )
+                log_status('OK' if _prune.returncode == 0 else 'skipped', 'green')
+            except subprocess.TimeoutExpired:
+                log_status('skipped (timed out)', 'yellow')
+        elif pulled and verbose:
+            log('Build cache kept: the image replaced was not built on this box. '
+                f'To clear it: ssh {ssh_host} docker builder prune -af')
 
     # A build needs the old images gone before it reuses the cache; a pulled
     # update does not, so it cleans up once the box is serving again.

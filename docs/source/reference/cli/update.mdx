@@ -38,8 +38,13 @@ in your shell — the `--all` flag and its multi-box loop were removed in v0.18.
 
 The library for the MCC USB-202 DAQ is not in the box image by default. It
 builds from source, and that build was the slowest step of a cold image build,
-about five minutes. A box without it runs as usual. A USB-202 net on that box
-reports that the library is not there.
+about five minutes. A box without the library runs as usual, but a USB-202
+net on that box reports that the library is not there.
+
+A box that already uses a USB-202 keeps the library. The box can have a saved
+USB-202 net or an MCC device on USB. Then the update turns support on and
+builds the image on the box. It tells you when it does this. `--without-usb202` stops
+it, and the box keeps that choice too.
 
 To turn it on for a box, run:
 
@@ -52,6 +57,10 @@ it in again. Turning it on or off rebuilds the image even when the box code is
 already current. A box with it on always builds on the box, because the
 published image leaves the library out. `--without-usb202` turns it off again.
 `--pull` together with `--with-usb202` is a usage error.
+
+The image records whether it holds the library. If the box has support on but
+its image does not hold the library, the update rebuilds the image. That
+happens when an older CLI rebuilt the image.
 
 ## Pre-built box images
 
@@ -69,7 +78,7 @@ tag, an unreachable registry, or a mismatched image.
 <Note>
 Pulling is **on by default**, as for [`lager install`](/source/reference/cli/install).
 A pulled update skips the on-box build, which takes 10 to 20 minutes from a cold
-cache. It also leaves no build cache behind on the box. To turn it off for a whole
+cache. To turn it off for a whole
 shell, set `LAGER_BOX_IMAGE_PULL` to any value other than `1`, `true` or `yes`,
 for example `0`. `--no-pull` turns it off for one run. It is the switch that
 routes a fleet around a bad published image, and it needs no CLI release.
@@ -88,6 +97,12 @@ More rules for the update pull:
   during the download. A miss leaves the box on its previous version.
 - The update records the image source in `/etc/lager/image-source`:
   `ghcr:<digest>` for a pulled image, or `local:<build-hash>` for a build.
+- After the box is back up, the update removes the image it replaced. It
+  removes no other images, so the images of other software on the box stay.
+- The first pull after the box built its own image clears the Docker build
+  cache. That cache can hold tens of gigabytes. Docker cannot clear only the
+  part that lager made, so this clears all of it. A box that already ran a
+  published image keeps its build cache.
 
 ## Version pinning
 

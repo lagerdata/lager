@@ -9,6 +9,10 @@ box.Dockerfile builds it only with `--build-arg LAGER_USB202=1`. A box opts in
 with `start_box.sh --with-usb202` or `lager update --with-usb202`; the choice
 persists in /etc/lager/with_usb202. What is pinned:
   * the flags set and clear the marker, and the marker alone keeps the choice;
+  * a box that never chose, but already uses a USB-202 (a saved net naming
+    one, or an MCC device on USB), is turned on rather than silently losing
+    the library every image used to carry; --without-usb202 writes an opt-out
+    marker so that detection never overrides an explicit choice;
   * the Dockerfile builds uldaq only when the arg is 1, and declares the arg
     just before that step so flipping it reuses every earlier layer;
   * start_box.sh passes the choice to `docker build`, and never pulls the
@@ -42,13 +46,20 @@ class Usb202OptionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.marker = os.path.join(self.tmp.name, 'with_usb202')
+        self.off_marker = os.path.join(self.tmp.name, 'without_usb202')
+        self.saved_nets = os.path.join(self.tmp.name, 'saved_nets.json')
+        self.sysfs = os.path.join(self.tmp.name, 'usb')
+        os.makedirs(os.path.join(self.sysfs, '1-1'))
+        self._vendor('1d6b')
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def _run(self, arg=''):
         script = f'WITH_USB202_ARG="{arg}"\n{_extract()}\necho "WITH_USB202=$WITH_USB202"\n'
-        env = {**os.environ, 'LAGER_USB202_MARKER': self.marker}
+        env = {**os.environ, 'LAGER_USB202_MARKER': self.marker,
+               'LAGER_USB202_OFF_MARKER': self.off_marker,
+               'LAGER_SAVED_NETS_FILE': self.saved_nets, 'LAGER_USB_SYSFS': self.sysfs}
         out = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=True)
         return out.stdout.strip().splitlines()[-1]
 
@@ -67,6 +78,46 @@ class Usb202OptionTest(unittest.TestCase):
         self.assertEqual(self._run('0'), 'WITH_USB202=0')
         self.assertFalse(os.path.exists(self.marker))
         self.assertEqual(self._run(), 'WITH_USB202=0')
+
+    def _vendor(self, vid):
+        with open(os.path.join(self.sysfs, '1-1', 'idVendor'), 'w') as f:
+            f.write(vid + '\n')
+
+    def _saved_net(self, instrument):
+        with open(self.saved_nets, 'w') as f:
+            f.write('[{"name": "ain0", "role": "adc", "instrument": "%s"}]' % instrument)
+
+    def test_a_saved_usb202_net_turns_it_on_and_records_it(self):
+        self._saved_net('MCC_USB-202')
+        self.assertEqual(self._run(), 'WITH_USB202=1')
+        self.assertTrue(os.path.exists(self.marker))
+
+    def test_an_attached_mcc_device_turns_it_on(self):
+        self._vendor('09db')
+        self.assertEqual(self._run(), 'WITH_USB202=1')
+        self.assertTrue(os.path.exists(self.marker))
+
+    def test_other_nets_and_devices_leave_it_off(self):
+        self._saved_net('LabJack_T7')
+        self._vendor('0cd5')
+        self.assertEqual(self._run(), 'WITH_USB202=0')
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_an_explicit_off_survives_an_attached_device(self):
+        self._vendor('09db')
+        self.assertEqual(self._run('0'), 'WITH_USB202=0')
+        self.assertTrue(os.path.exists(self.off_marker))
+        # The next plain start does not turn it back on.
+        self.assertEqual(self._run(), 'WITH_USB202=0')
+        self.assertFalse(os.path.exists(self.marker))
+        # --with-usb202 clears the opt-out.
+        self.assertEqual(self._run('1'), 'WITH_USB202=1')
+        self.assertFalse(os.path.exists(self.off_marker))
+
+    def test_the_image_records_the_choice_in_a_label(self):
+        text = _read(_DOCKERFILE)
+        self.assertIn('LABEL lager.box="1" lager.usb202="$LAGER_USB202"', text)
+        self.assertLess(text.index('ARG LAGER_USB202=0'), text.index('lager.usb202="$LAGER_USB202"'))
 
     def test_parses_both_flags(self):
         text = _read(_START_BOX)

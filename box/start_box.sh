@@ -105,12 +105,31 @@ fi
 # The marker records the box's choice; an explicit flag changes it. Written
 # best effort like the no_publish marker: if it cannot be written the flag
 # still applies to this run.
+#
+# A box with neither marker has never made a choice. Before the library was
+# opt-in every image carried it, so a box that already uses a USB-202 (a saved
+# net naming one, or an MCC device on USB) is turned on rather than silently
+# losing it. --without-usb202 writes the opt-out marker, so that detection
+# never overrides an explicit choice. `lager update` and `lager install` run
+# the same detection (usb202_in_use) before deciding whether to pull.
 USB202_MARKER="${LAGER_USB202_MARKER:-/etc/lager/with_usb202}"
+USB202_OFF_MARKER="${LAGER_USB202_OFF_MARKER:-/etc/lager/without_usb202}"
+usb202_in_use() {
+    grep -qiE 'usb-?202' "${LAGER_SAVED_NETS_FILE:-/etc/lager/saved_nets.json}" 2>/dev/null && return 0
+    grep -qx 09db "${LAGER_USB_SYSFS:-/sys/bus/usb/devices}"/*/idVendor 2>/dev/null
+}
 if [ "$WITH_USB202_ARG" = "1" ]; then
+    rm -f "$USB202_OFF_MARKER" 2>/dev/null || true
     touch "$USB202_MARKER" 2>/dev/null || \
         echo "[WARNING] Could not write $USB202_MARKER: USB-202 support will not survive the next update"
 elif [ "$WITH_USB202_ARG" = "0" ]; then
     rm -f "$USB202_MARKER" 2>/dev/null || true
+    touch "$USB202_OFF_MARKER" 2>/dev/null || true
+elif [ ! -f "$USB202_MARKER" ] && [ ! -f "$USB202_OFF_MARKER" ] && usb202_in_use; then
+    echo "USB-202 in use on this box (a saved net or an MCC device): keeping its library."
+    echo "  Pass --without-usb202 to leave it out."
+    touch "$USB202_MARKER" 2>/dev/null || true
+    WITH_USB202_ARG=1
 fi
 if [ "$WITH_USB202_ARG" = "1" ] || { [ -z "$WITH_USB202_ARG" ] && [ -f "$USB202_MARKER" ]; }; then
     WITH_USB202=1
@@ -409,6 +428,11 @@ use_prebuilt_box_image() {
     return 0
 }
 # --- END pre-built image ---
+
+# The image `lager` names before this run, for cleanup_replaced_images once
+# the new container is up. A caller that already replaced it (`lager install`
+# builds before calling this) passes the old ID in LAGER_REPLACED_IMAGE.
+REPLACED_IMAGE="${LAGER_REPLACED_IMAGE:-$(docker image inspect --format '{{.Id}}' lager 2>/dev/null || true)}"
 
 # 1. Obtain the Lager box container image
 # LAGER_SKIP_BUILD lets a caller that already built the image (e.g. `lager
@@ -1429,8 +1453,15 @@ echo ""
 # carrying a dozen and more of them, until the disk filled. Doing it here, once the new container is up, covers every
 # caller. A failed `docker run` exits above, so its fallback image survives.
 #
-#  - `image prune -f` removes DANGLING images only. Never `-a`: that would also
-#    delete the layers backing the current `lager` image.
+#  - The image replaced is removed by the ID read before this run changed
+#    `lager` (REPLACED_IMAGE below, or LAGER_REPLACED_IMAGE from a caller that
+#    replaced it first), and only once `lager` points elsewhere: an unchanged
+#    cached build keeps the same ID, and removing that would untag the live
+#    image.
+#  - `image prune` is limited to dangling images that carry box.Dockerfile's
+#    `lager.box` label. Docker is shared with whatever else runs on the box,
+#    and an unfiltered prune removed every dangling image, theirs included.
+#    Never `-a`: that would also delete the layers backing the current image.
 #  - The build cache is deliberately left alone: it is what makes the next
 #    update take about a minute instead of 10-20. On Docker 29 / BuildKit 0.26,
 #    `builder prune --filter until=...` removed nothing and `--keep-storage`
@@ -1443,10 +1474,18 @@ echo ""
 #
 # Best effort throughout: the box is up, and nothing here may change that.
 cleanup_replaced_images() {
-    local t=""
-    command -v timeout >/dev/null 2>&1 && t="timeout 300"
+    local t="" new_image=""
+    command -v timeout >/dev/null 2>&1 && t="timeout 120"
     echo "Removing replaced images..."
-    $t docker image prune -f >/dev/null 2>&1 || true
+    new_image="$(docker image inspect --format '{{.Id}}' lager 2>/dev/null || true)"
+    case "${REPLACED_IMAGE:-}" in
+        sha256:*)
+            if [ -n "$new_image" ] && [ "$REPLACED_IMAGE" != "$new_image" ]; then
+                $t docker rmi "$REPLACED_IMAGE" >/dev/null 2>&1 || true
+            fi
+            ;;
+    esac
+    $t docker image prune -f --filter label=lager.box=1 >/dev/null 2>&1 || true
     $t docker rmi lagerdata/controller >/dev/null 2>&1 || true
     $t docker rmi lagerdata/gatewaypy3 >/dev/null 2>&1 || true
     $t docker rmi lagerdata/rtc >/dev/null 2>&1 || true

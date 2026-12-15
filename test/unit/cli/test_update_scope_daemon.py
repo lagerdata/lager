@@ -671,6 +671,29 @@ class StartBoxBuildsWhenStale(unittest.TestCase):
         self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_SKIPPED)
         self.assertFalse(self.built)
 
+    def test_alone_a_binary_that_cannot_be_replaced_exits_one(self):
+        """A build whose rename fails leaves the old binary, as stale as
+        before: reporting it current would stop every caller retrying."""
+        fake_mv = os.path.join(self.bin_dir, 'mv')
+        with open(fake_mv, 'w') as handle:
+            handle.write('#!/bin/sh\nexit 1\n')
+        os.chmod(fake_mv, 0o755)
+        self.addCleanup(os.remove, fake_mv)
+        result = self.run_alone()
+        self.assertEqual(result.returncode, _update._DAEMON_SCRIPT_FAILED)
+        self.assertIsNone(self.hash_file())
+        self.assertFalse(os.path.exists(
+            os.path.join(self.third_party, '.oscilloscope-daemon.new')))
+        self.assertIn('could not replace', result.stdout)
+
+    def test_the_build_relinks_against_the_image_it_runs_in(self):
+        """The target volume is shared across images. Removing the old
+        binary first makes cargo relink it inside the image given, instead
+        of answering "Finished" with one linked in an earlier image."""
+        self.assertIn(
+            "cd /src && rm -f /daemon-target/release/daemon && cargo build --release",
+            self.block)
+
     def test_sourced_a_failed_build_does_not_stop_the_caller(self):
         result = self.run_block(fail=True)
         self.assertEqual(result.returncode, 0, result.stderr)

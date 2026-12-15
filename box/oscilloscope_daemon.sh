@@ -169,6 +169,12 @@ build_oscilloscope_daemon() {
     # CARGO_HOME and holds box_config's crates installed as www-data -- a
     # root build sharing it would leave files there that www-data cannot
     # write.
+    #
+    # The old binary is removed from the target dir first. The volume is
+    # shared across images, so with unchanged sources cargo would otherwise
+    # find nothing to do and hand back a binary linked inside some earlier
+    # image. Missing output makes cargo relink it here, against this image's
+    # toolchain and glibc, while every dependency stays cached.
     docker run --rm -u 0 \
         -e CARGO_HOME=/daemon-cargo -e CARGO_TARGET_DIR=/daemon-target \
         -v lager-daemon-cargo:/daemon-cargo \
@@ -176,7 +182,7 @@ build_oscilloscope_daemon() {
         -v "$OSCILLOSCOPE_SRC:/src:ro" \
         -v /opt/picoscope:/opt/picoscope:ro \
         -v "$THIRD_PARTY_DIR:/out" \
-        "$LAGER_DAEMON_IMAGE" sh -c 'cd /src && cargo build --release --locked --package daemon && install -m 0755 /daemon-target/release/daemon /out/.oscilloscope-daemon.new'
+        "$LAGER_DAEMON_IMAGE" sh -c 'cd /src && rm -f /daemon-target/release/daemon && cargo build --release --locked --package daemon && install -m 0755 /daemon-target/release/daemon /out/.oscilloscope-daemon.new'
 }
 
 _osc_result=skipped
@@ -229,6 +235,14 @@ if [ -d "$OSCILLOSCOPE_SRC" ] \
                 printf '%s\n' "$_osc_new_hash" > "$OSCILLOSCOPE_HASH_FILE" 2>/dev/null || true
                 _osc_result=built
                 echo "[OK] Oscilloscope daemon built"
+            else
+                # The build worked but the old binary is still in place, so
+                # the daemon is as stale as before: report it, or a caller
+                # reads exit 0 as "current" and never retries.
+                rm -f "$THIRD_PARTY_DIR/.oscilloscope-daemon.new"
+                _osc_result=failed
+                echo "WARNING: the oscilloscope daemon built but could not replace"
+                echo "         $OSCILLOSCOPE_DAEMON; the previous daemon stays in use."
             fi
         else
             # Never fatal. The daemon drives the scopes and nothing else, so

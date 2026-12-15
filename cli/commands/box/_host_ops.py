@@ -517,6 +517,13 @@ def ensure_host_packages(
 
 # Package lists younger than this are reused rather than refreshed.
 CA_LISTS_MAX_AGE_MIN = 360
+_APT_LISTS = "/var/lib/apt/lists"
+# The distro archives' Release files, mirrors included: apt names a list after
+# its URL, so the archive's path (`.../ubuntu/dists/...`) shows in the name.
+_DISTRO_LISTS = (
+    "\\( -name '*_ubuntu*_InRelease' -o -name '*_debian*_InRelease' "
+    "-o -name '*_raspbian*_InRelease' \\)"
+)
 
 CA_CERTIFICATES_MANUAL_FIX = (
     "sudo apt-get update && sudo apt-get install -y --only-upgrade ca-certificates"
@@ -538,9 +545,14 @@ def upgrade_ca_certificates(
     # CA_LISTS_MAX_AGE_MIN. The refresh was most of this step's time on every
     # update (~4 s measured), and Ubuntu's daily apt timer usually keeps the
     # lists fresh anyway; a distrusted CA still drops out within hours.
+    # Only the distro's own lists count, since ca-certificates comes from
+    # there: a third-party repo refreshed on its own must not stand in for
+    # them. Fresh means at least one distro list and none older than the
+    # limit; a box whose lists match none of the names just refreshes.
     fresh = (
-        "find /var/lib/apt/lists -maxdepth 1 -name '*InRelease' "
-        f"-mmin -{CA_LISTS_MAX_AGE_MIN} 2>/dev/null | grep -q ."
+        f"[ -n \"$(find {_APT_LISTS} -maxdepth 1 {_DISTRO_LISTS} 2>/dev/null)\" ] && "
+        f"! find {_APT_LISTS} -maxdepth 1 {_DISTRO_LISTS} "
+        f"-mmin +{CA_LISTS_MAX_AGE_MIN} 2>/dev/null | grep -q ."
     )
     cmd = (
         f"_before=$({version}); "
