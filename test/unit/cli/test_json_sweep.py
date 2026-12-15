@@ -344,6 +344,7 @@ ANSWERS: dict = {
     ('ble-sniffer', 'stop'): {'stopped': False, 'file': None, 'job': None},
     ('eload', 'state'): {'mode': 'CC', 'enabled': False},
     ('eload', 'range'): {'current_range': 'High', 'current_setting': 1.2},
+    ('eload', 'von'): {'von': 2.5, 'von_latch': False},
     ('energy-analyzer', 'read_energy'): {'energy_j': 1.0, 'charge_c': 1.0, 'duration_s': 1.0},
     ('energy-analyzer', 'read_stats'): {'current': {}, 'voltage': {}, 'power': {}},
     ('audio', 'detect'): {'present': True, 'level_dbfs': -40.0, 'threshold_dbfs': -60.0},

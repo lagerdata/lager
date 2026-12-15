@@ -391,6 +391,39 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertIn("does not support setting the current range", r.get_json()["error"])
         dev.apply_current_range.assert_not_called()
 
+    def test_eload_von_set_with_latch(self):
+        dev = MagicMock(device_name="gwinstek_pel3000")
+        dev.apply_von.return_value = {"von": 2.5, "von_latch": False}
+        r, dev = self._run({"netname": "load1", "action": "von",
+                            "params": {"value": 2.5, "latch": False}}, dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["value"], {"von": 2.5, "von_latch": False})
+        dev.apply_von.assert_called_once_with(2.5, False)
+
+    def test_eload_von_read(self):
+        dev = MagicMock(device_name="gwinstek_pel3000")
+        dev.read_von.return_value = {"von": 0.0, "von_latch": True}
+        r, dev = self._run({"netname": "load1", "action": "von", "params": {}},
+                           dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["message"], "Von 0.0 V, latch on")
+        dev.apply_von.assert_not_called()
+
+    def test_eload_von_latch_only(self):
+        dev = MagicMock(device_name="gwinstek_pel3000")
+        dev.apply_von.return_value = {"von": 2.5, "von_latch": True}
+        self._run({"netname": "load1", "action": "von", "params": {"latch": True}},
+                  dev, nets=self._PEL_NETS)
+        dev.apply_von.assert_called_once_with(None, True)
+
+    def test_eload_von_on_a_load_without_it_is_error(self):
+        dev = MagicMock(device_name="rigol_dl3021")
+        r, dev = self._run({"netname": "load1", "action": "von",
+                            "params": {"value": 2.5}}, dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("does not support setting Von", r.get_json()["error"])
+        dev.apply_von.assert_not_called()
+
     def test_eload_unsupported_instrument_is_error(self):
         nets = [{"name": "load1", "role": "eload",
                  "instrument": "acme_9000", "address": "USB::x"}]

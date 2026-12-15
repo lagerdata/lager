@@ -39,6 +39,7 @@ A GW Instek PEL-3000 has these as well:
 | `von_latch(enabled)` | Set or read the Von latch (bool) |
 | `current_range(value)` | Set or read the current range: `HIGH` or `LOW` (older models add `MID`) |
 | `protection_status()` | Read the active protection conditions (list of str) |
+| `trip_status()` | Poll the input, protection and measurements in one call (dict) |
 | `errors()` | Drain and return the instrument's error queue (list of str) |
 
 ## Method Reference
@@ -77,6 +78,8 @@ eload.mode('CW')  # Constant Power (also 'CP')
 current_mode = eload.mode()
 print(f"Mode: {current_mode}")
 ```
+
+On a PEL-3000, a mode change turns the input off by default. So `mode()` does not send a mode the load is already in, and it raises `ELoadBackendError` for a mode change while the input is on.
 
 **Parameters:**
 
@@ -244,6 +247,31 @@ PEL-3000 only. Returns the protection conditions active now, or an empty list wh
 if eload.protection_status():
     eload.disable()
 ```
+
+### `trip_status()`
+
+PEL-3000 only. One poll for a test that relies on the load staying on. It returns a dict:
+
+| Key | Value |
+|-----|-------|
+| `input_enabled` | `True`, `False`, or `None` for an unexpected reply |
+| `protection` | The protection conditions active now, as from `protection_status()` |
+| `tripped` | The protection conditions that occurred since the previous `trip_status()`, even if they have cleared |
+| `measured_current`, `measured_voltage` | Measurements in A and V |
+
+A protection trip can turn the input off and then clear, so `protection` can be empty after a trip. `tripped` still names it. The read clears `tripped`, so poll once when you turn the load on, to discard old events. A load that is unplugged or does not answer raises an exception: treat that as a trip too.
+
+```python
+eload.enable()
+eload.trip_status()  # discard events from before
+# ... run the test step ...
+s = eload.trip_status()
+if not s["input_enabled"] or s["protection"] or s["tripped"] or s["measured_current"] < 1.0:
+    eload.disable()
+    raise RuntimeError(f"load dropped out: {s}")
+```
+
+A measured current well below the setpoint with the input on means the load does not sink. For example, the input voltage is below Von with the latch off.
 
 ### `current_range(value=None)` / `errors()`
 

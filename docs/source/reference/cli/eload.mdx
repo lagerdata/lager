@@ -20,7 +20,7 @@ With no net name and no default net, `lager eload` lists the electronic load net
 | `--box BOX` | Lager Box name or IP address |
 | `--help` | Show help message and exit |
 
-Every subcommand below (`cc`, `cv`, `cr`, `cp`, `enable`, `disable`, `range`, `state`) also accepts `--json`, which
+Every subcommand below (`cc`, `cv`, `cr`, `cp`, `enable`, `disable`, `range`, `von`, `state`) also accepts `--json`, which
 emits a machine-readable JSON object instead of formatted text.
 
 ## Commands
@@ -34,6 +34,7 @@ emits a machine-readable JSON object instead of formatted text.
 | `enable` | Turn the load input on |
 | `disable` | Turn the load input off |
 | `range` | Set or read the current range (GW Instek PEL-3000) |
+| `von` | Set or read Von and its latch (GW Instek PEL-3000) |
 | `state` | Display electronic load state |
 
 ## Command Reference
@@ -52,6 +53,8 @@ lager eload NET_NAME cc [VALUE] [--box BOX]
 In CC mode, the electronic load maintains a constant current draw regardless of voltage changes.
 
 A set or a read prints the mode and the value, for example `Mode: CC, Current: 2.5 A`. The `cv`, `cr` and `cp` commands print the same line with `Voltage` in V, `Resistance` in Ω and `Power` in W. A value outside the range exits with code 1 and prints the limit.
+
+A set selects the mode too. On a PEL-3000, a mode change turns the input off by default. So lager does not send a mode the load is already in. On a load in CC, `cc 1.2` changes only the value, and the input stays on. A set that changes the mode while the input is on fails, and changes nothing.
 
 **Examples:**
 ```bash
@@ -150,6 +153,27 @@ lager eload LOAD1 cc 0.5
 lager eload LOAD1 enable --yes
 ```
 
+### `von`
+
+Set or read Von on a GW Instek PEL-3000. Von is the input voltage at which the load starts to sink.
+
+```bash
+lager eload NET_NAME von [VALUE] [--latch | --no-latch] [--box BOX]
+```
+
+**Arguments:**
+- `VALUE` - Von in volts (0–150 V). If omitted, and no latch option is given, reads Von.
+
+**Options:**
+- `--latch` - Keep sinking after the input falls back below Von.
+- `--no-latch` - Stop sinking when the input falls below Von. The load starts again when the input rises above Von.
+
+The command prints `Von: 2.5 V, latch off`. With `--json`, it prints `{"netname": ..., "von": 2.5, "von_latch": false, "action": "set"}`. Von with `--no-latch` stops the load when its source goes away, for example when a supply in parallel turns off.
+
+```bash
+lager eload LOAD1 von 2.5 --no-latch
+```
+
 ### `state`
 
 Display the current state of the electronic load.
@@ -232,7 +256,7 @@ The load maintains constant power dissipation:
 | Manufacturer | Model Series | Features |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP modes, programmable |
-| GW Instek | PEL-3000, PEL-3000E | CC/CV/CR/CP modes, Von, protection status, current range |
+| GW Instek | PEL-3000, PEL-3000E | CC/CV/CR/CP modes, Von and its latch, protection status, current range |
 
 ---
 

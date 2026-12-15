@@ -13,6 +13,7 @@ Usage:
     lager eload [NET_NAME] enable    -> turn the load input on
     lager eload [NET_NAME] disable   -> turn the load input off
     lager eload [NET_NAME] range low -> set the current range (GW Instek PEL-3000)
+    lager eload [NET_NAME] von 2.5 --no-latch -> set Von (GW Instek PEL-3000)
     lager eload [NET_NAME] state     -> display electronic load state
 """
 from __future__ import annotations
@@ -50,6 +51,7 @@ ELOAD_LIMITS = {
     "cv": {"min": 0, "max": 150, "unit": "V", "name": "voltage"},     # Constant Voltage
     "cr": {"min": 0.03, "max": 10000, "unit": "ohms", "name": "resistance"},  # Constant Resistance (min ~30mOhm)
     "cp": {"min": 0, "max": 200, "unit": "W", "name": "power"},       # Constant Power
+    "von": {"min": 0, "max": 150, "unit": "V", "name": "Von"},
 }
 
 _MODE_META = {
@@ -204,6 +206,7 @@ eload.net_examples = [
     "lager eload eload1 cv 3.3 --box <BOX>",
     "lager eload eload1 enable --box <BOX>",
     "lager eload eload1 range low --box <BOX>",
+    "lager eload eload1 von 2.5 --no-latch --box <BOX>",
     "lager eload eload1 state --box <BOX>",
     "lager eload eload1 cc 0.5 --json --box <BOX>",
     "lager eload --box <BOX>                (list electronic load nets)",
@@ -330,6 +333,38 @@ def current_range(ctx, value, box, as_json):
         click.secho(f"Current range: {reply.get('current_range')}", fg="green")
         # Each range keeps its own setpoint, so a change can bring back an old one.
         click.secho(f"CC setting in this range: {setting} A", fg="green")
+
+
+@eload.command()
+@click.argument("value", required=False, type=float)
+@click.option("--latch/--no-latch", default=None,
+              help="Keep sinking after the input falls below Von (--latch), or stop (--no-latch)")
+@_mode_options
+@click.pass_context
+def von(ctx, value, latch, box, as_json):
+    """Set (or read) Von in volts, the input voltage at which the load starts to sink (GW Instek PEL-3000)"""
+    _validate_eload_value(ctx, "von", value)
+    resolved_box = _locked_box(ctx, box)
+    netname = require_netname(ctx, "eload")
+    params = {}
+    if value is not None:
+        params["value"] = value
+    if latch is not None:
+        params["latch"] = latch
+    result = post_net_command(ctx, resolved_box, netname, "von",
+                              role="eload", quiet=True, **params)
+    reply = result.get("value") or {}
+    volts = reading_float(reply.get("von"), netname, "Von")
+    if as_json:
+        click.echo(json.dumps({
+            "netname": netname,
+            "von": volts,
+            "von_latch": reply.get("von_latch"),
+            "action": "set" if params else "read",
+        }))
+    else:
+        latch_text = {True: "on", False: "off"}.get(reply.get("von_latch"), "unknown")
+        click.secho(f"Von: {volts} V, latch {latch_text}", fg="green")
 
 
 @eload.command()

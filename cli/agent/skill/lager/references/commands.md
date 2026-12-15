@@ -285,6 +285,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager eload [NET_NAME] enable` · **actuate** · JSON -- Turn the load input on. Options: `--box`, `--yes`.
 - `lager eload [NET_NAME] range [HIGH|LOW]` · **actuate** (reads with no value. A change brings back the CC setpoint that range last had) · JSON -- Set (or read) the current range (GW Instek PEL-3000). Options: `--box`.
 - `lager eload [NET_NAME] state` · **read** · JSON -- Display electronic load state. Options: `--box`.
+- `lager eload [NET_NAME] von [VALUE]` · **actuate** (reads with no value and no latch option) · JSON -- Set (or read) Von in volts, the input voltage at which the load starts to sink (GW Instek PEL-3000). Options: `--box`, `--latch/--no-latch`.
 
 ## energy
 

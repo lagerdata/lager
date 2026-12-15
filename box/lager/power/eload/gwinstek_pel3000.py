@@ -87,6 +87,10 @@ def _tty_for_address(address: str) -> Optional[str]:
     return None
 
 
+def _decode_questionable(bits: float) -> list[str]:
+    return [name for weight, name in QUESTIONABLE_BITS.items() if int(bits) & weight]
+
+
 def _parse_number(reply: str, what: str) -> float:
     """The number in a reply such as ``1.200`` or ``1.0A``."""
     match = _NUMBER_RE.search(reply or "")
@@ -116,6 +120,7 @@ class GWInstekPEL3000(ELoadNet):
         self._rm = None
         self.visa_resource = raw_resource
         self._opened_tty: Optional[str] = None
+        self._event_filter_set = False
         self.idn = ""
         if self.visa_resource is None:
             self._connect()
@@ -143,6 +148,7 @@ class GWInstekPEL3000(ELoadNet):
             inst.timeout = _VISA_TIMEOUT_MS
             self.visa_resource = inst
             self._opened_tty = tty
+            self._event_filter_set = False
             self.idn = inst.query("*IDN?").strip()
         except pyvisa.errors.VisaIOError as e:
             self.close()
@@ -212,7 +218,16 @@ class GWInstekPEL3000(ELoadNet):
         mode_type = mode_type.upper()
         if mode_type not in self.MODE_TO_SCPI:
             raise ValueError(f"Invalid mode: {mode_type}. Must be CC, CV, CR, or CP/CW.")
-        self._write_checked(f":MODE {self.MODE_TO_SCPI[mode_type]}")
+        target = self.MODE_TO_SCPI[mode_type]
+        if self.mode() == target:
+            return None
+        # By default the load turns its input off on a mode change (the Load Off
+        # (Mode) setting), which would drop a load that something relies on.
+        if self.input_state() is not False:
+            raise ELoadBackendError(
+                f"Turn the load input off before changing the mode to {target}: "
+                f"a PEL-3000 turns its input off on a mode change.")
+        self._write_checked(f":MODE {target}")
         return None
 
     def set_mode(self, mode):
@@ -378,8 +393,18 @@ class GWInstekPEL3000(ELoadNet):
         Read from the Questionable Status Condition register, so a condition
         is listed only while it lasts.
         """
-        bits = int(self._query_float(":STATus:QUEStionable:CONDition?"))
-        return [name for weight, name in QUESTIONABLE_BITS.items() if bits & weight]
+        return _decode_questionable(self._query_float(":STATus:QUEStionable:CONDition?"))
+
+    def tripped_since_last_read(self) -> list[str]:
+        """Protection conditions that occurred since the last read, even if they have cleared.
+
+        Read from the Questionable Status Event register, which the read clears.
+        """
+        if not self._event_filter_set:
+            # Latch every condition as it starts.
+            self._write_checked(f":STATus:QUEStionable:PTRansition {sum(QUESTIONABLE_BITS)}")
+            self._event_filter_set = True
+        return _decode_questionable(self._query_float(":STATus:QUEStionable:EVENt?"))
 
     # ------------------------------------------------------------------
     # Composite methods for the hardware_service (/invoke) path. Each
@@ -416,6 +441,33 @@ class GWInstekPEL3000(ELoadNet):
     def read_current_range(self) -> dict:
         """The current range and the CC setpoint it holds."""
         return {"current_range": self.current_range(), "current_setting": self.current()}
+
+    def apply_von(self, value: float | None = None, latch: bool | None = None) -> dict:
+        """Set Von and/or its latch; return both as the load reports them."""
+        if value is not None:
+            self.von(float(value))
+        if latch is not None:
+            self.von_latch(bool(latch))
+        return self.read_von()
+
+    def read_von(self) -> dict:
+        latch, von = self._parse_von()
+        return {"von": von, "von_latch": latch}
+
+    def trip_status(self) -> dict:
+        """One cheap poll for a test that relies on the load staying on.
+
+        ``tripped`` lists the protection conditions latched since the previous
+        poll (the read clears them), so a trip that turned the input off is
+        named even after its condition has cleared.
+        """
+        return {
+            "input_enabled": self.input_state(),
+            "protection": self.protection_status(),
+            "tripped": self.tripped_since_last_read(),
+            "measured_current": self.measured_current(),
+            "measured_voltage": self.measured_voltage(),
+        }
 
     def get_state_dict(self) -> dict:
         """Load state as a JSON-serializable dict (the /net/command `state` value)."""

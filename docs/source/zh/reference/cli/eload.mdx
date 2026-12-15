@@ -20,7 +20,7 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--help` | 显示帮助信息并退出 |
 
-下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`enable`、`disable`、`range`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
+下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`enable`、`disable`、`range`、`von`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
 
 ## 命令
 
@@ -33,6 +33,7 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `enable` | 打开负载输入 |
 | `disable` | 关闭负载输入 |
 | `range` | 设置或读取电流量程（GW Instek PEL-3000） |
+| `von` | 设置或读取 Von 及其锁存（GW Instek PEL-3000） |
 | `state` | 显示电子负载的状态 |
 
 ## 命令参考
@@ -51,6 +52,8 @@ lager eload NET_NAME cc [VALUE] [--box BOX]
 在 CC 模式下，无论电压如何变化，电子负载都保持恒定的电流消耗。
 
 设置或读取时，命令打印模式和值，例如 `Mode: CC, Current: 2.5 A`。`cv`、`cr` 和 `cp` 命令打印同样的一行，分别为以 V 计的 `Voltage`、以 Ω 计的 `Resistance` 和以 W 计的 `Power`。超出范围的值会以退出码 1 退出，并打印限值。
+
+设置值时也会选择模式。在 PEL-3000 上，切换模式默认会关闭输入。所以 lager 不会发送负载当前已处于的模式。负载处于 CC 时，`cc 1.2` 只改变设定值，输入保持打开。输入打开时，需要切换模式的设置会失败，且不做任何更改。
 
 **示例：**
 ```bash
@@ -149,6 +152,27 @@ lager eload LOAD1 cc 0.5
 lager eload LOAD1 enable --yes
 ```
 
+### `von`
+
+设置或读取 GW Instek PEL-3000 的 Von。Von 是负载开始汲取电流时的输入电压。
+
+```bash
+lager eload NET_NAME von [VALUE] [--latch | --no-latch] [--box BOX]
+```
+
+**参数：**
+- `VALUE` - Von，单位伏特（0–150 V）。省略且未给出锁存选项时，读取 Von。
+
+**选项：**
+- `--latch` - 输入回落到 Von 以下后继续汲取电流。
+- `--no-latch` - 输入低于 Von 时停止汲取电流。输入回升到 Von 以上时，负载重新开始汲取。
+
+命令打印 `Von: 2.5 V, latch off`。使用 `--json` 时，它打印 `{"netname": ..., "von": 2.5, "von_latch": false, "action": "set"}`。使用 `--no-latch` 设置 Von 后，负载的电源消失时负载会停止，例如并联的电源关闭时。
+
+```bash
+lager eload LOAD1 von 2.5 --no-latch
+```
+
 ### `state`
 
 显示电子负载的当前状态。
@@ -231,7 +255,7 @@ lager eload ELOAD1 state
 | 厂商 | 型号系列 | 特性 |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP 模式，可编程 |
-| GW Instek | PEL-3000、PEL-3000E | CC/CV/CR/CP 模式，Von，保护状态，电流量程 |
+| GW Instek | PEL-3000、PEL-3000E | CC/CV/CR/CP 模式，Von 及其锁存，保护状态，电流量程 |
 
 ---
 
