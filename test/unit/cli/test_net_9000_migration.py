@@ -744,6 +744,29 @@ class TestRoleSpecificOutput:
             ["NET1", "enable", "--yes", "--box", "b"], value=None, net=None)
         assert calls == []
 
+    def test_eload_range_set_shows_the_cc_setting_it_brings_back(self):
+        result, calls = _invoke_eload(
+            ["NET1", "range", "low", "--box", "b"],
+            value={"current_range": "Low", "current_setting": 0.1})
+        assert calls[0]["action"] == "range"
+        assert calls[0]["params"] == {"value": "LOW"}
+        assert "Current range: Low" in result.output
+        assert "CC setting in this range: 0.1 A" in result.output
+
+    def test_eload_range_read_json(self):
+        result, calls = _invoke_eload(
+            ["NET1", "range", "--json", "--box", "b"],
+            value={"current_range": "High", "current_setting": 1.2})
+        assert calls[0]["params"] == {}
+        assert json.loads(result.stdout) == {
+            "netname": "NET1", "current_range": "High",
+            "current_setting": 1.2, "action": "read"}
+
+    def test_eload_range_rejects_an_unknown_name(self):
+        _, calls = _invoke_eload(
+            ["NET1", "range", "auto", "--box", "b"], value=None, exit_code=2)
+        assert calls == []
+
 
 # --------------------------------------------------------------------------- #
 # Solar command: action dispatch, budget, message passthrough                 #

@@ -20,7 +20,7 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `--box BOX` | Lager Box 名称或 IP 地址 |
 | `--help` | 显示帮助信息并退出 |
 
-下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`enable`、`disable`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
+下面的每个子命令（`cc`、`cv`、`cr`、`cp`、`enable`、`disable`、`range`、`state`）也都接受 `--json`，它输出程序可读的 JSON 对象，而不是格式化文本。
 
 ## 命令
 
@@ -32,6 +32,7 @@ lager eload [OPTIONS] [NET_NAME] COMMAND [ARGS]...
 | `cp` | 设置或读取恒功率模式（W） |
 | `enable` | 打开负载输入 |
 | `disable` | 关闭负载输入 |
+| `range` | 设置或读取电流量程（GW Instek PEL-3000） |
 | `state` | 显示电子负载的状态 |
 
 ## 命令参考
@@ -86,6 +87,8 @@ lager eload NET_NAME cr [VALUE] [--box BOX]
 
 在 CR 模式下，电子负载表现为一个固定电阻，电流按欧姆定律（I = V/R）随电压变化。
 
+电阻超出 CR 量程时，PEL-3000 不报告错误，而是把 CR 设为开路，负载不汲取电流。lager 会读回设置值，所以命令以退出码 1 失败，并说明负载已把 CR 设为开路。
+
 ### `cp`
 
 设置或读取恒功率（CP）模式，单位瓦特。
@@ -118,6 +121,32 @@ lager eload LOAD1 cc 0.5
 lager eload LOAD1 enable --yes
 lager eload LOAD1 state
 lager eload LOAD1 disable --yes
+```
+
+### `range`
+
+设置或读取 GW Instek PEL-3000 的电流量程。PEL-3000E 有 `high`（PEL-3031E 上最高 60 A）和 `low`（最高 6 A，分辨率和精度更高）。较早的 PEL-3000 型号还有 `mid`。
+
+```bash
+lager eload NET_NAME range [high|low] [--box BOX]
+```
+
+**参数：**
+- `high` / `low` - 要设置的量程。省略时读取量程。
+
+输入必须处于关闭状态：输入打开时，命令失败且不做任何更改。负载为每个量程分别保存 CC、CR 和 CP 设定值。切换量程会恢复该量程上次的设定值，所以命令会打印它：
+
+```text
+Current range: Low
+CC setting in this range: 0.1 A
+```
+
+切换量程后先设置需要的值，再执行 `enable`。使用 `--json` 时，命令打印 `{"netname": ..., "current_range": "Low", "current_setting": 0.1, "action": "set"}`。没有本版本软件的 Box 会回答该操作未知。其他负载会回答不支持该操作。
+
+```bash
+lager eload LOAD1 range low
+lager eload LOAD1 cc 0.5
+lager eload LOAD1 enable --yes
 ```
 
 ### `state`
@@ -202,7 +231,7 @@ lager eload ELOAD1 state
 | 厂商 | 型号系列 | 特性 |
 |--------------|--------------|----------|
 | Rigol | DL3000 | CC/CV/CR/CP 模式，可编程 |
-| GW Instek | PEL-3000、PEL-3000E | CC/CV/CR/CP 模式，Von，保护状态 |
+| GW Instek | PEL-3000、PEL-3000E | CC/CV/CR/CP 模式，Von，保护状态，电流量程 |
 
 ---
 

@@ -591,6 +591,17 @@ def _eload(netname, role, action, params):
         dev.disable()
         return _ok("E-load '%s' input disabled" % netname)
 
+    if action == "range":
+        if dev.device_name != "gwinstek_pel3000":
+            raise ELoadBackendError(
+                "E-load '%s' does not support setting the current range." % netname)
+        if params.get("value") is not None:
+            res = dev.apply_current_range(str(params["value"]))
+        else:
+            res = dev.read_current_range()
+        return _ok("Current range %s, CC setting %s A" % (
+            res["current_range"], res["current_setting"]), res)
+
     if action not in ("cc", "cv", "cr", "cp"):
         raise UnknownAction(action)
     if params.get("value") is not None:

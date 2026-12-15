@@ -12,6 +12,7 @@ Usage:
     lager eload [NET_NAME] cp 10     -> set constant power to 10W
     lager eload [NET_NAME] enable    -> turn the load input on
     lager eload [NET_NAME] disable   -> turn the load input off
+    lager eload [NET_NAME] range low -> set the current range (GW Instek PEL-3000)
     lager eload [NET_NAME] state     -> display electronic load state
 """
 from __future__ import annotations
@@ -202,6 +203,7 @@ eload.net_examples = [
     "lager eload eload1 cc 0.5 --box <BOX>",
     "lager eload eload1 cv 3.3 --box <BOX>",
     "lager eload eload1 enable --box <BOX>",
+    "lager eload eload1 range low --box <BOX>",
     "lager eload eload1 state --box <BOX>",
     "lager eload eload1 cc 0.5 --json --box <BOX>",
     "lager eload --box <BOX>                (list electronic load nets)",
@@ -300,6 +302,34 @@ def enable(ctx, box, yes, as_json):
 def disable(ctx, box, yes, as_json):
     """Turn the load input off"""
     _switch_input(ctx, box, yes, as_json, "disable")
+
+
+@eload.command("range")
+@click.argument("value", required=False, metavar="[high|low]",
+                type=click.Choice(["high", "mid", "low"], case_sensitive=False))
+@_mode_options
+@click.pass_context
+def current_range(ctx, value, box, as_json):
+    """Set (or read) the current range (GW Instek PEL-3000)"""
+    resolved_box = _locked_box(ctx, box)
+    netname = require_netname(ctx, "eload")
+    params = {"value": value.upper()} if value is not None else {}
+    result = post_net_command(ctx, resolved_box, netname, "range",
+                              role="eload", quiet=True, **params)
+    reply = result.get("value") or {}
+    setting = reading_float(reply.get("current_setting"), netname,
+                            "CC setpoint")
+    if as_json:
+        click.echo(json.dumps({
+            "netname": netname,
+            "current_range": reply.get("current_range"),
+            "current_setting": setting,
+            "action": "set" if value is not None else "read",
+        }))
+    else:
+        click.secho(f"Current range: {reply.get('current_range')}", fg="green")
+        # Each range keeps its own setpoint, so a change can bring back an old one.
+        click.secho(f"CC setting in this range: {setting} A", fg="green")
 
 
 @eload.command()

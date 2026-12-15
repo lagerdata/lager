@@ -7,6 +7,15 @@
   condition, and the Python API adds `von()`, `von_latch()`,
   `current_range()`, `protection_status()` and `errors()` for it. A box needs
   a software update to use it.
+- **`lager eload NET range [high|low]` for a PEL-3000.** It sets or reads the
+  current range; the Low range gives finer resolution and accuracy at low
+  currents. It refuses while the input is on. Each range keeps its own
+  setpoint, so the command prints the CC setting the new range brings back.
+  `current_range('LOW')` does the same in the Python API.
+- **A PEL-3000 resistance it cannot set fails `cr`.** The load reports no
+  error for a resistance outside its CR range: it sets CR to open and draws no
+  current. `lager eload NET cr` and `resistance()` now read the setting back
+  and fail with a message that says so.
 - **`lager eload NET enable` and `lager eload NET disable`.** These turn the
   load input on and off. They ask first unless given `--yes`, and take
   `--json`. Box software from 0.62.0 already supported them; the CLI had no

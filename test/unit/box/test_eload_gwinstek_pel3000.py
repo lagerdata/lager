@@ -11,7 +11,7 @@ V1.07) gives. The port lookup is patched, so no tty is opened.
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from lager.dispatchers import helpers
@@ -44,8 +44,8 @@ class FakeSCPI:
         ":MEASure:POWer?": "4.79",
         ":CURRent:VA?": "1.200",
         ":VOLTage:VA?": "140.000",
-        ":RESistance:VA?": "9.9e37",
-        ":CONDuctance:VA?": "0",
+        ":RESistance:VA?": "100.0",
+        ":CONDuctance:VA?": "10",
         ":POWer:VA?": "0.00",
         ":CRUNit?": "OHM",
         ":CRANge?": "High",
@@ -221,10 +221,22 @@ class TestModeAndSetpoints:
         assert fake.writes() == []
 
     def test_resistance_in_mho_units_goes_through_conductance(self):
-        driver, fake = _driver({":CRUNit?": ["MHO", "MHO"], ":CONDuctance:VA?": ["250"]})
+        driver, fake = _driver({":CRUNit?": ["MHO", "MHO", "MHO"], ":CONDuctance:VA?": ["250", "250"]})
         driver.resistance(4.0)
         assert fake.writes() == [":CONDuctance:VA 250.0"]
         assert driver.resistance() == pytest.approx(4.0)
+
+    def test_resistance_the_load_turns_into_open_raises(self):
+        # Out of range, the load queues no error; it sets CR to open (9.9e37).
+        driver, fake = _driver({":RESistance:VA?": ["9.9e37"]})
+        with pytest.raises(ELoadBackendError, match="set CR to open"):
+            driver.apply_setpoint("cr", 10000)
+        assert fake.writes() == [":MODE CR", ":RESistance:VA 10000.0"]
+
+    def test_resistance_open_in_mho_units_raises(self):
+        driver, _ = _driver({":CRUNit?": ["MHO", "MHO"], ":CONDuctance:VA?": ["0"]})
+        with pytest.raises(ELoadBackendError, match="set CR to open"):
+            driver.resistance(10000)
 
     def test_setpoint_reply_with_unit_suffix(self):
         driver, _ = _driver({":CURRent:VA?": ["1.0A"]})
@@ -300,6 +312,51 @@ class TestInputVonAndStatus:
         assert "power_setting" in driver.get_state_dict()
 
 
+class TestCurrentRange:
+
+    def test_read(self):
+        driver, fake = _driver()
+        assert driver.current_range() == "High"
+        assert driver.read_current_range() == {
+            "current_range": "High", "current_setting": pytest.approx(1.2)}
+        assert fake.writes() == []
+
+    @pytest.mark.parametrize("name, scpi", [
+        ("LOW", ":CRANge LOW"), ("high", ":CRANge HIGH"),
+        ("Mid", ":CRANge MIDDle"), ("middle", ":CRANge MIDDle"),
+    ])
+    def test_set_with_the_input_off(self, name, scpi):
+        driver, fake = _driver()
+        driver.current_range(name)
+        assert fake.writes() == [scpi]
+        assert ":INPut?" in fake.log
+
+    def test_apply_returns_the_new_range_and_its_cc_setpoint(self):
+        # Each range keeps its own setpoint, so the reply shows the one it brings back.
+        driver, _ = _driver({":CRANge?": ["Low"], ":CURRent:VA?": ["0.100"]})
+        assert driver.apply_current_range("low") == {
+            "current_range": "Low", "current_setting": pytest.approx(0.1)}
+
+    def test_invalid_name_is_refused_before_any_command(self):
+        driver, fake = _driver()
+        with pytest.raises(ValueError, match="HIGH or LOW"):
+            driver.current_range("auto")
+        assert fake.log == []
+
+    @pytest.mark.parametrize("input_reply", ["1", ""])
+    def test_refused_unless_the_input_is_known_to_be_off(self, input_reply):
+        driver, fake = _driver({":INPut?": [input_reply]})
+        with pytest.raises(ELoadBackendError, match="input off"):
+            driver.current_range("LOW")
+        assert fake.writes() == []
+
+    def test_range_the_model_lacks_raises_with_the_instrument_error(self):
+        # A PEL-3000E has no Mid range.
+        driver, _ = _driver({":SYSTem:ERRor?": ['-224, "Illegal parameter value"', _NO_ERROR]})
+        with pytest.raises(ELoadBackendError, match="Illegal parameter value"):
+            driver.current_range("mid")
+
+
 class TestWiring:
 
     @pytest.mark.parametrize("instrument", ["GWInstek_PEL3000", "gw_instek_pel-3031e", "PEL-3031E"])
@@ -325,9 +382,10 @@ class TestWiring:
         assert isinstance(mapper, RigolDL3000FunctionMapper)
         assert mapper.device.device_name == "gwinstek_pel3000"
         # Driver-only methods reach the driver through the mapper.
-        with patch.object(type(mapper.device), "invoke", return_value=0.0) as invoke:
+        with patch.object(type(mapper.device), "invoke", return_value=None) as invoke:
             mapper.von(2.0)
-        invoke.assert_called_once_with("von", 2.0)
+            mapper.current_range("LOW")
+        assert invoke.call_args_list == [call("von", 2.0), call("current_range", "LOW")]
 
     def test_create_device_factory(self):
         fake = FakeSCPI()

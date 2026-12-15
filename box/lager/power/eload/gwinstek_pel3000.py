@@ -42,6 +42,12 @@ _VISA_TIMEOUT_MS = 3000
 # More than this many queued errors means the drain is not converging.
 _MAX_ERROR_DRAIN = 16
 
+# The load's reply for a value it has none for, e.g. the resistance of an open CR setting.
+_OVERFLOW = 9.9e37
+
+# :CRANge arguments by name. The PEL-3000E has High and Low; older PEL-3000 models add Mid.
+CURRENT_RANGES = {"HIGH": "HIGH", "MID": "MIDDle", "MIDDLE": "MIDDle", "LOW": "LOW"}
+
 _USB_ADDRESS_RE = re.compile(
     r"^USB\d*::0x([0-9A-Fa-f]{4})::0x([0-9A-Fa-f]{4})::([^:]+)::INSTR$")
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
@@ -263,6 +269,12 @@ class GWInstekPEL3000(ELoadNet):
             self._write_checked(f":RESistance:VA {value}")
         else:
             self._write_checked(f":CONDuctance:VA {1000.0 / value}")
+        # Out of range, the load does not queue an error: it sets CR to open.
+        applied = self.resistance()
+        if applied >= _OVERFLOW:
+            raise ELoadBackendError(
+                f"PEL-3000 could not set CR to {value} Ω: it is outside the CR range for "
+                f"the present voltage range, so the load set CR to open (it draws no current).")
         return None
 
     def set_resistance(self, resistance):
@@ -313,9 +325,23 @@ class GWInstekPEL3000(ELoadNet):
             raise ELoadBackendError(f"PEL-3000 returned an unexpected Von reply: {reply!r}")
         return parse_on_off(match.group(1)), _parse_number(match.group(2), ":VON?")
 
-    def current_range(self) -> str:
-        """The current range: High, Mid or Low. Setpoints are kept per range."""
-        return self._query(":CRANge?")
+    def current_range(self, value: str | None = None) -> str | None:
+        """Set or read the current range: High or Low (older PEL-3000 models add Mid).
+
+        The CC, CR and CP setpoints are kept per range, so a range change brings
+        back whatever setpoint that range last had. The input must be off.
+        """
+        if value is None:
+            return self._query(":CRANge?")
+        name = str(value).strip().upper()
+        if name not in CURRENT_RANGES:
+            raise ValueError(f"Invalid current range: {value}. Must be HIGH or LOW.")
+        if self.input_state() is not False:
+            raise ELoadBackendError(
+                "Turn the load input off before changing the current range: "
+                "each range keeps its own setpoint.")
+        self._write_checked(f":CRANge {CURRENT_RANGES[name]}")
+        return None
 
     # ------------------------------------------------------------------
     # Input and measurements
@@ -381,6 +407,15 @@ class GWInstekPEL3000(ELoadNet):
             raise ValueError(f"Invalid eload mode '{kind}'. Must be cc, cv, cr, or cp.")
         _, accessor = self._SETPOINT_ACCESSORS[kind]
         return float(getattr(self, accessor)())
+
+    def apply_current_range(self, value: str) -> dict:
+        """Change the current range; return the new range and its CC setpoint."""
+        self.current_range(value)
+        return self.read_current_range()
+
+    def read_current_range(self) -> dict:
+        """The current range and the CC setpoint it holds."""
+        return {"current_range": self.current_range(), "current_setting": self.current()}
 
     def get_state_dict(self) -> dict:
         """Load state as a JSON-serializable dict (the /net/command `state` value)."""

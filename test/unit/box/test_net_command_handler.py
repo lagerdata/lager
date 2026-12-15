@@ -361,6 +361,36 @@ class TestNetCommandHandler(unittest.TestCase):
         self.assertEqual(device_name, "gwinstek_pel3000")
         self.assertEqual(net_info["address"], "USB0::0x2184::0x000D::GES160052::INSTR")
 
+    _PEL_NETS = [{"name": "load1", "role": "eload", "instrument": "GWInstek_PEL3000",
+                  "address": "USB0::0x2184::0x000D::GES160052::INSTR", "pin": "1"}]
+
+    def test_eload_range_set(self):
+        dev = MagicMock(device_name="gwinstek_pel3000")
+        dev.apply_current_range.return_value = {"current_range": "Low", "current_setting": 0.1}
+        r, dev = self._run({"netname": "load1", "action": "range",
+                            "params": {"value": "LOW"}}, dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["value"], {"current_range": "Low", "current_setting": 0.1})
+        dev.apply_current_range.assert_called_once_with("LOW")
+        dev.read_current_range.assert_not_called()
+
+    def test_eload_range_read(self):
+        dev = MagicMock(device_name="gwinstek_pel3000")
+        dev.read_current_range.return_value = {"current_range": "High", "current_setting": 1.2}
+        r, dev = self._run({"netname": "load1", "action": "range", "params": {}},
+                           dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["value"]["current_range"], "High")
+        dev.apply_current_range.assert_not_called()
+
+    def test_eload_range_on_a_load_without_it_is_error(self):
+        dev = MagicMock(device_name="rigol_dl3021")
+        r, dev = self._run({"netname": "load1", "action": "range",
+                            "params": {"value": "LOW"}}, dev, nets=self._PEL_NETS)
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("does not support setting the current range", r.get_json()["error"])
+        dev.apply_current_range.assert_not_called()
+
     def test_eload_unsupported_instrument_is_error(self):
         nets = [{"name": "load1", "role": "eload",
                  "instrument": "acme_9000", "address": "USB::x"}]

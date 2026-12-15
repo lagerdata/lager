@@ -37,7 +37,7 @@ A GW Instek PEL-3000 has these as well:
 |--------|-------------|
 | `von(value)` | Set or read Von, the input voltage at which the load starts to sink (V) |
 | `von_latch(enabled)` | Set or read the Von latch (bool) |
-| `current_range()` | Read the current range: `High`, `Mid` or `Low` |
+| `current_range(value)` | Set or read the current range: `HIGH` or `LOW` (older models add `MID`) |
 | `protection_status()` | Read the active protection conditions (list of str) |
 | `errors()` | Drain and return the instrument's error queue (list of str) |
 
@@ -138,6 +138,8 @@ eload.resistance(100.0)  # Set to 100 ohms
 r = eload.resistance()
 print(f"Resistance setting: {r} ohms")
 ```
+
+A PEL-3000 does not report an error for a resistance outside its CR range: it sets CR to open (no current). `resistance(value)` reads the setting back and raises `ELoadBackendError` when the load set CR to open.
 
 ### `power(value=None)`
 
@@ -243,9 +245,18 @@ if eload.protection_status():
     eload.disable()
 ```
 
-### `current_range()` / `errors()`
+### `current_range(value=None)` / `errors()`
 
-PEL-3000 only. `current_range()` returns `High`, `Mid` or `Low`; the load keeps a separate setpoint per range, and a setpoint above the range is rejected. `errors()` drains the instrument's error queue and returns the entries, empty when there are none. Every set already checks the queue and raises on an error, so `errors()` is for diagnosis.
+PEL-3000 only. `current_range()` returns `High` or `Low` (`Mid` on older models). `current_range('LOW')` sets the range. It raises `ELoadBackendError` unless the input is off, and a model without the range raises the instrument's error. The load keeps a separate CC, CR and CP setpoint for each range, so set the value again after a range change. A setpoint above the range is rejected.
+
+```python
+eload.disable()
+eload.current_range('LOW')  # to 6 A on a PEL-3031E, with finer resolution
+eload.current(0.5)
+eload.enable()
+```
+
+`errors()` drains the instrument's error queue and returns the entries, empty when there are none. Every set already checks the queue and raises on an error, so `errors()` is for diagnosis.
 
 ## Load Modes
 
