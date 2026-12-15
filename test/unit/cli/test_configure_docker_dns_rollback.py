@@ -65,7 +65,7 @@ def box(tmp_path):
     return tmp_path, bin_dir
 
 
-def _run(box, restart_rc, daemon_json_exists=True):
+def _run(box, restart_rc, daemon_json_exists=True, tailscale_bin=None):
     tmp_path, bin_dir = box
     daemon_json = tmp_path / "daemon.json"
     if daemon_json_exists:
@@ -80,6 +80,9 @@ def _run(box, restart_rc, daemon_json_exists=True):
         BACKUP=str(tmp_path / "lager_daemon.json.bak"),
         RESTART_RC=str(restart_rc),
         SYSTEMCTL_LOG=str(tmp_path / "systemctl.log"),
+        # No Tailscale unless a test provides one: a developer's own tailscale
+        # would otherwise decide what these tests expect.
+        TAILSCALE_BIN=tailscale_bin or str(tmp_path / "no-tailscale-here"),
     )
 
     result = subprocess.run(
@@ -180,3 +183,41 @@ def test_an_unchanged_config_does_not_restart_docker(box):
     assert log.read_text().strip() == ""
     assert daemon_json.read_text() == settled
     assert "already correct" in second.stdout
+
+
+def _tailscale_stub(bin_dir, corp_dns=True, want_running=True):
+    prefs = json.dumps({"CorpDNS": corp_dns, "WantRunning": want_running})
+    _write_stub(bin_dir, "fake-tailscale",
+                '[ "$1 $2" = "debug prefs" ] && echo \'' + prefs + '\' && exit 0\nexit 1')
+    return str(bin_dir / "fake-tailscale")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires bash")
+def test_tailscale_dns_puts_tailscales_resolver_first_and_settles(box):
+    """A box whose Tailscale DNS is on: containers get 100.100.100.100 first, or a
+    container that reaches a control plane by its tailnet name cannot find it.
+    The second run recognizes what the first wrote and restarts nothing."""
+    tmp_path, bin_dir = box
+    ts = _tailscale_stub(bin_dir)
+    log = tmp_path / "systemctl.log"
+
+    first, daemon_json = _run(box, restart_rc=0, tailscale_bin=ts)
+    assert first.returncode == 0, first.stderr
+    assert json.loads(daemon_json.read_text())["dns"] == [
+        "100.100.100.100", "192.168.100.1", "1.1.1.1", "8.8.8.8"]
+    assert "Tailscale DNS is on" in first.stdout
+
+    log.write_text("")
+    second, _ = _run(box, restart_rc=0, daemon_json_exists=False, tailscale_bin=ts)
+    assert second.returncode == 0, second.stderr
+    assert "already correct" in second.stdout
+    assert log.read_text().strip() == ""
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires bash")
+def test_tailscale_with_its_dns_off_changes_nothing(box):
+    _, bin_dir = box
+    ts = _tailscale_stub(bin_dir, corp_dns=False)
+    result, daemon_json = _run(box, restart_rc=0, tailscale_bin=ts)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(daemon_json.read_text())["dns"] == ["192.168.100.1", "1.1.1.1", "8.8.8.8"]

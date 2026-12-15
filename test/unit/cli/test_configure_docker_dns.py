@@ -23,6 +23,9 @@ import pytest
 
 from cli.deployment.scripts.configure_docker_dns import (
     FALLBACKS,
+    TAILSCALE_RESOLVER,
+    dns_servers,
+    tailscale_dns_in_use,
     load_daemon_json,
     merge_dns,
     rejected_resolvers,
@@ -165,3 +168,76 @@ def test_load_daemon_json_rejects_valid_json_that_is_not_an_object(tmp_path, con
         "1.1.1.1",
         "8.8.8.8",
     ]
+
+
+# -- Tailscale DNS -----------------------------------------------------------
+#
+# Docker's embedded resolver forwards only to daemon.json's list, never to the
+# host's resolver, and a tailnet hostname is answered only by 100.100.100.100.
+
+class _Proc:
+    def __init__(self, returncode=0, stdout=""):
+        self.returncode, self.stdout = returncode, stdout
+
+
+def _prefs(**fields):
+    return lambda *a, **k: _Proc(0, json.dumps(fields))
+
+
+def test_tailscale_resolver_first_when_tailscale_dns_is_on():
+    resolv = "nameserver 192.168.100.1\nnameserver 10.0.0.1\nnameserver 9.9.9.9\n"
+    assert dns_servers(resolv, tailscale_dns=True) == [
+        TAILSCALE_RESOLVER, "192.168.100.1", "10.0.0.1"]
+    # Still at most MAX_UPSTREAM before the fallbacks.
+    assert merge_dns({}, dns_servers(resolv, tailscale_dns=True))["dns"] == [
+        TAILSCALE_RESOLVER, "192.168.100.1", "10.0.0.1", "1.1.1.1", "8.8.8.8"]
+
+
+def test_tailscale_resolver_is_not_listed_twice():
+    resolv = "nameserver 10.0.0.1\nnameserver 100.100.100.100\n"
+    assert dns_servers(resolv, tailscale_dns=True) == [TAILSCALE_RESOLVER, "10.0.0.1"]
+
+
+def test_without_tailscale_dns_the_list_is_unchanged():
+    resolv = "nameserver 192.168.100.1\nnameserver fe80::1%3\n"
+    assert dns_servers(resolv) == usable_resolvers(resolv)
+
+
+def test_detected_from_systemd_resolveds_list(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: None)  # no tailscale command needed
+    assert tailscale_dns_in_use("nameserver 100.100.100.100\nnameserver 10.0.0.1\n") is True
+
+
+def test_detected_from_tailscales_prefs_when_resolved_lost_it(monkeypatch):
+    # systemd-resolved can drop tailscale0's server while Tailscale DNS is on;
+    # then the box's resolv.conf names only the uplink, and the prefs decide.
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/tailscale")
+    resolv = "nameserver 10.0.0.1\n"
+    assert tailscale_dns_in_use(resolv, run=_prefs(CorpDNS=True, WantRunning=True)) is True
+    assert tailscale_dns_in_use(resolv, run=_prefs(CorpDNS=False, WantRunning=True)) is False
+    assert tailscale_dns_in_use(resolv, run=_prefs(CorpDNS=True, WantRunning=False)) is False
+
+
+@pytest.mark.parametrize("run", [
+    lambda *a, **k: _Proc(1, ""),
+    lambda *a, **k: _Proc(0, "not json"),
+    lambda *a, **k: _Proc(0, "[1, 2]"),
+])
+def test_unreadable_prefs_leave_the_list_alone(monkeypatch, run):
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/tailscale")
+    assert tailscale_dns_in_use("nameserver 10.0.0.1\n", run=run) is False
+
+
+def test_a_tailscale_that_hangs_or_is_missing_answers_no(monkeypatch):
+    import subprocess
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/tailscale")
+
+    def hang(*a, **k):
+        raise subprocess.TimeoutExpired(cmd="tailscale", timeout=5)
+    assert tailscale_dns_in_use("nameserver 10.0.0.1\n", run=hang) is False
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert tailscale_dns_in_use("nameserver 10.0.0.1\n") is False
+
+
+def test_tailscales_resolver_is_one_docker_accepts():
+    assert rejection_reason(TAILSCALE_RESOLVER) is None

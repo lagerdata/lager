@@ -1,0 +1,1 @@
+- On a box that uses Tailscale DNS (MagicDNS), `lager install` now gives the box's containers Tailscale's resolver as well. Before, a container could not resolve a tailnet name such as `host.example.ts.net`, so a service that reaches its control plane by that name could not connect, even though the box itself could.
