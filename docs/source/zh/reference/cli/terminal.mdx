@@ -41,7 +41,7 @@ lager terminal
 | `Tab` | 补全当前输入 |
 | `Up / Down` | 浏览命令历史 |
 | `Ctrl+R` | 搜索命令历史 |
-| `Ctrl+C` | 取消当前输入 |
+| `Ctrl+C` | 提示使用 `exit` 退出；终端继续运行 |
 | `Ctrl+D` | 退出终端 |
 
 ## 用法
@@ -69,7 +69,7 @@ lager terminal
 需要独占终端会话的交互式命令在 REPL 内部被禁止：
 
 - 带 `tui` 子命令的命令（例如 `supply tui`、`battery tui`）
-- 交互式 UART 会话
+- 交互式 UART 会话：以 `--box` 开头的 `uart` 命令，或只有 `uart NET_NAME`。其他 `uart` 命令会照常运行，例如 `uart NET_NAME --duration 5`
 
 终端会提示您，并建议改在普通 shell 中运行这些命令。
 

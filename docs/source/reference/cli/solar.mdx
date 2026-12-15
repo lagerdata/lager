@@ -11,13 +11,13 @@ Control solar panel simulator Nets through the Lager CLI. Solar simulation enabl
 lager solar [OPTIONS] [NET_NAME] [COMMAND] [ARGS]...
 ```
 
-When you give no `COMMAND`, `lager solar --box BOX` lists the solar nets on the box.
+When you give no `COMMAND`, `lager solar --box BOX` lists the solar nets on the box. If `NET_NAME` is left out and a default is set with `lager defaults add --solar-net NET_NAME`, the command uses that net.
 
 ## Global Options
 
 | Option | Description |
 |--------|-------------|
-| `--box BOX` | Lager Box name or IP address |
+| `--box BOX` | Lager Box name or IP address. Each command also takes `--box` after its name |
 | `--help` | Show help message and exit |
 
 ## Commands
@@ -180,5 +180,7 @@ Industry standard for solar panel testing:
 
 - Solar simulation requires compatible bidirectional power supplies
 - Only the EA PSB series is supported; the box refuses any other instrument on a solar net
+- Every command re-asserts PV mode on the supply, so even a read (`irradiance`, `resistance`, `temperature`) turns the simulator on
+- Resistance values outside 0.1 - 100.0 Ω are refused
 - Use `lager nets` to see available solar nets on your box
 - Irradiance values above 1500 W/m² are outside the valid range

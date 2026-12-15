@@ -11,13 +11,13 @@ description: 控制太阳能板模拟器的设置和输出
 lager solar [OPTIONS] [NET_NAME] [COMMAND] [ARGS]...
 ```
 
-不带 `COMMAND` 时，`lager solar --box BOX` 会列出箱子上的 solar 网络。
+不带 `COMMAND` 时，`lager solar --box BOX` 会列出箱子上的 solar 网络。如果省略 `NET_NAME`，并且已用 `lager defaults add --solar-net NET_NAME` 设置了默认值，命令会使用该 Net。
 
 ## 全局选项
 
 | 选项 | 说明 |
 |--------|-------------|
-| `--box BOX` | Lager Box 名称或 IP 地址 |
+| `--box BOX` | Lager Box 名称或 IP 地址。每个命令在其名称后也接受 `--box` |
 | `--help` | 显示帮助信息并退出 |
 
 ## 命令
@@ -180,5 +180,7 @@ lager solar SOLAR_PANEL stop
 
 - 太阳能仿真需要兼容的双向电源
 - 只支持 EA PSB 系列；Box 会拒绝 solar Net 上的其他任何仪器
+- 每个命令都会在电源上重新启用 PV 模式，因此即使是读取（`irradiance`、`resistance`、`temperature`）也会打开仿真器
+- 超出 0.1 - 100.0 Ω 的电阻值会被拒绝
 - 用 `lager nets` 查看您 Box 上可用的太阳能 Net
 - 辐照度超过 1500 W/m² 会超出有效范围

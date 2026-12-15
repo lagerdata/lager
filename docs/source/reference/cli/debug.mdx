@@ -311,7 +311,7 @@ lager debug [NET_NAME] memrd START_ADDR LENGTH [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 - `--json` - Output results in JSON format
 - `--halt` - Halt the device during the read
-- `--no-halt` - Leave the target running. This overrides the auto-halt for DA1469x QSPI XIP. `--halt` and `--no-halt` are two separate flags, and both are off by default
+- `--no-halt` - Leave the target running. This overrides the auto-halt for DA1469x QSPI XIP. `--halt` and `--no-halt` are two separate flags, and both are off by default. Giving both fails with `Error: use only one of --halt or --no-halt` and exit code 1
 - `--no-reset` - **DA1469x only.** Skip the reset+halt the box performs before the read. A running DA1469x has SWD disabled, so without the reset the read fails — use this only on a blank/awake part to avoid rebooting it
 
 **Examples:**
@@ -447,6 +447,8 @@ Name    Net Type  Instrument  Channel      Address
 debug1  debug     J-Link      STM32F407VG  USB::001::002
 debug2  debug     CMSIS-DAP   nRF52840     USB::001::003
 ```
+
+If the box has no debug nets, the command prints `No debug nets found on this box.`
 
 ## RTT (Real-Time Transfer) Logging
 
