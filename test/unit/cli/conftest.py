@@ -32,6 +32,23 @@ def _output_mode_reset(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_pypi_lookups(monkeypatch):
+    """No test asks PyPI for the latest release. `lager install` and `lager
+    update` with no --version do (update_check.newer_release); the tests of
+    that lookup unset this and stub the network themselves."""
+    monkeypatch.setenv('LAGER_NO_UPDATE_CHECK', '1')
+
+
+@pytest.fixture(autouse=True)
+def _version_skew_warning_back_on():
+    """update, install and uninstall turn the version-skew warning off for
+    the rest of the process; in a test process that is every later test."""
+    yield
+    from cli.core import version_skew
+    version_skew._suppressed = False
+
+
+@pytest.fixture(autouse=True)
 def _gateway_login_store_off_the_real_home(tmp_path_factory, monkeypatch):
     """Keep every test away from the developer's own gateway login.
 

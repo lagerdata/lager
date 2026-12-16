@@ -20,9 +20,11 @@ lager update [OPTIONS]
 | `--yes` | 跳过确认提示 |
 | `--check` | 预演：报告将会改变什么，但不改动 Box |
 | `--force` | 即使 Box 报告已是最新也照样更新，并强制干净重建（清除缓存镜像以及 cargo/npm 卷） |
-| `--pull` | 对发布标签从 GHCR 拉取预构建的 Box 镜像，而不是在 Box 上构建（任何不匹配都会退回到本地构建） |
+| `--pull` | 即使 `LAGER_BOX_IMAGE_PULL` 关闭了拉取，也为发布标签拉取预构建的 Box 镜像（任何不匹配都会退回到本地构建） |
 | `--no-pull` | 从不拉取预构建镜像；始终在 Box 上构建 |
 | `--skip-picoscope` | 不在没有 PicoTech SDK 的 Box 上安装它 |
+| `--with-usb202` | 把 MCC USB-202 库构建进该 Box 的镜像，并在以后的更新中保留它。请参阅 [USB-202 支持](#usb-202-支持)。 |
+| `--without-usb202` | 从现在起不把 MCC USB-202 库放进该 Box 的镜像（默认行为） |
 | `--fork OWNER/REPO` | 从公开的 GitHub fork（例如 `octocat/lager`）而不是 `lagerdata/lager` 部署 `--version`。必须同时指定 `--version`。请参阅[从 fork 部署](#从-fork-部署)。 |
 | `--firewall-allow CIDR` | 仅适用于远程 Mac 上的 Box，可重复。用这些网络写入并加载 pf 防火墙锚点，替换之前的列表。不带此选项时，如果该 Mac 已有锚点，更新会重新加载它，但不会添加新的锚点。请参阅[远程 Mac 上的 Box](/source/zh/reference/cli/install#远程-mac-上的-box)。对 Linux Box 使用是用法错误 |
 | `--verbose` / `-v` | 显示详细输出（默认显示进度条） |
@@ -31,6 +33,18 @@ lager update [OPTIONS]
 `lager update` 每次调用只作用于一台 Box。若要更新多台，请在您的 shell 中循环 ——
 `--all` 标志及其多 Box 循环已在 v0.18.2 中移除。
 </Note>
+
+## USB-202 支持
+
+MCC USB-202 DAQ 所需的库默认不在 Box 镜像中。它需要从源码构建，而这次构建曾是冷启动镜像构建中最慢的一步，大约五分钟。没有该库的 Box 照常运行。该 Box 上的 USB-202 网络会报告缺少该库。
+
+要为某台 Box 开启它，请运行：
+
+```bash
+lager update --box my-box --with-usb202
+```
+
+Box 会保留这一选择：以后从 CLI 或控制平面进行的更新都会再次把它构建进去。即使 Box 代码已是最新，开启或关闭它也会重新构建镜像。开启了它的 Box 总是在 Box 上构建，因为已发布的镜像不包含该库。`--without-usb202` 可以再次关闭它。同时传入 `--pull` 和 `--with-usb202` 属于用法错误。
 
 ## 预构建的 Box 镜像
 
@@ -43,13 +57,13 @@ lager update [OPTIONS]
 任何一步不匹配都会退回到本地构建，这也是原有的行为。不匹配的情形可能是：目标是分支而不是发布标签、标签未发布镜像、注册表不可达，或镜像不一致。
 
 <Note>
-对 `lager update` 来说，拉取**默认是关闭的**。它改变了整个机群中最关键的命令获取所运行代码的方式，因此先在 Lager 自己的 Box 上磨合。传入 `--pull` 可以让某一次运行启用它。若要在整个 shell 中启用，请把 `LAGER_BOX_IMAGE_PULL` 设为 `1`、`true` 或 `yes`（大小写不限）。其他任何值都保持拉取关闭。
-
-这与 [`lager install`](/source/zh/reference/cli/install) 不同，后者对发布标签默认就使用预构建镜像。`--no-pull` 在两者上的作用相同。它是让机群绕开有问题的已发布镜像的开关，并且不需要发布新的 CLI 版本。
+拉取**默认是开启的**，与 [`lager install`](/source/zh/reference/cli/install) 相同。拉取的更新会跳过在 Box 上的构建，冷缓存时这一构建需要 10 到 20 分钟。它也不会在 Box 上留下构建缓存。若要在整个 shell 中关闭它，请把 `LAGER_BOX_IMAGE_PULL` 设为 `1`、`true` 或 `yes` 以外的任何值，例如 `0`。`--no-pull` 只对一次运行关闭它。它是让机群绕开有问题的已发布镜像的开关，并且不需要发布新的 CLI 版本。
 </Note>
 
 关于更新时拉取的更多规则：
 
+- 您的计算机可能无法访问注册表，例如在检查 HTTPS 流量的办公网络中。此时更新会让 Box 去查找镜像。拉取镜像的正是 Box。
+- 开启了 [USB-202 支持](#usb-202-支持) 的 Box 从不拉取。已发布的镜像不包含 USB-202 库，所以该 Box 总是自己构建。
 - `--force` 从不拉取，它总是在 Box 上构建镜像。
 - 同时传入 `--pull` 和 `--no-pull` 属于用法错误。
 - 拉取在更新停止容器之前进行，因此下载期间 Box 仍在提供服务。不匹配时，Box 保持在原来的版本。
@@ -190,7 +204,7 @@ update 命令执行以下步骤（在进度条中显示）：
 2. **检查并拉取** - 读取 Box 状态，升级主机的 `ca-certificates` 软件包，然后拉取目标版本。没有 `box-config` sudo 授权的 Box 会在主机配置步骤写入授权后再升级
 3. **应用更新** - 在 Box 上检出目标版本
 4. **主机配置** - 检查 udev 规则、modprobe 黑名单、sudoers 文件、主机软件包（BlueZ）、PicoTech SDK 和主机 CLI。缺少的主机软件包会在不提示输入密码的情况下安装。如果 `/opt/picoscope/include` 中没有 PicoTech SDK 头文件，更新会像 `lager install` 一样从 PicoTech 的 apt 软件源安装 PicoScope 驱动包。然后更新会重新构建支持 PicoScope 的示波器守护进程。`--skip-picoscope` 会跳过 SDK。在 v0.55.0 之前安装的 Box 上，添加软件源时会提示输入一次 sudo 密码。如果无法安装，更新会打印需要在 Box 上运行的命令，然后继续
-5. **拉取镜像** - 使用 `--pull` 并且目标是发布标签时，拉取预构建镜像
+5. **拉取镜像** - 目标是发布标签时，拉取预构建镜像（除非拉取被关闭，或该 Box 开启了 USB-202 支持）
 6. **停止容器并构建** - 停止正在运行的容器；如果本次更新没有拉取镜像，则在 Box 上构建镜像
 7. **目录** - 建立容器要挂载的目录，例如自定义二进制程序目录
 8. **更新版本** - 把版本记录到 `/etc/lager/version`，把已部署的 ref 记录到 `/etc/lager/ref`
@@ -331,7 +345,7 @@ ssh -t lagerdata@<box-ip> 'sudo /usr/local/lib/lager/secure_box_firewall.sh'
 
 - 使用 `--verbose` 时会关闭进度条
 - 容器构建使用 BuildKit 层缓存。`--force` 会先删除缓存镜像以及 cargo/npm 卷
-- 不指定时版本默认为本 CLI 的发布标签
+- 不指定时版本默认为本 CLI 的发布标签。如果已有更新的发布版本，更新会提示：先升级 CLI，再运行 `lager update`
 - 更新会在容器重启之后自动验证其健康状态
 - `--check` 报告将会改变什么而不改动 Box，因此它是判断某台 Box 是否落后的安全方式
 - `--force` 即使在 Box 报告已是最新时也会更新，并清除缓存镜像和 cargo/npm 卷（在代码有较大变化之后很有用）

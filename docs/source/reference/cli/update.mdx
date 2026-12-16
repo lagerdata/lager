@@ -38,8 +38,8 @@ in your shell — the `--all` flag and its multi-box loop were removed in v0.18.
 
 The library for the MCC USB-202 DAQ is not in the box image by default. It
 builds from source, and that build was the slowest step of a cold image build,
-about five minutes. A box without it runs as usual, and a USB-202 net on it
-reports that the library is missing.
+about five minutes. A box without it runs as usual. A USB-202 net on that box
+reports that the library is not there.
 
 To turn it on for a box, run:
 
@@ -69,7 +69,7 @@ tag, an unreachable registry, or a mismatched image.
 <Note>
 Pulling is **on by default**, as for [`lager install`](/source/reference/cli/install).
 A pulled update skips the on-box build, which takes 10 to 20 minutes from a cold
-cache, and leaves no build cache behind on the box. To turn it off for a whole
+cache. It also leaves no build cache behind on the box. To turn it off for a whole
 shell, set `LAGER_BOX_IMAGE_PULL` to any value other than `1`, `true` or `yes`,
 for example `0`. `--no-pull` turns it off for one run. It is the switch that
 routes a fleet around a bad published image, and it needs no CLI release.
@@ -77,9 +77,9 @@ routes a fleet around a bad published image, and it needs no CLI release.
 
 More rules for the update pull:
 
-- If your computer cannot reach the registry, for example on an office network
-  that inspects HTTPS traffic, the update asks the box to look up the image
-  instead. The box is the machine that pulls it.
+- Your computer can fail to reach the registry, for example on an office
+  network that inspects HTTPS traffic. The update then asks the box to look up
+  the image. The box is the machine that pulls it.
 - A box with [USB-202 support](#usb-202-support) on never pulls. The published
   image leaves the USB-202 library out, so that box always builds.
 - `--force` never pulls. It always builds the image on the box.
@@ -414,7 +414,8 @@ Some boxes have a gateway in front of lager. The gateway is another container on
 
 - Progress bar is disabled when `--verbose` is used
 - Container builds use the BuildKit layer cache. `--force` removes the cached image and the cargo/npm volumes first
-- Version defaults to this CLI's release tag if not specified
+- Version defaults to this CLI's release tag if not specified. If a newer release
+  is out, the update says so: upgrade the CLI first, then run `lager update`
 - Update automatically verifies container health after restart
 - `--check` reports what will change without modifying the box, so it is the safe
   way to find out whether a box is behind

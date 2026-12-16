@@ -28,8 +28,11 @@ lager install [OPTIONS]
 | `--yes` | flag | | Skip confirmation prompts |
 | `--pull` | flag | on | Use the pre-built box image when the target is a release tag (the default) |
 | `--no-pull` | flag | | Always build the box image on the box |
+| `--with-usb202` | flag | | Build the MCC USB-202 library into the box image, and keep it on later installs and updates. The box then always builds its image. Linux Box only. A usage error with `--pull`. See [USB-202 support](/source/reference/cli/update#usb-202-support) |
+| `--without-usb202` | flag | | Leave the MCC USB-202 library out of the box image from now on (the default). Linux Box only |
 | `--fork OWNER/REPO` | string | | Deploy `--version` from a public GitHub fork (e.g. `octocat/lager`) instead of `lagerdata/lager`. Requires `--version` and always builds on the box, so `--pull` with `--fork` is a usage error. See [Deploying from a fork](/source/reference/cli/update#deploying-from-a-fork) |
 | `--timeout INTEGER` | int | `1800` | Max seconds for the deploy step, which includes the container build. `0` disables the budget. Without the flag, `LAGER_INSTALL_TIMEOUT` sets the value. The flag overrides the variable |
+| `--verbose` / `-v` | flag | | Show every line of the deployment. Without it, a terminal shows a progress bar and the full output goes to a log file in `~/.lager_cache/logs`. Output to a file or a pipe always shows every line |
 | `--help` | | | Show help message and exit |
 
 Give `--box` or `--ip`. If both are provided, the command exits with an error.
@@ -91,14 +94,25 @@ name.
 The image is verified before it is used:
 
 1. The computer that runs `lager install` resolves the tag to an immutable image
-   digest. This step needs `curl` and access to `ghcr.io`.
+   digest. This step needs `curl` and access to `ghcr.io`. If that computer
+   cannot reach `ghcr.io`, the box resolves the tag. For example, a network that
+   inspects HTTPS traffic can block the computer but not the box.
 2. The box pulls that digest, pinned to its own architecture.
 3. The box checks the version label of the image. The label must name the exact
    version that you requested.
 
-Any miss means a build on the box, exactly as it always did. A miss is a tag with
-no published image, no `curl`, an unreachable registry, or a missing or
-mismatched label. A slow install that works beats a fast one that does not.
+Any miss means a build on the box, exactly as it always did. These are misses:
+a tag with no published image, no `curl`, or a missing or mismatched label. A
+registry that neither the computer nor the box can reach is a miss too. A slow
+install that works beats a fast one that does not.
+
+A box with USB-202 support on always builds its image, because the pre-built
+image leaves the library out. The install reads that choice from the box, so a
+reinstall keeps it. `--with-usb202` and `--without-usb202` change it.
+
+When the oscilloscope daemon must be built again, the deployment builds it
+before it stops the running containers. The box keeps its services up during
+that build too.
 
 After a pull, `/etc/lager/image-source` records `ghcr:<digest>`. A build on the
 box removes that file.
@@ -113,9 +127,9 @@ Pass `--no-pull` to skip the pre-built image and always build. To turn the
 install pull off for a whole shell, set `LAGER_BOX_IMAGE_PULL` to `0`, `false`,
 `no` or `off`. The variable turns the pull on only for `1`, `true` or `yes`, in
 any letter case, and every other value turns it off. `--pull` overrides the
-variable. `lager update` reads the same words in the same way. Only the default
-differs: install uses a pre-built image for a release tag, and update does not.
-`--pull` together with `--no-pull` is a usage error.
+variable. `lager update` reads the same words in the same way, and it also uses
+a pre-built image for a release tag by default. `--pull` together with
+`--no-pull` is a usage error.
 
 ## Deploy Timeout
 
@@ -167,6 +181,24 @@ ports.
 Each run of the script resets ufw first. A later `lager install` without
 `--skip-firewall` therefore removes firewall rules that you added by hand.
 `lager update` does not run the script.
+
+## Output
+
+On a terminal, `lager install` shows a progress bar, as `lager update` does.
+Warnings show above the bar. If the box asks for its sudo password, the prompt
+shows too. The full output of the deployment goes to a log file in
+`~/.lager_cache/logs`. If the install shows a warning, its last lines give the
+path of the log. The CLI keeps the 20 most recent logs.
+
+The install shows next steps only for a box that has no saved name, and for a
+branch or a fork. A reinstall of a saved box on a release ends with one line
+that gives the version and the time.
+
+If the deployment fails, the install shows the errors, the last 25 lines of the
+output and the path of the log.
+
+With `--verbose`, or when the output goes to a file or a pipe, the install
+shows every line.
 
 ## Installation Flow
 
@@ -340,6 +372,12 @@ Install does not write to `~/.ssh/config`. Earlier versions added a per-IP
 `Host` block naming the key. Another tool that regenerated the file deleted
 that block, and the block also disabled host-key verification for the box.
 The identity is passed per command instead.
+
+On a box whose SSH keys a control plane manages, install adds no key. It does
+not put `lager_box` in `authorized_keys` and does not register it in
+`/etc/lager/authorized_keys.d`, because that directory belongs to the control
+plane. The deployment uses the key that connected to the box. `lager update`
+does the same.
 
 ## A gateway in front of the box
 

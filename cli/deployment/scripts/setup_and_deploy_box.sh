@@ -50,6 +50,9 @@ NC='\033[0m' # No Color
 BOX_USER="lagerdata"
 SKIP_JLINK=false
 SKIP_PICOSCOPE=false
+# --with-usb202 / --without-usb202: 1 or 0 when given, empty to keep the
+# box's own choice (the /etc/lager/with_usb202 marker start_box.sh keeps).
+WITH_USB202_ARG=""
 SKIP_VERIFY=false
 BOX_IP=""
 VPN_INTERFACE=""
@@ -148,6 +151,9 @@ show_help() {
     echo "  --skip-verify         Skip post-deployment verification"
     echo "  --pull                Use the pre-built box image for a release tag (default)"
     echo "  --no-pull             Always build the box image on the box"
+    echo "  --with-usb202         Build the MCC USB-202 library into the box image and keep it"
+    echo "                        on later installs and updates (always builds on the box)"
+    echo "  --without-usb202      Leave the MCC USB-202 library out from now on (the default)"
     echo "  --skip-add-box        Skip prompt to add box to .lager config"
     echo "  --help                Show this help message"
     echo ""
@@ -222,6 +228,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-pull)
             BOX_IMAGE_PULL=0
+            shift
+            ;;
+        --with-usb202)
+            WITH_USB202_ARG=1
+            shift
+            ;;
+        --without-usb202)
+            WITH_USB202_ARG=0
             shift
             ;;
         --skip-add-box)
@@ -348,7 +362,7 @@ echo -e "${BLUE}Time:${NC}    $(date '+%Y-%m-%d %H:%M:%S')"
 echo ""
 
 # Step counter
-TOTAL_STEPS=8
+TOTAL_STEPS=9
 CURRENT_STEP=0
 
 print_step() {
@@ -372,6 +386,16 @@ print_error() {
 
 print_info() {
     echo -e "${BLUE}[INFO] $1${NC}"
+}
+
+# `lager install` without --verbose shows a progress bar in place of this
+# output, and sets LAGER_DEPLOY_PROGRESS=1. Between these markers ssh may ask
+# for a password on the terminal itself, so the bar stops redrawing there.
+interactive_begin() {
+    if [ "${LAGER_DEPLOY_PROGRESS:-}" = "1" ]; then echo "@@lager:interactive-begin"; fi
+}
+interactive_end() {
+    if [ "${LAGER_DEPLOY_PROGRESS:-}" = "1" ]; then echo "@@lager:interactive-end"; fi
 }
 
 # --- BEGIN image digest resolution (extracted verbatim by test/unit/cli/test_deploy_box_image_ref.py) ---
@@ -510,8 +534,22 @@ SSH_ERR_FILE=$(mktemp "${TMPDIR:-/tmp}/lager-ssh-stderr.XXXXXX") || {
     exit 1
 }
 
-cleanup_run() {
+# A syntax error ends the script with the status of the last command that
+# ran, and with this trap installed that is the trap's own: 0. bash prints the
+# error and the install reported success over a box it never started (seen
+# when the script file changed while it ran). So the last line of the script
+# sets DEPLOY_FINISHED, and an exit that claims success without it fails.
+DEPLOY_FINISHED=""
+deploy_exit_check() {  # $1: the status the script is exiting with
+    if [ "$1" = "0" ] && [ -z "$DEPLOY_FINISHED" ]; then
+        print_error "The deploy stopped before its end (see the bash error above), so the box is not fully deployed. Run the install again."
+        exit 1
+    fi
+}
+cleanup_run() {  # $1: the exit status, when a replacing trap passes it on
+    local rc="${1:-$?}"
     rm -f "$SSH_ERR_FILE"
+    deploy_exit_check "$rc"
 }
 trap cleanup_run EXIT
 
@@ -604,12 +642,26 @@ if [ -f "$KEY_FILE.pub" ]; then
     KEY_BLOB=$(awk '{print $2}' "$KEY_FILE.pub" 2>/dev/null || true)
 fi
 
+# A box whose SSH keys a control plane manages (`lager install` asks it, as
+# `lager update` does, and sets LAGER_BOX_KEYS_MANAGED=1) gets no key of
+# lager's: one appended here is a credential the control plane never granted,
+# which its next sweep removes and the next install puts back, and the key
+# directory it would be registered in is the control plane's. The deploy uses
+# the identity that reached the box: LAGER_SSH_IDENTITY, a key path, or empty
+# for ssh's own defaults.
+BOX_KEYS_MANAGED="${LAGER_BOX_KEYS_MANAGED:-}"
+
 print_info "Testing existing SSH configuration..."
-if [ -n "$KEY_BLOB" ] && ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlPath=none -o ControlMaster=no "${BOX_USER}@${BOX_IP}" "grep -qF '$KEY_BLOB' ~/.ssh/authorized_keys" 2>/dev/null; then
+if [ "$BOX_KEYS_MANAGED" = "1" ]; then
+    if [ -n "${LAGER_SSH_IDENTITY:-}" ]; then
+        IDENTITY_OPT="-i ${LAGER_SSH_IDENTITY}"
+    fi
+    print_info "This box's SSH keys are managed by a control plane: using the key that reached it, and installing none"
+elif [ -n "$KEY_BLOB" ] && ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlPath=none -o ControlMaster=no "${BOX_USER}@${BOX_IP}" "grep -qF '$KEY_BLOB' ~/.ssh/authorized_keys" 2>/dev/null; then
     IDENTITY_OPT="-i $KEY_FILE"
     print_success "lager_box key already authorized (${KEY_FILE})"
 else
-    print_warning "lager_box key not authorized on this box - setting it up now"
+    print_info "lager_box key not authorized on this box - setting it up now"
     NEEDS_SSH_SETUP=true
 fi
 
@@ -633,9 +685,12 @@ if [ "$NEEDS_SSH_SETUP" = true ]; then
     echo "You will be prompted for your box password ONE TIME:"
     echo ""
 
+    interactive_begin
     cat "$KEY_FILE.pub" | ssh "$BOX_USER@$BOX_IP" "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
+    KEY_COPY_RC=$?
+    interactive_end
 
-    if [ $? -eq 0 ]; then
+    if [ $KEY_COPY_RC -eq 0 ]; then
         echo ""
         print_success "Public key copied successfully"
     else
@@ -696,8 +751,9 @@ if [ "$LAGER_OWN_MASTER" = true ]; then
     # keeps one handler per signal -- so it has to do that job too, or every
     # run on a box needing its own ControlMaster leaks the capture file.
     cleanup_ssh() {
+        local rc=$?
         ssh -O exit -o ControlPath="${CONTROL_PATH}" "${BOX_USER}@${BOX_IP}" 2>/dev/null || true
-        cleanup_run
+        cleanup_run "$rc"
     }
     trap cleanup_ssh EXIT
 else
@@ -1563,7 +1619,7 @@ fi
 # No sudo needed: /etc/lager is now 2775, group-owned by the login user.
 # Non-fatal — the key works either way — but warned about, because the
 # failure stays invisible until the day someone rebuilds that file.
-if [ -f "$KEY_FILE.pub" ]; then
+if [ "$BOX_KEYS_MANAGED" != "1" ] && [ -f "$KEY_FILE.pub" ]; then
     KEY_REG_NAME="lager-box-$(id -un 2>/dev/null || echo user)-$(hostname -s 2>/dev/null || echo host)"
     # Plain filenames only, matching the CLI's own sanitising.
     KEY_REG_NAME=$(printf '%s' "$KEY_REG_NAME" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-58)
@@ -1707,7 +1763,7 @@ print_step "Deploying Box Code"
         ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "
             cd ~/box && \
             git sparse-checkout set box cli && \
-            git fetch origin --tags --force && \
+            git fetch -q origin --tags --force && \
             ${FORK_FETCH_CMD}git reset --hard HEAD && \
             git clean -fd && \
             git checkout ${GIT_CHECKOUT} && \
@@ -2332,14 +2388,53 @@ box_image_prepull_cmd() {
 # as it always has.
 LAGER_BOX_IMAGE_ENV=""
 BOX_IMAGE_PREPULLED=0
-if [ "$BOX_IMAGE_PULL" != "0" ] && [ -n "$BOX_IMAGE_TAG_REF" ]; then
+BOX_IMAGE_DIGEST_REF=""
+
+# USB-202: the flag when given, otherwise the box's own marker, which
+# start_box.sh writes and `lager update` reads. The published image is built
+# without the library, so a box with it on builds; and the build below has to
+# be told, or a reinstall would quietly drop the library from a box that uses
+# it. Read before the pull, which it decides.
+if [ -n "$WITH_USB202_ARG" ]; then
+    USB202_ON="$WITH_USB202_ARG"
+elif ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "test -f /etc/lager/with_usb202" 2>/dev/null; then
+    USB202_ON=1
+else
+    USB202_ON=0
+fi
+# Passed to start_box.sh only when given, so it records the choice; an older
+# checkout's start_box.sh ignores flags it does not know.
+START_BOX_USB202_FLAG=""
+case "$WITH_USB202_ARG" in
+    1) START_BOX_USB202_FLAG=" --with-usb202" ;;
+    0) START_BOX_USB202_FLAG=" --without-usb202" ;;
+esac
+
+if [ "$BOX_IMAGE_PULL" != "0" ] && [ -n "$BOX_IMAGE_TAG_REF" ] && [ "$USB202_ON" = "1" ]; then
+    print_info "USB-202 support is on for this box; the pre-built image leaves it out (building on the box)."
+elif [ "$BOX_IMAGE_PULL" != "0" ] && [ -n "$BOX_IMAGE_TAG_REF" ]; then
     print_info "Resolving pre-built image ${BOX_IMAGE_TAG_REF}..."
     # The reason is captured rather than left to scroll past as bare stderr:
     # "not published" for a tag that should have one means the publish workflow
     # did not run, which is a thing someone has to go fix, and it is invisible
     # if it arrives unlabelled among a hundred other lines.
     RESOLVE_ERR=$(mktemp)
+    BOX_IMAGE_RESOLVED=0
     if BOX_IMAGE_DIGEST=$(resolve_box_image_digest "$BOX_IMAGE_TAG_REF" 2>"$RESOLVE_ERR"); then
+        BOX_IMAGE_RESOLVED=1
+    elif ! grep -q "no content digest" "$RESOLVE_ERR"; then
+        # This machine could not reach the registry; the box, which is what
+        # pulls, often can (a network that inspects TLS, a proxy). Ask it,
+        # with this same function, so there is one resolver. Not for an
+        # unpublished tag: the box would get the same answer.
+        print_info "This machine could not reach the registry ($(tr -d '\n' < "$RESOLVE_ERR")); asking the box"
+        if BOX_IMAGE_DIGEST=$(ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
+                "$(declare -f resolve_box_image_digest); resolve_box_image_digest '${BOX_IMAGE_TAG_REF}'" \
+                2>"$RESOLVE_ERR"); then
+            BOX_IMAGE_RESOLVED=1
+        fi
+    fi
+    if [ "$BOX_IMAGE_RESOLVED" = "1" ]; then
         print_success "Pre-built image resolved (${BOX_IMAGE_DIGEST:0:19}...)"
         # The digest becomes part of a remote command line, so hold it to the
         # one shape a registry digest has before it goes anywhere near ssh.
@@ -2367,7 +2462,7 @@ elif [ "$BOX_IMAGE_PULL" != "0" ]; then
     # never will. Say so once, with the number, rather than silently spending
     # fifteen minutes on a build the operator could have skipped.
     print_info "No pre-built image for '${GIT_VERSION}' -- only release tags are published."
-    print_info "A release tag (--version v0.39.1) installs in about 2 minutes instead of 14."
+    print_info "A release tag (--version vX.Y.Z) pulls its image in a few minutes instead of building it."
 fi
 echo ""
 
@@ -2407,7 +2502,7 @@ if [ "$BOX_IMAGE_PREPULLED" != "1" ]; then
     print_info "Building Lager Box container while the current one keeps serving..."
     echo ""
     if ! ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
-        "cd ~/box/lager && DOCKER_BUILDKIT=1 docker build -f docker/box.Dockerfile -t lager . && { rm -f /etc/lager/image-source 2>/dev/null || true; }"; then
+        "cd ~/box/lager && DOCKER_BUILDKIT=1 docker build -f docker/box.Dockerfile -t lager --build-arg LAGER_USB202=${USB202_ON} . && { rm -f /etc/lager/image-source 2>/dev/null || true; }"; then
         print_error "The box image failed to build"
         echo "  Nothing was stopped: the box is still running its previous containers."
         echo "  Fix the build error above, then re-run the install."
@@ -2416,6 +2511,23 @@ if [ "$BOX_IMAGE_PREPULLED" != "1" ]; then
     print_success "Lager Box container built"
     LAGER_SKIP_BUILD_ENV="LAGER_SKIP_BUILD=1 "
     echo ""
+fi
+
+# Build a stale oscilloscope daemon now, while the current container still
+# serves, rather than in start_box.sh after the teardown below. The script is
+# the one start_box.sh sources, run on its own against the new image: the
+# pulled digest, or the `lager` image the build above just made (the old
+# container keeps running on its previous image). It does nothing when the
+# daemon is current, and it is never fatal -- start_box.sh tries again. A
+# checkout that predates the script skips this and builds as it always did.
+if [ -n "$BOX_IMAGE_DIGEST_REF" ] && [ "$BOX_IMAGE_PREPULLED" = "1" ]; then
+    DAEMON_IMAGE="$BOX_IMAGE_DIGEST_REF"
+else
+    DAEMON_IMAGE=lager
+fi
+if ! ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" \
+    "cd ~/box && if [ -f oscilloscope_daemon.sh ]; then LAGER_DAEMON_IMAGE=${DAEMON_IMAGE} bash ./oscilloscope_daemon.sh; fi"; then
+    print_warning "The oscilloscope daemon did not build ahead of the restart; the start below tries again"
 fi
 
 print_info "Stopping and removing lager containers..."
@@ -2461,7 +2573,7 @@ else
     print_info "Starting containers with the image just built..."
 fi
 echo ""
-ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "cd ~/box && chmod +x start_box.sh && ${LAGER_BOX_IMAGE_ENV}${LAGER_SKIP_BUILD_ENV}./start_box.sh"
+ssh $SSH_OPTS "${BOX_USER}@${BOX_IP}" "cd ~/box && chmod +x start_box.sh && ${LAGER_BOX_IMAGE_ENV}${LAGER_SKIP_BUILD_ENV}./start_box.sh${START_BOX_USB202_FLAG}"
 
 # Reclaim the image this deploy replaced. start_box.sh has just moved the
 # `lager` tag onto the new image, which leaves the previous one dangling and
@@ -2581,7 +2693,9 @@ else
 fi
 echo ""
 
-# Next steps
+# `lager install` passes --skip-add-box and prints its own next steps, with
+# the box's name rather than its address; these are for a direct run.
+if [ "$SKIP_ADD_BOX" != "true" ]; then
 echo -e "${BOLD}Next Steps:${NC}"
 echo ""
 echo "1. Add box to your local .lager configuration:"
@@ -2606,6 +2720,7 @@ else
     echo -e "   ${BLUE}lager update --box ${BOX_IP} --version ${GIT_VERSION}${NC}"
 fi
 echo ""
+fi
 
 # Offer to add to .lager config (unless --skip-add-box was passed)
 if [ "$SKIP_ADD_BOX" != "true" ] && [ -f ".lager" ]; then
@@ -2630,6 +2745,11 @@ if [ "$SKIP_ADD_BOX" != "true" ] && [ -f ".lager" ]; then
     fi
 fi
 
-echo ""
-echo -e "${GREEN}Happy testing!${NC}"
-echo ""
+if [ "$SKIP_ADD_BOX" != "true" ]; then
+    echo ""
+    echo -e "${GREEN}Happy testing!${NC}"
+    echo ""
+fi
+
+# Last line: see deploy_exit_check.
+DEPLOY_FINISHED=1

@@ -263,7 +263,7 @@ class TestDeployScriptDrift:
         # [5/8] -- and kept aborting it, because nothing in the install path
         # repairs the tag. Thirteen tags did this on a live box before the flag
         # was added; dropping it strands those boxes again.
-        assert 'git fetch origin --tags --force' in deploy_script
+        assert 'git fetch -q origin --tags --force' in deploy_script
         for line in deploy_script.splitlines():
             if 'git fetch' in line and not line.lstrip().startswith('#'):
                 assert '--force' in line, line

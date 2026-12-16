@@ -28,8 +28,11 @@ lager install [OPTIONS]
 | `--yes` | 标志 | | 跳过确认提示 |
 | `--pull` | 标志 | 开启 | 当目标是发布标签时使用预构建的 Box 镜像（默认行为） |
 | `--no-pull` | 标志 | | 始终在 Box 上构建 Box 镜像 |
+| `--with-usb202` | 标志 | | 把 MCC USB-202 库构建进 Box 镜像，并在以后的安装和更新中保留它。此后 Box 总是自己构建镜像。仅适用于 Linux Box。与 `--pull` 同时使用是用法错误。请参阅 [USB-202 支持](/source/zh/reference/cli/update#usb-202-支持) |
+| `--without-usb202` | 标志 | | 从现在起不把 MCC USB-202 库放进 Box 镜像（默认行为）。仅适用于 Linux Box |
 | `--fork OWNER/REPO` | 字符串 | | 从公开的 GitHub fork（例如 `octocat/lager`）而不是 `lagerdata/lager` 部署 `--version`。必须同时指定 `--version`，并且总是在 Box 上构建，因此 `--pull` 与 `--fork` 同时使用是用法错误。请参阅[从 fork 部署](/source/zh/reference/cli/update#从-fork-部署) |
 | `--timeout INTEGER` | 整数 | `1800` | 部署步骤（含容器构建）的最长秒数。`0` 表示取消该预算。不带该标志时，由 `LAGER_INSTALL_TIMEOUT` 决定其值；标志优先于环境变量 |
+| `--verbose` / `-v` | 标志 | | 显示部署的每一行输出。不带该标志时，终端显示进度条，完整输出写入 `~/.lager_cache/logs` 中的日志文件。输出到文件或管道时总是显示每一行 |
 | `--help` | | | 显示帮助信息并退出 |
 
 请提供 `--box` 或 `--ip`。如果两个都提供，命令会报错退出。
@@ -73,18 +76,22 @@ lager install [OPTIONS]
 
 镜像在使用之前会先被验证：
 
-1. 运行 `lager install` 的计算机把标签解析为不可变的镜像摘要。这一步需要 `curl` 并且能访问 `ghcr.io`。
+1. 运行 `lager install` 的计算机把标签解析为不可变的镜像摘要。这一步需要 `curl` 并且能访问 `ghcr.io`。如果该计算机无法访问 `ghcr.io`，则由 Box 解析标签。例如，检查 HTTPS 流量的网络可能挡住计算机，却不挡住 Box。
 2. Box 按它自己的架构拉取该摘要对应的镜像。
 3. Box 检查镜像的版本标签，该标签必须与您请求的版本完全一致。
 
-任何一步不匹配，都会像以前一样退回到在 Box 上构建。不匹配的情形包括：标签没有已发布的镜像、没有 `curl`、注册表不可达，或标签缺失/不一致。能用的慢速安装胜过不能用的快速安装。
+任何一步不匹配，都会像以前一样退回到在 Box 上构建。不匹配的情形包括：标签没有已发布的镜像、没有 `curl`，或标签缺失/不一致。计算机和 Box 都无法访问注册表，也属于不匹配。能用的慢速安装胜过不能用的快速安装。
+
+开启了 USB-202 支持的 Box 总是自己构建镜像，因为预构建镜像不包含该库。安装会从 Box 读取这一选择，所以重新安装会保留它。`--with-usb202` 和 `--without-usb202` 可以更改它。
+
+示波器守护进程需要重新构建时，部署会在停止正在运行的容器之前构建它。构建期间，Box 的服务同样保持运行。
 
 拉取之后，`/etc/lager/image-source` 会记录 `ghcr:<digest>`。在 Box 上构建则会删除该文件。
 
 镜像把它的许可证声明放在 `/usr/share/licenses/lager/` 中。该目录包含 Lager 自身的 `LICENSE` 和 `NOTICE`，以及列出镜像中第三方软件的 `THIRD_PARTY.md`。`pip/` 目录保存每个 Python 软件包的声明文件。要列出它们，请在 Box 上运行 `docker exec lager ls /usr/share/licenses/lager`。
 
 传入 `--no-pull` 可以跳过预构建镜像，始终进行构建。若要在整个 shell 中关闭安装时的拉取，请把 `LAGER_BOX_IMAGE_PULL` 设置为 `0`、`false`、`no` 或 `off`。该变量只有取 `1`、`true` 或 `yes`（不区分大小写）时才打开拉取，其他任何值都会关闭它。`--pull` 优先于该变量。
-`lager update` 以完全相同的方式解读这些取值，只有默认值不同：install 对发布标签默认使用预构建镜像，而 update 不会。同时传入 `--pull` 和 `--no-pull` 属于用法错误。
+`lager update` 以完全相同的方式解读这些取值，并且同样对发布标签默认使用预构建镜像。同时传入 `--pull` 和 `--no-pull` 属于用法错误。
 
 ## 部署超时
 
@@ -119,6 +126,16 @@ lager install [OPTIONS]
 
 该脚本每次运行都会先重置 ufw。因此，之后不带 `--skip-firewall` 的
 `lager install` 会删除您手动添加的防火墙规则。`lager update` 不运行该脚本。
+
+## 输出
+
+在终端中，`lager install` 与 `lager update` 一样显示进度条。警告显示在进度条上方。如果 Box 要求输入 sudo 密码，提示也会显示。部署的完整输出写入 `~/.lager_cache/logs` 中的日志文件。如果安装显示了警告，安装的最后几行给出日志的路径。CLI 保留最近的 20 个日志。
+
+只有对没有保存名称的 Box，以及分支或 fork，安装才会显示后续步骤。对已保存的 Box 重新安装某个发布版本时，安装以一行结束，给出版本和耗时。
+
+如果部署失败，安装会显示错误、输出的最后 25 行以及日志的路径。
+
+使用 `--verbose`，或输出到文件或管道时，安装显示每一行。
 
 ## 安装流程
 
@@ -234,6 +251,8 @@ install runs unattended) [Y/n]:
 对于新主机，SSH 主机密钥会被自动接受。如果主机密钥相对上次连接发生了变化，命令会要求您先手动核实这个变化。
 
 安装不会写入 `~/.ssh/config`。早期版本会添加一个按 IP 划分、指明密钥的 `Host` 块。另一个会重新生成该文件的工具删除了那个块，而且那个块还对该 Box 关闭了主机密钥验证。现在改为按命令传入身份。
+
+如果某个 Box 的 SSH 密钥由控制平面管理，安装不会添加任何密钥：既不把 `lager_box` 放进 `authorized_keys`，也不在 `/etc/lager/authorized_keys.d` 中注册它，因为该目录属于控制平面。部署使用连接到 Box 的那个密钥。`lager update` 也是这样做的。
 
 ## Box 前面的网关
 

@@ -135,11 +135,13 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
-echo "========================================"
-echo "Building and starting Lager box"
-echo "(Controller container is NO LONGER NEEDED)"
-echo "========================================"
-echo ""
+# Once, from the run that starts the box: the deploy runs a --preflight first.
+if [ -z "$PREFLIGHT" ]; then
+    echo "========================================"
+    echo "Building and starting Lager box"
+    echo "========================================"
+    echo ""
+fi
 
 # Check if docker network exists, create if not
 if ! docker network inspect lagernet >/dev/null 2>&1; then
@@ -1644,9 +1646,6 @@ echo "  - Debug GDB / SWO / Telnet (J-Link or OpenOCD): ports 2331-2342 (3 per s
 echo "  - OpenOCD interactive telnet: ports 4444-4447 (one per slot)"
 echo "  - OpenOCD TCL/RPC: ports 6666-6669 (one per slot)"
 echo "  - RTT telnet (J-Link or OpenOCD): ports 9090-9097 (2 channels × 4 slots)"
-echo ""
-echo "IMPORTANT: The controller container is NO LONGER NEEDED!"
-echo "  All functionality has been moved to the lager container."
 echo ""
 docker ps --filter "name=lager"
 
