@@ -14,7 +14,7 @@ import click
 
 from ...core.group_usage import LagerGroup
 from ...core.param_types import FINITE_FLOAT
-from ...core.net_helpers import resolve_box_locked, post_box_command
+from ...core.net_helpers import resolve_box_locked, post_box_command, reply_object
 
 
 @click.group(name='blufi', cls=LagerGroup)
@@ -62,7 +62,7 @@ def scan(ctx, box, timeout, name_contains):
         timeout=timeout,
         name_contains=name_contains,
     )
-    devices = (result.get('value') or {}).get('devices', [])
+    devices = reply_object(result, 'scan').get('devices', [])
 
     _say(f"Found {len(devices)} BluFi device(s)", fg='green')
     if not devices:
@@ -98,7 +98,7 @@ def connect(ctx, box, timeout, device_name):
         device_name=device_name,
         timeout=timeout,
     )
-    value = result.get('value') or {}
+    value = reply_object(result, 'connect')
 
     _say(f"[OK] Connected to {device_name}", fg='green')
     _say("\nDevice Info:", fg='green')
@@ -131,7 +131,7 @@ def provision(ctx, box, timeout, ssid, password, device_name):
         ssid=ssid,
         password=password,
     )
-    value = result.get('value') or {}
+    value = reply_object(result, 'provision')
 
     _say(f"\n[OK] Device connected to '{ssid}' successfully!", fg='green')
     _print_json(value)
@@ -155,7 +155,7 @@ def wifi_scan(ctx, box, timeout, scan_timeout, device_name):
         timeout=timeout,
         scan_timeout=scan_timeout,
     )
-    value = result.get('value') or {}
+    value = reply_object(result, 'wifi_scan')
     networks = value.get('networks', [])
 
     _say(f"Found {len(networks)} network(s)", fg='green')
@@ -187,7 +187,7 @@ def status(ctx, box, timeout, device_name):
         device_name=device_name,
         timeout=timeout,
     )
-    value = result.get('value') or {}
+    value = reply_object(result, 'status')
 
     _say("\nWiFi Status:", fg='green')
     _say(f"  Op Mode:    {value.get('opModeName')}", fg='green')
@@ -211,7 +211,7 @@ def version(ctx, box, timeout, device_name):
         device_name=device_name,
         timeout=timeout,
     )
-    value = result.get('value') or {}
+    value = reply_object(result, 'version')
 
     _say(f"\nFirmware Version: {value.get('version') or 'N/A'}", fg='green')
     _print_json(value)

@@ -80,3 +80,14 @@ def test_json_output_keeps_the_null():
     result = _run(["e1", "read", "--json"], {**_ENERGY, "energy_j": None})
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["energy_j"] is None
+
+
+@pytest.mark.parametrize("args", [
+    ["e1", "read"], ["e1", "stats"], ["e1", "read", "--json"], ["e1", "stats", "--json"],
+])
+@pytest.mark.parametrize("value", [5, [1, 2], "reading"])
+def test_non_object_value_is_a_clean_error(args, value):
+    result = _run(args, value)
+    assert result.exit_code == 1, result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "unexpected" in result.output

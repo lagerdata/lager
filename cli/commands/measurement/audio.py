@@ -27,6 +27,7 @@ import click
 from ...context import get_default_net
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
+    reply_object,
     NET_ROLES,
     display_nets,
     post_net_command,
@@ -178,7 +179,7 @@ def detect_cmd(ctx, duration, band, threshold_dbfs, baseline_dbfs, margin_db, bo
     netname, result = _run(ctx, box, "detect", as_json, duration + HTTP_MARGIN_S,
                            duration=duration, band=band, threshold_dbfs=threshold_dbfs,
                            baseline_dbfs=baseline_dbfs, margin_db=margin_db)
-    present = bool((result.get("value") or {}).get("present"))
+    present = bool(reply_object(result, "detect", netname).get("present"))
     _emit(netname, "detect", result, as_json, color="green" if present else "yellow")
     if not present:
         ctx.exit(1)
@@ -196,7 +197,7 @@ def _wait_command(name, action, what):
         netname, result = _run(ctx, box, action, as_json, timeout + HTTP_MARGIN_S,
                                timeout=timeout, band=band, threshold_dbfs=threshold_dbfs,
                                baseline_dbfs=baseline_dbfs, margin_db=margin_db)
-        met = bool((result.get("value") or {}).get("met"))
+        met = bool(reply_object(result, action, netname).get("met"))
         _emit(netname, action, result, as_json, color="green" if met else "yellow")
         if not met:
             ctx.exit(1)
@@ -218,7 +219,7 @@ wait_for_silence_cmd = _wait_command("wait-for-silence", "wait-for-silence", "it
 def record_cmd(ctx, duration, out_path, box, as_json):
     netname, result = _run(ctx, box, "record", as_json, duration + HTTP_MARGIN_S,
                            duration=duration)
-    value = result.get("value") or {}
+    value = reply_object(result, "record", netname)
     wav = base64.b64decode(value.get("wav_base64", ""))
     if not wav:
         raise click.ClickException("The box returned no audio.")

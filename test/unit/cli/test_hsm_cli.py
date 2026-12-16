@@ -274,5 +274,15 @@ def test_choice_lists_match_the_box_driver():
     assert tuple(driver.OBJECT_TYPES) == hsm_mod.OBJECT_TYPES
 
 
+# ----- a reply whose value is not an object -----
+
+@pytest.mark.parametrize("args", [["hsm1", "info"], ["hsm1", "info", "--json"]])
+@pytest.mark.parametrize("value", [5, [1, 2], "x"])
+def test_info_reply_that_is_not_an_object_is_an_error(args, value):
+    result, _ = _run(args, value=value)
+    assert result.exit_code == 1, result.output
+    assert not isinstance(result.exception, (TypeError, AttributeError))
+    assert "unexpected info reply for net 'hsm1'" in result.output
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

@@ -148,3 +148,20 @@ class TestRecord:
                                     obj=SimpleNamespace())
         assert result.exit_code != 0
         assert 'no audio' in result.output.lower()
+
+
+class TestNonObjectValue:
+    """A reply whose value is a number, list or string is an error, not a traceback."""
+
+    @pytest.mark.parametrize('args, action', [
+        (['mic1', 'detect'], 'detect'),
+        (['mic1', 'wait-for-sound'], 'wait-for-sound'),
+        (['mic1', 'wait-for-silence'], 'wait-for-silence'),
+        (['mic1', 'record'], 'record'),
+    ])
+    @pytest.mark.parametrize('value', [5, [1, 2], 'x'])
+    def test_exits_1_naming_the_reply(self, box, args, action, value):
+        box.reply['value'] = value
+        result = invoke(args)
+        assert result.exit_code == 1, result.output
+        assert f"unexpected {action} reply for net 'mic1'" in result.output

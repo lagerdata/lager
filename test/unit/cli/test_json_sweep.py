@@ -332,6 +332,7 @@ ANSWERS: dict = {
     ('ble', 'disconnect'): {},
     ('blufi', 'scan'): {'devices': []},
     ('blufi', 'connect'): {'version': '1.0', 'opModeName': 'STA'},
+    ('blufi', 'provision'): {'ssid': 'net', 'staConnName': 'connected', 'success': True},
     ('blufi', 'status'): {'opModeName': 'STA', 'staConnName': 'connected'},
     ('blufi', 'version'): {'version': '1.0'},
     ('blufi', 'wifi_scan'): {'networks': []},

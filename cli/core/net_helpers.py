@@ -1254,6 +1254,26 @@ def json_object(resp) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def reply_object(result: dict, action: str, netname: str | None = None) -> dict:
+    """The ``value`` of a box reply whose action answers with an object.
+
+    ``post_net_command`` and ``post_box_command`` check only that the reply
+    itself is an object. A null or missing ``value`` reads as ``{}``, as the
+    callers' ``result.get("value") or {}`` did. Any other type (a number, a
+    list, a string) is a clean error here, not a TypeError or AttributeError
+    traceback where the caller splats or ``.get()``s it.
+    """
+    value = result.get("value")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        from ..errors import die
+        where = f" for net '{netname}'" if netname else ""
+        die(f"box returned an unexpected {action} reply{where}: "
+            f"a {type(value).__name__}, not an object.")
+    return value
+
+
 def reading_float(value, netname: str, quantity: str) -> float:
     """``value`` from a /net/command reply as a float, or exit with an error.
 

@@ -21,6 +21,7 @@ import click
 from ...output import echo_json, emit, json_flag_default
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
+    reply_object,
     resolve_box,
     resolve_box_locked,
     display_nets,
@@ -168,7 +169,7 @@ def info(ctx, box, as_json):
     if target is None:
         return
     box_ip, netname = target
-    value = _send(ctx, box_ip, netname, "info").get("value") or {}
+    value = reply_object(_send(ctx, box_ip, netname, "info"), "info", netname)
     if as_json:
         click.echo(json.dumps({"netname": netname, **value}))
         return
@@ -266,9 +267,11 @@ def generate(ctx, box, algorithm, object_id, label, domains, capabilities, as_js
     if target is None:
         return
     box_ip, netname = target
-    value = _send(ctx, box_ip, netname, "generate", algorithm=algorithm, object_id=object_id,
-                  label=label, domains=domain_list, capabilities=list(capabilities) or None,
-                  **_login(password_stdin, auth_key_id)).get("value") or {}
+    value = reply_object(
+        _send(ctx, box_ip, netname, "generate", algorithm=algorithm, object_id=object_id,
+              label=label, domains=domain_list, capabilities=list(capabilities) or None,
+              **_login(password_stdin, auth_key_id)),
+        "generate", netname)
     if as_json:
         click.echo(json.dumps(value))
         return
@@ -319,9 +322,11 @@ def sign(ctx, box, object_id, mechanism, data_file, data_hex, out, auth_key_id, 
     if target is None:
         return
     box_ip, netname = target
-    value = _send(ctx, box_ip, netname, "sign", object_id=object_id, mechanism=mechanism,
-                  data=base64.b64encode(data).decode("ascii"),
-                  **_login(password_stdin, auth_key_id)).get("value") or {}
+    value = reply_object(
+        _send(ctx, box_ip, netname, "sign", object_id=object_id, mechanism=mechanism,
+              data=base64.b64encode(data).decode("ascii"),
+              **_login(password_stdin, auth_key_id)),
+        "sign", netname)
     try:
         signature = base64.b64decode(value["signature"], validate=True)
     except (KeyError, binascii.Error):

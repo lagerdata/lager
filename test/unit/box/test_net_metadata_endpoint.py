@@ -358,6 +358,19 @@ class BenchOverrideTests(_NetsFileFixture):
         res = self.client.put('/nets/uart1/metadata', json={"fields": {"purpose": "p"}})
         self.assertEqual(res.get_json()['shadowed_by_override'], [])
 
+    def test_duplicate_override_entries_report_the_one_the_loader_applies(self):
+        # The MCP bench loader keys net_overrides by name, so the LAST entry
+        # for a net wins and earlier ones are never applied.
+        self.write_bench({"net_overrides": [
+            {"name": "uart1", "purpose": "stale"},
+            {"name": "uart1", "notes": "current"},
+        ]})
+        res = self.client.put('/nets/uart1/metadata', json={
+            "fields": {"purpose": "p", "notes": "n"}})
+        self.assertEqual(res.get_json()['shadowed_by_override'], ['notes'])
+        got = self.client.get('/nets/uart1/metadata').get_json()
+        self.assertEqual(got['shadowed_by_override'], ['notes'])
+
     def test_malformed_bench_json_is_not_fatal(self):
         with open(self.bench_path, 'w', encoding='utf-8') as f:
             f.write('{not json')

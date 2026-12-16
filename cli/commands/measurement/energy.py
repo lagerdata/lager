@@ -14,6 +14,7 @@ from ...context import get_default_net
 from ...core.net_group import NetGroup
 from ...core.param_types import FiniteFloatRange
 from ...core.net_helpers import (
+    reply_object,
     resolve_box,
     resolve_box_locked,
     display_nets,
@@ -90,7 +91,7 @@ def _run_energy(ctx, box, duration, netname, mode, as_json=False):
                               role="energy-analyzer", quiet=True,
                               http_timeout=max(30.0, duration + 30.0),
                               duration=duration)
-    value = result.get("value") or {}
+    value = reply_object(result, action, netname)
 
     if as_json:
         click.echo(json.dumps({"netname": netname, **value}))

@@ -128,11 +128,14 @@ def _validate_scope_net(ctx, box_ip: str, netname: str) -> dict | None:
 def _channel_letter(value) -> str | None:
     """The letter of a channel given as B, b, 2, CH2 and the like, else None."""
     text = str(value).strip().upper()
+    # ASCII digits only: str.isdigit() is also true for '²', which int()
+    # refuses with a ValueError traceback.
     for prefix in ("CHANNEL", "CHAN", "CH"):
-        if text.startswith(prefix) and text[len(prefix):].isdigit():
-            text = text[len(prefix):]
+        rest = text[len(prefix):]
+        if text.startswith(prefix) and rest.isascii() and rest.isdigit():
+            text = rest
             break
-    if text.isdigit() and 1 <= int(text) <= 26:
+    if text.isascii() and text.isdigit() and 1 <= int(text) <= 26:
         return chr(ord("A") + int(text) - 1)
     if len(text) == 1 and "A" <= text <= "Z":
         return text

@@ -23,6 +23,7 @@ from ...output import json_flag_default
 from ...core.net_group import NetGroup
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_helpers import (
+    reply_object,
     require_netname,
     resolve_box,
     group_box,
@@ -258,7 +259,7 @@ def state(ctx, box, as_json):
     netname = require_netname(ctx, "eload")
     result = post_net_command(ctx, resolved_box, netname, "state",
                               role="eload", quiet=True)
-    load_state = result.get("value") or {}
+    load_state = reply_object(result, "state", netname)
 
     if as_json:
         click.echo(json.dumps({"netname": netname, **load_state}))
