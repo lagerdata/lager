@@ -262,3 +262,12 @@ class EveryDanglingLagerImageGoes(unittest.TestCase):
         start = script.index('./start_box.sh${START_BOX_USB202_FLAG}')
         self.assertLess(sweeps[0], pull)
         self.assertLess(start, sweeps[1])
+
+    def test_uninstall_uses_the_same_sweep(self):
+        # uninstall ran a bare `docker image prune -f`, which removed every
+        # dangling image on the box, other software's included.
+        with open(os.path.join(_REPO, 'cli', 'commands', 'utility', 'uninstall.py'),
+                  encoding='utf-8') as f:
+            source = f.read()
+        self.assertIn('run_ssh(_LAGER_IMAGE_SWEEP,', source)
+        self.assertNotIn('"docker image prune -f 2>/dev/null"', source)

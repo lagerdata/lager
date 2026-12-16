@@ -38,7 +38,7 @@ lager uninstall [OPTIONS]
 | Docker 容器 | 停止并移除 `lager` 和 `pigpio` 容器。其他容器（例如控制平面的网关）保持运行 |
 | Docker 网络 | 移除 `lagernet`（仍有其他容器使用时跳过） |
 | SSH 密钥同步轮询 | 停止 `start_box.sh` 在后台运行、用于从 `/etc/lager/authorized_keys.d` 发布密钥的循环，包括之前安装遗留的循环 |
-| Docker 镜像 | 移除 `lager` 镜像、悬空层和构建缓存（除非使用 `--keep-docker-images`） |
+| Docker 镜像 | 移除 `lager` 镜像、lager 自己不再使用的旧镜像和构建缓存（除非使用 `--keep-docker-images`）。属于其他软件的镜像保持不变 |
 | `~/box` 目录 | Box 代码和服务 |
 | 锁状态 | `/etc/lager/lock.json`，它描述的锁服务器正被移除 |
 

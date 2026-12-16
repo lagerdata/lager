@@ -39,7 +39,7 @@ and so is `--include-control-plane` without `--purge-config`.
 | Docker containers | Stops and removes the `lager` and `pigpio` containers. Other containers, such as a control plane's gateway, are left running |
 | Docker network | Removes `lagernet` (skipped while another container still uses it) |
 | SSH key-sync poller | Stops the background loop that `start_box.sh` runs to publish keys from `/etc/lager/authorized_keys.d`, including loops left by earlier installs |
-| Docker images | Removes the `lager` image, dangling layers, and build cache (unless `--keep-docker-images`) |
+| Docker images | Removes the `lager` image, lager's old unused images, and the build cache (unless `--keep-docker-images`). Images that belong to other software stay |
 | `~/box` directory | Box code and services |
 | Lock state | `/etc/lager/lock.json`, which describes the lock server being removed |
 
