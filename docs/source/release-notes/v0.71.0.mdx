@@ -1,0 +1,120 @@
+---
+title: "Version 0.71.0"
+description: "December 16, 2026"
+---
+
+## <u>Upgrade Notes</u>
+
+- **`lager update` pulls the published Lager Box image by default.** Before,
+  an update built the image on the Lager Box. Now it pulls the image for a
+  release tag, as `lager install` does. Pass `--no-pull`, or set
+  `LAGER_BOX_IMAGE_PULL=0`, to build on the Lager Box instead.
+
+- **The first pulled update clears the Docker build cache.** This happens
+  once, on a Lager Box that built its own image. The cache held tens of GB on
+  some boxes. Docker cannot clear only the part that lager uses, so the cache
+  of anything else built on the Lager Box goes too.
+
+- **The Lager Box image leaves out the MCC USB-202 library.** A Lager Box with
+  a saved USB-202 net or an MCC device on USB keeps the library and says so.
+  That Lager Box builds its image instead of pulling it. `lager update
+  --with-usb202` turns support on, and `--without-usb202` turns it off.
+  `lager install` takes the same options, and the Lager Box keeps the choice.
+
+- **Image cleanup now removes only lager's own images.** `start_box.sh`,
+  `lager update`, `lager install` and `lager uninstall` used to prune every
+  dangling image on the Lager Box. Now they remove all old lager images and
+  leave the images of other software alone.
+
+## <u>Features</u>
+
+- **Faster Lager Box updates.** On a test box, a pulled update took 1 minute
+  50 seconds, and a build took 14 minutes 30 seconds. The Lager Box is down
+  for about 8 seconds of that. A build of a new oscilloscope daemon, and any
+  image build, now runs while the Lager Box keeps serving. A build that fails
+  leaves the Lager Box on its current version.
+
+- **`lager install` and `lager update` show one progress bar.** Warnings and
+  a sudo password prompt still show. The full output goes to a log file in
+  `~/.lager_cache/logs`. `--verbose` shows every line. Both commands say how
+  long the deployment took, and say when a newer release is out.
+
+- **GW Instek PEL-3000 and PEL-3000E electronic loads.** A load on USB is
+  listed by `lager instruments` and can be saved as an `eload` net. It works
+  with every `lager eload` command and the `NetType.ELoad` Python API. New
+  commands for it are `lager eload NET range` and `lager eload NET von`. The
+  Python API adds `trip_status()`, `von()`, `current_range()` and
+  `protection_status()`. See [`lager eload`](/source/reference/cli/eload).
+
+- **`lager eload NET enable` and `lager eload NET disable`.** These commands
+  turn the load input on and off. They ask first unless you pass `--yes`.
+
+## <u>Bug Fixes</u>
+
+- **A container on a Lager Box that uses Tailscale DNS did not resolve tailnet
+  names.** Docker's resolver forwards only to its own server list. Now `lager
+  install` puts Tailscale's resolver first in that list when Tailscale DNS is
+  on. A Lager Box without Tailscale DNS keeps the list it had.
+
+- **When your computer cannot reach the image registry, the Lager Box looks
+  up the image.** Before, an office network that inspects HTTPS traffic made
+  the update build on the Lager Box.
+
+- **Each container stop took 10 seconds too long.** The debug service waited
+  for Docker to kill it. Now it exits when Docker asks it to stop.
+
+- **An install that stopped part way through reported success.** Now it
+  reports the failure, its last lines and the path of its log.
+
+- **Odd box replies ended commands with a Python traceback.** Now these
+  commands exit with an error that names the action: `lager energy`, `eload`,
+  `audio`, `hsm`, `ble`, `blufi`, `webcam`, `uart`, `binaries`, `supply`,
+  `battery`, `gpi`, `gpo`, `lease` and `box-config`.
+
+- **A name with a superscript digit ended listings with a traceback.** This
+  affected `lager boxes`, `nets`, `instruments` and `logs size`.
+
+- **Bad request bodies made the Lager Box answer 500 or misbehave.**
+  `/usb/dfu`, the host agent's net routes and `/ble/command` now answer 400. A
+  `POST /lock` with a `user` that is not a string no longer reports a lock it
+  did not store.
+
+- **More fixes.** `lager lease` renews at the interval the lease server
+  granted. The supply and battery monitors keep updating after an infinite
+  `interval`. The metadata routes report `shadowed_by_override` from the
+  entry that the MCP bench loader applies.
+
+## <u>Improvements</u>
+
+- `lager update --check` estimates a full build at about 11 minutes, the
+  measured time.
+- The Rust reference covers lager-net 0.17. The CLI reference pages for
+  `debug`, `ssh-setup`, `terminal`, `solar`, `webcam` and `dac` match the
+  commands. The Chinese pages match.
+
+## <u>Known Limitations</u>
+
+- **A PEL-3000 net does not recover after you unplug and plug in the load.**
+  The net works again after the Lager Box container restarts. A front-panel
+  CC+CV mode on the load also blocks a setpoint change while the input is on.
+  With the input off, a setpoint change drops the +CV part of the mode.
+
+## <u>Installation</u>
+
+To install this version:
+
+```bash
+pip install lager-cli==0.71.0
+```
+
+To upgrade from a previous version:
+
+```bash
+pip install --upgrade lager-cli==0.71.0
+```
+
+Then update your boxes:
+
+```bash
+lager update --box <box-name>
+```

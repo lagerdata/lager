@@ -1,1 +1,0 @@
-- The Rust reference now covers lager-net 0.17. The Webcam page documents the view, still options, recording and stream detail that box 0.70.0 serves, and the Errors page documents `InvalidArgument` and `StreamRestartRequired`. The examples pin `lager-net` 0.17, and the Chinese pages match.

@@ -52,13 +52,13 @@ number.
 
 | Job (status context) | Path | Tests |
 |---|---|---:|
-| `unit (cli)` | `test/unit/cli/` | 6050 (+2 xfailed) |
-| `unit (box)` | `test/unit/box/` | 7080 (+17 skipped) |
+| `unit (cli)` | `test/unit/cli/` | 6394 (+2 xfailed) |
+| `unit (box)` | `test/unit/box/` | 7223 (+17 skipped) |
 | `unit (measurement)` | `test/unit/measurement/` | 107 |
 | `unit (blufi)` | `test/unit/blufi/` | 99 |
 | `unit (mcp)` | `test/mcp/unit/` | 431 |
-| `unit (root)` | `test/unit/test_*.py`, `test/unit/tools/` | 408 (+1 skipped) |
-| | **Total gated** | **14175** |
+| `unit (root)` | `test/unit/test_*.py`, `test/unit/tools/` | 413 (+1 skipped) |
+| | **Total gated** | **14667** |
 
 Each suite gets its own job, because the suites need incompatible `sys.modules` states for the
 name `lager`. Each suite's `conftest.py` sets up `sys.modules` before its first import of `lager`.
@@ -506,9 +506,9 @@ test/
     └── test_utils.py     # Python test helpers
 ```
 
-### Local Unit Tests (`test/unit/` -- 469 files)
+### Local Unit Tests (`test/unit/` -- 480 files)
 
-#### Box Unit Tests (`test/unit/box/` -- 241 files)
+#### Box Unit Tests (`test/unit/box/` -- 245 files)
 
 `conftest.py` in this directory imports the real `lager` package once, before any test module is
 imported. It also stubs the two third-party modules that are neither guarded nor installed
@@ -762,7 +762,7 @@ imported. It also stubs the two third-party modules that are neither guarded nor
 | `test_scope_ui_stream.py` | The web scope's credit-paced stream and pushed state: one credit returned for each frame received, only the newest frame kept for drawing, extra credit for a slow round trip, every control following the daemon's state except a field being edited, and an unplug dropping the live session so a replug can Start without a stop first, taking the last trace off the plot, and resetting the header's trigger status, sample rate and points |
 | `test_usb_scanner_picoscope.py` | PicoScope discovery in `usb_scanner.py`: every Pico Technology product ID is recognized, and the channel count comes from the device rather than from a static table |
 
-#### CLI Unit Tests (`test/unit/cli/` -- 186 files)
+#### CLI Unit Tests (`test/unit/cli/` -- 193 files)
 
 | File | What it tests |
 |------|---------------|

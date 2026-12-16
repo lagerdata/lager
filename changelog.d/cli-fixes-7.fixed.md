@@ -1,3 +1,0 @@
-- `lager lease` exits 75 with a clear error when the lease server's reply has no lease, or a lease with no box address or holder, instead of a KeyError traceback; a lease it cannot use is released rather than left held until it expires.
-- `lager gpi NET` and `lager gpo NET LEVEL` exit 1 with "box returned no level reading for net '<net>'" when the box reply holds a null or no level value, instead of ending with a TypeError traceback.
-- `lager adc`, `dac`, `thermocouple`, `watt` and `eload` exit 1 with a clear error when the box's reply carries a reading that is not a number, such as a string, a list or an object. Before, they ended with a ValueError or TypeError traceback, and a "nan" or "inf" string was printed as a reading.
