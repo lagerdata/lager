@@ -278,12 +278,22 @@ class TestResolveTagScript:
         assert out["push"] == "false"
 
     @pytest.mark.parametrize("tag", ["", "main", "0.46.2", "vmain", "v0.46",
-                                     "v0.46.2 ", "v0.46.2-rc1"])
+                                     "v0.46.2 ", "v0.46.2-beta1", "v0.46.2-rc",
+                                     "v0.46.2-rc1x", "0.46.2-rc1"])
     def test_a_publishing_dispatch_refuses_anything_but_a_tag(self, tmp_path, tag):
         rc, out = _resolve(tmp_path, EVENT_NAME="workflow_dispatch",
                            INPUT_TAG=tag, CACHE_ONLY="false")
         assert rc != 0
         assert out == {}
+
+    def test_a_release_candidate_publishes_under_its_own_tag(self, tmp_path):
+        # vX.Y.Z-rcN publishes an image to test a pulled update of unreleased
+        # code end to end; `lager update` already accepts -rc tags.
+        rc, out = _resolve(tmp_path, EVENT_NAME="workflow_dispatch",
+                           INPUT_TAG="v0.46.2-rc1", CACHE_ONLY="false")
+        assert rc == 0
+        assert out["tag"] == "v0.46.2-rc1" and out["version"] == "0.46.2-rc1"
+        assert out["push"] == "true"
 
     def test_a_crafted_tag_is_data_not_code(self, tmp_path):
         marker = tmp_path / "executed"
