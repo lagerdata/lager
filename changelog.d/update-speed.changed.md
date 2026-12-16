@@ -5,3 +5,12 @@
 - `lager update` refreshes the box's package lists for the CA certificates check only when they are more than six hours old, which saves a few seconds on each update.
 - A pulled `lager update` removes the old box image after the box is back up rather than while it is down, and it no longer prints a note about an SSH key that a control plane manages unless you pass `--verbose`.
 - When a pulled `lager update` needs a new oscilloscope daemon, it builds the daemon before it stops the box, while the box still serves, so the box is no longer down for that build.
+- `lager install` keeps a box's USB-202 support: a box with it on builds the library into its image again, where a reinstall used to leave it out. `lager install --with-usb202` and `--without-usb202` turn it on and off, as on `lager update`.
+- When your computer cannot reach the image registry, `lager install` asks the box to look up the image, so the box still pulls it rather than building. A reinstall also builds a changed oscilloscope daemon before it stops the box, and the install says how long the deployment took.
+- On a terminal, `lager install` shows a progress bar, as `lager update` does, in place of several hundred lines of output. Warnings and a sudo password prompt still show, the full output goes to a log file in `~/.lager_cache/logs`, and a failed install shows its errors, its last lines and the path of the log. `lager install --verbose` shows every line, as does output to a file or a pipe.
+- An install that stops part way through no longer reports success.
+- `lager update` no longer prints "Shared connection to … closed." in the middle of its progress bar, and it mentions the sudo password only when the box will ask for it.
+- On a box whose SSH keys a control plane manages, `lager install` no longer adds its own SSH key, which the control plane removed again, and no longer warns that it could not register that key. It uses the key that connected to the box, as `lager update` does.
+- A reinstall of a saved box on a release ends with one line that gives the version and the time, without next steps, and `lager install` shows the path of its log only after a warning.
+- `lager update`, `lager install` and `lager uninstall` no longer warn that the box is on an older version than the CLI and tell you to update it, since they are the commands that change it.
+- With no `--version`, `lager install` and `lager update` say when a newer release is out than the one that matches your CLI, and how to get it: upgrade the CLI, then run `lager update`.

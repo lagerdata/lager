@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from importlib import resources
 from ...address_utils import validate_ip_or_hostname, VALID_FORMATS_CHEATSHEET
@@ -46,6 +47,7 @@ from ..box._gateway import (
 )
 from ..box._ssh import (
     _LAGER_BOX_KEY,
+    box_has_control_plane,
     lager_box_key_if_present,
     probe_box_identity,
     ssh_identity_args,
@@ -56,9 +58,12 @@ from ..box.ssh_setup import provision_lager_box_key
 # lives in setup_and_deploy_box.sh, and a third copy here is a third thing to
 # drift.
 from .update import _box_image_ref_for_version
+from .update import ProgressBar, _docker_build_line_summary
+from . import _deploy_view
 # The same state-file writer and box readers `lager update` uses, so the two
 # commands record a deploy identically.
 from .update import (
+    _format_duration as _format_elapsed,
     _read_box_head_sha,
     _read_box_source_version,
     _read_build_hash,
@@ -201,9 +206,13 @@ _BOXCFG_MARKER_ENV = "LAGER_BOXCFG_SUDOERS_MARKER"
 # ... and the host packages it installs (BlueZ), with the units they bring.
 _HOST_PACKAGES_ENV = "LAGER_HOST_APT_PACKAGES"
 _HOST_SERVICES_ENV = "LAGER_HOST_SERVICES"
+# A box whose SSH keys a control plane manages: the deploy installs no key of
+# its own there, and connects with the identity that reached the box.
+_KEYS_MANAGED_ENV = "LAGER_BOX_KEYS_MANAGED"
+_SSH_IDENTITY_ENV = "LAGER_SSH_IDENTITY"
 
 
-def _deploy_env(user):
+def _deploy_env(user, *, keys_managed=False, identity=None):
     """The environment setup_and_deploy_box.sh runs in.
 
     The deploy script opens one sudo session on the box, and that is the only
@@ -223,10 +232,21 @@ def _deploy_env(user):
 
     The host package list (_host_ops.HOST_APT_PACKAGES) goes over the same way,
     for the same reason, and is always set: it names no user.
+
+    ``keys_managed``: a control plane manages the box's SSH keys (see
+    box_has_control_plane). The script then appends no lager_box key and
+    registers none -- one it appended would be a credential the control plane
+    never granted, removed by its next sweep and put back by the next install
+    -- and connects with ``identity``, the key that reached the box (None for
+    ssh's own defaults). Like the sudoers text, never inherited from the shell.
     """
     env = {k: v for k, v in os.environ.items()
            if k not in (_BOXCFG_CONTENT_ENV, _BOXCFG_MARKER_ENV,
-                        _HOST_PACKAGES_ENV, _HOST_SERVICES_ENV)}
+                        _HOST_PACKAGES_ENV, _HOST_SERVICES_ENV,
+                        _KEYS_MANAGED_ENV, _SSH_IDENTITY_ENV)}
+    if keys_managed:
+        env[_KEYS_MANAGED_ENV] = "1"
+        env[_SSH_IDENTITY_ENV] = identity or ""
     env[_HOST_PACKAGES_ENV] = " ".join(host_package_names())
     env[_HOST_SERVICES_ENV] = " ".join(host_service_names())
     if is_valid_unix_username(user):
@@ -353,6 +373,33 @@ def _record_install_state(runner, ssh_host, *, version, cli_version, fork=None):
     return box_version, ref_content, build_hash
 
 
+def _report_quiet_failure(view, log_path, lines=25):
+    """What a failed install shows when the progress bar hid the deploy:
+    the errors the script reported, its last lines, and where the rest is."""
+    click.echo(err=True)
+    if view is not None and view.errors:
+        for message in view.errors:
+            click.secho(f"Error: {message}", fg='red', err=True)
+        click.echo(err=True)
+    if view is not None and view.tail:
+        click.secho("Last lines of the deploy:", fg='yellow', err=True)
+        for line in view.tail[-lines:]:
+            click.echo(f"  {line}", err=True)
+        click.echo(err=True)
+    if log_path is not None:
+        click.secho(f"Full log: {_deploy_view.display_path(log_path)}", fg='yellow', err=True)
+
+
+def _refuse_usb202_on_a_mac(with_usb202, without_usb202):
+    """The USB-202 flags pick how a Linux Box's image is built. A Box on a Mac
+    always runs the published image, so they mean nothing there: refused
+    rather than ignored."""
+    if with_usb202 or without_usb202:
+        raise click.UsageError(
+            '--with-usb202 and --without-usb202 apply only to a Linux Box; a Box '
+            'on a Mac runs the published image, which leaves the USB-202 library out.')
+
+
 @click.command()
 @click.pass_context
 @click.option("--box", default=None, help="Box name (uses stored IP and username)")
@@ -368,14 +415,27 @@ def _record_install_state(runner, ssh_host, *, version, cli_version, fork=None):
 @click.option("--yes", is_flag=True, help="Skip confirmation prompts")
 @click.option("--pull", is_flag=True, help="Use the pre-built box image for a release tag instead of building it on the box (the default; falls back to a local build on any miss)")
 @click.option("--no-pull", "no_pull", is_flag=True, help="Never use a pre-built image; always build on the box")
+@click.option("--with-usb202", "with_usb202", is_flag=True, help="Build the MCC USB-202 library into the box image, and keep it on later installs and updates. The pre-built image leaves it out, so a box with it on always builds on the box. Linux Box only")
+@click.option("--without-usb202", "without_usb202", is_flag=True, help="Leave the MCC USB-202 library out of the box image from now on (the default). Linux Box only")
 @click.option("--timeout", type=click.IntRange(min=0), default=None, help="Max seconds for the deploy step, which includes the container build (0=no timeout). Defaults to LAGER_INSTALL_TIMEOUT, or 1800. Raise it on slow hardware -- an emulated guest or a throttled VM can exceed the default on a healthy build.")
 @click.option("--fork", metavar="OWNER/REPO", default=None, help="Deploy --version from a public GitHub fork (e.g. octocat/lager) instead of lagerdata/lager. Requires --version; always builds on the box. The box checkout keeps lagerdata/lager as origin, so a later `lager update` without --fork goes back to it")
-def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewall, firewall_allow, skip_verify, corporate_vpn, yes, pull, no_pull, timeout, fork):
+@click.option("--verbose", "-v", is_flag=True, help="Show every line the deploy prints instead of a progress bar. Without it, the full output goes to a log file under ~/.lager_cache/logs")
+def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewall, firewall_allow, skip_verify, corporate_vpn, yes, pull, no_pull, timeout, fork,
+            with_usb202, without_usb202, verbose):
     """
     Install lager box code onto a new box
     """
+    # Install sets the box's version: no "update the box" warning on the way.
+    from ...core.version_skew import suppress_for_this_command
+    suppress_for_this_command()
     if pull and no_pull:
         raise click.UsageError('--pull and --no-pull are mutually exclusive')
+    if with_usb202 and without_usb202:
+        raise click.UsageError('--with-usb202 and --without-usb202 are mutually exclusive')
+    if pull and with_usb202:
+        raise click.UsageError(
+            '--pull and --with-usb202 are mutually exclusive: the pre-built image '
+            'leaves the USB-202 library out, so a box with it on builds on the box')
     if skip_firewall and firewall_allow:
         raise click.UsageError('--skip-firewall and --firewall-allow are mutually exclusive')
 
@@ -434,6 +494,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
         # at its own loopback address: the steps below run unchanged.
         local_target = local_ssh_target(user)
         if local_target is None:
+            _refuse_usb202_on_a_mac(with_usb202, without_usb202)
             install_locally(ctx, version=version, version_defaulted=version_defaulted,
                             yes=yes, fork=fork, skip_jlink=skip_jlink,
                             skip_picoscope=skip_picoscope)
@@ -467,6 +528,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     if forwarded_loopback(ip):
         raise forwarded_loopback_error(ip, "install")
     if is_local_target(ip):
+        _refuse_usb202_on_a_mac(with_usb202, without_usb202)
         from ._local_install import install_locally
         install_locally(ctx, version=version, version_defaulted=version_defaulted,
                         yes=yes, fork=fork, skip_jlink=skip_jlink,
@@ -623,6 +685,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     # to `uname -s`, or no answer, leaves everything below unchanged.
     from ._remote_macos import remote_is_macos
     if remote_is_macos(ssh_host, ssh_identity_args(identity)):
+        _refuse_usb202_on_a_mac(with_usb202, without_usb202)
         from ._remote_macos import install_remote_macos
         install_remote_macos(ctx, ssh_host=ssh_host, ip=ip, user=user, box=box,
                              identity_args=ssh_identity_args(identity),
@@ -676,10 +739,15 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     if fork:
         click.echo(f"  Fork: {fork} (not lagerdata/lager)")
     if version_defaulted:
-        click.secho(f"  {default_version_notice(version)}", fg='cyan')
+        from ... import __version__ as _cli_version
+        from ...update_check import newer_release
+        notice = default_version_notice(version, newer=newer_release(_cli_version))
+        click.secho("\n".join(f"  {line}" for line in notice.splitlines()), fg='cyan')
     click.echo(f"  User: {user}")
-    click.echo(f"  Mode: Git sparse checkout (enables 'lager update')")
-    click.echo("  Host CLI: ~/.lager_venv (installed from the box checkout)")
+    if verbose:
+        # The same on every install, so only in the full account.
+        click.echo(f"  Mode: Git sparse checkout (enables 'lager update')")
+        click.echo("  Host CLI: ~/.lager_venv (installed from the box checkout)")
     # The image step dominates the wait, so say up front where it will come
     # from. Only release tags have a published image; a branch always builds.
     if fork:
@@ -713,10 +781,31 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     # clobber a `lager python` test mid-run if one were active. Acquire
     # the auto-lock for the duration so a concurrent test fail-fasts
     # (dev) or queues (CI) instead of getting killed.
-    click.secho("Running box deployment...", fg='cyan')
-    click.echo("This can take several minutes.\n")
+    deploy_started = time.monotonic()
+    # Without --verbose, on a terminal: the progress bar `lager update` shows,
+    # and the deploy script's output in a log file. Output piped to a file or
+    # a CI log keeps every line, as `docker build` does, since nobody watches
+    # a bar there. The view reads through a select() loop, which Windows pipes
+    # do not support, so there it streams too.
+    quiet = not verbose and sys.stdout.isatty() and os.name != 'nt'
+    progress = None
+    deploy_log_path = None
+    deploy_view = None
+    if quiet:
+        # The deploy's steps, then recording the version and the box-config
+        # sudo check below.
+        progress = ProgressBar(total_steps=_deploy_view.DEPLOY_STEPS + 2,
+                               done_text='Install Complete!')
+        deploy_log_path = _deploy_view.new_log_path(box if box is not None else ip)
+    else:
+        click.secho("Running box deployment...", fg='cyan')
+        click.echo("This can take several minutes.\n")
 
     deploy_args = [str(deploy_script), ip, "--user", user, "--version", version, "--skip-add-box"]
+    # Asked once, here, as `lager update` asks it: on a managed box the deploy
+    # installs no SSH key of its own.
+    deploy_env = _deploy_env(
+        user, keys_managed=box_has_control_plane(ssh_host), identity=identity)
 
     if skip_jlink:
         deploy_args.append("--skip-jlink")
@@ -732,6 +821,11 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
         deploy_args.append("--no-pull")
     elif pull:
         deploy_args.append("--pull")
+    # Neither flag: the script keeps the box's own choice (its marker).
+    if with_usb202:
+        deploy_args.append("--with-usb202")
+    elif without_usb202:
+        deploy_args.append("--without-usb202")
     if corporate_vpn:
         deploy_args.extend(["--corporate-vpn", corporate_vpn])
     if fork:
@@ -762,15 +856,27 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             # perfectly healthy install came to print a warning that its
             # lock was about to expire.
             with lock_session.suspended():
-                result = subprocess.run(
-                    deploy_args,
-                    check=False,
-                    env=_deploy_env(user),
-                    # None = no timeout, which is what --timeout 0 asks for.
-                    timeout=deploy_timeout or None,
-                )
+                if quiet:
+                    with open(deploy_log_path, 'w', encoding='utf-8') as deploy_log:
+                        deploy_view = _deploy_view.DeployView(
+                            progress, deploy_log, build_summary=_docker_build_line_summary)
+                        deploy_rc = _deploy_view.run_quietly(
+                            deploy_args, env=deploy_env,
+                            timeout=deploy_timeout or None, view=deploy_view)
+                else:
+                    deploy_rc = subprocess.run(
+                        deploy_args,
+                        check=False,
+                        env=deploy_env,
+                        # None = no timeout, which is what --timeout 0 asks for.
+                        timeout=deploy_timeout or None,
+                    ).returncode
 
-            if result.returncode == START_BOX_PORT_CONFLICT:
+            if deploy_rc != 0 and quiet:
+                progress.finish(success=False)
+                _report_quiet_failure(deploy_view, deploy_log_path)
+
+            if deploy_rc == START_BOX_PORT_CONFLICT:
                 click.echo()
                 click.secho("Deployment stopped: a host port lager publishes is held by another container.",
                             fg='red', err=True)
@@ -778,7 +884,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
                             fg='yellow', err=True)
                 click.secho("box was not changed beyond its code checkout.", fg='yellow', err=True)
                 ctx.exit(1)
-            if result.returncode != 0:
+            if deploy_rc != 0:
                 click.echo()
                 click.secho("Deployment failed!", fg='red', err=True)
                 click.secho("Check the output above for details.", fg='yellow', err=True)
@@ -789,6 +895,9 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             # has to be 30 minutes, and name the way out. The timeout fires
             # during the build, after the old container is already gone, so
             # the operator needs to know a re-run is both safe and cheaper.
+            if quiet:
+                progress.finish(success=False)
+                _report_quiet_failure(deploy_view, deploy_log_path)
             click.echo()
             click.secho(
                 f"Deployment timed out after {_format_duration(deploy_timeout)}.",
@@ -814,13 +923,25 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
         except (Exit, Abort):
             raise
         except Exception as e:
+            if quiet:
+                progress.finish(success=False)
+                if deploy_view is not None:
+                    _report_quiet_failure(deploy_view, deploy_log_path)
             click.echo()
             click.secho("Deployment failed!", fg='red', err=True)
             ctx.exit(1)
 
-    click.echo()
-    click.secho("Box deployment complete!", fg='green', bold=True)
-    click.echo()
+    if not quiet:
+        click.echo()
+        click.secho(
+            f"Box deployment complete in {_format_elapsed(time.monotonic() - deploy_started)}!",
+            fg='green', bold=True)
+        click.echo()
+
+    def say(message='', **style):
+        """A line of the --verbose account; the progress bar stands in for it."""
+        if not quiet:
+            click.secho(message, **style)
 
     # 6.5. Record what was installed, in /etc/lager.
     #
@@ -838,7 +959,9 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     from ... import __version__ as cli_version
     from ...box_storage import update_box_version
 
-    click.echo("Recording the installed version on the box...")
+    if quiet:
+        progress.update('Recording version...')
+    say("Recording the installed version on the box...")
     identity_args = ssh_identity_args(identity)
     try:
         box_cli_version, ref_content, build_hash = _record_install_state(
@@ -849,8 +972,12 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             fork=fork,
         )
     except LagerError as exc:
+        if quiet:
+            progress.finish(success=False)
         exc.die()
     except (subprocess.SubprocessError, OSError) as exc:
+        if quiet:
+            progress.finish(success=False)
         LagerError(
             'The SSH connection failed while the CLI recorded the installed version.',
             cause=str(exc) or type(exc).__name__,
@@ -860,15 +987,19 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             ],
             raw=exc,
         ).die()
-    click.secho(f"Recorded version {box_cli_version} ({ref_content}) on the box", fg='green')
+    say(f"Recorded version {box_cli_version} ({ref_content}) on the box", fg='green')
     if not build_hash:
+        if quiet:
+            progress.pause()
         click.secho(
             "Warning: the box reported no build hash, so the CLI did not write "
             "/etc/lager/build-hash. The next `lager update` has no build inputs to compare.",
             fg='yellow', err=True,
         )
+        if quiet:
+            progress.resume()
 
-    click.echo()
+    say()
 
     # 6.7. Bootstrap passwordless sudo for `lager box-config apply`.
     #
@@ -883,13 +1014,17 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     #
     # Idempotent: re-running install overwrites the file with the same
     # content. Failure here is a warning, not fatal — the box is otherwise    # installed; the operator can apply the rule manually later.
-    click.echo()
-    click.secho("Configuring passwordless sudo for `lager box-config apply`...", fg='cyan')
-    click.echo()
+    if quiet:
+        progress.update('Checking box-config sudo...')
+    say()
+    say("Configuring passwordless sudo for `lager box-config apply`...", fg='cyan')
+    say()
 
     if not is_valid_unix_username(user):
         # The username lands inside a root-owned sudoers file; refuse to
         # interpolate anything that isn't a plain unix username.
+        if quiet:
+            progress.pause()
         click.secho(
             f"Warning: username {user!r} is not a plain unix username; skipping the "
             "passwordless-sudo bootstrap. `lager box-config apply` will require "
@@ -919,8 +1054,11 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             # The usual case now, on a fresh box as well as a re-install: the
             # deploy script wrote this file in its own sudo session (see
             # _deploy_env), so there is nothing left here to ask a password for.
-            click.secho("Passwordless sudo for `lager box-config` already configured", fg='green')
+            say("Passwordless sudo for `lager box-config` already configured", fg='green')
         else:
+            # Everything from here may print or prompt: no bar over it.
+            if quiet:
+                progress.pause()
             # Said only on this branch. It used to be printed before the check,
             # so an install that went on to ask for nothing still told the
             # operator to expect a prompt.
@@ -956,7 +1094,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
                         capture_output=True, timeout=15,
                     )
                     if verify_result.returncode == 0:
-                        click.secho("Passwordless sudo for `lager box-config` configured", fg='green')
+                        say("Passwordless sudo for `lager box-config` configured", fg='green')
                     else:
                         click.secho(
                             "Warning: Sudoers file installed but `sudo -n apt-get` still fails. "
@@ -970,7 +1108,12 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
                     fg='yellow', err=True,
                 )
 
+    if quiet:
+        progress.finish(success=True)
     click.echo()
+
+    # The name the next steps use: the box's, once it has one.
+    step_box = box if box is not None else '[BOX_NAME]'
 
     # 7. Prompt to add box to .lager config (skip if --box was used since it's already configured)
     if not box and not yes:
@@ -979,24 +1122,38 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
             if box_name and box_name.strip():
                 add_box(box_name.strip(), ip, user=user, version=box_cli_version)
                 click.secho(f"Added '{box_name}' -> {ip} to .lager config", fg='green')
-                click.echo()
-                click.secho(f"You can now use: lager hello --box {box_name}", fg='cyan')
+                step_box = box_name.strip()
             else:
                 click.secho("Skipped adding box to config (empty name)", fg='yellow')
     elif box:
         # Update existing box with correct version
         update_box_version(box, box_cli_version)
 
-    click.echo()
-    click.secho("Installation complete!", fg='green', bold=True)
+    # One closing line, in the shape `lager update` ends with.
+    click.secho(
+        f"{box if box is not None else ip} installed with version {box_cli_version} ({ref_content}) "
+        f"in {_format_elapsed(time.monotonic() - deploy_started)}",
+        fg='green', bold=True)
+    # The log, when the bar hid something worth reading again.
+    if quiet and deploy_view is not None and deploy_view.warnings:
+        click.echo(f"Full log: {_deploy_view.display_path(deploy_log_path)}")
+
+    # Next steps only where they say something the operator could not guess:
+    # a box not saved under a name before this install, or a branch or fork,
+    # whose later updates need --version. A reinstall of a saved box on a
+    # release has none -- install has just checked the CLI reaches the box,
+    # and every command warns when the box and CLI versions differ.
+    is_release = resolve_version_ref(version)[2].startswith('refs/tags/')
+    if box is not None and is_release and not fork:
+        return
     click.echo()
     click.secho("Next steps:", fg='cyan')
-    click.echo("  - Verify that the box works: lager hello --box [BOX_NAME]")
+    click.echo(f"  - Verify that the box works: lager hello --box {step_box}")
     # The box is already on `version`, so a bare update right now does nothing.
     if fork:
-        click.echo(f"  - To pull later commits from the fork: lager update --box [BOX_NAME] --fork {fork} --version {version}")
-        click.echo("  - To go back to a release: lager update --box [BOX_NAME] --version <vX.Y.Z>")
-    elif resolve_version_ref(version)[2].startswith('refs/tags/'):
-        click.echo("  - After you upgrade the CLI, update the box to match: lager update --box [BOX_NAME]")
+        click.echo(f"  - To pull later commits from the fork: lager update --box {step_box} --fork {fork} --version {version}")
+        click.echo(f"  - To go back to a release: lager update --box {step_box} --version <vX.Y.Z>")
+    elif is_release:
+        click.echo(f"  - After you upgrade the CLI, update the box to match: lager update --box {step_box}")
     else:
-        click.echo(f"  - To pull later commits on {version}: lager update --box [BOX_NAME] --version {version}")
+        click.echo(f"  - To pull later commits on {version}: lager update --box {step_box} --version {version}")

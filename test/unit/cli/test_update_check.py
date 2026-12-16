@@ -181,3 +181,55 @@ def test_no_notice_when_the_check_found_nothing(cache_file, capsys):
     update_check.notify_if_update_available(
         '1.0.0', _Done(), {'latest_version': None})
     assert capsys.readouterr() == ('', '')
+
+
+# -- newer_release: the line under a defaulted --version ---------------------
+
+def test_newer_release_names_a_later_version(cache_file, monkeypatch):
+    monkeypatch.delenv('LAGER_NO_UPDATE_CHECK', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.setattr(update_check, '_fetch_latest_version', lambda: '0.71.0')
+    assert update_check.newer_release('0.70.0') == '0.71.0'
+    # Counted as today's notice, so the closing one does not repeat it.
+    assert update_check._should_notify() is False
+
+
+@pytest.mark.parametrize('latest', ['0.70.0', '0.69.0', None])
+def test_newer_release_is_none_when_nothing_is_newer(cache_file, monkeypatch, latest):
+    monkeypatch.delenv('LAGER_NO_UPDATE_CHECK', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.setattr(update_check, '_fetch_latest_version', lambda: latest)
+    assert update_check.newer_release('0.70.0') is None
+
+
+@pytest.mark.parametrize('env', ['LAGER_NO_UPDATE_CHECK', 'CI'])
+def test_newer_release_asks_nothing_when_turned_off(cache_file, monkeypatch, env):
+    monkeypatch.delenv('LAGER_NO_UPDATE_CHECK', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.setenv(env, '1')
+    asked = []
+    monkeypatch.setattr(update_check, '_fetch_latest_version', lambda: asked.append(1) or '9.9.9')
+    assert update_check.newer_release('0.70.0') is None and asked == []
+
+
+def test_a_slow_registry_does_not_hold_the_deploy(cache_file, monkeypatch):
+    import time as _time
+    monkeypatch.delenv('LAGER_NO_UPDATE_CHECK', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    # The late answer is None, so the lookup that finishes after this test
+    # has given its paths back writes nothing: a version here would land in
+    # the real ~/.lager_update_check.
+    monkeypatch.setattr(update_check, '_fetch_latest_version', lambda: _time.sleep(3) or None)
+    started = _time.monotonic()
+    assert update_check.newer_release('0.70.0', timeout=0.2) is None
+    assert _time.monotonic() - started < 1
+
+
+def test_the_notice_names_the_default_and_the_way_to_a_newer_release():
+    from cli.commands.utility.update import default_version_notice
+    plain = default_version_notice('v0.70.0')
+    assert plain == 'No --version given: deploying v0.70.0, the release that matches this CLI.'
+    newer = default_version_notice('v0.70.0', newer='0.71.0')
+    assert newer.splitlines() == [
+        plain,
+        'v0.71.0 is out: upgrade the CLI (pip install --upgrade lager-cli), then run lager update.']

@@ -397,6 +397,9 @@ def uninstall(ctx, box, ip, user, purge_config, include_control_plane, keep_conf
     Keeps /etc/lager (saved nets, box config, a control plane's files) unless
     --purge-config is given.
     """
+    # Advice to update a box that is being removed is noise.
+    from ...core.version_skew import suppress_for_this_command
+    suppress_for_this_command()
     # 0. Flag combinations
     if keep_config and purge_config:
         click.secho("Error: --keep-config and --purge-config contradict each other.",

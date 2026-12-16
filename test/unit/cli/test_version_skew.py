@@ -51,6 +51,24 @@ class VersionSkewTests(unittest.TestCase):
         self.assertIn('CLI is on 0.20.0', out)
         self.assertIn('lager update --box test-box', out)
 
+    def test_no_warning_while_the_command_changes_the_box_version(self):
+        # `lager update` printed "To update the box: lager update" at its own
+        # start. The commands that change the version turn the check off.
+        get = MagicMock(side_effect=self._mock_box('0.18.5'))
+        version_skew.suppress_for_this_command()
+        with patch('cli.core.version_skew.requests.get', get), \
+             patch('cli.__version__', '0.20.0'):
+            version_skew.check_and_warn('10.0.0.9', 'test-box')
+        self.assertEqual(self.stderr_buf.getvalue(), '')
+        get.assert_not_called()  # not even asked
+
+    def test_update_install_and_uninstall_turn_it_off(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+        for name in ('update', 'install', 'uninstall'):
+            path = os.path.join(root, 'cli', 'commands', 'utility', f'{name}.py')
+            with open(path) as f:
+                self.assertIn('suppress_for_this_command()', f.read(), name)
+
     def test_no_warning_when_versions_match(self):
         with patch('cli.core.version_skew.requests.get', side_effect=self._mock_box('0.20.0')), \
              patch('cli.__version__', '0.20.0'):

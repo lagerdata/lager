@@ -156,6 +156,9 @@ def ssh_t_harness(tmp_path):
         + _extract(CAPTURE_BLOCK)
         + "\n"
         f'if ssh_t user@box "true"; then echo OK; else echo "{GENERIC}"; exit 1; fi\n'
+        # The real script's last line: without it the EXIT trap reads a
+        # successful exit as one that stopped short (see deploy_exit_check).
+        "DEPLOY_FINISHED=1\n"
     )
     harness.chmod(0o755)
     return harness, bin_dir

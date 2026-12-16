@@ -93,7 +93,9 @@ class InstallDefault(unittest.TestCase):
         result, deployed = self._install([])
         self.assertEqual(deployed, f"v{cli.__version__}")
         self.assertIn("No --version given", result.output)
-        self.assertIn("--version main", result.output)
+        # No pointer at main: the notice names the default, and a newer
+        # release when there is one (see test_update_check).
+        self.assertNotIn("--version main", result.output)
         # The box is already on this CLI's release; a bare update now is a no-op.
         self.assertIn("After you upgrade the CLI", result.output)
 

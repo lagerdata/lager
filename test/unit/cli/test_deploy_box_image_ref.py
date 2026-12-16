@@ -334,6 +334,50 @@ class TestInstallCommandSurface:
         assert source[:no_pull_at].rstrip().endswith("if no_pull:")
         assert source[:pull_at].rstrip().endswith("elif pull:")
 
+    def test_usb202_flags_are_mutually_exclusive(self):
+        from click.testing import CliRunner
+        from cli.commands.utility.install import install
+
+        result = CliRunner().invoke(
+            install, ["--ip", "10.0.0.1", "--with-usb202", "--without-usb202"])
+        assert result.exit_code != 0
+        assert "mutually exclusive" in result.output
+
+    def test_usb202_flags_are_forwarded_only_when_given(self):
+        # Neither flag: the script reads the box's own marker. Forwarding
+        # `--without-usb202` by default would switch the library off on every
+        # box that uses it.
+        source = (ROOT / "cli" / "commands" / "utility" / "install.py").read_text()
+        with_at = source.index('deploy_args.append("--with-usb202")')
+        without_at = source.index('deploy_args.append("--without-usb202")')
+        assert source[:with_at].rstrip().endswith("if with_usb202:")
+        assert source[:without_at].rstrip().endswith("elif without_usb202:")
+
+    def test_the_deploy_script_accepts_both_usb202_flags(self):
+        script = DEPLOY_SCRIPT.read_text()
+        for flag, value in (("--with-usb202", "1"), ("--without-usb202", "0")):
+            arm = script[script.index(f"        {flag})"):]
+            assert arm.split(";;")[0].strip().splitlines()[1].strip() == f"WITH_USB202_ARG={value}"
+
+    def test_usb202_flags_are_refused_on_a_mac(self):
+        import click
+        from cli.commands.utility.install import _refuse_usb202_on_a_mac
+        _refuse_usb202_on_a_mac(False, False)
+        for args in ((True, False), (False, True)):
+            with pytest.raises(click.UsageError, match="only to a Linux Box"):
+                _refuse_usb202_on_a_mac(*args)
+
+    def test_the_deploy_time_reads_like_an_updates(self):
+        # install.py has its own _format_duration, for timeout budgets ("58.06
+        # seconds"); the elapsed time uses update's, which says "58s" or
+        # "1m 05s". Imported under that name, the local one won.
+        import importlib
+        install_mod = importlib.import_module("cli.commands.utility.install")
+        assert install_mod._format_elapsed(58.0677) == "58s"
+        assert install_mod._format_elapsed(65.2) == "1m 05s"
+        source = (ROOT / "cli" / "commands" / "utility" / "install.py").read_text()
+        assert "complete in {_format_elapsed(" in source
+
     def test_install_reuses_the_clients_tag_test(self):
         # A third copy of "is this a release tag?" would be a third thing to
         # drift; install imports the client's.
@@ -419,14 +463,21 @@ print_warning() { echo "WARN: $*"; }
 print_error()   { echo "ERR: $*"; }
 resolve_box_image_digest() {
     if [ "${RESOLVE_RC:-0}" = 0 ]; then printf '%s\n' "$DIGEST"; return 0; fi
-    echo "registry unreachable" >&2
+    echo "${RESOLVE_WHY:-registry unreachable}" >&2
     return 1
 }
 ssh() {
     eval "remote=\"\${$#}\""
-    printf '%s' "$remote" | tr '\n' ' ' >> "$LOG"
-    printf '\n' >> "$LOG"
     case "$remote" in
+        *"; resolve_box_image_digest '"*) echo "resolve-on-box" >> "$LOG" ;;
+        *) printf '%s' "$remote" | tr '\n' ' ' >> "$LOG"; printf '\n' >> "$LOG" ;;
+    esac
+    case "$remote" in
+        *"; resolve_box_image_digest '"*)
+            if [ "${BOX_RESOLVE_RC:-1}" = 0 ]; then printf '%s\n' "$DIGEST"; return 0; fi
+            echo "registry unreachable" >&2; return 1 ;;
+        *"/etc/lager/with_usb202"*) return "${USB202_MARKER_RC:-1}" ;;
+        *"oscilloscope_daemon.sh"*) return "${DAEMON_RC:-0}" ;;
         *"docker info"*) return "${DOCKER_INFO_RC:-0}" ;;
         *"pull --platform"*)
             if [ "${PULL_RC:-0}" != 0 ]; then echo "manifest unknown" >&2; fi
@@ -448,6 +499,9 @@ def _step(remote):
     """Name the deploy step a remote command belongs to."""
     remote = remote.strip()
     for marker, name in (
+        ("resolve-on-box", "resolve-on-box"),
+        ("/etc/lager/with_usb202", "usb202-marker"),
+        ("oscilloscope_daemon.sh", "daemon-prebuild"),
         ("docker info", "daemon-check"),
         ("systemctl show docker", "daemon-diagnosis"),
         ("docker image prune -f", "image-prune"),
@@ -492,7 +546,8 @@ class TestImageHandoffRuns:
     def test_a_pulled_image_is_on_the_box_before_the_containers_stop(self, tmp_path):
         proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0")
         assert proc.returncode == 0, proc.stderr
-        assert steps == ["daemon-check", "image-prune", "pre-pull", "port-preflight", "disk-check",
+        assert steps == ["daemon-check", "image-prune", "usb202-marker", "pre-pull",
+                         "port-preflight", "disk-check", "daemon-prebuild",
                          "teardown", "build-cache-prune", "start", "image-prune"]
         assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[-2]
         assert "LAGER_SKIP_BUILD" not in remotes[-2]
@@ -502,8 +557,9 @@ class TestImageHandoffRuns:
     def test_a_failed_pull_builds_and_keeps_the_cache(self, tmp_path):
         proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="1")
         assert proc.returncode == 0, proc.stderr
-        assert steps == ["daemon-check", "image-prune", "pre-pull", "port-preflight", "disk-check",
-                         "pre-build", "teardown", "start", "image-prune"]
+        assert steps == ["daemon-check", "image-prune", "usb202-marker", "pre-pull",
+                         "port-preflight", "disk-check", "pre-build", "daemon-prebuild",
+                         "teardown", "start", "image-prune"]
         assert "LAGER_BOX_IMAGE" not in remotes[-2]
         assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
         assert "manifest unknown" in proc.stdout
@@ -519,8 +575,10 @@ class TestImageHandoffRuns:
     def test_no_image_means_a_build_with_the_cache_kept(self, tmp_path, env, says):
         proc, steps, remotes = self._run(tmp_path, **env)
         assert proc.returncode == 0, proc.stderr
-        assert steps == ["daemon-check", "image-prune", "port-preflight", "disk-check",
-                         "pre-build", "teardown", "start", "image-prune"]
+        steps = [s for s in steps if s != "resolve-on-box"]
+        assert steps == ["daemon-check", "image-prune", "usb202-marker", "port-preflight",
+                         "disk-check", "pre-build", "daemon-prebuild", "teardown", "start",
+                         "image-prune"]
         assert "LAGER_BOX_IMAGE" not in remotes[-2]
         assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
         assert says in proc.stdout
@@ -533,7 +591,8 @@ class TestImageHandoffRuns:
         proc, steps, _ = self._run(tmp_path, BOX_IMAGE_PULL="1", BOX_IMAGE_TAG_REF="",
                                    GIT_VERSION="main", BUILD_RC="1")
         assert proc.returncode == 1
-        assert steps == ["daemon-check", "image-prune", "port-preflight", "disk-check", "pre-build"]
+        assert steps == ["daemon-check", "image-prune", "usb202-marker", "port-preflight",
+                         "disk-check", "pre-build"]
         assert "Nothing was stopped" in proc.stdout
 
     def test_the_build_clears_a_stale_registry_record(self, tmp_path):
@@ -563,6 +622,86 @@ class TestImageHandoffRuns:
         assert steps.count("image-prune") == 2
         assert steps[-1] == "image-prune"
         assert steps.index("image-prune") < steps.index("pre-pull")
+
+    def test_an_unreachable_registry_asks_the_box(self, tmp_path):
+        # A network that inspects TLS can stop this machine reaching ghcr.io
+        # while the box, which is what pulls, reaches it fine.
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="1",
+                                         BOX_RESOLVE_RC="0", PULL_RC="0")
+        assert proc.returncode == 0, proc.stderr
+        assert steps.index("resolve-on-box") < steps.index("pre-pull") < steps.index("teardown")
+        assert f"LAGER_BOX_IMAGE={REGISTRY}@{_DIGEST}" in remotes[-2]
+        assert "asking the box" in proc.stdout
+        assert "PREPULLED=1" in proc.stdout
+
+    def test_the_box_runs_the_same_resolver(self):
+        """One resolver: the box is sent this script's own function."""
+        block = _extract(DEPLOY_SCRIPT, "image and container handoff")
+        assert '"$(declare -f resolve_box_image_digest); resolve_box_image_digest ' in block
+
+    def test_a_box_that_cannot_resolve_either_builds(self, tmp_path):
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="1", BOX_RESOLVE_RC="1")
+        assert proc.returncode == 0, proc.stderr
+        assert "pre-pull" not in steps
+        assert "LAGER_SKIP_BUILD=1 ./start_box.sh" in remotes[-2]
+
+    def test_an_unpublished_tag_does_not_ask_the_box(self, tmp_path):
+        proc, steps, _ = self._run(tmp_path, **_TAG, RESOLVE_RC="1",
+                                   RESOLVE_WHY="no content digest (tag not published?)")
+        assert proc.returncode == 0, proc.stderr
+        assert "resolve-on-box" not in steps
+
+    def test_the_daemon_is_built_from_the_pulled_image_before_the_teardown(self, tmp_path):
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0")
+        assert proc.returncode == 0, proc.stderr
+        assert steps.index("pre-pull") < steps.index("daemon-prebuild") < steps.index("teardown")
+        prebuild = remotes[steps.index("daemon-prebuild")]
+        assert f"LAGER_DAEMON_IMAGE={REGISTRY}@{_DIGEST} bash ./oscilloscope_daemon.sh" in prebuild
+        assert "if [ -f oscilloscope_daemon.sh ]" in prebuild
+
+    def test_the_daemon_is_built_from_the_new_build_before_the_teardown(self, tmp_path):
+        proc, steps, remotes = self._run(tmp_path, BOX_IMAGE_PULL="1", BOX_IMAGE_TAG_REF="",
+                                         GIT_VERSION="main")
+        assert proc.returncode == 0, proc.stderr
+        assert steps.index("pre-build") < steps.index("daemon-prebuild") < steps.index("teardown")
+        assert "LAGER_DAEMON_IMAGE=lager bash" in remotes[steps.index("daemon-prebuild")]
+
+    def test_a_failed_daemon_prebuild_is_not_fatal(self, tmp_path):
+        proc, steps, _ = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0", DAEMON_RC="1")
+        assert proc.returncode == 0, proc.stderr
+        assert steps[-2:] == ["start", "image-prune"]
+        assert "the start below tries again" in proc.stdout
+
+    def test_a_usb202_box_builds_with_the_library_and_never_pulls(self, tmp_path):
+        # The published image leaves the library out. Pulling would either
+        # drop it or, with start_box.sh noticing the marker, build after the
+        # teardown with the box down for the whole build.
+        proc, steps, remotes = self._run(tmp_path, **_TAG, USB202_MARKER_RC="0")
+        assert proc.returncode == 0, proc.stderr
+        assert "pre-pull" not in steps
+        assert "--build-arg LAGER_USB202=1" in remotes[steps.index("pre-build")]
+        assert "USB-202 support is on" in proc.stdout
+        assert remotes[-2].rstrip().endswith("./start_box.sh")
+
+    def test_a_box_without_it_builds_without_it(self, tmp_path):
+        _, steps, remotes = self._run(tmp_path, BOX_IMAGE_PULL="1", BOX_IMAGE_TAG_REF="",
+                                      GIT_VERSION="main")
+        assert "--build-arg LAGER_USB202=0" in remotes[steps.index("pre-build")]
+
+    @pytest.mark.parametrize("arg, marker_rc, pulls, build_arg, flag", [
+        ("1", "1", False, "LAGER_USB202=1", "--with-usb202"),
+        ("0", "0", True, None, "--without-usb202"),
+    ], ids=["with-on-a-box-without", "without-on-a-box-with"])
+    def test_the_flag_overrides_the_marker_and_is_recorded(self, tmp_path, arg, marker_rc,
+                                                           pulls, build_arg, flag):
+        proc, steps, remotes = self._run(tmp_path, **_TAG, RESOLVE_RC="0", PULL_RC="0",
+                                         WITH_USB202_ARG=arg, USB202_MARKER_RC=marker_rc)
+        assert proc.returncode == 0, proc.stderr
+        assert "usb202-marker" not in steps
+        assert ("pre-pull" in steps) is pulls
+        if build_arg:
+            assert build_arg in remotes[steps.index("pre-build")]
+        assert remotes[-2].rstrip().endswith(f"./start_box.sh {flag}")
 
 
 class TestBoxImagePullVocabulary:

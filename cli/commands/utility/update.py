@@ -229,12 +229,16 @@ def default_box_version():
     return f'v{__version__}'
 
 
-def default_version_notice(target_version):
-    """One line naming the default a bare `--version` resolved to."""
-    return (
-        f'No --version given: deploying {target_version}, the release that '
-        'matches this CLI. Pass --version main for the latest development build.'
-    )
+def default_version_notice(target_version, newer=None):
+    """The default a bare `--version` resolved to, and, when ``newer`` names a
+    later release (see update_check.newer_release), how to get to it: the
+    box follows the CLI, so the CLI is upgraded first."""
+    notice = (f'No --version given: deploying {target_version}, the release '
+              'that matches this CLI.')
+    if newer:
+        notice += (f'\nv{newer.lstrip("v")} is out: upgrade the CLI '
+                   '(pip install --upgrade lager-cli), then run lager update.')
+    return notice
 
 
 def _fork_unreachable(stderr):
@@ -1935,49 +1939,94 @@ def _format_duration(seconds):
 
 
 class ProgressBar:
-    """Simple progress bar for tracking update steps.
+    """The progress line `lager update` and `lager install` show without
+    --verbose:
 
-    Rendering strategy:
-      * On every `update()` and `finish()`, render once.
-      * Additionally, when stdout is a TTY, a daemon thread re-renders
-        every second so the elapsed-time counter advances during long
-        steps (e.g. 'Building container' ~6 min) instead of appearing
-        frozen at the moment the step started.
-      * When stdout is NOT a TTY (piped, redirected, CI log), the
-        periodic thread does not start — captured output is therefore
-        one frame per step, not dozens. Pastes from live terminal
-        scrollback will still capture every per-second frame; that's
-        unavoidable because the bytes really did go to stdout.
+        ⠹ ███████████████▍············  7/21  Pulling image...       1m 02s
+
+    A spinner, a hot-pink bar on a dim dotted track, the step count, the
+    step, and the elapsed time against the right edge. The last frame drops
+    the spinner and puts `done_text` ("Update Complete!") where the count
+    was. One line, redrawn in place:
+
+      * Fitted to the terminal on every draw. The bar is 28, 20 or 10 cells
+        by the terminal's width, so it keeps one size from step to step; a
+        label too long for the rest is cut with an ellipsis, and the line
+        never reaches the last column. A line that wraps leaves its first row behind on every
+        redraw, because a carriage return only reaches the row it is on.
+      * The bar moves within a step as well as between them. A step's share
+        fills along 1 - e^(-t/30s) and stops at 90% of it, so a two-minute
+        image pull visibly advances without claiming to be further on than
+        it is; the next step starts from where the last one ended.
+      * When stdout is a TTY a daemon thread redraws every 1/8 s, for the
+        spinner and the clock. When it is not (piped, redirected, CI log)
+        the thread does not start, and there is one frame per step.
+      * Colour and the Unicode cells only where they will show: NO_COLOR, a
+        dumb terminal or a non-UTF-8 stream gets the same line in plain ASCII.
     """
 
-    # ANSI escape codes for cursor control
-    CLEAR_LINE = '\033[2K'  # Clear entire line
-    CURSOR_START = '\r'     # Move cursor to start of line
+    CLEAR_LINE = '\033[2K'
+    CURSOR_START = '\r'
+    _TICK = 0.125
+    _BAR_MAX, _BAR_MIN = 28, 10
+    _EASE_SECONDS = 30.0
+    _EASE_CAP = 0.9
+    _SPIN_UTF8 = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+    _SPIN_ASCII = '|/-\\'
+    _EIGHTHS = ' ▏▎▍▌▋▊▉'
+    _ANSI = re.compile(r'\033\[[0-9;]*m')
 
-    # Reserved characters in the rendered line that aren't the bar itself:
-    # "[]" brackets + " N/N " step counter (up to 7) + label + " " + elapsed
-    # (up to ~10 for "1h 23m 45s"). Computed dynamically below per-render so
-    # the bar width can shrink when the label or elapsed widens. The hard
-    # cap below is what stops the line from EVER touching the terminal edge,
-    # which is the wrap that produces stacked-line artifacts.
-    _RIGHT_MARGIN = 2  # leave at least this many cols free of the right edge
-
-    def __init__(self, total_steps):
+    def __init__(self, total_steps, done_text='Update Complete!'):
         self.total_steps = total_steps
+        self.done_text = done_text
         self.current_step = 0
         self.current_task = ""
         self._base_task = ""
         self.start_time = time.time()
+        self._step_started = self.start_time
+        self._frame = 0
         self._stop_event = threading.Event()
         self._render_thread = None
         self._tty = sys.stdout.isatty()
+        encoding = (getattr(sys.stdout, 'encoding', None) or '').lower().replace('-', '')
+        self._unicode = encoding.startswith('utf')
+        self._color = (self._tty and not os.environ.get('NO_COLOR')
+                       and os.environ.get('TERM') != 'dumb')
+        truecolor = os.environ.get('COLORTERM', '').lower() in ('truecolor', '24bit')
+        # Hot pink; the 256-colour cube's nearest (205) where 24-bit is unknown.
+        self._pink = '\033[38;2;255;64;160m' if truecolor else '\033[38;5;205m'
+        self._red = '\033[38;2;255;80;80m' if truecolor else '\033[38;5;203m'
         # Guards `_render` so the periodic thread's tick and a main-thread
-        # `update()` can't interleave their stdout writes mid-frame. Short
-        # critical section — one read of shared state + one write.
+        # `update()` can't interleave their stdout writes mid-frame.
         self._lock = threading.Lock()
 
+    # -- colour and glyphs ---------------------------------------------
+
+    def _c(self, code, text):
+        return f'{code}{text}\033[0m' if self._color and text else text
+
+    def _dim(self, text):
+        return self._c('\033[2m', text)
+
+    def _visible_len(self, text):
+        return len(self._ANSI.sub('', text))
+
+    def _cut(self, text, width):
+        """The first `width` visible characters of `text`, colour kept."""
+        out, seen = [], 0
+        for part in re.split(r'(\033\[[0-9;]*m)', text):
+            if part.startswith('\033['):
+                out.append(part)
+                continue
+            take = part[:max(0, width - seen)]
+            out.append(take)
+            seen += len(take)
+        return ''.join(out) + ('\033[0m' if self._color else '')
+
+    # -- the periodic redraw ---------------------------------------------
+
     def _start_periodic_thread(self):
-        """Spin up the 1s tick thread (idempotent). Only call on a TTY."""
+        """Spin up the redraw thread (idempotent). Only call on a TTY."""
         if self._render_thread is not None and self._render_thread.is_alive():
             return
         self._stop_event.clear()
@@ -1985,7 +2034,7 @@ class ProgressBar:
         self._render_thread.start()
 
     def _stop_periodic_thread(self):
-        """Stop the 1s tick thread if running (idempotent)."""
+        """Stop the redraw thread if running (idempotent)."""
         if self._render_thread is None:
             return
         self._stop_event.set()
@@ -1993,15 +2042,15 @@ class ProgressBar:
         self._render_thread = None
 
     def _periodic_render(self):
-        """Tick the bar once per second so elapsed time advances during
-        long steps. Exits when `_stop_event` is set (via `pause()` or
-        `finish()`)."""
-        while not self._stop_event.wait(timeout=1.0):
+        while not self._stop_event.wait(timeout=self._TICK):
             self._render()
+
+    # -- the API the commands use ----------------------------------------
 
     def update(self, task_name):
         """Advance to the next step and render."""
         self.current_step += 1
+        self._step_started = time.time()
         self._base_task = task_name
         self.current_task = task_name
         self._render()
@@ -2011,16 +2060,12 @@ class ProgressBar:
             self._start_periodic_thread()
 
     def set_detail(self, detail):
-        """Refresh the in-flight label with a live detail suffix.
-
-        Used during long steps (Docker build) so the bar shows what is
-        actually running, e.g. ``Building container... [pip install ...]``.
-        Does not advance the step counter. No-op when ``detail`` is empty.
-        """
+        """Refresh the in-flight label with a live detail suffix, e.g.
+        ``Building container... [pip install ...]``. Does not advance the
+        step counter. No-op when ``detail`` is empty."""
         detail = (detail or '').strip()
         if not detail:
             return
-        # Keep the suffix short so _layout can still fit the base label.
         if len(detail) > 50:
             detail = detail[:47] + '...'
         with self._lock:
@@ -2028,97 +2073,107 @@ class ProgressBar:
         self._render()
 
     def _format_elapsed_time(self):
-        """Format elapsed time as human-readable string."""
         return _format_duration(time.time() - self.start_time)
 
     def _terminal_cols(self):
-        """Best-effort terminal width. Falls back to 80 on detection failure
-        (non-TTY, weird env, etc.) — same default as POSIX."""
+        """Best-effort terminal width; 80 when it cannot be read."""
         try:
             return shutil.get_terminal_size(fallback=(80, 24)).columns
         except Exception:
             return 80
 
-    # Pad elapsed to a fixed width so the bar doesn't jitter sideways as
-    # the time grows (e.g. "5s" → "1m 41s" → "1h 23m 45s"). 10 covers the
-    # longest case from `_format_elapsed_time`.
-    _ELAPSED_FIELD_WIDTH = 10
+    # -- drawing ------------------------------------------------------------
 
-    def _layout(self, label, elapsed_padded):
-        """Pick a bar width that, combined with the rest of the line, stays
-        clear of the right edge. `elapsed_padded` is the elapsed string
-        already padded to `_ELAPSED_FIELD_WIDTH`. Returns (bar_width,
-        truncated_label)."""
-        cols = self._terminal_cols()
-        step_counter = f' {min(self.current_step, self.total_steps)}/{self.total_steps} '
-        # Fixed overhead = elapsed + space + brackets + step counter + space
-        overhead = len(elapsed_padded) + 1 + 2 + len(step_counter) + 1
-        # What's left for bar + label, minus the right margin.
-        budget = cols - overhead - self._RIGHT_MARGIN
-        if budget < 12:
-            # Pathologically narrow terminal: render nothing rather than wrap.
-            return 0, ''
-        # Split: prefer a 20-wide bar, give the rest (up to 25) to the label.
-        bar_width = min(20, max(6, budget - 10))
-        label_room = max(0, budget - bar_width)
-        label = label[:label_room].ljust(label_room)
-        return bar_width, label
+    def _fraction(self):
+        """How far along the bar is: whole steps done, plus the eased share
+        of the one in progress."""
+        if self.current_step <= 0:
+            return 0.0
+        done = min(self.current_step - 1, self.total_steps)
+        t = max(0.0, time.time() - self._step_started)
+        within = self._EASE_CAP * (1 - 2.718281828 ** (-t / self._EASE_SECONDS))
+        return min(1.0, (done + within) / self.total_steps)
+
+    def _bar(self, fraction, cells, color):
+        fill = fraction * cells
+        full = min(int(fill), cells)
+        if self._unicode:
+            part = self._EIGHTHS[int((fill - full) * 8)].strip() if full < cells else ''
+            filled, track = '█' * full + part, '·' * (cells - full - len(part))
+        else:
+            filled, track = '#' * full, '.' * (cells - full)
+        return self._c(color, filled) + self._dim(track)
+
+    def _spinner(self):
+        frames = self._SPIN_UTF8 if self._unicode else self._SPIN_ASCII
+        self._frame += 1
+        return self._c(self._pink, frames[self._frame % len(frames)])
+
+    def _cells(self, room):
+        """Bar width for this terminal: fixed while the width is, so the bar
+        does not change size from one step to the next."""
+        if room >= 100:
+            return self._BAR_MAX
+        if room >= 70:
+            return 20
+        return self._BAR_MIN
+
+    def _line(self, mark, fraction, color, label):
+        """`mark bar  label ... elapsed`: the elapsed time against the right
+        edge, and a label too long for the space between cut with an
+        ellipsis. The line stops one column short of the terminal's edge."""
+        room = self._terminal_cols() - 1
+        left = f'  {mark} {self._bar(fraction, self._cells(room), color)}  '
+        right = self._format_elapsed_time()
+        space = room - self._visible_len(left) - 2 - len(right)
+        if space <= 0:
+            return self._cut(left + right, room)
+        if self._visible_len(label) > space:
+            label = self._cut(label, space - 1) + ('…' if self._unicode else '.')
+        pad = room - self._visible_len(left) - self._visible_len(label) - len(right)
+        return f'{left}{label}{" " * pad}{right}'
+
+    def _step_label(self):
+        step = min(self.current_step, self.total_steps)
+        count = self._dim(f'{step}/{self.total_steps}')
+        return f'{count}  {self.current_task}' if self.current_task else count
 
     def _render(self):
-        """Render the bar. Width is computed against the live terminal width
-        so the line never reaches the right edge — that wrap is what causes
-        the stacked-bar artifact: \\r\\033[2K only clears the current row,
-        leaving the wrapped portion above as orphan text.
-
-        Held under `_lock` so the periodic 1s thread and the main-thread
-        `update()` can't interleave their writes to stdout mid-frame."""
+        """Draw the line in place. Held under `_lock` so the redraw thread
+        and the main thread cannot interleave their writes."""
         with self._lock:
-            capped_step = min(self.current_step, self.total_steps)
-            elapsed_padded = self._format_elapsed_time().ljust(self._ELAPSED_FIELD_WIDTH)
-            bar_width, label = self._layout(self.current_task, elapsed_padded)
-            if bar_width == 0:
-                output = f'{self.CLEAR_LINE}{self.CURSOR_START}{capped_step}/{self.total_steps}'
-            else:
-                percent = min(self.current_step / self.total_steps, 1.0)
-                filled = int(bar_width * percent)
-                bar = '█' * filled + '░' * (bar_width - filled)
-                output = (
-                    f'{self.CLEAR_LINE}{self.CURSOR_START}'
-                    f'{elapsed_padded} [{bar}] {capped_step}/{self.total_steps} {label}'
-                )
-            sys.stdout.write(output)
+            line = self._line(self._spinner(), self._fraction(), self._pink,
+                              self._step_label())
+            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{line}')
             sys.stdout.flush()
 
     def finish(self, success=True):
-        """Complete the progress bar."""
+        """Draw the closing frame and end the line."""
         self._stop_periodic_thread()
-        elapsed_padded = self._format_elapsed_time().ljust(self._ELAPSED_FIELD_WIDTH)
-        # Pick the bar width the same way _render does, but for an empty
-        # label slot (finish text replaces the label). Keeps the closing
-        # frame the same shape as the in-flight ones.
-        bar_width, _ = self._layout('', elapsed_padded)
-        bar_width = max(bar_width, 6)
-        if success:
-            bar = '█' * bar_width
-            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{elapsed_padded} [{bar}] Complete!\n')
-        else:
-            filled = int(bar_width * self.current_step / self.total_steps)
-            bar = '█' * filled + '░' * (bar_width - filled)
-            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{elapsed_padded} [{bar}] Failed\n')
-        sys.stdout.flush()
+        with self._lock:
+            # No mark on the last frame: the spinner's column is left blank
+            # so the bar does not shift.
+            if success:
+                self.current_step = self.total_steps
+                line = self._line(' ', 1.0, self._pink,
+                                  self._c(self._pink, self.done_text))
+            else:
+                line = self._line(' ', self._fraction(), self._red,
+                                  self._c(self._red, 'Failed'))
+            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}{line}\n')
+            sys.stdout.flush()
 
     def pause(self):
-        """Stop the periodic re-render and clear the in-flight bar before
-        an interactive prompt — otherwise the next 1s tick would overwrite
-        the prompt and the user couldn't see what's waiting on stdin.
-        Pair with `resume()` after the interactive subprocess returns."""
+        """Stop the redraw and clear the line before anything else prints
+        (an interactive prompt, a warning), so the next redraw cannot draw
+        over it. Pair with `resume()`."""
         self._stop_periodic_thread()
-        sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}')
-        sys.stdout.flush()
+        with self._lock:
+            sys.stdout.write(f'{self.CLEAR_LINE}{self.CURSOR_START}')
+            sys.stdout.flush()
 
     def resume(self):
-        """Restart the periodic re-render after `pause()`. No-op when
-        stdout isn't a TTY."""
+        """Restart the redraw after `pause()`. No-op when stdout isn't a TTY."""
         if self._tty:
             self._start_periodic_thread()
 
@@ -2154,6 +2209,10 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     """
     # Measured from here, so the summary's "in 3m 12s" covers the whole run.
     _update_started = time.monotonic()
+    # This command is the "update the box" that the version-skew warning
+    # would tell the operator to run.
+    from ...core.version_skew import suppress_for_this_command
+    suppress_for_this_command()
     from ...box_storage import update_box_version
     from ... import __version__ as cli_version
 
@@ -2294,7 +2353,9 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     if verbose:
         click.echo(f'CLI:     {cli_version}')
     if version_defaulted:
-        click.secho(default_version_notice(target_version), fg='cyan')
+        from ...update_check import newer_release
+        click.secho(default_version_notice(
+            target_version, newer=newer_release(cli_version)), fg='cyan')
     click.echo()
 
     # Confirm before proceeding (skipped in --check: the dry-run is read-only,
@@ -2306,7 +2367,10 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
 
     # Initialize progress bar (only in non-verbose mode). See
     # `_PROGRESS_TOTAL_STEPS` for why the denominator is the max step count.
-    progress = None if verbose else ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS)
+    # --check changes nothing, so its bar must not end on "Update Complete!".
+    _bar_done = 'Check Complete!' if check else 'Update Complete!'
+    progress = None if verbose else ProgressBar(
+        total_steps=_PROGRESS_TOTAL_STEPS, done_text=_bar_done)
 
     if not verbose:
         click.echo()  # Blank line before progress bar
@@ -2547,7 +2611,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
                 if setup_ssh_key():
                     # Key setup successful, reinitialize progress bar
                     if not verbose:
-                        progress = ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS)
+                        progress = ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS, done_text=_bar_done)
                         progress.current_step = 1
                 else:
                     # Key setup failed, ask if they want to continue with password
@@ -2567,7 +2631,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
                     if yes or click.confirm('SSH key setup failed. Continue with password authentication?'):
                         use_interactive_ssh = True
                         if not verbose:
-                            progress = ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS)
+                            progress = ProgressBar(total_steps=_PROGRESS_TOTAL_STEPS, done_text=_bar_done)
                             progress.current_step = 1
                     else:
                         click.secho('Update cancelled.', fg='yellow')
@@ -2700,7 +2764,11 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             allow_sudo_prompt: If True, don't use BatchMode even if SSH keys work
                              (allows sudo password prompts)
         """
-        ssh_cmd = ['ssh', '-t']  # Always use -t for interactive commands
+        # -t for the prompt. LogLevel=ERROR because with a terminal ssh says
+        # "Shared connection to <box> closed." as the session ends, a line in
+        # the middle of the progress bar that tells the user nothing; errors
+        # still print.
+        ssh_cmd = ['ssh', '-t', '-o', 'LogLevel=ERROR']
         if use_explicit_key:
             ssh_cmd.extend(['-i', key_file])
         elif control_plane_key:
@@ -3856,21 +3924,42 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             )
         combined_priv_cmd = '\n'.join(wrapped)
 
-        if not verbose and progress:
-            progress.pause()
-            click.echo('Applying box settings (this can ask for the sudo password once)...')
-        elif verbose:
-            click.echo()
+        # A box whose sudo asks nothing needs no terminal, so the settings
+        # apply behind the progress bar instead of interrupting it with a note
+        # about a password that will never be asked for. `sudo -n -v`, as the
+        # deploy script asks it: under the default `verifypw=all` it passes
+        # only when every sudoers entry for the user is NOPASSWD.
+        sudo_asks = True
+        if not verbose:
+            try:
+                sudo_asks = run_ssh_command_with_output(
+                    'sudo -n -v', timeout_secs=30).returncode != 0
+            except (subprocess.SubprocessError, OSError):
+                sudo_asks = True
 
-        # 600s, not the 300s default: this session waits on a human typing the
-        # sudo password late in the run, when the operator may have stepped
-        # away — the timeout should only guard a genuine hang.
-        run_ssh_command_interactive(combined_priv_cmd, timeout_secs=600, allow_sudo_prompt=True)
+        if not sudo_asks:
+            if progress:
+                progress.set_detail('box settings')
+            try:
+                run_ssh_command_with_output(combined_priv_cmd, timeout_secs=600)
+            except (subprocess.SubprocessError, OSError):
+                pass  # each job's own result, read back below, says what failed
+        else:
+            if not verbose and progress:
+                progress.pause()
+                click.echo('Applying box settings (the box asks for its sudo password)...')
+            elif verbose:
+                click.echo()
 
-        if not verbose and progress:
-            progress.resume()
-        elif verbose:
-            click.echo()
+            # 600s, not the 300s default: this session waits on a human typing
+            # the sudo password late in the run, when the operator may have
+            # stepped away — the timeout should only guard a genuine hang.
+            run_ssh_command_interactive(combined_priv_cmd, timeout_secs=600, allow_sudo_prompt=True)
+
+            if not verbose and progress:
+                progress.resume()
+            elif verbose:
+                click.echo()
 
         # Read back per-job results over the captured channel, then clean up.
         priv_read = run_ssh_command_with_output(
@@ -4312,12 +4401,19 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     # SystemExit / signal path. The imperative variant (not `with`) is
     # used here because re-indenting ~450 lines of branchy update logic
     # would be far riskier than registering an atexit release.
+    # The bar stops for the lock: a box that does not answer, or a lock held
+    # by someone else, is reported by the lock code itself, and a line printed
+    # over a live bar is torn in two by its next redraw.
+    if progress:
+        progress.pause()
     _release_update_lock = auto_lock_acquire_for_command(
         resolved_box, box_name or resolved_box, 'update',
         # The release follows the container restart below; see
         # RELEASE_RETRY_SECONDS for why one attempt was not enough.
         release_retry_seconds=RELEASE_RETRY_SECONDS,
     )
+    if progress:
+        progress.resume()
 
     # Declare the lock outage this command is about to cause. The `lager`
     # container being stopped on the next line is the process serving the

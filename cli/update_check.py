@@ -102,6 +102,34 @@ def start_background_check():
     return thread, result_holder
 
 
+def newer_release(current_version, timeout=2.0):
+    """The latest lager-cli release when it is newer than ``current_version``,
+    else None.
+
+    For `lager install` and `lager update` with no --version: they deploy the
+    release that matches this CLI, so a newer release only reaches the box
+    after the CLI is upgraded, and the operator should hear that it exists.
+    The daily cache answers when it is fresh; otherwise PyPI is asked, once,
+    with a short timeout. Any failure, LAGER_NO_UPDATE_CHECK, or CI gives
+    None: an informational line is never worth a slow or failed deploy.
+
+    Reporting it counts as this day's notification, so the closing "Update
+    available" note does not say the same thing again at the end.
+    """
+    import time
+    if os.getenv('CI') or os.getenv('LAGER_NO_UPDATE_CHECK'):
+        return None
+    holder = {}
+    worker = threading.Thread(target=_run_check, args=(holder,), daemon=True)
+    worker.start()
+    worker.join(timeout=timeout)
+    latest = holder.get('latest_version')
+    if not latest or _parse_version(latest) <= _parse_version(current_version):
+        return None
+    _write_cache(latest, notified_at=time.time())
+    return latest
+
+
 def _should_notify():
     """Return True if the notification hasn't been shown in the last 24 hours."""
     import time

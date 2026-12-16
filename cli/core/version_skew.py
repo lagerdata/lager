@@ -32,6 +32,17 @@ logger = logging.getLogger(__name__)
 # `lager update` and the TUIs each get one check per IP.
 _checked_boxes: set[str] = set()
 
+# Set by the commands that change the box's version (update, install,
+# uninstall): telling someone who is updating a box to update it is noise.
+_suppressed = False
+
+
+def suppress_for_this_command() -> None:
+    """Skip the warning for the rest of this process: the running command
+    is the one that changes the box's version."""
+    global _suppressed
+    _suppressed = True
+
 
 def _parse_minor(version_str: str) -> tuple[int, int] | None:
     """Return (major, minor) from a 'X.Y.Z' (or 'X.Y') string, or None
@@ -52,7 +63,7 @@ def check_and_warn(box_ip: str, box_name: str | None = None) -> None:
     """Fetch the box's reported version and print a stderr warning if the
     CLI's minor version is ahead. No-op if we've already checked this IP
     in this process, or on any error."""
-    if not box_ip or box_ip in _checked_boxes:
+    if _suppressed or not box_ip or box_ip in _checked_boxes:
         return
     _checked_boxes.add(box_ip)
 
@@ -135,4 +146,6 @@ def _warn(message: str, display: str) -> None:
 def reset_cache_for_tests() -> None:
     """Test helper — clear the per-process check cache so unit tests can
     re-exercise the warning logic with different mocked responses."""
+    global _suppressed
     _checked_boxes.clear()
+    _suppressed = False
