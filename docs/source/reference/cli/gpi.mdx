@@ -22,12 +22,12 @@ lager gpi [NETNAME] [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--box BOX` | Lager Box name or IP address |
-| `--wait-for LEVEL` | Block until pin reaches this level (`high`, `low`, `1`, or `0`) |
-| `--timeout SECONDS` | Timeout in seconds for `--wait-for` (default: wait forever) |
-| `--scan-rate HZ` | LabJack streaming sample rate in Hz (advanced) |
-| `--scans-per-read N` | LabJack scans per read batch (advanced) |
+| `--wait-for LEVEL` | Block until pin reaches this level (`high`, `low`, `1`, or `0`; not case-sensitive) |
+| `--timeout SECONDS` | Timeout in seconds for `--wait-for`, a finite number of 0 or more (default: wait forever) |
+| `--scan-rate HZ` | LabJack streaming sample rate in Hz, a whole number of 1 or more (advanced) |
+| `--scans-per-read N` | LabJack scans per read batch, a whole number of 1 or more (advanced) |
 | `--json` | Emit a machine-readable JSON object instead of formatted text |
-| `--poll-interval SECONDS` | Poll interval in seconds for non-streaming drivers (advanced) |
+| `--poll-interval SECONDS` | Poll interval in seconds for non-streaming drivers, a finite number of 0 or more (advanced) |
 
 ---
 
