@@ -22,7 +22,10 @@ name: "Release: lager-rs API check"
 
 on:
   push:
-    tags: ['v*']
+    # Not a release candidate: an rc tag exists to publish a box image for
+    # testing (box-image-publish.yml), and the CLI still reports the last
+    # release, so these release checks can only fail on it.
+    tags: ['v*', '!v*-rc*']
   workflow_dispatch:
     inputs:
       tag:

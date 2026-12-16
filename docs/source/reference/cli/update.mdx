@@ -46,6 +46,12 @@ USB-202 net or an MCC device on USB. Then the update turns support on and
 builds the image on the box. It tells you when it does this. `--without-usb202` stops
 it, and the box keeps that choice too.
 
+Box images up to 0.70.0 held the library on every box. The update cannot always
+see a box's USB-202: no saved net names it, and the device is not connected
+during the update. Then the box loses the library at its first update, and the
+update does not tell you. To put the library back, run
+`lager update --with-usb202` on that box.
+
 To turn it on for a box, run:
 
 ```bash
@@ -96,7 +102,7 @@ More rules for the update pull:
 - The pull runs before the update stops the container, so the box keeps serving
   during the download. A miss leaves the box on its previous version.
 - The update records the image source in `/etc/lager/image-source`:
-  `ghcr:<digest>` for a pulled image, or `local:<build-hash>` for a build.
+  `ghcr:<digest>` for a pulled image, or `local:<build-hash>:usb202=<0|1>` for a build.
 - After the box is back up, the update removes the image it replaced. It
   removes no other images, so the images of other software on the box stay.
 - The first pull after the box built its own image clears the Docker build

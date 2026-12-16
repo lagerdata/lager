@@ -2993,7 +2993,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
 
     def store_image_source(value):
         """Record WHERE the running `lager` image came from, in
-        /etc/lager/image-source (``ghcr:sha256:...`` or ``local:<hash>``).
+        /etc/lager/image-source (``ghcr:sha256:...`` or ``local:<hash>:usb202=<0|1>``).
 
         Best-effort: nothing gates on this file, so a failed write is not
         worth warning about.
@@ -3539,21 +3539,21 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
         # against the ~90s cached-build branches it is a coin flip at best and
         # a loss on a slow link — quoting it there would replace an honest
         # estimate with an optimistic one. Only offered where the alternative
-        # is the ~6 min path, and only when a pull will actually be attempted.
+        # is the cold-build path, and only when a pull will actually be attempted.
         _pull_est = None
         if not (force or no_pull or usb202_on) and _box_image_pull_enabled(pull):
             if _box_image_ref_for_version(target_version):
-                _pull_est = '~2 min (pull ~1 GB, or ~6 min if it misses)'
+                _pull_est = '~2 min (pull ~1 GB, or ~11 min if it misses)'
 
         if force:
             container_status = 'will restart (forced clean rebuild)'
-            est = '~6 min (fresh build)'
+            est = '~11 min (fresh build)'
         elif container_down:
             # Code may be fully in sync, but there is nothing serving it — a
             # previous update likely failed after removing the containers.
             container_status = 'NOT RUNNING (will rebuild and restart)'
             if deps_rebuild_certain:
-                est = _pull_est or '~6 min (fresh build possible)'
+                est = _pull_est or '~11 min (fresh build possible)'
             else:
                 est = '~90s (cached build)'
         elif deploy_stale:
@@ -3573,6 +3573,8 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             container_status = 'no restart needed'
             est = '~5s'
         elif deps_rebuild_certain or is_rollback or commits_ahead > 0:
+            # ~11 min is the measured cold build (9m 54s to 11m 06s on four
+            # runs); the earlier, lower figure came from a box with a warm cache.
             # Rollback / branch-switch likely flips at least some COPY layers
             # in the Dockerfile cache; assume a real build. An unmeasured hash
             # lands here too — over-estimating a cached build costs the
@@ -3584,7 +3586,7 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             # `docker builder prune` between updates rebuilds everything with
             # the digest unchanged.
             container_status = 'will restart'
-            est = _pull_est or '~6 min (fresh build possible)'
+            est = _pull_est or '~11 min (fresh build possible)'
         else:
             container_status = 'will restart'
             est = '~90s (cached build)'
@@ -4966,7 +4968,10 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
     # Record which image is actually running. See store_image_source: the
     # build hash alone cannot tell a pulled image from a built one.
     store_image_source(
-        f'ghcr:{pulled.digest}' if pulled else f'local:{new_build_hash}'
+        # The build hash covers the build-input files only, so a build with
+        # and without the USB-202 library would record the same value.
+        f'ghcr:{pulled.digest}' if pulled
+        else f'local:{new_build_hash}:usb202={"1" if usb202_on else "0"}'
     )
 
     # Record WHICH ref produced this code. See store_deployed_ref: the version

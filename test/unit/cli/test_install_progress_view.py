@@ -521,3 +521,23 @@ class TestInstallTimeAndLock:
         assert 'did not answer' not in capsys.readouterr().err
         bs.acquire_box_lock('10.0.0.1', 'b', 'me')
         assert 'continuing without a lock' in capsys.readouterr().err
+
+
+class TestReviewFollowUps:
+    UPDATE_PY = ROOT / "cli" / "commands" / "utility" / "update.py"
+
+    def test_a_cold_build_is_quoted_at_the_measured_eleven_minutes(self):
+        source = self.UPDATE_PY.read_text()
+        assert "~6 min" not in source
+        assert source.count("'~11 min (fresh build possible)'") == 2
+
+    def test_a_local_image_source_says_whether_it_holds_usb202(self):
+        source = self.UPDATE_PY.read_text()
+        assert "f'local:{new_build_hash}:usb202={\"1\" if usb202_on else \"0\"}'" in source
+
+    def test_release_checks_skip_release_candidates(self):
+        for name in ('release-validation.yml', 'lager-rs-api-check.yml'):
+            text = (ROOT / '.github' / 'workflows' / name).read_text()
+            assert "tags: ['v*', '!v*-rc*']" in text, name
+        publish = (ROOT / '.github' / 'workflows' / 'box-image-publish.yml').read_text()
+        assert "(-rc[0-9]+)?$" in publish
