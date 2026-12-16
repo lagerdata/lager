@@ -55,6 +55,16 @@ class TestConfigCaching:
             # Verify value is correct
             assert config1.get('LAGER', 'test_key') == 'test_value'
 
+            # An external edit (new mtime) must bypass the cache; without
+            # this the mtime check above is never exercised.
+            with open(temp_path, 'w') as f:
+                f.write('{"LAGER": {"test_key": "changed_value"}}')
+            st = os.stat(temp_path)
+            os.utime(temp_path, (st.st_atime, st.st_mtime + 10))
+            config3 = read_config_file(temp_path)
+            assert config3 is not config1, "Changed file must be re-parsed"
+            assert config3.get('LAGER', 'test_key') == 'changed_value'
+
         finally:
             os.unlink(temp_path)
 

@@ -153,3 +153,17 @@ def test_the_checkout_location_does_not_make_a_page_procedural(
 ])
 def test_a_nested_fence_does_not_end_the_outer_one(text):
     assert list(tool.prose_paragraphs(text, is_mdx=True)) == []
+
+
+# --list-files feeds mechanical sweeps. It used to ignore --path, so a sweep
+# scoped with --path edited every file in scope, not only the ones under it.
+def test_list_files_honours_path(monkeypatch, capsys):
+    monkeypatch.setattr(tool, 'markdown_targets',
+                        lambda: [('docs/source/a.mdx', None), ('README.md', None)])
+    monkeypatch.setattr(tool, 'code_targets',
+                        lambda: [('cli/main.py', None), ('box/lager/x.py', None)])
+    assert _main(monkeypatch, '--list-files', '--path', 'cli/') == 0
+    assert capsys.readouterr().out.split() == ['cli/main.py']
+    assert _main(monkeypatch, '--list-files') == 0
+    assert capsys.readouterr().out.split() == [
+        'docs/source/a.mdx', 'README.md', 'cli/main.py', 'box/lager/x.py']

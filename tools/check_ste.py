@@ -596,7 +596,8 @@ def main() -> int:
     # this into xargs and the two cannot disagree.
     if args.list_files:
         for rel, _ in markdown_targets() + code_targets():
-            print(rel)
+            if not args.path or rel.startswith(args.path):
+                print(rel)
         return 0
 
     by_file = scan()

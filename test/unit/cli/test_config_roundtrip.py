@@ -291,6 +291,13 @@ class ReadConfigFileTests(ConfigTestCase):
         p = self.write_json({'DEFAULTS': {'box': 'b'}})
         first = cfg.read_config_file(p)
         self.assertIs(cfg.read_config_file(p), first)
+        # An edit outside the CLI (a new mtime) must be read again.
+        self.write_json({'DEFAULTS': {'box': 'c'}})
+        st = os.stat(p)
+        os.utime(p, (st.st_atime, st.st_mtime + 10))
+        again = cfg.read_config_file(p)
+        self.assertIsNot(again, first)
+        self.assertEqual(again.get('LAGER', 'box'), 'c')
 
     def test_cache_is_keyed_per_path(self):
         a = self.write_json({'DEFAULTS': {'box': 'a'}}, '.lager')

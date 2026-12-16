@@ -22,12 +22,12 @@ lager gpi [NETNAME] [OPTIONS]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box BOX` | Lager Box 名称或 IP 地址 |
-| `--wait-for LEVEL` | 阻塞直到引脚到达该电平（`high`、`low`、`1` 或 `0`） |
-| `--timeout SECONDS` | `--wait-for` 的超时时间，单位秒（默认一直等待） |
-| `--scan-rate HZ` | LabJack 流式采样率，单位 Hz（高级选项） |
-| `--scans-per-read N` | LabJack 每次读取的扫描批量（高级选项） |
+| `--wait-for LEVEL` | 阻塞直到引脚到达该电平（`high`、`low`、`1` 或 `0`；不区分大小写） |
+| `--timeout SECONDS` | `--wait-for` 的超时时间，单位秒，取 0 或更大的有限数（默认一直等待） |
+| `--scan-rate HZ` | LabJack 流式采样率，单位 Hz，取 1 或更大的整数（高级选项） |
+| `--scans-per-read N` | LabJack 每次读取的扫描批量，取 1 或更大的整数（高级选项） |
 | `--json` | 输出程序可读的 JSON 对象，而不是格式化文本 |
-| `--poll-interval SECONDS` | 非流式驱动的轮询间隔，单位秒（高级选项） |
+| `--poll-interval SECONDS` | 非流式驱动的轮询间隔，单位秒，取 0 或更大的有限数（高级选项） |
 
 ---
 
