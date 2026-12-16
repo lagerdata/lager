@@ -19,7 +19,7 @@ from urllib.parse import quote
 import click
 from ...context import get_default_box, get_default_net
 from ...core.net_group import NetGroupHelpMixin
-from ...core.net_helpers import list_nets_by_role, post_net_command
+from ...core.net_helpers import list_nets_by_role, post_net_command, reply_object
 from ...core.param_types import FINITE_FLOAT, FiniteFloatRange, FiniteFloats
 
 # The box saves webcam nets with role "webcam" (NetType.from_role); the CLI
@@ -280,7 +280,11 @@ def _try_post_webcam(ctx, box_ip, net_name, action, **extra):
     post_net_command has already printed the error before raising.
     """
     try:
-        return _post_webcam(ctx, box_ip, net_name, action, **extra)
+        result = _post_webcam(ctx, box_ip, net_name, action, **extra)
+        # A value that is not an object fails this webcam only, like an error
+        # reply; the callers then read it with `.get("value") or {}`.
+        reply_object(result, action, net_name)
+        return result
     except SystemExit:
         return None
 
@@ -306,7 +310,7 @@ def _run_webcam_command(ctx: click.Context, box_ip: str, action: str, net_name: 
     """
     if action == "start":
         result = _post_webcam(ctx, box_ip, net_name, "start", **_start_params())
-        value = result.get("value") or {}
+        value = reply_object(result, "start", net_name)
         return {
             "ok": True,
             "url": value.get("url"),
@@ -316,7 +320,7 @@ def _run_webcam_command(ctx: click.Context, box_ip: str, action: str, net_name: 
 
     if action == "stop":
         result = _post_webcam(ctx, box_ip, net_name, "stop")
-        value = result.get("value") or {}
+        value = reply_object(result, "stop", net_name)
         return {"ok": value.get("stopped", False),
                 "message": result.get("message")}
 
@@ -667,7 +671,7 @@ def webcam_snapshot(ctx, box, out_path, region, center, zoom, full_res, max_size
     result = _post_webcam(ctx, box_ip, net_name, "snapshot",
                           http_timeout=WEBCAM_STILL_TIMEOUT if full_res else WEBCAM_TIMEOUT,
                           **options)
-    value = result.get("value") or {}
+    value = reply_object(result, "snapshot", net_name)
     encoded = value.get("jpeg_base64")
     from ...errors import die
     if not encoded:
@@ -749,9 +753,10 @@ def webcam_record(ctx, box, duration, out_path, fps, max_size):
 
     box_ip = _get_box_ip_address(ctx.parent, box)
     label = box if box is not None else box_ip
-    value = _post_webcam(ctx, box_ip, net_name, "record",
-                         http_timeout=duration + WEBCAM_RECORD_MARGIN,
-                         **options).get("value") or {}
+    value = reply_object(
+        _post_webcam(ctx, box_ip, net_name, "record",
+                     http_timeout=duration + WEBCAM_RECORD_MARGIN, **options),
+        "record", net_name)
     encoded, video = value.get("mp4_base64"), value.get("video")
     if not encoded or not isinstance(video, dict):
         from ...errors import die
@@ -802,7 +807,8 @@ def webcam_status(ctx, box):
     net_name = _require_net(ctx, "status")
     box_ip = _get_box_ip_address(ctx.parent, box)
     label = box if box is not None else box_ip
-    value = _post_webcam(ctx, box_ip, net_name, "status", detail=True).get("value") or {}
+    value = reply_object(_post_webcam(ctx, box_ip, net_name, "status", detail=True),
+                         "status", net_name)
     data = {"netname": net_name, "running": bool(value.get("running"))}
     if data["running"]:
         for key in ("url", "port", "video_device", "source", "started_by"):
@@ -929,7 +935,8 @@ def webcam_view(ctx, box, zoom, zoom_by, center, pan, region, rotate, flip_h, fl
         fields["reset"] = True
 
     box_ip = _get_box_ip_address(ctx.parent, box)
-    value = _post_webcam(ctx, box_ip, net_name, "view", **fields).get("value") or {}
+    value = reply_object(_post_webcam(ctx, box_ip, net_name, "view", **fields),
+                         "view", net_name)
     if value.get("zoom") is None:
         from ...errors import die
         die("the box sent no view for this net.")

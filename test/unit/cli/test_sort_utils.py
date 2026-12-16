@@ -40,6 +40,14 @@ class NaturalSortKeyTests(unittest.TestCase):
         self.assertEqual(sorted(names, key=natural_sort_key),
                          ['', '2box', '10box', 'box', 'box2'])
 
+    def test_superscript_digits_are_text(self):
+        # str.isdigit() is true for '²', but int() refuses it and the
+        # number pattern does not match it, so it must stay text.
+        names = ['i2c', 'i²c', 'a1²', 'a1b']
+        self.assertEqual(sorted(names, key=natural_sort_key),
+                         ['a1b', 'a1²', 'i2c', 'i²c'])
+        self.assertEqual(natural_sort_key('²'), ['²'])
+
 
 if __name__ == '__main__':
     unittest.main()

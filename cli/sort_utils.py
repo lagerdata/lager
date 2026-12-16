@@ -20,6 +20,8 @@ def natural_sort_key(text):
         "BOX10" -> ["box", 10, ""]
         "adc2"  -> ["adc", 2, ""]
     """
-    def atoi(s):
-        return int(s) if s.isdigit() else s.lower()
-    return [atoi(c) for c in re.split(r'(\d+)', text)]
+    # re.split with a capture group puts the digit runs at odd indexes.
+    # str.isdigit() is no test for that: it is true for '²', which int()
+    # refuses and which the pattern leaves in the text parts.
+    return [int(c) if i % 2 else c.lower()
+            for i, c in enumerate(re.split(r'(\d+)', text))]

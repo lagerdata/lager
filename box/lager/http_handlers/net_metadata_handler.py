@@ -122,7 +122,9 @@ def _read_overrides(name: str) -> List[str]:
     if not isinstance(overrides, list):
         return []
 
-    for override in overrides:
+    # The loader keys net_overrides by name, so when a net appears more than
+    # once the LAST entry is the one applied; report that one, not the first.
+    for override in reversed(overrides):
         if not isinstance(override, dict) or override.get("name") != name:
             continue
         return [k for k in ALLOWED_FIELDS if k in override]

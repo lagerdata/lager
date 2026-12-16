@@ -32,6 +32,7 @@ from ...context import get_default_net
 from ...output import json_flag_default
 from ...core.net_group import NetGroup
 from ...core.net_helpers import (
+    reply_object,
     NET_HTTP_PORT,
     display_nets,
     json_object,
@@ -222,8 +223,10 @@ def _stop_after_interrupted_start(ctx, box_ip: str, netname: str,
             if attempt:
                 time.sleep(1.0)
             try:
-                value = post_net_command(ctx, box_ip, netname, "stop", role=SNIFFER_ROLE,
-                                         quiet=True).get("value") or {}
+                value = reply_object(
+                    post_net_command(ctx, box_ip, netname, "stop", role=SNIFFER_ROLE,
+                                     quiet=True),
+                    "stop", netname)
             except SystemExit:
                 continue
             if value.get("stopped"):
@@ -258,8 +261,10 @@ def _poll(ctx, box_ip: str, netname: str, job_id: str, duration: float,
         try:
             left = duration - (time.monotonic() - started)
             time.sleep(min(_POLL_S, max(left, _MIN_POLL_S)) if not interrupted else _MIN_POLL_S)
-            job = post_net_command(ctx, box_ip, netname, "job", role=SNIFFER_ROLE, quiet=True,
-                                   job=job_id).get("value") or {}
+            job = reply_object(
+                post_net_command(ctx, box_ip, netname, "job", role=SNIFFER_ROLE, quiet=True,
+                                 job=job_id),
+                "job", netname)
         except KeyboardInterrupt:
             if interrupted:
                 give_up()
@@ -322,7 +327,8 @@ def capture(ctx, box, duration, out_path, follow, address_type, follow_by_name,
             duration=duration, follow=follow, address_type=address_type,
             follow_by_name=follow_by_name, only_advertising=only_advertising,
             coded=coded, rssi_cut_off=rssi_cut_off,
-        ).get("value") or {}
+        )
+        started = reply_object(started, "start", netname)
     except KeyboardInterrupt:
         _stop_after_interrupted_start(ctx, box_ip, netname)
     job_id = started.get("job")
@@ -534,7 +540,8 @@ def _scan_command(ctx, box: str | None, action: str, duration: float, address: s
             ctx, box_ip, netname, action, role=SNIFFER_ROLE, quiet=True,
             http_timeout=_START_HTTP_TIMEOUT_S, duration=duration, address=address,
             channels=list(channels) or None,
-        ).get("value") or {}
+        )
+        started = reply_object(started, action, netname)
     except KeyboardInterrupt:
         _stop_after_interrupted_start(ctx, box_ip, netname, what=view.what)
     job_id = started.get("job")
@@ -625,7 +632,7 @@ def stop(ctx, box, as_json):
         return
     box_ip, netname = resolved
     result = post_net_command(ctx, box_ip, netname, "stop", role=SNIFFER_ROLE, quiet=True)
-    value = result.get("value") or {}
+    value = reply_object(result, "stop", netname)
     if as_json:
         click.echo(json.dumps({"netname": netname, **value}))
         return
@@ -646,7 +653,7 @@ def status(ctx, box, as_json):
         return
     box_ip, netname = resolved
     result = post_net_command(ctx, box_ip, netname, "status", role=SNIFFER_ROLE, quiet=True)
-    value = result.get("value") or {}
+    value = reply_object(result, "status", netname)
     if as_json:
         click.echo(json.dumps({"netname": netname, **value}))
         return

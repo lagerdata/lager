@@ -273,6 +273,9 @@ class TestTheEdgeTriggerSource:
         ("vbus", "takes a channel"),
         ("far_probe", "different scope"),
         ("pico1", "not one of the scope's channels"),
+        # str.isdigit() is true for these, but int() refuses them.
+        ("\u00b2", "takes a channel"),
+        ("CH\u00b2", "takes a channel"),
     ])
     def test_a_source_that_is_no_channel_of_this_scope_is_refused(self, source, message):
         result, calls, _ = _run(

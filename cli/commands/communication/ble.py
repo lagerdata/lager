@@ -14,7 +14,9 @@ import json
 import click
 
 from ...core.group_usage import LagerGroup
-from ...core.net_helpers import resolve_box, resolve_box_locked, post_box_command, _box_error_text
+from ...core.net_helpers import (
+    resolve_box, resolve_box_locked, post_box_command, _box_error_text, reply_object,
+)
 
 
 @click.group(name='ble', cls=LagerGroup)
@@ -138,7 +140,7 @@ def scan(ctx, box, timeout, name_contains, name_exact, verbose):
         name_exact=name_exact,
     )
 
-    devices = (result.get('value') or {}).get('devices', [])
+    devices = reply_object(result, 'scan').get('devices', [])
     _say(f"Found {len(devices)} device(s)", fg='green')
 
     if not devices:
@@ -176,7 +178,7 @@ def _info_or_connect(ctx, box, address, connect_style: bool):
 
     result = _post_ble(ctx, box_ip, 'connect' if connect_style else 'info',
                        http_timeout=45.0, address=address)
-    value = result.get('value') or {}
+    value = reply_object(result, 'connect' if connect_style else 'info')
     services = value.get('services', [])
 
     if connect_style:
@@ -238,7 +240,7 @@ def disconnect(ctx, box, address):
 
     _say(f"Disconnecting from BLE device: {address}", fg='green')
     result = _post_ble(ctx, box_ip, 'disconnect', http_timeout=45.0, address=address)
-    value = result.get('value') or {}
+    value = reply_object(result, 'disconnect')
 
     _say(f"[OK] Disconnected from {address}", fg='green')
     if value.get('note'):
