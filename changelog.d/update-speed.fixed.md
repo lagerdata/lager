@@ -4,3 +4,4 @@
 - Each `lager update` and `lager install` now removes all of the box's old, unused lager images, not only the one that update replaced. That includes images left from before this release, so a box that had piled them up gets its disk space back in a single update. Other software's images on the box are never touched.
 - `lager uninstall` removes only lager's own images, and its dry run lists only those. It used to remove every unused image on the box, including other software's.
 - `lager install` on a box with nothing installed no longer warns that its lock request got no answer, and the time it reports no longer includes how long you took to answer its last question. A sudo password prompt during install now starts at the beginning of the line.
+- `lager update --check` estimates a full build on the box at about 11 minutes, the measured time, instead of 6.
