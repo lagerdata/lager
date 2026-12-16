@@ -12,6 +12,97 @@ A change adds its entry as a file under [changelog.d/](changelog.d/README.md), n
      changelog.d/ instead (see changelog.d/README.md); the release moves
      those files into a version section here. -->
 
+## [0.71.0] - 2026-12-16
+
+### Added
+
+- **GW Instek PEL-3000 and PEL-3000E electronic loads.** Connected over USB,
+  the load is listed by `lager instruments`, can be saved as an `eload` net,
+  and works with every `lager eload` command and the `NetType.ELoad` Python
+  API; `lager eload NET state` also shows its Von and any active protection
+  condition. The Python API adds `von()`, `von_latch()`, `current_range()`,
+  `protection_status()` and `errors()`, lager never resends a mode the load is
+  already in (a mode change turns its input off), and `cr` fails when the load
+  sets CR to open for a resistance it cannot set. A box needs a software
+  update to use it.
+- **`lager eload NET range [high|low]` for a PEL-3000.** It sets or reads the
+  current range; the Low range gives finer resolution and accuracy at low
+  currents. It refuses while the input is on, and prints the CC setting the
+  new range brings back, since each range keeps its own.
+- **`lager eload NET von [VALUE] [--latch|--no-latch]` for a PEL-3000.** It
+  sets or reads Von, the input voltage at which the load starts to sink, and
+  its latch.
+- **`trip_status()` for a PEL-3000 in the Python API.** One call returns the
+  input state, the protection conditions active now and those latched since
+  the previous call, and the measured current and voltage. A test that relies
+  on the load staying on can poll it.
+- **`lager eload NET enable` and `lager eload NET disable`.** These turn the
+  load input on and off. They ask first unless given `--yes`, and take
+  `--json`. Box software from 0.62.0 already supported them; the CLI had no
+  command for them.
+
+### Changed
+
+- The Rust reference now covers lager-net 0.17. The Webcam page documents the view, still options, recording and stream detail that box 0.70.0 serves, and the Errors page documents `InvalidArgument` and `StreamRestartRequired`. The examples pin `lager-net` 0.17, and the Chinese pages match.
+
+- `lager update` pulls the pre-built box image for a release tag by default, as `lager install` does, so an update no longer builds the image on the box. `--no-pull`, or `LAGER_BOX_IMAGE_PULL=0`, builds on the box instead. The first pulled update or install after a box built its own image clears the Docker build cache, which held tens of GB on some boxes. Docker cannot clear only lager's part of that cache, so this clears all of it, including the cache of anything else built on the box; a box that already ran a published image keeps its build cache.
+- The box image leaves out the MCC USB-202 library, whose build was the slowest step of an on-box build. `lager update --with-usb202` builds it in for a box that uses a USB-202, and later updates keep it; `--without-usb202` takes it out again. **Upgrade note:** a box that has not made this choice but has a saved USB-202 net or an MCC device on USB keeps the library: `lager update`, `lager install` and `start_box.sh` turn support on for it and say so, and the box builds its image rather than pulling it. Pass `--without-usb202` to leave the library out; the box keeps that choice.
+- The box image records whether it holds the USB-202 library, and `lager update` rebuilds a box whose support is on but whose image does not hold it (for example, after an older CLI rebuilt the image). `lager update --check` reports that rebuild, and its estimate for a USB-202-only change is a build rather than "no restart needed".
+- `lager update` ends by saying how long the update took.
+- When your computer cannot reach the image registry (for example, on an office network that inspects HTTPS traffic), `lager update` asks the box to look up the image instead, so the box still pulls it rather than building.
+- `lager update` skips refreshing the box's package lists for the CA certificates check when the distribution's own lists are all less than six hours old, which saves a few seconds on each update. A recently refreshed third-party repository no longer counts.
+- A pulled `lager update` removes the old box image after the box is back up rather than while it is down, and it no longer prints a note about an SSH key that a control plane manages unless you pass `--verbose`.
+- When a pulled `lager update` needs a new oscilloscope daemon, it builds the daemon before it stops the box, while the box still serves, so the box is no longer down for that build.
+- `lager install` keeps a box's USB-202 support: a box with it on builds the library into its image again, where a reinstall used to leave it out. `lager install --with-usb202` and `--without-usb202` turn it on and off, as on `lager update`.
+- When your computer cannot reach the image registry, `lager install` asks the box to look up the image, so the box still pulls it rather than building. A reinstall also builds a changed oscilloscope daemon before it stops the box, and the install says how long the deployment took.
+- On a terminal, `lager install` shows a progress bar, as `lager update` does, in place of several hundred lines of output. Warnings and a sudo password prompt still show, the full output goes to a log file in `~/.lager_cache/logs`, and a failed install shows its errors, its last lines and the path of the log. `lager install --verbose` shows every line, as does output to a file or a pipe.
+- An install that stops part way through no longer reports success.
+- `lager update` no longer prints "Shared connection to … closed." in the middle of its progress bar, and it mentions the sudo password only when the box will ask for it.
+- On a box whose SSH keys a control plane manages, `lager install` no longer adds its own SSH key, which the control plane removed again, and no longer warns that it could not register that key. It uses the key that connected to the box, as `lager update` does.
+- A reinstall of a saved box on a release ends with one line that gives the version and the time, without next steps, and `lager install` shows the path of its log only after a warning.
+- `lager update`, `lager install` and `lager uninstall` no longer warn that the box is on an older version than the CLI and tell you to update it, since they are the commands that change it.
+- With no `--version`, `lager install` and `lager update` say when a newer release is out than the one that matches your CLI, and how to get it: upgrade the CLI, then run `lager update`.
+- When `lager update` builds the box image instead of pulling it (a box with USB-202 support on, a branch, `--no-pull`, or a pull that failed), it builds while the box keeps running. The box is down only for the restart, a build that fails leaves it running its current version, and an update interrupted during the build no longer leaves the box without a running container.
+
+### Fixed
+
+- Starting a box with `start_box.sh` now removes the old box image an image change leaves behind, and the images of the old multi-container runtime, whoever started it. Boxes no longer fill their disks with one old image per update. `start_box.sh`, `lager update` and `lager install` remove only lager's own images: other software's dangling images on the box stay, where they used to prune every dangling image on the box.
+
+- `POST /usb/dfu` answers HTTP 400 instead of 500 when a `download` request gives `firmware` or `filename` as a JSON value that is not a string.
+- The host agent's net routes (`/v1/net/open`, `/v1/net/open_driver`, `/v1/net/call`, `/v1/net/close`) answer 400 to a request body that is a JSON list, string or number, or that names a list or object as the net handle. Before, they answered 500.
+- `/ble/command` answers 400 when a numeric parameter such as `timeout` or `max_messages` is a list, an object or infinite, instead of 502 as if the Bluetooth adapter had failed.
+- The box's supply and battery monitor sessions (`lager supply <net> tui`, `lager battery <net> tui`) no longer stop updating when a client sends an `interval` of `inf` or a very large number. Such values made the monitor thread exit with an unreported OverflowError; non-finite intervals now fall back to 1 s and others are capped at one hour.
+
+- A box's `POST /lock` refuses a `user` that is not a string with 400. Before, it answered 200 and reported the box locked, but the stored lock was ignored, so the box stayed unlocked for everyone.
+
+- CLI commands no longer end with a traceback when the box or a proxy answers with a JSON array, a string or null instead of an object: `lager uart` (net list), `lager python` and `lager ble-sniffer` downloads, `lager binaries list` and `remove`, `lager supply`, `lager battery`, `lager hello`, `lager python --detach`, the box lock check, lock acquire and release, and `lager box-config audit`. A failed download shows the reply text, and `lager binaries list` and the UART net list name the box that sent the reply.
+- `lager gpi --wait-for`, `lager energy NET read` and `lager energy NET stats` exit with an error naming the missing reading when the box reports a NaN or infinite value (sent as null), instead of a traceback. `--json` output still carries the null.
+- `lager box-config` commands that read the box's config (`show`, the `list` commands, `diff`, `status`, `edit`, `export`, `copy`, `apply`) exit with an error naming `/etc/lager/box_config.json` when that file holds valid JSON that is not an object, instead of a traceback. The file is never read as empty, so no command replaces it without a word.
+
+- `lager lease` exits 75 with a clear error when the lease server's reply has no lease, or a lease with no box address or holder, instead of a KeyError traceback; a lease it cannot use is released rather than left held until it expires.
+- `lager gpi NET` and `lager gpo NET LEVEL` exit 1 with "box returned no level reading for net '<net>'" when the box reply holds a null or no level value, instead of ending with a TypeError traceback.
+- `lager adc`, `dac`, `thermocouple`, `watt` and `eload` exit 1 with a clear error when the box's reply carries a reading that is not a number, such as a string, a list or an object. Before, they ended with a ValueError or TypeError traceback, and a "nan" or "inf" string was printed as a reading.
+
+- On a box that uses Tailscale DNS (MagicDNS), `lager install` now gives the box's containers Tailscale's resolver as well. Before, a container could not resolve a tailnet name such as `host.example.ts.net`, so a service that reaches its control plane by that name could not connect, even though the box itself could.
+
+- The CLI reference for `lager debug`, `ssh-setup`, `terminal`, `solar` and `webcam`, and the Python thermocouple reference, now match the code: the `--halt`/`--no-halt` conflict, control-plane-managed boxes in `ssh-setup`, what Ctrl+C and blocked `uart` commands do in the terminal, solar's default net and PV-mode behavior, the 16-pixel `--max-size` minimum, and the thermocouple `close()` method and errors.
+
+- `lager lease` now renews a lease at an interval based on the TTL the lease server granted, not the one requested, so a lease granted a shorter TTL no longer lapses while the command runs.
+- An FTDI interface written with a non-ASCII digit (for example a superscript digit) is now refused with the usual invalid-interface error on gpio nets, and ignored as a channel suffix on debug nets. Before, one such digit raised an unrelated error and another was read as interface D.
+- The `lager dac` reference names its first argument `NET_NAME`, as `lager dac --help` does.
+
+- `lager boxes`, `lager nets`, `lager instruments`, `lager logs size` and the other listings that sort names no longer end with a ValueError traceback when a box, net or instrument name holds a superscript digit such as `²`. `lager scope NET trigger edge --source ²` is now refused as a source that is no channel, not a traceback.
+- `GET` and `PUT /nets/<name>/metadata` now report `shadowed_by_override` from the last `bench.json` `net_overrides` entry for a net, the one the MCP bench loader applies, not the first.
+- `lager energy`, `lager eload state`, `lager audio`, `lager hsm`, `lager ble`, `lager blufi`, `lager ble-sniffer` and `lager webcam` exit 1 with an error naming the action when the box's reply carries a `value` that is not an object, not a TypeError or AttributeError traceback. In `lager webcam start-all`, `stop-all` and `url-all`, such a reply fails that webcam only.
+
+- The box's debug service exits as soon as it is asked to stop. It used to wait until Docker killed it, so every container stop, and so every `lager update`, took 10 seconds longer than it needed to.
+- A pre-built oscilloscope daemon is linked inside the image it is built for, even when its sources have not changed, and a daemon build that cannot replace the old binary reports a failure rather than success. `lager install` no longer warns when it skips the daemon build because there is nothing to build.
+- A slow image cleanup at the end of `lager update` no longer stops the update with a traceback before it records the new version.
+- Each `lager update` and `lager install` now removes all of the box's old, unused lager images, not only the one that update replaced. That includes images left from before this release, so a box that had piled them up gets its disk space back in a single update. Other software's images on the box are never touched.
+- `lager uninstall` removes only lager's own images, and its dry run lists only those. It used to remove every unused image on the box, including other software's.
+- `lager install` on a box with nothing installed no longer warns that its lock request got no answer, and the time it reports no longer includes how long you took to answer its last question. A sudo password prompt during install now starts at the beginning of the line.
+- `lager update --check` estimates a full build on the box at about 11 minutes, the measured time, instead of 6.
+
 ## [0.70.0] - 2026-12-10
 
 ### Added
