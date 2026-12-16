@@ -319,7 +319,7 @@ def current_range(ctx, value, box, as_json):
     params = {"value": value.upper()} if value is not None else {}
     result = post_net_command(ctx, resolved_box, netname, "range",
                               role="eload", quiet=True, **params)
-    reply = result.get("value") or {}
+    reply = reply_object(result, "range", netname)
     setting = reading_float(reply.get("current_setting"), netname,
                             "CC setpoint")
     if as_json:
@@ -353,7 +353,7 @@ def von(ctx, value, latch, box, as_json):
         params["latch"] = latch
     result = post_net_command(ctx, resolved_box, netname, "von",
                               role="eload", quiet=True, **params)
-    reply = result.get("value") or {}
+    reply = reply_object(result, "von", netname)
     volts = reading_float(reply.get("von"), netname, "Von")
     if as_json:
         click.echo(json.dumps({
