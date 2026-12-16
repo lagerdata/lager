@@ -388,6 +388,12 @@ print_info() {
     echo -e "${BLUE}[INFO] $1${NC}"
 }
 
+# Something the operator should read that is not a problem. `lager install`'s
+# progress view shows these lines; [INFO] lines go only to its log.
+print_note() {
+    echo -e "[NOTE] $1"
+}
+
 # `lager install` without --verbose shows a progress bar in place of this
 # output, and sets LAGER_DEPLOY_PROGRESS=1. Between these markers ssh may ask
 # for a password on the terminal itself, so the bar stops redrawing there.
@@ -1951,7 +1957,7 @@ download_jlink_on_box() {
     else
         print_info "Installing J-Link (latest) on box..."
     fi
-    print_warning "Note: J-Link is proprietary software from SEGGER"
+    print_note "J-Link is proprietary software from SEGGER; installing it accepts SEGGER's terms: https://www.segger.com/products/debug-probes/j-link/tools/terms-of-use/"
     echo ""
     echo "By installing J-Link, you agree to SEGGER's license terms:"
     echo "  https://www.segger.com/products/debug-probes/j-link/tools/terms-of-use/"

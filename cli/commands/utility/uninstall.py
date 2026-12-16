@@ -878,14 +878,20 @@ def uninstall(ctx, box, ip, user, purge_config, include_control_plane, keep_conf
         for name in (config_state or {}).get("other_containers", []):
             click.echo(f"  {name}: left running (not lager's; uninstall never touches it)")
 
-        # Docker images
+        # Docker images: lager's, which the uninstall removes, apart from
+        # everyone else's, which it leaves (listed the same way as other
+        # containers above, so the dry run does not read as "all of these go").
         click.secho("Docker images:", fg='cyan')
         images = query_ssh("docker images --format '{{.Repository}}:{{.Tag}}\\t{{.Size}}' 2>/dev/null")
-        if images:
-            for line in images.splitlines():
-                click.echo(f"  {line}")
-        else:
-            click.echo("  (none found)")
+        lines = [line for line in (images or '').splitlines() if line.strip()]
+        ours = [line for line in lines if line.split(':', 1)[0] == 'lager']
+        theirs = [line.split('\t', 1)[0] for line in lines if line not in ours]
+        for line in ours:
+            click.echo(f"  {line}")
+        if not ours:
+            click.echo("  (no lager image)")
+        if theirs:
+            click.echo(f"  left alone (not lager's): {', '.join(theirs)}")
 
         # Docker network
         click.secho("Docker networks:", fg='cyan')
@@ -1166,7 +1172,12 @@ def uninstall(ctx, box, ip, user, purge_config, include_control_plane, keep_conf
         click.secho("[Step 2/5] Cleaning Docker...", fg='cyan')
         if not keep_docker_images:
             run_ssh("docker rmi -f lager 2>/dev/null", "Removing lager image", allow_fail=True)
-            run_ssh("docker image prune -f 2>/dev/null", "Removing dangling images", allow_fail=True)
+            # Lager's own dangling images only (labelled, or older ones known
+            # by lager's start command): the same sweep update and install
+            # run. A bare `image prune -f` removed every dangling image on
+            # the box, other software's included.
+            from .update import _LAGER_IMAGE_SWEEP
+            run_ssh(_LAGER_IMAGE_SWEEP, "Removing lager's old images", allow_fail=True)
             run_ssh("docker builder prune -af 2>/dev/null", "Clearing Docker build cache", allow_fail=True)
         else:
             click.echo("  Skipping Docker image removal (--keep-docker-images)")

@@ -8,7 +8,8 @@ terminal. The view is driven by what the script already prints:
 
   * ``[N/M] Title`` starts a step (one bar step each);
   * ``Post-Deployment Verification`` starts the last one;
-  * ``[WARN] text`` is shown under the bar as it happens;
+  * ``[WARN] text`` is shown under the bar as it happens, as a warning;
+  * ``[NOTE] text`` is shown the same way, as plain text;
   * ``[ERROR] text`` is kept for the failure report.
 
 Two things must still reach the terminal while the bar hides the rest:
@@ -134,9 +135,15 @@ class DeployView:
         self.out.flush()
 
     def _show_line(self, text, fg=None):
-        """Print one line above the bar, then let the bar redraw."""
+        """Print one line above the bar, then let the bar redraw.
+
+        Ends in CR LF, not LF: while `ssh -t` waits for a sudo password the
+        terminal is in raw mode, where a bare LF moves down without returning
+        to the first column."""
         self.progress.pause()
-        click.secho(text, fg=fg, file=self.out)
+        if fg and getattr(self.out, 'isatty', lambda: False)():
+            text = click.style(text, fg=fg)
+        self._write(text + '\r\n')
         if not self.interactive and not self.prompt_open:
             self.progress.resume()
 
@@ -180,7 +187,9 @@ class DeployView:
         if _PROMPT_RE.search(visible):
             self.progress.pause()
             if self.label:
-                click.echo(self.label.rstrip('.'), file=self.out)
+                # CR LF for the same reason as _show_line: ssh -t has the
+                # terminal in raw mode by the time its prompt arrives.
+                self._write(self.label.rstrip('.') + '\r\n')
             self._write(visible.lstrip())
             self.prompt_open = True
             self._buf = ''
@@ -220,6 +229,10 @@ class DeployView:
             message = text[len('[WARN]'):].strip()
             self.warnings.append(message)
             self._show_line(f'  Warning: {message}', fg='yellow')
+            return
+        if text.startswith('[NOTE]'):
+            # Something to read, not a problem (a licence the install accepts).
+            self._show_line(f'  {text[len("[NOTE]"):].strip()}')
             return
         if text.startswith('[ERROR]'):
             self.errors.append(text[len('[ERROR]'):].strip())

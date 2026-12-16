@@ -155,7 +155,9 @@ class TestTheView:
         view, progress, _, out = make_view()
         view.feed("[2/9] Configuring Passwordless Sudo\n")
         view.feed("[sudo] password for lagerdata: ")
-        assert out.getvalue().endswith("Configuring sudo\n[sudo] password for lagerdata: ")
+        # CR LF: ssh -t holds the terminal in raw mode, where a bare LF
+        # leaves the prompt indented under the end of the line above.
+        assert out.getvalue().endswith("Configuring sudo\r\n[sudo] password for lagerdata: ")
         assert progress.calls[-1] == ("pause",)
         view.feed("\r\nCreating sudoers configuration...\n")
         assert out.getvalue().endswith("[sudo] password for lagerdata: \n")
@@ -466,3 +468,56 @@ class TestAResizeLeavesNoFragments:
         size['cols'] = 40
         bar._render()
         assert '\x1b[1A' not in out.getvalue()
+
+
+class TestNotesAndRawMode:
+    def test_a_note_shows_as_plain_text(self):
+        view, progress, _, out = make_view()
+        view.feed("[NOTE] J-Link is proprietary software from SEGGER; terms: https://x\n")
+        assert out.getvalue() == "  J-Link is proprietary software from SEGGER; terms: https://x\r\n"
+        assert "Warning" not in out.getvalue() and view.warnings == []
+
+    def test_warnings_end_in_cr_lf(self):
+        view, _, _, out = make_view()
+        view.feed("[WARN] something\n")
+        assert out.getvalue().endswith("Warning: something\r\n")
+
+    def test_the_jlink_licence_is_a_note(self):
+        script = DEPLOY_SCRIPT.read_text()
+        assert 'print_note "J-Link is proprietary software from SEGGER' in script
+        assert 'print_warning "Note: J-Link' not in script
+
+
+class TestInstallTimeAndLock:
+    def test_the_time_stops_before_the_add_box_question(self):
+        source = INSTALL_PY.read_text()
+        taken = source.index("install_elapsed = time.monotonic() - deploy_started")
+        assert taken < source.index('click.confirm("Add this box to your configuration?"')
+        assert "f\"in {_format_elapsed(install_elapsed)}\"" in source
+
+    def test_install_expects_no_lock_server_on_a_fresh_box(self):
+        source = INSTALL_PY.read_text()
+        call = source[source.index("with auto_lock_around_command("):]
+        assert "quiet_unreachable=True" in call[:600]
+
+    def test_the_unreachable_lock_warning_is_plain(self):
+        import requests
+        from cli.box_storage import _lock_failure_reason
+        refused = requests.exceptions.ConnectionError(
+            "HTTPConnectionPool(host='10.0.0.1', port=9000): Max retries exceeded "
+            "(Caused by NewConnectionError('[Errno 61] Connection refused'))")
+        assert _lock_failure_reason(refused) == 'nothing is listening on port 9000: lager is not running'
+        assert _lock_failure_reason(requests.exceptions.ReadTimeout()) == 'no reply in time'
+
+    def test_quiet_unreachable_hides_only_the_unreachable_case(self, monkeypatch, capsys):
+        import requests
+        import cli.box_storage as bs
+
+        def refuse(*a, **k):
+            raise requests.exceptions.ConnectionError('Connection refused')
+        monkeypatch.setattr('requests.get', refuse)
+        monkeypatch.setattr('requests.post', refuse)
+        assert bs.acquire_box_lock('10.0.0.1', 'b', 'me', quiet_unreachable=True)[0] == 'unreachable'
+        assert 'did not answer' not in capsys.readouterr().err
+        bs.acquire_box_lock('10.0.0.1', 'b', 'me')
+        assert 'continuing without a lock' in capsys.readouterr().err

@@ -845,6 +845,9 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     with auto_lock_around_command(
         ip, box or ip, 'install', ttl_seconds=install_lock_ttl_seconds(deploy_timeout),
         release_retry_seconds=RELEASE_RETRY_SECONDS,
+        # A box with nothing installed, or one being repaired, has no lock
+        # server; that is what install is for, not a warning.
+        quiet_unreachable=True,
     ) as lock_session:
         try:
             # Run the deploy script, streaming output to the terminal.
@@ -1111,6 +1114,8 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     if quiet:
         progress.finish(success=True)
     click.echo()
+    # The install's own time, taken before any question below waits on a person.
+    install_elapsed = time.monotonic() - deploy_started
 
     # The name the next steps use: the box's, once it has one.
     step_box = box if box is not None else '[BOX_NAME]'
@@ -1132,7 +1137,7 @@ def install(ctx, box, ip, user, version, skip_jlink, skip_picoscope, skip_firewa
     # One closing line, in the shape `lager update` ends with.
     click.secho(
         f"{box if box is not None else ip} installed with version {box_cli_version} ({ref_content}) "
-        f"in {_format_elapsed(time.monotonic() - deploy_started)}",
+        f"in {_format_elapsed(install_elapsed)}",
         fg='green', bold=True)
     # The log, when the bar hid something worth reading again.
     if quiet and deploy_view is not None and deploy_view.warnings:

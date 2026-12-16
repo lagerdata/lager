@@ -995,6 +995,26 @@ def _lock_url(ip, suffix=''):
     return f'http://{ip}:9000/lock{suffix}'
 
 
+def _lock_failure_reason(exc):
+    """A short reason for a lock request that got no answer, in place of the
+    urllib3 chain (`HTTPConnectionPool(host=..., port=9000): Max retries
+    exceeded ... [Errno 61] Connection refused`)."""
+    import requests
+    from .gateway_auth import GatewayUpstreamUnavailable
+    if isinstance(exc, GatewayUpstreamUnavailable):
+        return 'the lager service behind its gateway is not answering'
+    if isinstance(exc, requests.exceptions.Timeout):
+        return 'no reply in time'
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        text = str(exc)
+        if 'Connection refused' in text:
+            return 'nothing is listening on port 9000: lager is not running'
+        if 'Name or service not known' in text or 'nodename nor servname' in text:
+            return 'its name does not resolve'
+        return 'it could not be reached'
+    return type(exc).__name__
+
+
 def acquire_box_lock(
     ip,
     box_name,
@@ -1007,6 +1027,7 @@ def acquire_box_lock(
     quiet=False,
     fail_open=False,
     unreachable_exits=False,
+    quiet_unreachable=False,
 ):
     """Acquire the box lock for ``holder``.
 
@@ -1091,9 +1112,13 @@ def acquire_box_lock(
             if unreachable_exits and isinstance(
                     exc, requests.exceptions.ConnectionError):
                 _die_unreachable()
-            if not quiet:
+            # quiet_unreachable: the caller expects this (`lager install` on a
+            # box with nothing running yet) and says nothing; only this case,
+            # never a lock someone else holds.
+            if not quiet and not quiet_unreachable:
                 from .output import warn
-                warn(f"Warning: box '{display}' did not answer the lock request: {exc}")
+                warn(f"Warning: box '{display}' did not answer the lock request "
+                     f"({_lock_failure_reason(exc)}); continuing without a lock.")
             # Unreachable - fall through with no lock held; the actual command
             # will fail on its own with a clearer error.
             return ('unreachable', None)
@@ -1692,6 +1717,7 @@ def auto_lock_around_command(
     heartbeat_interval=None,
     release_retry_seconds=0,
     fail_open=False,
+    quiet_unreachable=False,
 ):
     """Context manager: auto-acquire a box lock for the duration of an
     admin command (`install`, `uninstall`, `update`, `install-wheel`), or
@@ -1770,6 +1796,7 @@ def auto_lock_around_command(
             ttl_seconds=resolved_ttl,
             wait_seconds=resolved_wait,
             fail_open=fail_open,
+            quiet_unreachable=quiet_unreachable,
         )
 
         should_release = (state == 'acquired')
