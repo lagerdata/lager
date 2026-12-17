@@ -20,6 +20,7 @@ from lager.exceptions import SupplyBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
 from .battery import _device_error_message
+from .bench_fault import fault_body, is_bench_fault
 from .request_body import NOT_OBJECT, json_object_body, monitor_interval, params_object
 from .state import (
     active_supply_sessions,
@@ -256,6 +257,7 @@ def register_supply_routes(app: Flask) -> None:
                     return jsonify({
                         'success': False,
                         'error': f'Hardware service error: {e}',
+                        'fault': fault_body(netname, 'power-supply', is_bench_fault(e)),
                     }), 502
 
             # Execute the command using the same logic as WebSocket commands
@@ -399,7 +401,8 @@ def register_supply_routes(app: Flask) -> None:
                 return jsonify(result)
             except (ConnectionFailed, DeviceError) as e:
                 logger.exception(f"[HTTP] Supply command {action} on {netname} failed at hardware_service")
-                return jsonify({'success': False, 'error': f'Hardware service error: {e}'}), 502
+                return jsonify({'success': False, 'error': f'Hardware service error: {e}',
+                                'fault': fault_body(netname, 'power-supply', is_bench_fault(e))}), 502
 
         except Exception as e:
             logger.exception(f"[HTTP] Error executing supply command")

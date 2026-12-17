@@ -10,6 +10,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
+from lager.exceptions import LagerBackendError
 from lager.util.device_lock import DeviceLockError, device_lock
 from lager.util.device_lock import default_manager as _default_lock_manager
 from lager.util.usb_sysfs import enumerate_usb_devices
@@ -918,8 +919,21 @@ class USBNet(ABC):
     
     # ─────────────  Common backend exceptions  ─────────────
 
-class USBBackendError(RuntimeError):
-    """Base class for all lager.usb_hub backend failures."""
+class USBBackendError(LagerBackendError, RuntimeError):
+    """Base class for all lager.usb_hub backend failures.
+
+    Also a :class:`~lager.exceptions.LagerBackendError`, so an uncaught one
+    ends a ``lager python`` script with exit 12 (``bench_fault``), and still a
+    ``RuntimeError`` as before. Not the same class as
+    ``lager.exceptions.USBBackendError``; ``lager.USBBackendError`` is this one.
+    """
+
+    def __init__(self, *args):
+        # Not LagerBackendError.__init__: ``.args`` stays exactly what the
+        # caller passed, for pickling and for the subclasses below.
+        Exception.__init__(self, *args)
+        self.device = None
+        self.backend = None
 
 
 class LibraryMissingError(USBBackendError):

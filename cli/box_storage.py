@@ -395,6 +395,17 @@ def format_lock_user(user):
     if not user:
         return user
 
+    # ``agent:<id>:<user>@<host>`` -> ``agent <id> (<user>@<host>)``, and
+    # ``agent:<id>/<ci holder>`` -> ``agent <id> (<formatted ci holder>)``.
+    if is_agent_holder(user):
+        if _agent_holder_user_host(user):
+            _, agent_id, rest = user.split(':', 2)
+            return f'agent {agent_id} ({rest})'
+        agent_id, slash, inner = user[len(AGENT_HOLDER_PREFIX):].partition('/')
+        if slash and inner and _AGENT_ID_RE.match(agent_id):
+            return f'agent {agent_id} ({format_lock_user(inner)})'
+        return user
+
     if user.startswith('ci:'):
         parts = user.split(':', 2)
         if len(parts) < 3:
@@ -471,32 +482,113 @@ def format_lock_user(user):
     return user
 
 
+#: What ``LAGER_AGENT_ID`` may hold. No ``:`` or ``@``, so the holder built
+#: from it parses the same way in ``lock_scope``, ``holder_email`` and
+#: ``format_lock_user``.
+_AGENT_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}\Z')
+
+#: The prefix of every holder built from an agent ID.
+AGENT_HOLDER_PREFIX = 'agent:'
+
+# An unusable LAGER_AGENT_ID is reported once per process.
+_agent_id_warned = False
+
+
+def get_agent_id():
+    """The agent session's ID from ``LAGER_AGENT_ID``, or None.
+
+    Each AI agent session sets its own ID so its lock holder differs from
+    every other session's on the same machine and login. A value that is not
+    1-64 characters of letters, digits, ``.``, ``_`` or ``-`` warns once and
+    is ignored, so the CLI acts as if no ID were set.
+    """
+    global _agent_id_warned
+    value = os.getenv('LAGER_AGENT_ID')
+    if not value:
+        return None
+    value = value.strip()
+    if _AGENT_ID_RE.match(value):
+        return value
+    if not _agent_id_warned:
+        _agent_id_warned = True
+        import click
+        click.secho(
+            f"Warning: LAGER_AGENT_ID={value!r} is not 1-64 letters, digits, "
+            f"'.', '_' or '-'. It is ignored.",
+            fg='yellow', err=True,
+        )
+    return None
+
+
+def is_agent_holder(holder):
+    """Is ``holder`` a lock holder built from an agent ID?
+
+    True for ``agent:<id>:<user>@<host>`` and for a CI holder carrying an
+    ``agent:<id>/`` prefix.
+    """
+    return bool(holder) and holder.startswith(AGENT_HOLDER_PREFIX)
+
+
+def _agent_holder_user_host(stored):
+    """``(user, host)`` of a host agent holder ``agent:<id>:<user>@<host>``.
+
+    None for anything else, including the CI form ``agent:<id>/ci:...``.
+    """
+    if not is_agent_holder(stored):
+        return None
+    parts = stored.split(':')
+    if len(parts) != 3 or not _AGENT_ID_RE.match(parts[1]):
+        return None
+    user, sep, host = parts[2].rpartition('@')
+    if not sep or not user or not host:
+        return None
+    return user, host
+
+
 def get_lock_holder():
     """Get a unique-per-process lock holder identity.
 
     Resolution order:
     1. ``LAGER_LOCK_HOLDER`` env var (explicit override, e.g. for tests that
        intentionally share an identity across matrix items).
-    2. CI-aware identity derived from the detected CI environment. The string
+    2. ``LAGER_AGENT_ID`` set (see :func:`get_agent_id`): on a dev machine,
+       ``agent:<id>:<user>@<host>``, with no pid because the identity spans
+       every command of the agent's session. Under CI, the CI identity below
+       with ``agent:<id>/`` in front.
+    3. CI-aware identity derived from the detected CI environment. The string
        always ends with ``:<pid>`` (and ``@<host>`` outside GitHub, which has
        ``RUNNER_NAME``) so concurrent matrix items can never accidentally
        collide on the same holder.
-    3. Dev fallback: ``get_lager_user()``.
+    4. Dev fallback: ``get_lager_user()``.
     """
-    import socket
-
     override = os.getenv('LAGER_LOCK_HOLDER')
     if override:
         return override
 
+    agent_id = get_agent_id()
+    holder = _base_lock_holder(agent_id)
+    if agent_id and not is_agent_holder(holder):
+        return f'{AGENT_HOLDER_PREFIX}{agent_id}/{holder}'
+    return holder
+
+
+def _base_lock_holder(agent_id=None):
+    """The holder ``get_lock_holder`` builds before any agent prefix."""
+    import socket
+
+    def _dev():
+        if agent_id:
+            return f'{AGENT_HOLDER_PREFIX}{agent_id}:{get_lager_user()}@{socket.gethostname()}'
+        return get_lager_user()
+
     try:
         from .context.ci_detection import get_ci_environment, CIEnvironment
     except Exception:  # pylint: disable=broad-except
-        return get_lager_user()
+        return _dev()
 
     env = get_ci_environment()
     if env == CIEnvironment.HOST:
-        return get_lager_user()
+        return _dev()
 
     pid = os.getpid()
     host = socket.gethostname()
@@ -589,6 +681,17 @@ def holder_is_ours(stored, holder, user, *, coarse_scope_ok=True):
     ``coarse_scope_ok=False`` refuses a scope match on ``ci:generic``, which
     every CI job on one host shares. Unlock passes it so it never releases a
     sibling job's live lock; an exact match still counts.
+
+    Agent holders (``LAGER_AGENT_ID``, see :func:`get_lock_holder`):
+
+    - An agent's ``holder`` matches only its own holder, by the exact and
+      scope rules above. It never matches another agent's holder, a plain
+      user lock or an email holder, so two agents on one login queue for the
+      box instead of both treating it as theirs.
+    - A ``holder`` with no agent ID (a person) also matches
+      ``agent:<any>:<user>@<this host>``: a lock taken by one of that person's
+      own agents on this machine. A person sees no change from before agent
+      IDs existed, when those agents' locks were stored as plain ``user``.
     """
     if not stored:
         return False
@@ -597,6 +700,12 @@ def holder_is_ours(stored, holder, user, *, coarse_scope_ok=True):
     if holder and lock_scope(stored) == lock_scope(holder):
         if coarse_scope_ok or not stored.startswith('ci:generic:'):
             return True
+    if is_agent_holder(holder):
+        return False
+    if is_agent_holder(stored):
+        import socket
+        owner = _agent_holder_user_host(stored)
+        return bool(user and owner and owner == (user, socket.gethostname()))
     if user and stored == user:
         return True
     email = holder_email(stored)
@@ -636,6 +745,49 @@ def _lock_held_by_self(locked_by):
 # Boxes we've already warned about missing :9000 lock support (old images);
 # once per CLI process so every command doesn't repeat the warning.
 _lock_check_unsupported_warned = set()
+
+
+class _LockWaitProgress:
+    """Reports a wait for another holder's box lock to end.
+
+    Text mode prints one yellow line, the first time. JSON mode prints a
+    ``lock_wait`` progress line (see :func:`cli.output.echo_progress`) at once
+    and then every ``_LOCK_WAIT_PROGRESS_INTERVAL`` seconds, so an agent
+    reading stderr can tell a queued command from a hung one.
+    """
+
+    def __init__(self, display, wait_seconds):
+        import time
+        self.display = display
+        self.wait_seconds = max(0, int(wait_seconds or 0))
+        self.started = time.monotonic()
+        self._last = None
+
+    def waited(self):
+        import time
+        return int(time.monotonic() - self.started)
+
+    def report(self, holder):
+        import time
+        import click
+        from .output import errors_as_json, echo_progress
+        now = time.monotonic()
+        if errors_as_json():
+            if self._last is None or now - self._last >= _LOCK_WAIT_PROGRESS_INTERVAL:
+                self._last = now
+                echo_progress(
+                    'lock_wait', box=self.display, holder=holder,
+                    waited_s=self.waited(), timeout_s=self.wait_seconds,
+                )
+            return
+        if self._last is None:
+            self._last = now
+            remaining = max(0, int(self.started + self.wait_seconds - now))
+            click.secho(
+                f"Box '{self.display}' is locked by {holder}; waiting up to "
+                f"{remaining}s for release...",
+                fg='yellow', err=True,
+            )
 
 
 def _exit_locked(display, holder, *, waited=0, quiet=False):
@@ -730,13 +882,57 @@ def _check_box_lock(ip, box_name, read_only=False, unreachable_exits=False):
                             f"running read-only.",
                         )
                         return
-                    _exit_locked(display, display_user)
+                    wait = default_lock_wait_seconds() if get_agent_id() else 0
+                    if wait <= 0:
+                        _exit_locked(display, display_user)
+                    _wait_for_box_lock(ip, display, display_user, wait)
     except requests.exceptions.RequestException as e:
         # ConnectTimeout is a ConnectionError too; a slow reply is not.
         if unreachable_exits and isinstance(
                 e, requests.exceptions.ConnectionError):
             _die_box_unreachable(ip, box_name)
         # Otherwise skip: the command fails on its own.
+
+
+def _wait_for_box_lock(ip, display, display_user, wait_seconds, *, poll=2.0):
+    """Wait, for an agent session, until no one else holds the box lock.
+
+    The pre-command check takes no lock; it only reads one. So this is
+    turn-taking, not a reservation: it returns once ``GET /lock`` shows the
+    box free or held by this session, and the command then runs as it would
+    have on a free box. Past ``wait_seconds`` it exits ``LOCKED`` (6), as an
+    immediate refusal does. A box that stops answering mid-wait ends the wait
+    too; the command then fails or succeeds on its own, as the check does
+    when the box does not answer.
+    """
+    import time
+    import requests
+    from .core.net_helpers import json_object
+
+    progress = _LockWaitProgress(display, wait_seconds)
+    deadline = time.monotonic() + wait_seconds
+    holder = display_user
+    while True:
+        progress.report(holder)
+        now = time.monotonic()
+        if now >= deadline:
+            _exit_locked(display, holder, waited=wait_seconds)
+        time.sleep(min(poll, max(0.1, deadline - now)))
+        try:
+            resp = requests.get(f'http://{ip}:9000/lock', timeout=3,
+                                **_gateway_kwargs(ip))
+            resp = _check_gateway(resp, ip)
+        except requests.exceptions.RequestException:
+            return
+        if resp.status_code != 200:
+            return
+        data = json_object(resp) or {}
+        if not data.get('locked'):
+            return
+        locked_by = data.get('user', 'unknown')
+        if _lock_held_by_self(locked_by):
+            return
+        holder = format_lock_user(locked_by)
 
 
 def acquire_command_lock_with_cleanup(ctx, ip, box_name, command_name, force=False):
@@ -762,9 +958,15 @@ def acquire_command_lock_with_cleanup(ctx, ip, box_name, command_name, force=Fal
 
 # Default wait-on-collision values:
 #   - dev (HOST): 0 -> fail fast on collision
+#   - agent:     600 (10 min) when LAGER_AGENT_ID is set -> take turns with
+#                the other agents and people using the box
 #   - CI:        1800 (30 min) -> queue/wait for the other CI run to finish
 _DEFAULT_LOCK_WAIT_DEV = 0
+_DEFAULT_LOCK_WAIT_AGENT = 600
 _DEFAULT_LOCK_WAIT_CI = 1800
+
+#: How often a JSON-mode wait for the box lock reports progress.
+_LOCK_WAIT_PROGRESS_INTERVAL = 10.0
 _DEFAULT_LOCK_TTL_SECONDS = 1800
 _DEFAULT_HEARTBEAT_INTERVAL = 60
 
@@ -777,7 +979,8 @@ def default_lock_wait_seconds():
     """Default ``wait_seconds`` for :func:`acquire_box_lock`.
 
     ``LAGER_LOCK_WAIT`` env var wins. Otherwise CI gets a long wait so matrix
-    jobs queue, and dev gets fail-fast so a typo doesn't silently block.
+    jobs queue, an agent session (``LAGER_AGENT_ID``) gets a bounded wait so
+    agents take turns, and dev gets fail-fast so a typo doesn't silently block.
 
     A value that is not a whole number warns once and falls back to that
     environment default. It used to give 0 even in CI, which quietly turned a
@@ -803,6 +1006,8 @@ def default_lock_wait_seconds():
             return _DEFAULT_LOCK_WAIT_CI
     except Exception:  # pylint: disable=broad-except
         pass
+    if get_agent_id():
+        return _DEFAULT_LOCK_WAIT_AGENT
     return _DEFAULT_LOCK_WAIT_DEV
 
 
@@ -1098,7 +1303,7 @@ def acquire_box_lock(
 
     display = box_name or ip
     deadline = time.monotonic() + max(0, wait_seconds)
-    waited_message_printed = False
+    progress = _LockWaitProgress(display, wait_seconds)
 
     while True:
         try:
@@ -1162,14 +1367,8 @@ def acquire_box_lock(
                 _exit_locked(display, format_lock_user(other),
                              waited=wait_seconds, quiet=quiet)
 
-            if not waited_message_printed and not quiet:
-                remaining = int(deadline - now)
-                display_other = format_lock_user(other)
-                click.secho(
-                    f"Box '{display}' is locked by {display_other}; waiting up to {remaining}s for release...",
-                    fg='yellow', err=True,
-                )
-                waited_message_printed = True
+            if not quiet:
+                progress.report(format_lock_user(other))
 
             time.sleep(min(poll, max(0.1, deadline - time.monotonic())))
             continue

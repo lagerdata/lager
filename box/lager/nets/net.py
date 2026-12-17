@@ -55,6 +55,7 @@ from .mappers import (
 
 # -------- debug net import (backward compatibility re-export) --------
 from .debug_net import DebugNet, _NullDebug, make_debug, _debug_available
+from lager.exceptions import LagerBackendError
 
 # LabJack UD series (U3/U6). Matched explicitly rather than by a bare
 # "labjack" test, because the LabJack branches below are the fallback for
@@ -222,7 +223,21 @@ def mapper_factory(net, device_type, net_info):
 
 # ------------------------------- errors ---------------------------------
 
-class InvalidNetError(Exception):
+class InvalidNetError(LagerBackendError):
+    """No saved net has this name (and type).
+
+    Part of the :class:`~lager.exceptions.LagerBackendError` hierarchy, so
+    ``except LagerBackendError`` catches it, but it is the script's mistake
+    and not the bench's: ``bench_fault`` is False, and an uncaught one still
+    exits 1. ``args[0]`` is the net name, as before.
+    """
+    bench_fault = False
+
+    def __init__(self, name, *args):
+        Exception.__init__(self, name, *args)
+        self.device = None
+        self.backend = None
+
     def __str__(self):
         return f"Invalid Net: {self.args[0]}"
     def __repr__(self):

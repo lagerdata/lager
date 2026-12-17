@@ -216,8 +216,30 @@ The exit code tells you why a command failed:
 | 8 | `confirmation_required` | The command needs a confirmation, and nobody can answer |
 | 9 | `not_supported` | The box or instrument does not support the request |
 | 10 | `read_only` | `LAGER_READ_ONLY` is set, and the command is not a read |
+| 12 | `bench_fault` | An instrument or a debug probe failed. The bench failed, not the firmware |
 
 The `Name` column is the `code` field of the error envelope.
+
+For a bench fault, the error envelope can have a `details` object. It names
+the net and the instrument that failed:
+
+```json
+{"error": {"code": "bench_fault", "exit_code": 12,
+           "problem": "Hardware service error: no reply",
+           "cause": "The instrument Rigol_DP821 on net vbat failed. This is a bench fault, not a firmware failure.",
+           "fixes": ["lager instruments --box 10.0.0.5", "lager hello --box 10.0.0.5"],
+           "details": {"net": "vbat", "role": "power-supply", "instrument": "Rigol_DP821"},
+           "lager_version": "0.72.0"}}
+```
+
+A net command exits 12 only when the box says that the instrument failed. A
+box that runs an older version does not say this, so the command exits 1. A
+safety limit that refuses a value is not a bench fault, and the command
+exits 1. An instrument that is not on USB exits 3.
+
+A `lager python` script that imports `lager` can also exit 12. This occurs
+when an instrument, a debug probe or the hardware service fails, and the script
+does not catch the error. A failed `assert` and all other errors exit 1. See [Exceptions](/source/reference/python/overview#exceptions).
 
 `lager python`, `lager exec`, `lager devenv`, and `lager lease` exit with the
 code of the program they run. That code can be any number. Use the error

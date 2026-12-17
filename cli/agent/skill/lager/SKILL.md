@@ -106,6 +106,13 @@ lager hello --box BOX --json       # one box: online, version
 If `locked_by` names someone else, the box is in use. Tell the human. Do not
 unlock it.
 
+If the human gave you a `LAGER_AGENT_ID`, keep it set for every command. Each
+agent session then holds the box under its own name, and a command that meets
+another holder's lock waits for it (up to 600 s) instead of exiting 6. In JSON
+mode the wait writes `{"progress": {"event": "lock_wait", ...}}` lines on
+stderr. Exit 6 after the wait means the other holder did not finish: tell the
+human.
+
 ### 2. Discover the bench
 
 ```bash
@@ -154,6 +161,8 @@ lager python test.py --box BOX --timeout 300
 
 - The script's exit code is the command's exit code. Use `assert` or
   `sys.exit(1)` to fail.
+- An instrument or probe error that the script does not catch exits 12
+  (`bench_fault`), not 1: the bench failed, not the firmware.
 - Always turn power off in `finally`.
 - `--add-file F` sends a file with the script, such as a firmware image.
 - `--download` brings back the run record and the files the script wrote to
@@ -187,6 +196,7 @@ lager debug SWD flash --hex build/app.hex --json --box BOX     # after approval;
 | 8 | `confirmation_required` | Needs approval | Ask the human, then add `--yes` |
 | 9 | `not_supported` | Box or instrument cannot do it | Report it |
 | 10 | `read_only` | `LAGER_READ_ONLY` is set and this is not a read | Tell the human; do not unset it |
+| 12 | `bench_fault` | An instrument or debug probe failed; `error.details` names it | Not a firmware bug. Report the instrument to the human; do not change the firmware for it |
 
 `lager python`, `lager exec` and `lager lease` exit with the code of what they
 ran. There, a JSON error envelope on stderr means lager itself failed.

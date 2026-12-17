@@ -989,11 +989,18 @@ the rule operates.
 |---|---|
 | 124 | The `--timeout` time ended. The box sent SIGTERM. |
 | 137 | The `--timeout` time ended. The box sent SIGKILL 5 seconds later. |
+| 12 | An instrument or a debug probe failed, and the script did not catch the error (`bench_fault`). |
 | 255 | The CLI did not get the exit code from the box. |
 | 130 | A person or a signal stopped the command. |
 | 128+N | Signal N stopped the script on the box. |
 
-Put 124, 137 and 255 in the equipment-failure group.
+Put 12, 124, 137 and 255 in the equipment-failure group.
+
+Lager gives exit code 12 when the script imports `lager` and an uncaught
+`LagerBackendError` stops it. Your script does not have to catch these errors
+to put them in the equipment-failure group. A net command such as
+`lager supply` also exits 12 when its instrument fails. See
+[Exceptions](/source/reference/python/overview#exceptions).
 
 ### A script that does the test again
 
@@ -1644,6 +1651,7 @@ environment does not reach the script.
 | `lager python` | the code of the script | The CLI does not change it. |
 | | 124 | The `--timeout` time ended. The box sent SIGTERM. |
 | | 137 | The `--timeout` time ended. The box sent SIGKILL. |
+| | 12 | An instrument or a debug probe failed, and the script did not catch the error (`bench_fault`). |
 | | 255 | The CLI did not get the exit code from the box. |
 | | 130 | A person or a signal stopped the command. |
 | | 128+N | Signal N stopped the script on the box. |

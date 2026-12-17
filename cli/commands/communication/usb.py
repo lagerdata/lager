@@ -102,7 +102,9 @@ def _invoke_remote(
     # target_box is already the resolved IP (see usb() below); no re-resolve.
     from ...gateway_auth import auth_headers_for_box
     from ...box_storage import _check_gateway
-    from ...core.net_helpers import _NET_COMMAND_STATUS_EXIT, box_request_failure
+    from ...core.net_helpers import (
+        _NET_COMMAND_STATUS_EXIT, bench_fault_details, box_request_failure, die_bench_fault,
+    )
     from ...errors import die
     from ...output import echo_json, emit
     from ... import exit_codes
@@ -148,6 +150,11 @@ def _invoke_remote(
         else:
             emit(out, lambda _: click.echo(f"[OK] {message}"))
         return
+
+    fault = bench_fault_details(resp.status_code, result)
+    if fault is not None:
+        die_bench_fault(str(result.get('error') or 'USB command failed'), fault,
+                        netname=net_name, box=target_box)
 
     error = box_command_error(
         result, resp.status_code, '/usb/command',

@@ -48,6 +48,12 @@ NOT_SUPPORTED = 9
 #: ``LAGER_READ_ONLY`` is set and this command is not a read. A human runs
 #: it, or unsets the variable.
 READ_ONLY = 10
+#: The bench failed, not the firmware: an instrument or a debug probe did not
+#: do what was asked (it errored, stopped answering, or its service on the
+#: box is down). The JSON envelope's ``details`` names the instrument when
+#: the box reports it. A ``lager python`` script exits with it when an
+#: uncaught instrument or probe error ends the script.
+BENCH_FAULT = 12
 
 #: Stable machine-readable names, used as ``error.code`` in the JSON envelope.
 NAMES = {
@@ -61,6 +67,7 @@ NAMES = {
     CONFIRMATION_REQUIRED: 'confirmation_required',
     NOT_SUPPORTED: 'not_supported',
     READ_ONLY: 'read_only',
+    BENCH_FAULT: 'bench_fault',
 }
 
 

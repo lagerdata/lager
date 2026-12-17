@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import click
 from texttable import Texttable
@@ -365,6 +365,52 @@ _NET_COMMAND_STATUS_EXIT = {
 }
 
 
+def bench_fault_details(status_code: int, result: dict) -> dict | None:
+    """The facts of a bench fault in a failed box reply, or None.
+
+    A box that knows about bench faults puts a ``fault`` object on the 502s
+    of ``/net/command``, ``/supply/command``, ``/battery/command`` and
+    ``/usb/command`` (``box/lager/http_handlers/bench_fault.py``), with
+    ``bench_fault`` true for an instrument that failed and false for a 502
+    that is not the bench's failure, such as a safety-limit refusal.
+
+    A reply without one, from an older box, is not read as a bench fault: its
+    text cannot tell an instrument failure from a safety refusal, which must
+    stay exit 1. ``status_code`` is unused for that reason; it is kept so a
+    caller passes what it has.
+
+    The dict holds what the box named, from ``net``, ``role``,
+    ``instrument`` and ``address``, and goes in the error envelope's
+    ``details``.
+    """
+    del status_code
+    fault = result.get("fault") if isinstance(result, dict) else None
+    if not isinstance(fault, dict) or fault.get("bench_fault") is not True:
+        return None
+    return {key: fault[key] for key in ("net", "role", "instrument", "address")
+            if fault.get(key) is not None}
+
+
+def die_bench_fault(problem: str, details: dict, *, netname: str | None = None,
+                    box: str | None = None) -> NoReturn:
+    """End the command with exit 12 (``bench_fault``), naming the instrument."""
+    from ..errors import die
+
+    net = details.get("net") or netname
+    instrument = details.get("instrument")
+    what = f"The instrument {instrument}" if instrument else "The instrument"
+    where = f" on net {net}" if net else ""
+    fixes = []
+    if box:
+        fixes = [f"lager instruments --box {box}", f"lager hello --box {box}"]
+    full = dict(details)
+    if net and "net" not in full:
+        full["net"] = net
+    die(problem,
+        cause=f"{what}{where} failed. This is a bench fault, not a firmware failure.",
+        fixes=fixes, exit_code=exit_codes.BENCH_FAULT, details=full)
+
+
 # Boxes we've already warned about being unreachable during a net listing;
 # once per CLI process so repeated fetch_nets calls (e.g. the TUI) don't spam.
 _fetch_nets_unreachable_warned: set[str] = set()
@@ -558,6 +604,9 @@ def post_net_command(
         die(str(error), exit_code=exit_codes.NOT_FOUND,
             cause="The instrument of this net is not on the box's USB bus, or does not answer.",
             fixes=[f"lager instruments --box {box_addr}", f"lager nets --box {box_addr}"])
+    fault = bench_fault_details(resp.status_code, result)
+    if fault is not None:
+        die_bench_fault(str(error), fault, netname=netname, box=box_addr)
     if (unknown_means_old_box and resp.status_code == 400
             and str(error).startswith(f"Unknown action '{action}' for ")):
         die(
@@ -1039,12 +1088,42 @@ def run_script_json(ctx: click.Context, box: str, impl_script: str, data: dict,
             result["notes"] = err
         return result
 
+    fault = None
+    if code == exit_codes.BENCH_FAULT:
+        # The box's excepthook writes one {"bench_fault": {...}} line before
+        # it exits 12; take it out of the text and into the envelope.
+        fault, err = _pop_bench_fault_line(err)
+
     lines = err or out
     problem = lines[-1] if lines else f"the box script {impl_script} failed"
     if problem.startswith("Error: "):
         problem = problem[len("Error: "):]
+    if code == exit_codes.BENCH_FAULT:
+        details = {}
+        if fault:
+            details = {key: fault[key] for key in ("instrument", "backend")
+                       if fault.get(key)}
+            problem = fault.get("error") or problem
+        netname = (data.get("params") or {}).get("netname")
+        die_bench_fault(problem, details, netname=netname, box=box)
     status = code if code in exit_codes.NAMES else exit_codes.FAILURE
     die(problem, cause="\n".join(lines[:-1]) or None, exit_code=status)
+
+
+def _pop_bench_fault_line(lines: list[str]) -> tuple[dict | None, list[str]]:
+    """Split a box script's ``{"bench_fault": {...}}`` stderr line from the rest."""
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
+        if not line.startswith('{"bench_fault"'):
+            continue
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        fault = parsed.get("bench_fault") if isinstance(parsed, dict) else None
+        if isinstance(fault, dict):
+            return fault, lines[:index] + lines[index + 1:]
+    return None, lines
 
 
 # =============================================================================

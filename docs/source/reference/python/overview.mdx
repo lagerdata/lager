@@ -287,6 +287,40 @@ except Exception as e:
     print(f"Error: {e}")
 ```
 
+## Exceptions
+
+Instrument and debug probe failures are subclasses of `LagerBackendError`. One
+`except LagerBackendError` catches all of them:
+
+```python
+from lager import Net, NetType, LagerBackendError
+
+try:
+    supply = Net.get('VBAT', type=NetType.PowerSupply)
+    supply.set_voltage(3.3)
+except LagerBackendError as e:
+    print(f"Bench fault: {e}")
+```
+
+| Class | Raised when |
+|-------|-------------|
+| `LagerBackendError` | The base class for all failures below |
+| `SupplyBackendError`, `BatteryBackendError`, `ELoadBackendError`, ... | An instrument of that type failed. Each type of instrument has its own class |
+| `DebugBackendError` | A debug probe or the debug service failed. It is also a `RuntimeError` |
+| `USBBackendError` | A USB hub failed. It is also a `RuntimeError` |
+| `InvalidNetError` | No saved net has that name and type |
+
+An uncaught `LagerBackendError` ends a `lager python` script with exit code 12
+(`bench_fault`), not 1. Thus the caller can see that the bench failed, not the
+firmware. A failed `assert` and all other errors still exit 1.
+
+`InvalidNetError` is a `LagerBackendError`, but it is a mistake in the script.
+It exits 1. A refusal by the safety limits of a net also exits 1.
+`lager.is_bench_fault(e)` tells you if an exception gives exit 12.
+
+Set `LAGER_PRESERVE_EXCEPTHOOK=1` to keep the default Python behavior. Then
+every uncaught exception exits 1.
+
 ## Notes
 
 - Always call `disable()` when finished with power-related nets

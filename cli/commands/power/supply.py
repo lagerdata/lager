@@ -27,7 +27,9 @@ from ...core.net_group import NetGroup
 from ...core.param_types import FINITE_FLOAT
 # Import consolidated helpers from cli.core.net_helpers
 from ...core.net_helpers import (
+    bench_fault_details,
     box_command_error,
+    die_bench_fault,
     require_netname,
     resolve_box,
     group_box,
@@ -148,6 +150,11 @@ def _run_backend(ctx, box, action: str, *, as_json: bool = False, **params):
             return
         click.echo(f"[OK] {message}")
         return
+
+    fault = bench_fault_details(response.status_code, result)
+    if fault is not None:
+        die_bench_fault(str(result.get('error') or 'supply command failed'), fault,
+                        netname=netname, box=box)
 
     error = box_command_error(
         result, response.status_code, '/supply/command',

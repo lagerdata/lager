@@ -11,6 +11,7 @@ from lager.instrument_wrappers.visa_enum import EnumEncoder
 from lager.instrument_wrappers import rigol_mso5000_defines
 from lager.instrument_wrappers import rigol_dm3000_defines
 from .constants import HARDWARE_PORT
+from lager.exceptions import LagerBackendError
 
 ALL_ENUMS = (
     rigol_mso5000_defines,
@@ -27,13 +28,23 @@ adapter = requests.adapters.HTTPAdapter(
 )
 _session.mount('http://', adapter)
 
-class ConnectionFailed(Exception):
+class ConnectionFailed(LagerBackendError):
     """Raised when hardware_service (:8080/invoke) can't be reached.
 
     Usually raised bare (``raise ConnectionFailed from exc``); ``__str__``
     falls back to the cause so messages built with ``f'... {e}'`` never
     end empty.
+
+    A :class:`~lager.exceptions.LagerBackendError` and a bench fault: the
+    box's instrument service is down.
     """
+    def __init__(self, *args):
+        # Not LagerBackendError.__init__, which needs a message: this is
+        # mostly raised with none.
+        Exception.__init__(self, *args)
+        self.device = None
+        self.backend = None
+
     def __str__(self):
         text = super().__str__().strip()
         if text:
@@ -45,16 +56,38 @@ class ConnectionFailed(Exception):
         return "hardware service did not respond"
 
 
-class DeviceError(Exception):
+#: The ``reason`` hardware_service gives a refusal by the net's safety
+#: limits (``lager.safety``). Such a refusal is the script asking for
+#: something the bench forbids, not a failure of the bench.
+_SAFETY_REASON_PREFIX = 'safety_'
+
+
+class DeviceError(LagerBackendError):
     """Error response from hardware_service's /invoke.
 
     Stringifies to the response's one-line 'error' field so user-facing
     messages stay readable; the box-side traceback stays available on
     ``.details`` for logs instead of being dumped at the user.
+
+    A :class:`~lager.exceptions.LagerBackendError`. It is a bench fault
+    unless the reply is a safety-limit refusal (see :attr:`bench_fault`).
     """
     def __init__(self, payload):
-        super().__init__(payload)
+        # Not LagerBackendError.__init__: the payload is a dict or bytes, and
+        # ``args[0]`` stays the payload as before.
+        Exception.__init__(self, payload)
         self.payload = payload
+        self.device = None
+        self.backend = None
+
+    @property
+    def bench_fault(self):
+        """False for a safety-limit refusal; True for every other error."""
+        if isinstance(self.payload, dict):
+            reason = self.payload.get('reason')
+            if isinstance(reason, str) and reason.startswith(_SAFETY_REASON_PREFIX):
+                return False
+        return True
 
     @property
     def details(self):

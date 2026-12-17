@@ -383,8 +383,13 @@ def confirmation_required_error(prompt=None):
 
 
 def error_envelope(problem, *, exit_code=exit_codes.FAILURE, code=None,
-                   cause=None, fixes=None):
-    """The JSON error envelope as a dict."""
+                   cause=None, fixes=None, details=None):
+    """The JSON error envelope as a dict.
+
+    ``details`` is an optional object of facts about the failure, such as the
+    instrument behind a ``bench_fault``. The key is left out when there are
+    none, so every envelope without them is unchanged.
+    """
     from . import __version__
     body = {
         'code': code or exit_codes.name_for(exit_code),
@@ -394,6 +399,8 @@ def error_envelope(problem, *, exit_code=exit_codes.FAILURE, code=None,
     if cause:
         body['cause'] = cause
     body['fixes'] = list(fixes or [])
+    if details:
+        body['details'] = dict(details)
     body['lager_version'] = __version__
     return {'error': body}
 
@@ -420,6 +427,21 @@ def warn(message, *, fixes=None):
     click.secho(message, fg='yellow', err=True)
     for fix in fixes or []:
         click.echo(f'  {fix}', err=True)
+
+
+def echo_progress(event, **fields):
+    """Write one progress line on stderr in JSON mode; nothing otherwise.
+
+    The line is ``{"progress": {"event": <event>, ...fields}}``. A caller
+    reading stderr line by line can tell it from the error envelope
+    (``error``) and a warning (``warning``) by its one key. Text mode prints
+    its own wording, so this is silent there.
+    """
+    if not errors_as_json():
+        return
+    body = {'event': event}
+    body.update(fields)
+    click.echo(json.dumps({'progress': body}, default=str), err=True)
 
 
 def input_required_error(prompt=None):

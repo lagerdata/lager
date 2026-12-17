@@ -20,6 +20,7 @@ from lager.exceptions import BatteryBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
 
 from .request_body import json_object_body, monitor_interval, params_object
+from .bench_fault import fault_body, is_bench_fault
 from .state import (
     active_battery_sessions,
     active_battery_sessions_lock,
@@ -217,6 +218,7 @@ def register_battery_routes(app: Flask) -> None:
                     return jsonify({
                         'success': False,
                         'error': f'Hardware service error: {e}',
+                        'fault': fault_body(netname, 'battery', is_bench_fault(e)),
                     }), 502
 
             # Execute the command using the same logic as WebSocket commands
@@ -431,7 +433,8 @@ def register_battery_routes(app: Flask) -> None:
                 return jsonify({'success': False, 'error': _device_error_message(e)}), 200
             except ConnectionFailed as e:
                 logger.exception(f"[HTTP] Battery command {action} on {netname} failed at hardware_service")
-                return jsonify({'success': False, 'error': f'Hardware service error: {e}'}), 502
+                return jsonify({'success': False, 'error': f'Hardware service error: {e}',
+                                'fault': fault_body(netname, 'battery', is_bench_fault(e))}), 502
 
         except Exception as e:
             logger.exception(f"[HTTP] Error executing battery command")

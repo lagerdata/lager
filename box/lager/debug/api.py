@@ -12,6 +12,7 @@ import os
 import logging
 import re
 import time
+from lager.exceptions import LagerBackendError
 from .jlink import JLink, commander
 from . import jlink as _jlink_mod
 from .mappings import (
@@ -597,9 +598,19 @@ def _flash_failure_diagnosis(device, jlink_args, script_file, serial, seen=()):
     return lines
 
 
-class DebugError(Exception):
-    """Base class for debug errors"""
-    pass
+class DebugError(LagerBackendError):
+    """Base class for debug errors.
+
+    A :class:`~lager.exceptions.LagerBackendError`, so ``except
+    LagerBackendError`` catches a probe failure and an uncaught one ends a
+    ``lager python`` script with exit 12 (``bench_fault``).
+    """
+    def __init__(self, *args):
+        # Not LagerBackendError.__init__, which needs exactly one message:
+        # debug errors are raised with none, one or several arguments.
+        Exception.__init__(self, *args)
+        self.device = None
+        self.backend = None
 
 
 class JLinkStartError(DebugError):
