@@ -15,6 +15,7 @@ authentication once `lager login` (gateway auth) arrived. A hidden
 """
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 from typing import Optional
@@ -31,12 +32,37 @@ from ._ssh import (
     key_installed_on_box,
     key_registered_on_box,
     register_lager_box_key,
+    registered_key_name,
     remove_lager_box_key,
     resolve_box_user,
 )
 from ...box_storage import resolve_and_validate_box
 from ...core.net_group import BoxCommand
 from ...errors import LagerError
+
+logger = logging.getLogger(__name__)
+
+# The reason the managed-box note gives instead of the box's stderr. On such a
+# box both registration steps fail by design: the key directory is root-owned
+# and the sudo grant excludes it. The raw stderr adds nothing the operator can
+# act on, runs over two lines, and names the key file, whose name carries this
+# machine's user and host name into any log the note is pasted into.
+MANAGED_KEY_DIR_REASON = "the key directory is managed by the control plane"
+
+
+def one_line_reason(detail: str) -> str:
+    """`detail` from :func:`register_lager_box_key`, fit for a one-line note.
+
+    The stderr of a failed remote write spans a line per failed step, which
+    broke the sentence it was interpolated into; this joins it with "; ".
+    The registered key's filename is replaced with a placeholder, because it
+    is built from this machine's user and host name and the warning is the
+    kind of output that gets pasted into tickets and chat.
+    """
+    key_name = registered_key_name()
+    parts = [ln.strip() for ln in (detail or "").splitlines() if ln.strip()]
+    text = "; ".join(parts) or "unknown error"
+    return text.replace(key_name, "lager-box-<this-machine>.pub")
 
 
 def registration_sudoers_line(box_user: str) -> str:
@@ -117,6 +143,10 @@ def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY,
     ok, detail = register_lager_box_key(dest, key_path=key_path)
     if ok:
         return True
+    # The raw text stays available to whoever turns on debug logging; the
+    # notes below print a sanitized form (unmanaged) or a fixed reason
+    # (managed).
+    logger.debug("key registration on %s failed: %s", dest, detail)
 
     # A write that failed is not evidence the key is missing. On a box a
     # control plane has hardened, the key directory is root-owned and this
@@ -148,7 +178,8 @@ def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY,
         # exchange for access they already have.
         click.secho(
             f"Note: this key is outside the control plane that manages {dest}'s "
-            f"SSH keys, so it did not register in {BOX_KEYS_DIR} ({detail}).\n"
+            f"SSH keys, so it did not register in {BOX_KEYS_DIR} "
+            f"({MANAGED_KEY_DIR_REASON}).\n"
             "  It keeps working until that control plane next locks the box "
             "down, which removes it. Your granted access does not depend on "
             "it — the control plane installs your key on every box you are "
@@ -160,8 +191,8 @@ def register_or_warn(dest: str, *, key_path: str = _LAGER_BOX_KEY,
     box_user = dest.rsplit("@", 1)[0] or "<box-user>"
     click.secho(
         f"Warning: the key works, but it did not register in {BOX_KEYS_DIR} "
-        f"on the box ({detail}). It will keep working until something rebuilds "
-        "the box's authorized_keys, and will not survive that.\n"
+        f"on the box ({one_line_reason(detail)}). It will keep working until "
+        "something rebuilds the box's authorized_keys, and will not survive that.\n"
         "  Both the direct write and the sudo fallback failed, so this box's "
         "key directory is managed by another system with sudo scoped tightly "
         "enough to exclude Lager. Do NOT widen the directory to fix it — a "

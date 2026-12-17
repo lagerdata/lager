@@ -26,6 +26,7 @@ import click
 
 from ...context import get_default_net
 from ...core.net_group import NetGroup
+from ...core.param_types import FINITE_FLOAT, FiniteFloatRange
 from ...core.net_helpers import (
     reply_object,
     NET_ROLES,
@@ -65,11 +66,11 @@ def _band_option(f):
 
 def _threshold_options(f):
     for option in reversed([
-        click.option("--threshold-dbfs", type=float,
+        click.option("--threshold-dbfs", type=FINITE_FLOAT,
                      help="Absolute threshold in dBFS"),
-        click.option("--baseline-dbfs", type=float,
+        click.option("--baseline-dbfs", type=FINITE_FLOAT,
                      help="Idle level from `noise-floor`; the threshold is this plus --margin-db"),
-        click.option("--margin-db", type=float,
+        click.option("--margin-db", type=FINITE_FLOAT,
                      help="dB above --baseline-dbfs that counts as sound (default 10)"),
     ]):
         f = option(f)
@@ -143,7 +144,7 @@ audio.net_examples = [
 
 
 @audio.command("level", help="Listen and report RMS, peak, band level and dominant frequency")
-@click.option("--duration", type=float, default=1.0, show_default=True,
+@click.option("--duration", type=FiniteFloatRange(0.1, 60), default=1.0, show_default=True,
               help="Seconds to listen (0.1 to 60)")
 @_band_option
 @_common
@@ -156,7 +157,7 @@ def level_cmd(ctx, duration, band, box, as_json):
 
 @audio.command("noise-floor",
                help="Measure the idle level (device off) to use as --baseline-dbfs")
-@click.option("--duration", type=float, default=1.0, show_default=True,
+@click.option("--duration", type=FiniteFloatRange(0.1, 60), default=1.0, show_default=True,
               help="Seconds to listen (0.1 to 60)")
 @_band_option
 @_common
@@ -169,7 +170,7 @@ def noise_floor_cmd(ctx, duration, band, box, as_json):
 
 @audio.command("detect",
                help="Exit 0 if the level is over the threshold, 1 if it is not")
-@click.option("--duration", type=float, default=1.0, show_default=True,
+@click.option("--duration", type=FiniteFloatRange(0.1, 60), default=1.0, show_default=True,
               help="Seconds to listen (0.1 to 60)")
 @_band_option
 @_threshold_options
@@ -187,7 +188,7 @@ def detect_cmd(ctx, duration, band, threshold_dbfs, baseline_dbfs, margin_db, bo
 
 def _wait_command(name, action, what):
     @audio.command(name, help="Listen until %s, exit 1 if the timeout passes first" % what)
-    @click.option("--timeout", type=float, default=5.0, show_default=True,
+    @click.option("--timeout", type=FiniteFloatRange(0.1, 60), default=5.0, show_default=True,
                   help="Seconds to wait (0.1 to 60)")
     @_band_option
     @_threshold_options
@@ -210,7 +211,7 @@ wait_for_silence_cmd = _wait_command("wait-for-silence", "wait-for-silence", "it
 
 
 @audio.command("record", help="Record a mono 48 kHz WAV file (up to 30 seconds)")
-@click.option("--duration", type=float, default=3.0, show_default=True,
+@click.option("--duration", type=FiniteFloatRange(0.1, 30), default=3.0, show_default=True,
               help="Seconds to record (0.1 to 30)")
 @click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
               help="File to write [default: NET_NAME.wav]")

@@ -1,0 +1,1 @@
+- `lager audio` refuses a `--duration` or `--timeout` outside the range the box accepts (0.1 to 60 seconds, 30 for `record`) and a `nan` or `inf` threshold with a usage error (exit 2); a duration of -15 or less used to end in a traceback. The `lager blufi` `--timeout` and `--scan-timeout` options refuse a negative value the same way.

@@ -1,0 +1,1 @@
+- `lager update --verbose` and `lager ssh-setup` no longer print the box's raw error output in the key-registration note on a box whose SSH keys a control plane manages. The note gives a one-line reason instead, and the warning for other boxes keeps its reason on one line without this machine's user and host name.
