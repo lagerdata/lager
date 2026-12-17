@@ -235,6 +235,16 @@ class ConsoleCapture:
     # Writes
     # ------------------------------------------------------------------
 
+    def write_state(self) -> str:
+        """The state a write sees: a held pause lease counts as paused at once,
+        whatever the reader thread has got round to reporting in self.state."""
+        with self._lock:
+            return PAUSED if self._leases else self.state
+
+    def _port_label(self) -> str:
+        """The device path, for a client-facing message, or the net name."""
+        return getattr(self.source, 'device_path', None) or self.name
+
     def writer(self) -> Optional[str]:
         with self._lock:
             if self._writer and time.monotonic() < self._writer_expires:
@@ -257,8 +267,8 @@ class ConsoleCapture:
                 raise WriteInUse(current)
             # A held lease means the port is closed or about to be, whatever
             # the reader thread has got round to reporting in self.state.
-            if self._leases or self.state != RUNNING:
-                state = PAUSED if self._leases else self.state
+            state = self.write_state()
+            if state != RUNNING:
                 raise ConsoleNotRunning(
                     f"console '{self.name}' is {state}; it cannot be written now")
             self._writer = holder
@@ -352,7 +362,9 @@ class ConsoleCapture:
                             'capture resumed' if was in (PAUSED, RECONNECTING) else None)
                     except Exception as e:  # noqa: BLE001 -- retried below
                         self._close_source()
-                        self.last_error = str(e)
+                        # Shown to clients, so a fixed text; the detail is logged.
+                        self.last_error = f'cannot open {self._port_label()}'
+                        logger.info('console %s: open failed: %s', self.name, e)
                         self._set_state(WAITING)
                         self._wake.wait(OPEN_RETRY_S)
                         self._wake.clear()
@@ -376,7 +388,7 @@ class ConsoleCapture:
                         if healed:
                             self._set_state(RUNNING, f'reconnected to {self.source.device_path}')
                             continue
-                    self.last_error = str(e)
+                    self.last_error = f'read failed on {self._port_label()}'
                     logger.warning('console %s: read failed: %s', self.name, e)
                     self._close_source()
                     is_open = False

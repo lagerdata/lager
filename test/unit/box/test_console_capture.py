@@ -164,6 +164,8 @@ def test_a_busy_port_is_retried_until_it_is_free(port, monkeypatch):
     c = ConsoleCapture('uart1', port).start()
     try:
         assert wait_for(lambda: c.state == WAITING and c.last_error)
+        # A fixed text clients may see; the OSError detail stays in the log.
+        assert c.last_error == 'cannot open /dev/ttyUSB0'
         port.give_back()
         assert wait_for(lambda: c.state == RUNNING)
     finally:
