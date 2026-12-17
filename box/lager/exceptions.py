@@ -10,6 +10,7 @@ __all__ = [
     'LagerTestingSuccess',
     # Base backend exceptions
     'LagerBackendError',
+    'DebugBackendError',
     'LibraryMissingError',
     'DeviceNotFoundError',
     'DeviceLockError',
@@ -70,7 +71,16 @@ class LagerBackendError(Exception):
 
     All domain-specific backend errors should inherit from this class
     to allow unified error handling across different hardware types.
+
+    ``bench_fault`` says whether this error means the bench failed (an
+    instrument or probe errored or stopped answering) rather than the code
+    under test. When an uncaught error with ``bench_fault`` true ends a
+    ``lager python`` script, the script exits 12 (``bench_fault``) instead of
+    1; see :func:`lager.core.lager_excepthook`. A subclass that reports a
+    mistake in the script, such as an unknown net name, sets it False.
     """
+    bench_fault = True
+
     def __init__(self, message: str, device: str = None, backend: str = None):
         self.device = device
         self.backend = backend
@@ -81,6 +91,17 @@ class LagerBackendError(Exception):
             parts.append(f"Device '{device}':")
         parts.append(message)
         super().__init__(" ".join(parts))
+
+
+class DebugBackendError(LagerBackendError, RuntimeError):
+    """A debug probe or the box's debug service failed.
+
+    Also a ``RuntimeError``, which is what the debug net raised for these
+    failures before this class existed, so ``except RuntimeError`` still
+    catches it.
+    """
+    def __init__(self, message: str, device: str = None, backend: str = None):
+        super().__init__(message, device=device, backend=backend)
 
 
 class LibraryMissingError(LagerBackendError):

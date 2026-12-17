@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 
 from .constants import NetType
+from lager.exceptions import DebugBackendError
 
 
 # Shared temp path the HTTP debug service writes OpenOCD configs to. DebugNet
@@ -341,7 +342,7 @@ class _DefmtRtt:
 
         bin_path = _resolve_defmt_print(self._defmt_print_bin)
         if not bin_path:
-            raise RuntimeError(
+            raise DebugBackendError(
                 "defmt-print not found on this box. It ships in the Lager box "
                 "image; if it's missing, install it with "
                 "`cargo install defmt-print` or add `defmt-print` to "
@@ -497,16 +498,16 @@ class _NullDebug:
     def __exit__(self, *exc): return False
     def __call__(self, *a, **k): return self
     def log(self, *a, **k): pass
-    def connect(self, *a, **k): raise RuntimeError("Debug module not available")
-    def disconnect(self, *a, **k): raise RuntimeError("Debug module not available")
-    def reset(self, *a, **k): raise RuntimeError("Debug module not available")
-    def halt(self, *a, **k): raise RuntimeError("Debug module not available")
-    def flash(self, *a, **k): raise RuntimeError("Debug module not available")
-    def erase(self, *a, **k): raise RuntimeError("Debug module not available")
-    def status(self, *a, **k): raise RuntimeError("Debug module not available")
-    def read_memory(self, *a, **k): raise RuntimeError("Debug module not available")
-    def rtt(self, *a, **k): raise RuntimeError("Debug module not available")
-    def rtt_defmt(self, *a, **k): raise RuntimeError("Debug module not available")
+    def connect(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def disconnect(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def reset(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def halt(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def flash(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def erase(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def status(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def read_memory(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def rtt(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def rtt_defmt(self, *a, **k): raise DebugBackendError("Debug module not available")
 
 
 def _drain(steps):
@@ -629,7 +630,7 @@ try:
                 rpc.rtt_server_start(self._port, channel=self.channel)
             except (OpenOcdRpcError, OSError) as exc:
                 if raise_on_fail:
-                    raise RuntimeError(f'OpenOCD RTT setup failed: {exc}') from exc
+                    raise DebugBackendError(f'OpenOCD RTT setup failed: {exc}') from exc
                 return False
 
             last_err = None
@@ -641,7 +642,7 @@ try:
                     last_err = exc
                     _time.sleep(0.2)
             if raise_on_fail:
-                raise RuntimeError(
+                raise DebugBackendError(
                     f'Failed to connect to OpenOCD RTT port {self._port}: {last_err}'
                 )
             return False
@@ -704,7 +705,7 @@ try:
 
         def write(self, data):
             if not self._socket and not self._try_reconnect():
-                raise RuntimeError('RTT not connected')
+                raise DebugBackendError('RTT not connected')
             if isinstance(data, str):
                 data = data.encode('utf-8')
             return self._socket.send(data)
@@ -1275,7 +1276,7 @@ try:
                 script_file=self._jlink_script_path,
             ))
             if failure:
-                raise RuntimeError(
+                raise DebugBackendError(
                     f"flash on debug net '{self.name}' failed: {failure}\n{output}")
             return output
 
@@ -1315,9 +1316,10 @@ try:
                     start=start, length=length,
                 ))
                 if failure:
-                    # RuntimeError, not DebugError: _self_heal retries a
-                    # DebugError, and J-Link already answered this erase.
-                    raise RuntimeError(
+                    # Not a DebugError: _self_heal retries a DebugError, and
+                    # J-Link already answered this erase. DebugBackendError
+                    # is still a RuntimeError, as this was before.
+                    raise DebugBackendError(
                         f"erase on debug net '{self.name}' failed: {failure}\n{output}")
                 return output
             return self._self_heal(_erase)

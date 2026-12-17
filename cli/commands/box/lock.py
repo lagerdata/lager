@@ -11,6 +11,7 @@ import requests
 
 from ...box_storage import (
     format_lock_user,
+    get_agent_id,
     get_lager_user,
     get_lock_holder,
     holder_is_ours,
@@ -39,7 +40,14 @@ def lock(ctx, box, lock_user):
     ip, box_name = resolve_and_validate_box_with_name(ctx, box, _skip_lock_check=True)
     display_name = box_name or box
 
-    user = lock_user if lock_user else get_lager_user()
+    # An agent session reserves the box under its own holder, not the shared
+    # login name: a plain-name lock is one that no agent treats as its own.
+    if lock_user:
+        user = lock_user
+    elif get_agent_id():
+        user = get_lock_holder()
+    else:
+        user = get_lager_user()
 
     if user == 'root':
         click.secho('Warning: locking as root (likely running inside a Docker container).', fg='yellow', err=True)

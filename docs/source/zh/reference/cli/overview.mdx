@@ -208,8 +208,24 @@ lager adc adc1
 | 8 | `confirmation_required` | 命令需要确认，但没有人可以回答 |
 | 9 | `not_supported` | Box 或仪器不支持该请求 |
 | 10 | `read_only` | 设置了 `LAGER_READ_ONLY`，而该命令不是读取命令 |
+| 12 | `bench_fault` | 仪器或调试探针发生故障。故障在实验台，而不在固件 |
 
 `名称` 一列就是错误信封中的 `code` 字段。
+
+对于实验台故障，错误信封中可以有一个 `details` 对象。它给出发生故障的 net 和仪器：
+
+```json
+{"error": {"code": "bench_fault", "exit_code": 12,
+           "problem": "Hardware service error: no reply",
+           "cause": "The instrument Rigol_DP821 on net vbat failed. This is a bench fault, not a firmware failure.",
+           "fixes": ["lager instruments --box 10.0.0.5", "lager hello --box 10.0.0.5"],
+           "details": {"net": "vbat", "role": "power-supply", "instrument": "Rigol_DP821"},
+           "lager_version": "0.72.0"}}
+```
+
+只有当 Box 报告仪器发生故障时，net 命令才以 12 退出。运行旧版本的 Box 不会这样报告，因此命令以 1 退出。安全限值拒绝某个值不属于实验台故障，命令以 1 退出。不在 USB 上的仪器以 3 退出。
+
+导入了 `lager` 的 `lager python` 脚本，如果仪器、调试探针或硬件服务发生故障且脚本没有捕获该错误，则以 12 退出。失败的 `assert` 和其他所有错误都以 1 退出。见[异常](/source/zh/reference/python/overview#异常)。
 
 `lager python`、`lager exec`、`lager devenv` 和 `lager lease` 以它们所运行程序的退出码退出。该退出码可以是任意数字。请用错误信封来识别来自 lager 本身的失败。
 

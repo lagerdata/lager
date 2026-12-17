@@ -30,7 +30,10 @@ run any `lager` command, read the full guide: the `lager` skill, or
   refuses every command that is not a read.
 - Exit codes: 2 usage, 3 not found, 4 unreachable, 5 timeout, 6 locked (tell
   the human), 7 declined, 8 needs approval, 10 refused by `LAGER_READ_ONLY`
-  (tell the human to run it in their own shell; never unset it).
+  (tell the human to run it in their own shell; never unset it), 12 bench
+  fault (an instrument or probe failed, not the firmware; report it).
+- With `LAGER_AGENT_ID` set, each agent session holds the box under its own
+  name and waits up to 600 s for another holder instead of exiting 6.
 - Workflow: `lager boxes --json`, `lager nets --box BOX --json`,
   `lager dut show --box BOX`, then write a script and run
   `lager python test.py --box BOX --timeout 300`.

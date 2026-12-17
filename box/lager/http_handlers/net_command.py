@@ -45,6 +45,8 @@ from lager.dispatchers import helpers
 from lager.drivers.errors import DriverBusy, DriverFailed, DriverTimeout, DriverUnavailable
 from lager.exceptions import LagerBackendError
 
+from .bench_fault import fault_body
+
 logger = logging.getLogger(__name__)
 
 
@@ -2218,12 +2220,21 @@ def register_net_command_routes(app: Flask) -> None:
                     # still opening. Not a hardware error (#682). The status
                     # stays 502, so a client that keys on it is unaffected.
                     logger.warning("[HTTP] /net/command %s on %s: %s", action, netname, e)
-                    return jsonify({'success': False, 'error': str(e)}), 502
+                    return jsonify({'success': False, 'error': str(e),
+                                    'fault': fault_body(netname, role, False)}), 502
                 logger.exception("[HTTP] /net/command hardware error on %s", netname)
-                return jsonify({'success': False, 'error': 'Hardware error: %s' % e}), 502
+                return jsonify({'success': False, 'error': 'Hardware error: %s' % e,
+                                'fault': fault_body(netname, role, e.bench_fault)}), 502
             except (ConnectionFailed, LagerBackendError) as e:
+                if not e.bench_fault:
+                    # The script's mistake (an unknown net), not the bench's.
+                    # It reached the generic handler below before it was a
+                    # LagerBackendError, so it keeps that reply.
+                    logger.warning("[HTTP] /net/command %s on %s: %s", action, netname, e)
+                    return jsonify({'success': False, 'error': str(e)}), 500
                 logger.exception("[HTTP] /net/command hardware error on %s", netname)
-                return jsonify({'success': False, 'error': 'Hardware error: %s' % e}), 502
+                return jsonify({'success': False, 'error': 'Hardware error: %s' % e,
+                                'fault': fault_body(netname, role, True)}), 502
 
             logger.info("[HTTP] /net/command %s on %s (%s)", action, netname, role)
             return jsonify({'success': True, 'action': action, **_json_safe(result)})

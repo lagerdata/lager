@@ -83,6 +83,39 @@ from .automation.usb_hub import (
 )
 
 # =============================================================================
+# The backend exception hierarchy (lager.exceptions)
+#
+# Every instrument and probe failure is a LagerBackendError, so one
+# `except LagerBackendError` catches them all, and an uncaught one whose
+# `bench_fault` is true ends a `lager python` script with exit 12. The four
+# names above keep meaning the USB hub's classes (themselves LagerBackendError
+# subclasses); lager.exceptions' own classes of those names stay reachable as
+# lager.exceptions.<name>.
+# =============================================================================
+from .exceptions import (
+    LagerBackendError,
+    DebugBackendError,
+    SupplyBackendError,
+    BatteryBackendError,
+    SolarBackendError,
+    AudioBackendError,
+    ELoadBackendError,
+    ThermocoupleBackendError,
+    DMMBackendError,
+    BleSnifferBackendError,
+    WattBackendError,
+    ADCBackendError,
+    DACBackendError,
+    GPIOBackendError,
+    UARTBackendError,
+    SPIBackendError,
+    I2CBackendError,
+    EnergyAnalyzerBackendError,
+    HsmBackendError,
+)
+from .core import is_bench_fault
+
+# =============================================================================
 # __all__ Export List
 # =============================================================================
 __all__ = [
@@ -118,4 +151,25 @@ __all__ = [
     "DeviceNotFoundError",
     "PortStateError",
     "HubOperationTimeout",
+    # The backend exception hierarchy
+    "LagerBackendError",
+    "DebugBackendError",
+    "SupplyBackendError",
+    "BatteryBackendError",
+    "SolarBackendError",
+    "AudioBackendError",
+    "ELoadBackendError",
+    "ThermocoupleBackendError",
+    "DMMBackendError",
+    "BleSnifferBackendError",
+    "WattBackendError",
+    "ADCBackendError",
+    "DACBackendError",
+    "GPIOBackendError",
+    "UARTBackendError",
+    "SPIBackendError",
+    "I2CBackendError",
+    "EnergyAnalyzerBackendError",
+    "HsmBackendError",
+    "is_bench_fault",
 ]

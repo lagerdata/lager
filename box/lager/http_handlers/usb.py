@@ -47,6 +47,7 @@ from lager.util.device_lock import DeviceLockError
 from lager.util.usb_sysfs import enumerate_usb_devices
 
 from .request_body import json_object_body, params_object
+from .bench_fault import fault_body
 
 logger = logging.getLogger(__name__)
 
@@ -437,7 +438,8 @@ def register_usb_routes(app: Flask) -> None:
                 return jsonify({'success': False, 'error': f'port-state: {e}'}), 409
             except USBBackendError as e:
                 logger.exception("[HTTP] /usb/command backend error")
-                return jsonify({'success': False, 'error': f'backend: {e}'}), 502
+                return jsonify({'success': False, 'error': f'backend: {e}',
+                                'fault': fault_body(netname, 'usb', True)}), 502
             except KeyError as e:
                 # Net not found in saved_nets.json (raised by dispatcher).
                 logger.warning("[HTTP] /usb/command unknown net: %s", e)

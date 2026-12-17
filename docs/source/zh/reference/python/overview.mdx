@@ -281,6 +281,34 @@ except Exception as e:
     print(f"Error: {e}")
 ```
 
+## 异常
+
+仪器和调试探针的故障都是 `LagerBackendError` 的子类。一个 `except LagerBackendError` 就能捕获所有这些故障：
+
+```python
+from lager import Net, NetType, LagerBackendError
+
+try:
+    supply = Net.get('VBAT', type=NetType.PowerSupply)
+    supply.set_voltage(3.3)
+except LagerBackendError as e:
+    print(f"Bench fault: {e}")
+```
+
+| 类 | 何时抛出 |
+|-------|-------------|
+| `LagerBackendError` | 下列所有故障的基类 |
+| `SupplyBackendError`、`BatteryBackendError`、`ELoadBackendError` …… | 该类型的仪器发生故障。每种仪器都有自己的类 |
+| `DebugBackendError` | 调试探针或调试服务发生故障。它同时也是 `RuntimeError` |
+| `USBBackendError` | USB 集线器发生故障。它同时也是 `RuntimeError` |
+| `InvalidNetError` | 没有该名称和类型的已保存 net |
+
+未捕获的 `LagerBackendError` 会使 `lager python` 脚本以退出码 12（`bench_fault`）而不是 1 结束。这样调用方就能看出故障在实验台，而不在固件。失败的 `assert` 和其他所有错误仍以 1 退出。
+
+`InvalidNetError` 是 `LagerBackendError`，但它属于脚本中的错误，以 1 退出。net 的安全限值所做的拒绝同样以 1 退出。`lager.is_bench_fault(e)` 可以告诉您某个异常是否会给出退出码 12。
+
+设置 `LAGER_PRESERVE_EXCEPTHOOK=1` 可保留 Python 的默认行为，此时每个未捕获的异常都以 1 退出。
+
 ## 说明
 
 - 用完与电源有关的 Net 之后，请务必调用 `disable()`

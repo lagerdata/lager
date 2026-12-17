@@ -17,7 +17,12 @@ from lager.exceptions import (
     LagerBoxConnectionError,
     LagerTestingFailure,
     LagerTestingSuccess,
+    LagerBackendError,
 )
+
+#: The exit status of a script ended by an uncaught bench fault. The CLI's
+#: ``cli.exit_codes.BENCH_FAULT``; the two must agree.
+BENCH_FAULT_EXIT = 12
 
 __all__ = [
     # Enums
@@ -62,8 +67,84 @@ class Transport(enum.Enum):
 def lager_excepthook(etype, value, tb):
     """
         Custom exception printer so users get nice tracebacks without
-        weird temporary filenames and paths
+        weird temporary filenames and paths.
+
+        An uncaught :class:`~lager.exceptions.LagerBackendError` whose
+        ``bench_fault`` is true (an instrument or probe failed) then ends the
+        process with exit 12 instead of Python's 1, so a caller can tell a
+        broken bench from a failed test. Every other exception, an
+        ``AssertionError`` included, still exits 1.
     """
+    _print_traceback(etype, value, tb)
+    if is_bench_fault(value):
+        _exit_bench_fault(value)
+
+
+def is_bench_fault(exc):
+    """Is ``exc`` an instrument or probe failure (exit 12 when uncaught)?"""
+    if not isinstance(exc, LagerBackendError):
+        return False
+    try:
+        return bool(exc.bench_fault)
+    except Exception:  # pylint: disable=broad-except
+        return False
+
+
+def _exit_bench_fault(exc):
+    """End the process with ``BENCH_FAULT_EXIT``, as a normal exit would end.
+
+    An excepthook cannot choose the exit status: Python exits 1 after it
+    returns. So this finishes the shutdown itself, in the interpreter's own
+    order -- wait for non-daemon threads, then run the atexit handlers -- and
+    leaves with ``os._exit``. ``finally`` blocks and ``with`` exits already ran
+    while the exception unwound, before this hook was called.
+
+    A CLI command that runs a box script (``LAGER_COMMAND_DATA`` set) also gets
+    one JSON line on stderr naming the instrument, for its error envelope.
+    """
+    if os.environ.get('LAGER_COMMAND_DATA') is not None:
+        fault = {
+            'type': type(exc).__name__,
+            'error': str(exc),
+            'instrument': getattr(exc, 'device', None),
+            'backend': getattr(exc, 'backend', None),
+        }
+        try:
+            sys.stderr.write(json.dumps({'bench_fault': fault}, default=str) + '\n')
+        except Exception:  # pylint: disable=broad-except
+            pass
+    for step in (_flush_stdio, _join_threads, _run_atexit, _flush_stdio):
+        try:
+            step()
+        except Exception:  # pylint: disable=broad-except
+            pass
+    os._exit(BENCH_FAULT_EXIT)
+
+
+def _flush_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # pylint: disable=broad-except
+            pass
+
+
+def _join_threads():
+    import threading
+    shutdown = getattr(threading, '_shutdown', None)
+    if shutdown is not None:
+        shutdown()
+
+
+def _run_atexit():
+    import atexit
+    run = getattr(atexit, '_run_exitfuncs', None)
+    if run is not None:
+        run()
+
+
+def _print_traceback(etype, value, tb):
+    """Print the traceback with the script's temporary paths rewritten."""
     error_lines = traceback.format_exception(etype, value, tb)
 
     # LAGER_HOST_MODULE_FOLDER is set by `lager python`, which is what the path

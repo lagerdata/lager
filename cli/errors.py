@@ -107,11 +107,15 @@ class LagerError(click.ClickException):
         fixes:     Optional list of concrete next steps (commands to run).
         exit_code: Process exit status (default 1).
         raw:       The underlying exception/text, shown only under --debug.
+        details:   Optional dict of facts for the JSON envelope's
+                   ``details`` (e.g. the instrument behind a bench fault).
+                   Not shown in text mode.
     """
 
     def __init__(self, problem, *, cause=None, fixes=None, exit_code=1, raw=None,
-                 code=None):
+                 code=None, details=None):
         super().__init__(problem)
+        self.details = dict(details) if details else None
         self.problem = problem
         self.cause = cause
         self.fixes = list(fixes) if fixes else []
@@ -132,7 +136,7 @@ class LagerError(click.ClickException):
         if errors_as_json():
             echo_error_envelope(
                 self.problem, exit_code=self.exit_code, code=self.code,
-                cause=self.cause, fixes=self.fixes,
+                cause=self.cause, fixes=self.fixes, details=self.details,
             )
             return
         click.echo(self.format_message(), err=True)
@@ -150,7 +154,7 @@ class LagerError(click.ClickException):
 
 
 def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None,
-        code=None) -> NoReturn:
+        code=None, details=None) -> NoReturn:
     """Print an actionable error to stderr and exit the process.
 
     A convenience for the many call sites that today do a red ``secho``
@@ -158,7 +162,7 @@ def die(problem, *, cause=None, fixes=None, exit_code=1, raw=None,
     but usable where raising would be awkward (e.g. deep in a callback).
     """
     LagerError(problem, cause=cause, fixes=fixes, exit_code=exit_code, raw=raw,
-               code=code).show()
+               code=code, details=details).show()
     sys.exit(exit_code)
 
 
