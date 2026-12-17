@@ -80,6 +80,8 @@ def test_hello_json(lager, online):
         'box': 'bench-a', 'ip': online.IP, 'version': '0.64.0',
         'ref': 'v0.64.0@abc1234', 'ref_kind': 'release',
         'online': True, 'http_status': 200,
+        # A box that reports no bench policy (this fake predates it).
+        'policy': None,
     }
 
 

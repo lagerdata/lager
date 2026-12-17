@@ -44,8 +44,9 @@ from lager.nets.device_identity import (
 from lager.dispatchers import helpers
 from lager.drivers.errors import DriverBusy, DriverFailed, DriverTimeout, DriverUnavailable
 from lager.exceptions import LagerBackendError
+from lager.policy import PolicyDenied
 
-from .bench_fault import fault_body
+from .bench_fault import fault_body, refusal_reason
 
 logger = logging.getLogger(__name__)
 
@@ -2198,6 +2199,17 @@ def register_net_command_routes(app: Flask) -> None:
                     'error': "Role '%s' is not supported by /net/command" % role,
                 }), 501
 
+            # Bench policy. The action is judged by the role the policy signed
+            # for this net when there is one: the saved role is editable from
+            # inside the container, the signed one is not.
+            from lager import safety
+            from . import policy_gate
+            policy_role = safety.role_for_policy(netname) or role
+            refused = policy_gate.refusal(
+                netname, policy_gate.net_command_action(policy_role, action, params))
+            if refused is not None:
+                return refused
+
             try:
                 result = handler(netname, role, action, params)
             except (DriverBusy, DriverTimeout, DriverUnavailable, DriverFailed) as e:
@@ -2214,6 +2226,10 @@ def register_net_command_routes(app: Flask) -> None:
                 return jsonify({'success': False, 'error': 'Missing required value: %s' % e}), 400
             except ValueError as e:
                 return jsonify({'success': False, 'error': str(e)}), 400
+            except PolicyDenied as e:
+                # hardware_service's bench-policy refusal (a name/address
+                # mismatch, say): the CLI exits 11 on it.
+                return jsonify({'success': False, **e.as_dict()}), 403
             except DeviceError as e:
                 if _is_not_ready(e):
                     # The instrument's own sentence, e.g. a PicoScope that is
@@ -2224,7 +2240,8 @@ def register_net_command_routes(app: Flask) -> None:
                                     'fault': fault_body(netname, role, False)}), 502
                 logger.exception("[HTTP] /net/command hardware error on %s", netname)
                 return jsonify({'success': False, 'error': 'Hardware error: %s' % e,
-                                'fault': fault_body(netname, role, e.bench_fault)}), 502
+                                'fault': fault_body(netname, role, e.bench_fault,
+                                                    reason=refusal_reason(e))}), 502
             except (ConnectionFailed, LagerBackendError) as e:
                 if not e.bench_fault:
                     # The script's mistake (an unknown net), not the bench's.

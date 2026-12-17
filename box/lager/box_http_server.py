@@ -339,6 +339,17 @@ def hello():
     })
 
 
+@app.route('/policy', methods=['GET'])
+def policy_view():
+    """The bench policy in force: its summary plus the signed document.
+
+    Read-only by design. The policy is installed over SSH into a directory
+    the container mounts read-only (see lager.policy), never over HTTP.
+    """
+    from lager import policy as _policy
+    return jsonify(_policy.public_view())
+
+
 @app.route('/status', methods=['GET'])
 def status():
     """Return box status for control plane probing."""
@@ -414,9 +425,21 @@ def status():
         except Exception as e:  # never let metadata break the health probe
             logger.warning("Could not read box metadata: %s", e)
 
+    # The bench policy's mode and hash, so a client learns what it may do in
+    # the same read that finds the box. Never let it break the probe.
+    try:
+        from lager import policy as _policy
+        policy_summary = _policy.summary()
+    except Exception as e:  # noqa: BLE001 -- the health probe must answer
+        logger.warning("Could not read the bench policy: %s", e)
+        policy_summary = {'state': 'invalid', 'mode': 'supervised', 'error': str(e)}
+
     return jsonify({
         'healthy': True,
         'version': version,
+        # Bench policy: {state, mode, hash, serial, issued_at, expires_at,
+        # source, issuer, error}. state 'none' is a box with no policy set.
+        'policy': policy_summary,
         # `<ref>@<sha>`, or null on a box predating /etc/lager/ref. Clients
         # must tolerate null rather than assuming a value.
         'ref': ref,

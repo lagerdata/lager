@@ -50,6 +50,10 @@ from lager.http_handlers.request_body import (
 
 logger = logging.getLogger(__name__)
 
+# Actions that change the peripheral. The bench policy allows them under the
+# reserved name `ble`; every other action only reads.
+_POLICY_WRITE_ACTIONS = frozenset({"write", "pair", "session_pair", "session_write"})
+
 _VALID_ACTIONS = (
     "scan",
     "info",
@@ -1041,6 +1045,12 @@ def handle_command(data):
                     "session_notify_stop|session_close) is required"
                 ),
             }, 400
+
+        if action in _POLICY_WRITE_ACTIONS:
+            from . import policy_gate
+            denied = policy_gate.denial(policy_gate.RESERVED_BLE, "write")
+            if denied is not None:
+                return {"success": False, **denied}, 403
 
         if action in _SESSION_OPERATION_ACTIONS:
             adapter_guard = contextlib.nullcontext()

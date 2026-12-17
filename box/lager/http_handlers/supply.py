@@ -18,9 +18,11 @@ from flask_socketio import SocketIO, emit
 from lager.dispatchers.helpers import resolve_net_proxy
 from lager.exceptions import SupplyBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
+from lager.policy import PolicyDenied
 
 from .battery import _device_error_message
-from .bench_fault import fault_body, is_bench_fault
+from . import policy_gate
+from .bench_fault import fault_body, is_bench_fault, refusal_reason
 from .request_body import NOT_OBJECT, json_object_body, monitor_interval, params_object
 from .state import (
     active_supply_sessions,
@@ -193,6 +195,10 @@ def register_supply_routes(app: Flask) -> None:
             numeric_error = _numeric_param_error(params)
             if numeric_error:
                 return jsonify({'success': False, 'error': numeric_error}), 400
+
+            refused = policy_gate.refusal(netname, policy_gate.power_action(action, params))
+            if refused is not None:
+                return refused
 
             # Cross-role conflict check: if a battery TUI is currently
             # monitoring the same physical Keithley, refuse with a clear
@@ -399,10 +405,13 @@ def register_supply_routes(app: Flask) -> None:
 
                 logger.info(f"[HTTP] Supply command executed: {action} on {netname} (session {session_id})")
                 return jsonify(result)
+            except PolicyDenied as e:
+                return jsonify({'success': False, **e.as_dict()}), 403
             except (ConnectionFailed, DeviceError) as e:
                 logger.exception(f"[HTTP] Supply command {action} on {netname} failed at hardware_service")
                 return jsonify({'success': False, 'error': f'Hardware service error: {e}',
-                                'fault': fault_body(netname, 'power-supply', is_bench_fault(e))}), 502
+                                'fault': fault_body(netname, 'power-supply', is_bench_fault(e),
+                                                    reason=refusal_reason(e))}), 502
 
         except Exception as e:
             logger.exception(f"[HTTP] Error executing supply command")
@@ -725,6 +734,11 @@ def register_supply_socketio(socketio: SocketIO) -> None:
             numeric_error = _numeric_param_error(params)
             if numeric_error:
                 emit('supply_command_response', {'success': False, 'error': numeric_error})
+                return
+
+            denied = policy_gate.denial(netname, policy_gate.power_action(action, params))
+            if denied is not None:
+                emit('supply_command_response', {'success': False, **denied})
                 return
 
             import threading as thread_module

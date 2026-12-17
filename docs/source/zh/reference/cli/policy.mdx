@@ -1,0 +1,153 @@
+---
+title: Policy
+description: 设置代理和脚本无需人工逐步批准即可在 Box 上进行的更改
+---
+
+实验台策略规定 Box 在没有人工逐步批准的情况下接受哪些更改。由人签署一次策略，之后 Box 对每个调用方强制执行它：CLI、`lager python` 脚本、MCP 客户端以及控制平面。
+
+## 模式
+
+| 模式 | Box 允许的操作 |
+|------|---------------------|
+| `supervised` | 一切操作，与以前相同。这是默认模式，没有策略的 Box 以此模式运行。代理在每次更改前先询问人。 |
+| `envelope` | 仅限策略为每个 Net 列出的操作。只有策略允许脚本时，`lager python` 脚本才能运行。 |
+| `autonomous` | 一切操作，受保护的 Net 除外。 |
+
+在所有模式下，Box 都执行以下规则：
+
+- 每个 Net 的 `safety_limits` 生效。策略记录人签署策略时每个 Net 的限值，Box 执行记录值与保存值中较低的那个。
+- Box 从不更改受保护的 Net，即使是关闭它也不行。
+- Box 始终允许关闭输出，受保护的 Net 除外。
+- 每个 `lager python` 作业结束后的安全状态恢复，Box 都按策略逐项检查。Box 从不恢复受保护的 Net。
+
+`envelope` 或 `autonomous` 策略在 8 小时后过期，或在您用 `--expires` 设置的时间后过期，最长 7 天。过期后，Box 以 `supervised` 模式运行，受保护的 Net 和记录的限值仍然有效。
+
+Box 拒绝某个操作时，命令以退出码 11（`policy_denied`）退出。JSON 错误信封会列出规则、Net 和操作。Net 的安全限值拒绝的操作也以退出码 11 退出，无论是否设置了策略。未捕获拒绝的 `lager python` 脚本同样以退出码 11 退出。
+
+## 语法
+
+```bash
+lager policy show [--box BOX] [--json]
+lager policy validate DRAFT_FILE [--box BOX] [--json]
+lager policy init [--box BOX] [--key PATH] [--replace-signers]
+lager policy set [DRAFT_FILE] [--box BOX] [--mode MODE] [--allow NET=ACTION[,ACTION]]
+                 [--protect NET] [--python/--no-python] [--max-job-seconds N]
+                 [--expires DURATION] [--key PATH] [--json]
+lager policy clear [--box BOX] [--key PATH]
+```
+
+## 命令
+
+| 命令 | 说明 |
+|---------|-------------|
+| `show` | 显示 Box 上生效的策略：模式、状态、过期时间和签署者 |
+| `validate` | 检查策略草稿文件，不签署 |
+| `init` | 把您的签名密钥固定到 Box 上，并安装一个 `supervised` 策略 |
+| `set` | 签署策略并安装到 Box 上 |
+| `clear` | 让 Box 回到 `supervised` 模式，不保护任何 Net |
+
+## 选项
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--box TEXT` | Lager Box 名称或 IP 地址 |
+| `--mode` | `supervised`、`envelope` 或 `autonomous` |
+| `--allow NET=ACTIONS` | `envelope` 模式：允许在一个 Net 上执行这些操作。每个 Net 给一次该选项。 |
+| `--protect NET` | 在任何模式下都不更改此 Net。每个 Net 给一次该选项。 |
+| `--python / --no-python` | 允许或拒绝 `lager python` 脚本 |
+| `--max-job-seconds N` | Box 接受的最长 `lager python` 作业时间 |
+| `--expires DURATION` | 策略的有效时长，例如 `8h` 或 `2d` |
+| `--key PATH` | 签名密钥。默认是 `~/.lager/policy_key`。 |
+| `--replace-signers` | 仅用于 `init`：使此密钥成为 Box 唯一接受的密钥 |
+| `--json` | 把结果作为一个 JSON 对象输出 |
+
+## 操作
+
+| 操作 | Net |
+|--------|------|
+| `flash`、`erase`、`reset`、`halt` | 调试 Net |
+| `send` | UART Net，以及调试 Net 上的 RTT 写入 |
+| `set`、`enable`、`disable` | 电源、电池、电子负载和太阳能 Net |
+| `write` | GPIO 输出、DAC、I2C、SPI 和 HSM Net |
+| `enable`、`disable`、`cycle` | USB Net |
+| `move` | 机械臂和执行器 Net |
+| `any` | 任何 Net，包括自定义驱动 |
+
+Box 不检查读取操作，也不检查只做测量的 Net，例如示波器、ADC、热电偶和功率计 Net。
+
+有些操作没有对应的 Net。要允许其中一个，就像 Net 一样把它写在 `nets` 下：
+
+| 名称 | 操作 |
+|------|-----------|
+| `dfu` | `lager usb dfu download` 和 `detach` |
+| `ble` | BLE 写入和配对 |
+| `blufi` | BluFi 配网 |
+| `power-up` | `lager nets power-up --apply` |
+
+## 用法
+
+每个 Box 固定一次您的密钥。密钥不存在时，命令会创建它，并请您输入密码短语：
+
+```bash
+lager policy init --box my-lager-box
+```
+
+允许代理在 4 小时内烧录被测设备（DUT）并设置其电源，同时保护为 Box 自身仪器供电的集线器端口：
+
+```bash
+lager policy set --box my-lager-box --mode envelope \
+  --allow SWD=flash,reset --allow VDD_MAIN=set,enable \
+  --protect HUB_PORT_3 --python --max-job-seconds 900 --expires 4h
+```
+
+也可以从 JSON 或 YAML 草稿文件开始：
+
+```yaml
+mode: envelope
+nets:
+  SWD: [flash, reset]
+  VDD_MAIN: [set, enable, disable]
+protected: [HUB_PORT_3]
+python:
+  allowed: true
+  max_job_seconds: 900
+```
+
+```bash
+lager policy validate draft.yaml --box my-lager-box
+lager policy set draft.yaml --box my-lager-box
+```
+
+签署之前，`set` 会显示策略以及每个 Net 的地址和限值，并请您确认。
+
+代理从 `lager hello` 读取模式：
+
+```bash
+lager hello --box my-lager-box --json
+```
+
+```json
+{"box": "my-lager-box", "online": true, "policy": {"state": "active", "mode": "envelope", "expires_at": "2026-12-18T00:00:00Z", "hash": "sha256:..."}}
+```
+
+## Box 如何确认策略由人设置
+
+策略由人用一把带密码短语的 SSH 密钥签署。`ssh-keygen` 在终端上询问密码短语。没有终端时，`init`、`set` 和 `clear` 以退出码 8 停止。这些命令也拒绝没有密码短语的密钥。
+
+- 不要把策略密钥加入 `ssh-agent`。否则任何能使用该 agent 的进程都能签署策略。
+- 不要把密码短语告诉代理。
+
+`lager policy set` 通过 SSH 把签署后的策略写入 Box 主机上的 `~/.lager/policy/`。Box 容器可以读取该目录，但不能写入。签名验证不通过的策略会被 Box 拒绝。该策略防篡改，但无法防范逃逸到主机的脚本。
+
+如果策略目录中有固定的密钥但没有有效的策略，Box 会拒绝除关闭输出以外的所有操作。此时 `lager policy show` 报告状态为 `invalid`，并给出原因。要关闭实验台策略，请删除 Box 主机上 `~/.lager/policy/` 中的文件。保留该目录：Box 容器通过挂载读取它。
+
+## 限制
+
+对于使用 lager API 或 Box 服务的每个请求，Box 都执行策略。直接打开设备或驱动的 `lager python` 脚本不经过这些检查。任何能通过 SSH 访问 Box 主机的人都能更改策略目录。
+
+Box 容器必须在挂载策略目录的情况下启动。在此功能之前启动的 Box 不报告任何策略。设置策略前，请先在这样的 Box 上运行 `lager update`。
+
+## 另请参阅
+
+- [概览：退出码](/source/zh/reference/cli/overview#退出码)
+- [Hello](/source/zh/reference/cli/hello)

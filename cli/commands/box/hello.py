@@ -63,6 +63,23 @@ def _release_kind(box_ref):
     return 'not_release'
 
 
+def _policy_line(box_policy):
+    """The text-mode line for the bench policy; '' when none is set.
+
+    A box with no policy prints exactly what it printed before.
+    """
+    if not box_policy or box_policy.get('state') in (None, 'none'):
+        return ''
+    state = box_policy.get('state')
+    mode = box_policy.get('mode') or 'supervised'
+    if state == 'invalid':
+        return 'Policy: ' + click.style('invalid -- only turning outputs off is allowed', fg='red')
+    if state == 'expired':
+        return f'Policy: {mode} (expired at {box_policy.get("expires_at")})'
+    until = f' until {box_policy["expires_at"]}' if box_policy.get('expires_at') else ''
+    return f'Policy: {mode}{until}'
+
+
 @click.command(cls=BoxCommand)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
@@ -100,6 +117,7 @@ def hello(ctx, box, as_json):
 
         box_version = None
         box_ref = None
+        box_policy = None
         if version_response.status_code == 200:
             # An HTML page, an array or null reads as an unknown version.
             data = json_object(version_response) or {}
@@ -110,12 +128,18 @@ def hello(ctx, box, as_json):
             # None rather than displaying a placeholder that would read as
             # "no ref recorded" on a box that simply cannot report one.
             box_ref = data.get('ref')
+            # The bench policy: {state, mode, hash, ...}. Absent (None) on a
+            # box that predates bench policies, which behaves as supervised.
+            box_policy = data.get('policy') if isinstance(data.get('policy'), dict) else None
 
         if not as_json:
             if box_version:
                 click.echo(f'Version: {box_version}{_ref_suffix(box_ref, box_version)}')
             else:
                 click.echo(f'Version: {click.style("Unknown", fg="yellow")}')
+            policy_line = _policy_line(box_policy)
+            if policy_line:
+                click.echo(policy_line)
 
         # Test connectivity with /hello endpoint
         hello_url = f'http://{resolved_box}:{port}/hello'
@@ -136,6 +160,9 @@ def hello(ctx, box, as_json):
             'ref_kind': _release_kind(box_ref),
             'online': online,
             'http_status': hello_response.status_code,
+            # What an agent may do here without asking. null on a box that
+            # predates bench policies (supervised).
+            'policy': box_policy,
         })
         return
 

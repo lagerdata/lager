@@ -80,10 +80,22 @@ def _controller_for(net_info: Dict) -> USBNet:
     raise RuntimeError(f"Unsupported USB instrument type '{instr or 'unknown'}'")
 
 
+def _policy_check(net_name: str, action: str) -> None:
+    """The bench policy's verdict on a port change (raises PolicyDenied).
+
+    The :9000 /usb/command handler checks the same thing before it gets here.
+    From inside a script this check is advisory: the script could drive the
+    hub's driver itself.
+    """
+    from ... import policy
+    policy.check(net_name, action)
+
+
 # --------------------------------------------------------------------------- #
 # public API
 # --------------------------------------------------------------------------- #
 def enable(net_name: str) -> None:
+    _policy_check(net_name, 'enable')
     nets = _load_net_definitions()
     if net_name not in nets:
         raise KeyError(f"USB net '{net_name}' not found")
@@ -95,6 +107,7 @@ def enable(net_name: str) -> None:
 
 
 def disable(net_name: str) -> None:
+    _policy_check(net_name, 'disable')
     nets = _load_net_definitions()
     if net_name not in nets:
         raise KeyError(f"USB net '{net_name}' not found")
@@ -105,6 +118,7 @@ def disable(net_name: str) -> None:
 
 
 def toggle(net_name: str) -> bool:
+    _policy_check(net_name, 'cycle')
     nets = _load_net_definitions()
     if net_name not in nets:
         raise KeyError(f"USB net '{net_name}' not found")
@@ -136,6 +150,7 @@ def cycle(net_name: str, off_time=None):
     and None when it cannot (an empty port, or a driver with no way to observe
     re-enumeration).
     """
+    _policy_check(net_name, 'cycle')
     nets = _load_net_definitions()
     if net_name not in nets:
         raise KeyError(f"USB net '{net_name}' not found")
@@ -147,6 +162,7 @@ def cycle(net_name: str, off_time=None):
 
 def recover(net_name: str):
     """Restore power after an interrupted operation left a port dark."""
+    _policy_check(net_name, 'cycle')
     nets = _load_net_definitions()
     if net_name not in nets:
         raise KeyError(f"USB net '{net_name}' not found")

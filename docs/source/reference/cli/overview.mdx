@@ -216,6 +216,7 @@ The exit code tells you why a command failed:
 | 8 | `confirmation_required` | The command needs a confirmation, and nobody can answer |
 | 9 | `not_supported` | The box or instrument does not support the request |
 | 10 | `read_only` | `LAGER_READ_ONLY` is set, and the command is not a read |
+| 11 | `policy_denied` | The box's bench policy or the safety limits of a net refused the action. See [lager policy](/source/reference/cli/policy) |
 | 12 | `bench_fault` | An instrument or a debug probe failed. The bench failed, not the firmware |
 
 The `Name` column is the `code` field of the error envelope.

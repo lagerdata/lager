@@ -208,6 +208,7 @@ lager adc adc1
 | 8 | `confirmation_required` | 命令需要确认，但没有人可以回答 |
 | 9 | `not_supported` | Box 或仪器不支持该请求 |
 | 10 | `read_only` | 设置了 `LAGER_READ_ONLY`，而该命令不是读取命令 |
+| 11 | `policy_denied` | Box 的实验台策略或 Net 的安全限值拒绝了该操作。请参阅 [lager policy](/source/zh/reference/cli/policy) |
 | 12 | `bench_fault` | 仪器或调试探针发生故障。故障在实验台，而不在固件 |
 
 `名称` 一列就是错误信封中的 `code` 字段。

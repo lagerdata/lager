@@ -530,6 +530,16 @@ if [ ! -f /etc/lager/saved_nets.json ]; then
     chmod 666 /etc/lager/saved_nets.json
 fi
 
+# Bench policy (lager.policy). The signed policy and the key allowed to sign it
+# live on the HOST, owned by this user, and are mounted read-only: nothing in
+# the container, a test script included, can change or delete them. `lager
+# policy set` writes them over SSH. An empty directory means no policy, which
+# is the behavior of a box that predates this. World-readable on purpose: the
+# container reads them as www-data, and none of the three files is a secret.
+LAGER_POLICY_HOST_DIR="${LAGER_POLICY_HOST_DIR:-$HOME/.lager/policy}"
+mkdir -p "$LAGER_POLICY_HOST_DIR" 2>/dev/null && chmod 755 "$LAGER_POLICY_HOST_DIR" 2>/dev/null || \
+    echo "[WARNING] Could not create $LAGER_POLICY_HOST_DIR; the bench policy will read as unset."
+
 # --- BEGIN secret-file ownership (extracted verbatim by test/unit/box/test_secret_file_ownership.py) ---
 # Secrets must not be group/world-readable, and the runtime must still be able
 # to read them. Both halves matter, and enforcing only the first is what broke
@@ -1412,6 +1422,7 @@ docker run -d \
     -v /sys/devices:/sys/devices:ro \
     -v /var/run/dbus:/var/run/dbus \
     -v /etc/lager:/etc/lager \
+    -v "$LAGER_POLICY_HOST_DIR:/etc/lager-policy:ro" \
     -v /home/lagerdata/.ssh:/home/www-data/.ssh \
     -v /etc/hostname:/host/etc/hostname:ro \
     -v /etc/os-release:/host/etc/os-release:ro \

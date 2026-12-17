@@ -38,7 +38,7 @@ import math
 import os
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from lager.cache import get_nets_cache
 
@@ -168,12 +168,21 @@ _VALUE_LIMITS: Dict[Tuple[str, str], str] = {
     ("power-supply-2q", "ovp"): "max_voltage",
     ("power-supply-2q", "current"): "max_current",
     ("power-supply-2q", "ocp"): "max_current",
+    # Channel setters (Rigol DP700/DP800, Siglent SPD1000). The DP800 mapper
+    # calls these over /invoke with the channel as their second argument, so
+    # a ceiling keyed only on voltage()/current() never saw a script's
+    # setpoint on these supplies.
+    ("power-supply", "set_channel_voltage"): "max_voltage",
+    ("power-supply", "set_channel_current"): "max_current",
+    ("power-supply", "set_channel_voltage_trigger"): "max_voltage",
+    ("power-supply", "set_channel_current_trigger"): "max_current",
+    ("power-supply", "set_overvoltage_protection_value"): "max_voltage",
+    ("power-supply", "set_overcurrent_protection_value"): "max_current",
     # Keysight E36000 driver setters, callable directly over /invoke.
     ("power-supply", "set_voltage"): "max_voltage",
     ("power-supply", "set_current"): "max_current",
-    # The trip setters POST /supply/command calls for its ovp and ocp actions.
-    ("power-supply", "set_overvoltage_protection_value"): "max_voltage",
-    ("power-supply", "set_overcurrent_protection_value"): "max_current",
+    # The trip setters POST /supply/command calls for its ovp and ocp actions
+    # (the power-supply pair is listed with the channel setters above).
     ("power-supply-2q", "set_overvoltage_protection_value"): "max_voltage",
     ("power-supply-2q", "set_overcurrent_protection_value"): "max_current",
     # Battery simulators. There is no `voltage` setter -- the cell profile is
@@ -290,17 +299,27 @@ def limits_for_net(net_name: str) -> Optional[Dict[str, Any]]:
     """Return the ``safety_limits`` dict for a net, or None if unrestricted.
 
     Always read through :class:`lager.cache.NetsCache`, never from a
-    caller-supplied payload -- see :func:`check`.
+    caller-supplied payload -- see :func:`check`. While a bench policy is in
+    force, the limits it signed are merged in and the stricter value of each
+    wins (:func:`lager.policy.effective_limits`), so editing the saved-nets
+    file cannot raise a ceiling.
     """
     if not net_name:
         return None
     record = get_nets_cache().find_by_name(net_name)
-    if not record:
-        return None
-    limits = record.get("safety_limits")
+    saved = record.get("safety_limits") if record else None
+    if not isinstance(saved, dict) or not saved:
+        saved = None
+    limits = _policy().effective_limits(net_name, saved)
     if not isinstance(limits, dict) or not limits:
         return None
     return limits
+
+
+def _policy():
+    """``lager.policy``, imported late: it is optional for this module's tests."""
+    from lager import policy
+    return policy
 
 
 def role_for_net(net_name: str) -> Optional[str]:
@@ -562,20 +581,112 @@ _POSSIBLY_GUARDED_FUNCTIONS = frozenset(
 
 
 def any_limits_configured() -> bool:
-    """True when at least one saved net on this box declares safety limits."""
+    """True when at least one saved net on this box declares safety limits,
+    or the bench policy signed limits for one."""
     for record in get_nets_cache().get_nets():
         limits = record.get("safety_limits")
+        if isinstance(limits, dict) and limits:
+            return True
+    effective = _policy().load()
+    for binding in (effective.bindings or {}).values():
+        limits = binding.get("safety_limits") if isinstance(binding, dict) else None
         if isinstance(limits, dict) and limits:
             return True
     return False
 
 
-def resolve_net_name(net_info: Any) -> Optional[str]:
+class NetBindingMismatch(UnidentifiedNet):
+    """A request named one saved net but addressed another net's instrument.
+
+    The hard tier keys its limits, and the bench policy its decisions, on the
+    net's name. A caller who could pair a lenient net's name with a strict
+    net's address or channel would get the lenient net's treatment for the
+    strict net's wire, so a request whose name and endpoint disagree is
+    refused outright.
+    """
+
+    def __init__(self, net_name: str, function_name: str = "") -> None:
+        self.net_name = net_name
+        self.function_name = function_name
+        Exception.__init__(
+            self,
+            f"Refused {function_name or 'the command'}: the request names net '{net_name}' "
+            f"but addresses a different instrument or channel than that net is saved with.",
+        )
+
+    def as_dict(self) -> Dict[str, Any]:
+        """Serialize for an HTTP error body."""
+        return {
+            "error": str(self),
+            "reason": "safety_net_binding_mismatch",
+            "net": self.net_name,
+            "function": self.function_name,
+        }
+
+
+def _channel_of(info: Dict[str, Any]) -> Any:
+    channel = info.get("channel")
+    return info.get("pin") if channel is None else channel
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Equal, tolerating ``1`` vs ``"1"`` (records and payloads differ)."""
+    return a == b or str(a).strip().lower() == str(b).strip().lower()
+
+
+def _reference_for(name: str) -> Optional[Dict[str, Any]]:
+    """What ``name`` is bound to: the signed policy binding, else the saved net.
+
+    The signed binding wins because the saved-nets file is writable from
+    inside the container and the policy is not.
+    """
+    binding = _policy().binding_for(name)
+    if binding and binding.get("address"):
+        return binding
+    return get_nets_cache().find_by_name(name)
+
+
+def _signed_owners(address: Any, channel: Any) -> List[str]:
+    """Names the bench policy signed for this address (and channel)."""
+    effective = _policy().load()
+    if effective.state not in ("active", "expired"):
+        return []
+    owners = []
+    for net_name, binding in (effective.bindings or {}).items():
+        if not isinstance(binding, dict) or not binding.get("address"):
+            continue
+        if not _same_value(binding["address"], address):
+            continue
+        bound_channel = _channel_of(binding)
+        if channel is not None and bound_channel is not None and not _same_value(bound_channel, channel):
+            continue
+        owners.append(net_name)
+    return owners
+
+
+def _match_endpoint(address: Any, channel: Any) -> Optional[str]:
+    """The saved net that owns this address (and channel, when given)."""
+    for record in get_nets_cache().get_nets():
+        if record.get("address") != address:
+            continue
+        record_channel = _channel_of(record)
+        if channel is not None and record_channel is not None and not _same_value(record_channel, channel):
+            continue
+        candidate = record.get("name")
+        if isinstance(candidate, str) and candidate:
+            return candidate
+    return None
+
+
+def resolve_net_name(net_info: Any, function_name: str = "") -> Optional[str]:
     """Identify which saved net a request refers to.
 
-    Prefers an explicit ``name``. Falls back to matching address and channel
-    against the saved nets, which covers callers built before the name was
-    carried on the wire.
+    A request may carry the net's ``name``, its ``address`` and ``channel``,
+    or both. When both are present they must agree with what that net is
+    saved (or, under a bench policy, signed) with, or
+    :class:`NetBindingMismatch` is raised. A name that matches no saved net
+    falls back to the address, so a made-up name cannot shed the limits of
+    the instrument it actually addresses.
 
     The returned name is only ever used as a *lookup key* into the saved-net
     records. Limits themselves are never read from ``net_info`` -- that payload
@@ -586,22 +697,71 @@ def resolve_net_name(net_info: Any) -> Optional[str]:
         return None
 
     name = net_info.get("name")
+    address = net_info.get("address")
+    channel = _channel_of(net_info)
+
+    if address:
+        owners = _signed_owners(address, channel)
+        if owners and name not in owners:
+            # Under a policy the signed bindings decide who owns an endpoint.
+            # A name the policy did not sign for it -- a renamed or newly
+            # added saved net -- is refused rather than trusted.
+            raise NetBindingMismatch(name if isinstance(name, str) and name else "?",
+                                     function_name)
+        if owners and not name:
+            return owners[0] if len(owners) == 1 else _match_endpoint(address, channel) or owners[0]
+
     if isinstance(name, str) and name:
+        reference = _reference_for(name)
+        if reference is None:
+            # Not a saved net. If the endpoint belongs to one, that is the net.
+            if address:
+                return _match_endpoint(address, channel) or name
+            return name
+        ref_address = reference.get("address")
+        if address and ref_address and not _same_value(ref_address, address):
+            raise NetBindingMismatch(name, function_name)
+        ref_channel = _channel_of(reference)
+        if (address and channel is not None and ref_channel is not None
+                and not _same_value(ref_channel, channel)):
+            raise NetBindingMismatch(name, function_name)
         return name
 
-    address = net_info.get("address")
     if not address:
         return None
-    channel = net_info.get("channel")
-    for record in get_nets_cache().get_nets():
-        if record.get("address") != address:
-            continue
-        if channel is not None and record.get("channel") != channel:
-            continue
-        candidate = record.get("name")
-        if isinstance(candidate, str) and candidate:
-            return candidate
-    return None
+    return _match_endpoint(address, channel)
+
+
+# Driver parameters that pick an output on a multi-channel instrument. A
+# call that passes one picks the output explicitly, overriding the channel
+# the net was saved with.
+_CHANNEL_PARAMETERS = ("channel", "source", "chan")
+
+
+def check_channel_args(func: Any, args: Any, kwargs: Any, net_info: Any,
+                       net_name: Optional[str], function_name: str) -> None:
+    """Refuse a driver call whose explicit channel argument is not the net's.
+
+    The DP800 mapper passes the channel as an argument
+    (``set_channel_voltage(3.3, 1)``), so a request for net A's channel 2
+    could otherwise write channel 1 under A's limits. Binds the call to the
+    driver method's signature to find the argument, whatever its position.
+    """
+    if not net_name or not isinstance(net_info, dict):
+        return
+    import inspect
+    try:
+        bound = inspect.signature(func).bind_partial(*(args or ()), **(kwargs or {}))
+    except (TypeError, ValueError):
+        return  # Not introspectable, or the call is malformed; the driver says so.
+    reference = _reference_for(net_name) or net_info
+    expected = _channel_of(reference)
+    if expected is None:
+        return
+    for parameter in _CHANNEL_PARAMETERS:
+        value = bound.arguments.get(parameter)
+        if value is not None and not _same_value(value, expected):
+            raise NetBindingMismatch(net_name, function_name)
 
 
 def check_invocation(
@@ -609,21 +769,85 @@ def check_invocation(
     function_name: str,
     args: Any = None,
     kwargs: Any = None,
-) -> None:
+) -> Optional[str]:
     """Hard-tier entry point, called by ``lager.hardware_service.invoke``.
+
+    Returns the resolved net name (None when unidentified).
 
     Raises:
         SafetyViolation: The setpoint exceeds a configured ceiling.
         RateLimitExceeded: Too many guarded calls on this net.
         UnidentifiedNet: A guarded call whose net could not be identified on a
-            box that has limits configured.
+            box that has limits configured, or whose name and endpoint disagree.
+        lager.policy.PolicyDenied: The bench policy does not allow this action.
     """
-    net_name = resolve_net_name(net_info)
+    net_name = resolve_net_name(net_info, function_name)
+    action = invoke_action(function_name, args, kwargs)
+    if action is not None:
+        policy = _policy()
+        role = role_for_policy(net_name, net_info)
+        if policy.role_is_gated(role):
+            policy.check(net_name, action)
     if not net_name:
         if function_name in _POSSIBLY_GUARDED_FUNCTIONS and any_limits_configured():
             raise UnidentifiedNet(function_name)
-        return
+        return None
     check(net_name, function_name, args, kwargs)
+    return net_name
+
+
+def role_for_policy(net_name: Optional[str], net_info: Any = None) -> Optional[str]:
+    """The role the policy judges a call by: the signed binding, else the saved net.
+
+    Never the payload's own ``role``: a caller could claim a measurement role
+    to skip the gate. An unidentified net therefore has no role and is gated.
+    """
+    del net_info  # Deliberately unused; see above.
+    binding = _policy().binding_for(net_name) if net_name else None
+    if binding and isinstance(binding.get("role"), str):
+        return binding["role"]
+    return role_for_net(net_name or "")
+
+
+# Driver method names that only read. Matched by prefix or suffix: drivers are
+# many and inconsistent, and anything not recognised here is treated as an
+# actuation, which is the safe way to be wrong.
+_READ_PREFIXES = (
+    "get", "read", "measure", "query", "is_", "has_", "list", "identify", "idn",
+    "fetch", "check", "wait_for", "status", "describe", "info", "health", "ping",
+    "capture", "acquire", "stream", "snapshot", "scan", "find", "count", "sample",
+)
+_READ_SUFFIXES = ("_is_tripped", "_is_enabled", "_status", "_state", "_info")
+_READ_NAMES = frozenset({
+    "close", "open", "connect", "disconnect", "reconnect", "release", "__repr__",
+    "errors", "error", "mode", "channels", "range", "state", "position",
+})
+# Value-style getters/setters: a read with no argument, a set with one.
+_VALUE_STYLE = frozenset({
+    "voltage", "current", "power", "resistance", "ovp", "ocp", "voc", "esr",
+    "voltage_full", "voltage_empty", "current_limit", "capacity", "soc",
+    "irradiance", "temperature", "frequency",
+})
+
+
+def invoke_action(function_name: str, args: Any = None, kwargs: Any = None) -> Optional[str]:
+    """The bench-policy action a driver call performs, or None for a read."""
+    name = (function_name or "").lower()
+    if not name or name.startswith("_"):
+        return None
+    if name in _PROTECTION_OFF:
+        return "set"
+    if name in _VALUE_STYLE:
+        has_value = extract_value(args, kwargs) is not None or bool(
+            isinstance(kwargs, dict) and any(v is not None for v in kwargs.values()))
+        return "set" if has_value else None
+    if name in _READ_NAMES or name.startswith(_READ_PREFIXES) or name.endswith(_READ_SUFFIXES):
+        return None
+    if "disable" in name or name.endswith("_off") or name in ("off", "output_off", "stop"):
+        return "disable"
+    if "enable" in name or name.endswith("_on") or name in ("on", "output_on", "start"):
+        return "enable"
+    return "set"
 
 
 def _check_rate(net_name: str, function_name: str) -> None:

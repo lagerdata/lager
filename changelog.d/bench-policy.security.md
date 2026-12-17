@@ -1,0 +1,1 @@
+- The box's hardware service now checks that a request's net name matches the instrument address and channel that net is saved with, including a channel passed as a driver argument. A request that pairs one net's name with another net's instrument is refused, so it can no longer get the other net's safety limits.

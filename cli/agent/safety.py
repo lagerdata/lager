@@ -139,6 +139,8 @@ _READ = _paths('''
     nets show
     nets show-script
     nets state
+    policy show
+    policy validate
     router dhcp-leases
     router interfaces
     router system-info
@@ -435,6 +437,9 @@ _ADMIN = _paths('''
     nets set-power-up
     nets set-safe-state
     nets set-script
+    policy clear
+    policy init
+    policy set
     router add-net
     router reset
     ssh-setup

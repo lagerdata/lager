@@ -261,6 +261,10 @@ def apply(nets=None, *, reason, job=None, executors=None,
         if fn is None:
             entry['error'] = 'no way to apply this safe state on this box'
             continue
+        refused = _policy_refusal(step)
+        if refused:
+            entry['error'] = refused
+            continue
         error = _run_with_timeout(fn, step['name'], min(per_net_timeout_s, remaining))
         if error:
             entry['error'] = error
@@ -276,6 +280,36 @@ def apply(nets=None, *, reason, job=None, executors=None,
             logger.error("safe state: net '%s' (%s) NOT restored to %s: %s",
                          r['name'], r['role'], r['target'], r['error'])
     return report
+
+
+#: The bench-policy action each safe state performs (``lager.policy``).
+#: Turning an output off is ``disable``, which every mode allows except on a
+#: protected net; driving a level is ``write``.
+_POLICY_ACTIONS = {'off': 'disable', 'zero': 'write', 'low': 'write', 'high': 'write'}
+
+
+def _policy_refusal(step):
+    """Why the bench policy refuses this restore step, or None.
+
+    A safe state is saved in the nets file, which any script can write, so a
+    restore is checked like any other caller's action: a script must not get
+    a net driven at job end that the policy would refuse it directly. A
+    protected net is never restored. Never raises: an unreadable policy is
+    the policy module's to report, as ``policy_invalid``.
+    """
+    try:
+        from lager import policy
+        policy.check(step['name'], _POLICY_ACTIONS.get(step['target'], 'write'))
+    except Exception as exc:  # pylint: disable=broad-except
+        as_dict = getattr(exc, 'as_dict', None)
+        body = as_dict() if callable(as_dict) else {}
+        rule = body.get('rule') if isinstance(body, dict) else None
+        if rule:
+            return f'refused by the bench policy ({rule})'
+        logger.exception("safe state: could not check net '%s' against the bench policy",
+                         step['name'])
+        return f'could not check the bench policy: {exc}'
+    return None
 
 
 def _report(reason, job, started_wall, started, nets, ok, error=None, skipped=None):

@@ -81,6 +81,7 @@ from .commands.box.bench import box_bench
 from .commands.box.ssh_setup import ssh_setup, authorize
 from .commands.box.diagnose import diagnose
 from .commands.box.drivers import drivers
+from .commands.box.policy import policy
 from .commands.custom import custom
 
 # Utility commands (from commands.utility package)
@@ -201,7 +202,7 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
         ("Communication", ["uart", "console", "usb", "spi", "i2c", "ble", "ble-sniffer",
                             "blufi", "router"]),
         ("Security", ["hsm"]),
-        ("Box setup & management", ["hello", "boxes", "box-config", "dut",
+        ("Box setup & management", ["hello", "boxes", "box-config", "dut", "policy",
                                     "nets", "instruments", "drivers", "custom",
                                     "ssh", "ssh-setup", "defaults", "webcam"]),
         ("Install & maintenance", ["update", "install", "uninstall",
@@ -218,9 +219,11 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
         # Subcommand parsing and every command body run inside here.
         from .output import guard_prompts, json_stderr_backstop, note_json_flag
         from .agent.read_only import enforce_read_only
+        from .agent.policy import map_policy_refusals
         from .agent.safety import safety_in_help
         with json_stderr_backstop(), _agent_error_translation(), guard_prompts(), \
-                note_json_flag(), enforce_read_only(), safety_in_help():
+                note_json_flag(), enforce_read_only(), safety_in_help(), \
+                map_policy_refusals():
             return super().invoke(ctx)
 
     def resolve_command(self, ctx, args):
@@ -347,6 +350,7 @@ cli.add_command(spi)
 cli.add_command(i2c)
 cli.add_command(router)
 cli.add_command(hello)
+cli.add_command(policy)
 cli.add_command(diagnose)
 cli.add_command(arm)
 cli.add_command(thermocouple)

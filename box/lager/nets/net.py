@@ -812,6 +812,15 @@ class Net:
 
     @classmethod
     def get(cls, name, type, *, setup_function=None, teardown_function=None):
+        net = cls._get_unguarded(name, type, setup_function=setup_function,
+                                 teardown_function=teardown_function)
+        # Under a bench policy, nets driven in this process check it before
+        # each change (advisory; see lager.nets.policy_guard).
+        from .policy_guard import guard_net
+        return guard_net(name, type, net)
+
+    @classmethod
+    def _get_unguarded(cls, name, type, *, setup_function=None, teardown_function=None):
         if type == NetType.Waveform:
             # Kept in the enum so a script that names it still imports, but no
             # driver backs it: without this the lookup fell through to the

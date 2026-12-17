@@ -758,6 +758,12 @@ def register_uart_socketio(socketio: SocketIO) -> None:
                 session = active_uart_sessions[request.sid]
                 driver = session['driver']
 
+            from . import policy_gate
+            denied = policy_gate.denial(session.get('netname'), 'send')
+            if denied is not None:
+                emit('error', {'message': denied['error'], **denied})
+                return
+
             # Get data to write
             hex_data = data.get('data', '')
             if not hex_data:

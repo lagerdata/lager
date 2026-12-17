@@ -46,6 +46,7 @@ from lager.util.self_restart import restarting_message
 from lager.util.device_lock import DeviceLockError
 from lager.util.usb_sysfs import enumerate_usb_devices
 
+from . import policy_gate
 from .request_body import json_object_body, params_object
 from .bench_fault import fault_body
 
@@ -56,6 +57,13 @@ _VALID_ACTIONS = ("enable", "disable", "toggle", "state", "cycle", "recover")
 # Actions that take an off_time argument. Kept as a set rather than branching on
 # the action name at the call site so adding one is a single-line change.
 _ACTIONS_WITH_OFF_TIME = ("cycle",)
+
+# The bench-policy action for each USB action. A toggle or a recover can turn
+# a port on, so they count as a cycle; only `state` reads.
+_USB_POLICY_ACTIONS = {
+    "enable": "enable", "disable": "disable", "toggle": "cycle",
+    "cycle": "cycle", "recover": "cycle", "state": None,
+}
 
 # Per-service cooldown stamp for the shared self-restart (box_http_server runs
 # under start-services.sh's `while true` supervisor, like hardware_service).
@@ -374,6 +382,10 @@ def register_usb_routes(app: Flask) -> None:
                               + ') are required'),
                 }), 400
 
+            refused = policy_gate.refusal(netname, _USB_POLICY_ACTIONS[action])
+            if refused is not None:
+                return refused
+
             # Validated in the driver layer (usb_net.validate_off_time), so the
             # range and its reasoning live in one place; here we only forward it
             # when the action actually takes one.
@@ -619,6 +631,13 @@ def register_usb_routes(app: Flask) -> None:
                     'success': False,
                     'error': 'action (list|download|detach) is required',
                 }), 400
+
+            if action != 'list':
+                # DFU addresses a USB device, not a saved net, so an envelope
+                # allows it under the reserved name `dfu`.
+                refused = policy_gate.refusal(policy_gate.RESERVED_DFU, 'flash')
+                if refused is not None:
+                    return refused
 
             dfu_util = shutil.which('dfu-util')
             if dfu_util is None:

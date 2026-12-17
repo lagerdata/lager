@@ -28,7 +28,7 @@ import traceback
 import atexit
 from flask import Flask, request, jsonify
 
-from lager import safety
+from lager import policy, safety
 from lager.util import self_restart as _self_restart
 from lager.util.self_restart import restarting_message, usb_ids_from_address
 from lager.util.watchdog import run_with_deadline
@@ -662,9 +662,13 @@ def invoke():
         #
         # This process is separate from the one running the test script, which
         # is what makes the interlock enforceable rather than advisory.
+        #
+        # The bench policy (lager.policy) is checked in the same call, for the
+        # same reason: one place, before anything is built or retried.
         try:
-            safety.check_invocation(net_info, function_name, args, kwargs)
-        except (safety.SafetyViolation, safety.RateLimitExceeded, safety.UnidentifiedNet) as violation:
+            guarded_net = safety.check_invocation(net_info, function_name, args, kwargs)
+        except (safety.SafetyViolation, safety.RateLimitExceeded, safety.UnidentifiedNet,
+                policy.PolicyDenied) as violation:
             logger.warning(f"Safety interlock refused {device_name}.{function_name}: {violation}")
             return jsonify(violation.as_dict()), 403
 
@@ -768,6 +772,15 @@ def invoke():
             }), 404
 
         func = getattr(device, function_name)
+
+        # A driver method that takes the channel as an argument picks the
+        # output itself. Refuse one that names another net's channel; checked
+        # once, before the first call, so the stale-session retry is covered.
+        try:
+            safety.check_channel_args(func, args, kwargs, net_info, guarded_net, function_name)
+        except safety.UnidentifiedNet as violation:
+            logger.warning(f"Safety interlock refused {device_name}.{function_name}: {violation}")
+            return jsonify(violation.as_dict()), 403
 
         # Call the function. Per-device lock serializes concurrent /invoke
         # requests targeting the same physical instrument (e.g. WS monitor

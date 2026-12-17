@@ -288,6 +288,30 @@ def _resolve_defmt_print(explicit=None):
     return candidate if os.path.exists(candidate) else None
 
 
+
+def _policy_gated(action):
+    """Check the bench policy (and, for flash and erase, ``allow_destructive``)
+    before a debug operation run from inside a script.
+
+    Advisory: this runs in the script's own process, which could skip it by
+    driving the probe directly. The debug service on the box enforces the
+    same rules for every request that goes through it.
+    """
+    import functools
+
+    def decorate(method):
+        @functools.wraps(method)
+        def wrapper(self, *args, **kwargs):
+            from lager import policy, safety
+            net_info = dict(getattr(self, '_net_info', None) or {})
+            net_info.setdefault('name', getattr(self, 'name', None))
+            policy.check(safety.resolve_net_name(net_info, action), action)
+            if action in ('flash', 'erase'):
+                safety.check_destructive(net_info, action)
+            return method(self, *args, **kwargs)
+        return wrapper
+    return decorate
+
 class _DefmtRtt:
     """Decode a raw RTT stream through ``defmt-print`` and surface log lines.
 
@@ -1162,6 +1186,7 @@ try:
                 self._jlink_script_path = None
             return result
 
+        @_policy_gated('reset')
         def reset(self, halt=False):
             """Reset the device — same return shape (newline-joined output) for both backends.
 
@@ -1181,6 +1206,7 @@ try:
                 )
             return self._self_heal(_reset)
 
+        @_policy_gated('halt')
         def halt(self):
             """Halt the target where it is. OpenOCD only.
 
@@ -1221,6 +1247,7 @@ try:
                 return self._openocd_rpc().halt() or ''
             return self._self_heal(_halt)
 
+        @_policy_gated('flash')
         def flash(self, firmware_path, flash_address=None):
             """Flash firmware to device. Returns combined output as a string.
 
@@ -1280,6 +1307,7 @@ try:
                     f"flash on debug net '{self.name}' failed: {failure}\n{output}")
             return output
 
+        @_policy_gated('erase')
         def erase(self, start=None, length=None):
             """Erase flash. Returns combined output as a string.
 

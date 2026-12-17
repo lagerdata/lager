@@ -54,6 +54,7 @@ RESERVED_CONTAINER_PATHS: Dict[str, str] = {
     "/sys/devices": "device topology",
     "/var/run/dbus": "host dbus socket",
     "/etc/lager": "lager config (where box_config.json itself lives)",
+    "/etc/lager-policy": "bench policy (read-only)",
     "/home/www-data/.ssh": "lagerdata's authorized_keys (incoming SSH auth)",
     "/host/etc/hostname": "host hostname",
     "/opt/SEGGER": "SEGGER J-Link tools",

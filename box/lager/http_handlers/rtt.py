@@ -481,6 +481,12 @@ def register_rtt_socketio(socketio: SocketIO) -> None:
                     return
                 rtt_session = session['session']
 
+            from . import policy_gate
+            denied = policy_gate.denial(session.get('netname'), 'send')
+            if denied is not None:
+                emit('error', {'message': denied['error'], **denied})
+                return
+
             hex_data = (data or {}).get('data', '')
             if not hex_data:
                 return

@@ -1832,6 +1832,13 @@ def register_nets_routes(app: Flask) -> None:
         mode = payload.get('mode', 'plan')
         if mode not in ('plan', 'apply'):
             return jsonify({'error': "mode must be 'plan' or 'apply'"}), 400
+        if mode == 'apply':
+            # Drives pins on many nets at once and writes instrument flash.
+            # An envelope allows it under the reserved name `power-up`.
+            from . import policy_gate
+            refused = policy_gate.refusal(policy_gate.RESERVED_POWER_UP, 'write')
+            if refused is not None:
+                return refused
         return jsonify(_power_up_report(mode, payload.get('allow_undeclared', False)))
 
     @app.route('/nets', methods=['DELETE'])

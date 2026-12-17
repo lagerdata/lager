@@ -305,7 +305,9 @@ except LagerBackendError as e:
 
 未捕获的 `LagerBackendError` 会使 `lager python` 脚本以退出码 12（`bench_fault`）而不是 1 结束。这样调用方就能看出故障在实验台，而不在固件。失败的 `assert` 和其他所有错误仍以 1 退出。
 
-`InvalidNetError` 是 `LagerBackendError`，但它属于脚本中的错误，以 1 退出。net 的安全限值所做的拒绝同样以 1 退出。`lager.is_bench_fault(e)` 可以告诉您某个异常是否会给出退出码 12。
+`InvalidNetError` 是 `LagerBackendError`，但它属于脚本中的错误，以 1 退出。`lager.is_bench_fault(e)` 可以告诉您某个异常是否会给出退出码 12。
+
+未捕获的拒绝会使 `lager python` 脚本以退出码 11（`policy_denied`）结束：Box 的实验台策略或 net 的安全限值拒绝了该操作。请参阅 [lager policy](/source/zh/reference/cli/policy)。
 
 设置 `LAGER_PRESERVE_EXCEPTHOOK=1` 可保留 Python 的默认行为，此时每个未捕获的异常都以 1 退出。
 

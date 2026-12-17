@@ -65,6 +65,7 @@ OVERRIDES = {
     'ble disconnect': ['ble', 'disconnect', 'AA:BB:CC:DD:EE:FF'],
     'ble info': ['ble', 'info', 'AA:BB:CC:DD:EE:FF'],
     'debug erase': ['debug', 'debug1', 'erase', '--yes'],
+    'policy validate': ['policy', 'validate', 'draft.json'],
     'debug flash': ['debug', 'debug1', 'flash', '--hex', 'f.bin'],
     'debug memrd': ['debug', 'debug1', 'memrd', '0x0', '4'],
     'gpo': ['gpo', 'gpo1', 'high'],
@@ -394,6 +395,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'f.bin').write_bytes(b'\0' * 16)
     (tmp_path / 'script.py').write_text('print(1)\n')
+    (tmp_path / 'draft.json').write_text('{"mode": "supervised"}\n')
     (tmp_path / '.lager').write_text(json.dumps({'BOXES': {BOX: IP}}))
     cfg._config_cache.clear()
     cfg._config_cache_mtime.clear()

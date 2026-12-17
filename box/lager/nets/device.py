@@ -221,6 +221,12 @@ class Device:
                     payload = resp.json()
                 except (ValueError, KeyError):
                     payload = resp.content
+                if (resp.status_code == 403 and isinstance(payload, dict)
+                        and payload.get('reason') == 'policy_denied'):
+                    # The bench policy refused it: a decision, not a device
+                    # fault. Raised as itself so a script can tell the two apart.
+                    from lager.policy import PolicyDenied
+                    raise PolicyDenied.from_dict(payload)
                 raise DeviceError(payload)
         except (ConnectionFailed, DeviceError) as exc:
             if errors is not None:

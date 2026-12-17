@@ -24,6 +24,14 @@ from lager.exceptions import (
 #: ``cli.exit_codes.BENCH_FAULT``; the two must agree.
 BENCH_FAULT_EXIT = 12
 
+#: The exit status of a script ended by an uncaught refusal: the box's bench
+#: policy, or a net's safety limits, refused what the script asked for. The
+#: CLI's ``cli.exit_codes.POLICY_DENIED``; the two must agree.
+POLICY_DENIED_EXIT = 11
+
+#: The ``reason`` a safety-limit refusal carries (``lager.safety``).
+_SAFETY_REASON_PREFIX = 'safety_'
+
 __all__ = [
     # Enums
     'Interface',
@@ -72,12 +80,45 @@ def lager_excepthook(etype, value, tb):
         An uncaught :class:`~lager.exceptions.LagerBackendError` whose
         ``bench_fault`` is true (an instrument or probe failed) then ends the
         process with exit 12 instead of Python's 1, so a caller can tell a
-        broken bench from a failed test. Every other exception, an
-        ``AssertionError`` included, still exits 1.
+        broken bench from a failed test. An uncaught refusal, by the bench
+        policy or by a net's safety limits, ends it with exit 11. Every other
+        exception, an ``AssertionError`` included, still exits 1.
     """
     _print_traceback(etype, value, tb)
+    refusal = policy_refusal(value)
+    if refusal is not None:
+        _exit_policy_denied(refusal)
     if is_bench_fault(value):
         _exit_bench_fault(value)
+
+
+def policy_refusal(exc):
+    """The refusal body if ``exc`` is a policy or safety-limit refusal, else None.
+
+    That is a :class:`lager.policy.PolicyDenied`, an exception from
+    :mod:`lager.safety` whose ``as_dict()`` reason starts with ``safety_``,
+    or an ``/invoke`` error reply carrying either reason. The body always has
+    ``reason`` and ``error``.
+    """
+    try:
+        body = None
+        as_dict = getattr(exc, 'as_dict', None)
+        if callable(as_dict):
+            body = as_dict()
+        if not isinstance(body, dict):
+            body = getattr(exc, 'payload', None)
+        if not isinstance(body, dict):
+            return None
+        reason = body.get('reason')
+        if not isinstance(reason, str):
+            return None
+        if reason != 'policy_denied' and not reason.startswith(_SAFETY_REASON_PREFIX):
+            return None
+        body = dict(body)
+        body.setdefault('error', str(exc))
+        return body
+    except Exception:  # pylint: disable=broad-except
+        return None
 
 
 def is_bench_fault(exc):
@@ -102,15 +143,29 @@ def _exit_bench_fault(exc):
     A CLI command that runs a box script (``LAGER_COMMAND_DATA`` set) also gets
     one JSON line on stderr naming the instrument, for its error envelope.
     """
+    fault = {
+        'type': type(exc).__name__,
+        'error': str(exc),
+        'instrument': getattr(exc, 'device', None),
+        'backend': getattr(exc, 'backend', None),
+    }
+    _exit_with(BENCH_FAULT_EXIT, 'bench_fault', fault)
+
+
+def _exit_policy_denied(body):
+    """End the process with ``POLICY_DENIED_EXIT``, as a normal exit would end.
+
+    The same shutdown as :func:`_exit_bench_fault`. A CLI command that runs a
+    box script gets one ``{"policy_denied": {...}}`` line on stderr naming
+    the rule, for its error envelope.
+    """
+    _exit_with(POLICY_DENIED_EXIT, 'policy_denied', body)
+
+
+def _exit_with(code, key, body):
     if os.environ.get('LAGER_COMMAND_DATA') is not None:
-        fault = {
-            'type': type(exc).__name__,
-            'error': str(exc),
-            'instrument': getattr(exc, 'device', None),
-            'backend': getattr(exc, 'backend', None),
-        }
         try:
-            sys.stderr.write(json.dumps({'bench_fault': fault}, default=str) + '\n')
+            sys.stderr.write(json.dumps({key: body}, default=str) + '\n')
         except Exception:  # pylint: disable=broad-except
             pass
     for step in (_flush_stdio, _join_threads, _run_atexit, _flush_stdio):
@@ -118,7 +173,7 @@ def _exit_bench_fault(exc):
             step()
         except Exception:  # pylint: disable=broad-except
             pass
-    os._exit(BENCH_FAULT_EXIT)
+    os._exit(code)
 
 
 def _flush_stdio():

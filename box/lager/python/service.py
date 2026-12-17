@@ -878,6 +878,18 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
                 400, f"timeout must be a non-negative integer, got {timeout_val!r}")
             return
 
+        # Bench policy: may a script run at all, and for how long? Judged on
+        # the timeout the box will actually enforce (0 = none). Refused here,
+        # before anything is uploaded or recorded as a run.
+        from lager import policy
+        enforced = run_record.effective_timeout(timeout, detach, MAX_TIMEOUT)
+        try:
+            policy.check_python(enforced or None)
+        except policy.PolicyDenied as refused:
+            logger.warning(str(refused))
+            self.send_json_response(403, refused.as_dict())
+            return
+
         # Get script/module files
         script_file = fields.get('script')
         module_zip = fields.get('module')
