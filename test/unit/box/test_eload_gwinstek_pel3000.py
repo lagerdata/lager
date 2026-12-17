@@ -59,6 +59,11 @@ class FakeSCPI:
         self.replies: defaultdict[str, deque] = defaultdict(deque)
         self.load(replies or {})
         self.closed = False
+        self.flushes: list = []
+
+    def flush(self, mask) -> None:
+        # Logged apart from ``log``, which holds only what was sent to the load.
+        self.flushes.append((len(self.log), mask))
 
     def load(self, replies: dict[str, list]) -> None:
         for query, answers in replies.items():
@@ -152,6 +157,56 @@ class TestOpen:
         with pytest.raises(ValueError):
             pel.GWInstekPEL3000({})
 
+    def test_open_discards_stale_input_before_idn(self):
+        fake = FakeSCPI()
+        resolve, resource_manager, _ = _opened(fake)
+        with resolve, resource_manager:
+            pel.GWInstekPEL3000({"address": _ADDRESS})
+        assert fake.flushes == [(0, pel.pyvisa.constants.BufferOperation.discard_read_buffer)]
+
+    def test_replugged_load_is_reopened_on_its_new_tty(self):
+        first, second = FakeSCPI(), FakeSCPI({":MEASure:VOLTage?": ["5.000"]})
+        resolve, resource_manager, rm = _opened(first)
+        rm.open_resource.side_effect = [first, second]
+        with resolve, resource_manager:
+            driver = pel.GWInstekPEL3000({"address": _ADDRESS})
+        with patch.object(pel.serial_id, "resolve_tty", return_value="/dev/ttyACM3"), \
+                patch.object(pel.pyvisa, "ResourceManager", return_value=rm), \
+                patch.object(pel.serial_id, "port_exists", side_effect=lambda t: t != _TTY):
+            assert driver.measured_voltage() == 5.0
+        assert first.closed
+        assert rm.open_resource.call_args_list[-1] == call("ASRL/dev/ttyACM3::INSTR")
+        assert driver._opened_tty == "/dev/ttyACM3"
+
+    def test_stale_session_on_the_same_tty_is_reopened_and_retried(self):
+        first = FakeSCPI({":MEASure:VOLTage?": [OSError("device reports readiness to read")]})
+        second = FakeSCPI({":MEASure:VOLTage?": ["5.000"]})
+        resolve, resource_manager, rm = _opened(first)
+        rm.open_resource.side_effect = [first, second]
+        with resolve, resource_manager, \
+                patch.object(pel.serial_id, "port_exists", return_value=True):
+            driver = pel.GWInstekPEL3000({"address": _ADDRESS})
+            assert driver.measured_voltage() == 5.0
+        assert first.closed and rm.open_resource.call_count == 2
+
+    def test_timeout_discards_the_late_reply_and_does_not_reopen(self):
+        timeout = pel.pyvisa.errors.VisaIOError(pel.pyvisa.constants.StatusCode.error_timeout)
+        fake = FakeSCPI({":MEASure:VOLTage?": [timeout]})
+        resolve, resource_manager, rm = _opened(fake)
+        with resolve, resource_manager, \
+                patch.object(pel.serial_id, "port_exists", return_value=True):
+            driver = pel.GWInstekPEL3000({"address": _ADDRESS})
+            fake.flushes.clear()
+            with pytest.raises(pel.pyvisa.errors.VisaIOError):
+                driver.measured_voltage()
+        assert fake.flushes == [(len(fake.log), pel.pyvisa.constants.BufferOperation.discard_read_buffer)]
+        assert rm.open_resource.call_count == 1 and not fake.closed
+
+    def test_injected_resource_is_not_reopened(self):
+        driver, _ = _driver({":MEASure:VOLTage?": [OSError("gone")]})
+        with pytest.raises(OSError):
+            driver.measured_voltage()
+
     def test_connection_is_dead_once_its_tty_is_gone(self):
         driver, _ = _driver()
         driver._opened_tty = _TTY
@@ -168,7 +223,8 @@ class TestModeAndSetpoints:
         ("CP", ":MODE CP"), ("CW", ":MODE CP"),
     ])
     def test_mode_set(self, mode, scpi):
-        driver, fake = _driver({":MODE?": ["CCCV"]})
+        current = "CRCV" if scpi != ":MODE CR" else "CCCV"
+        driver, fake = _driver({":MODE?": [current]})
         driver.mode(mode)
         assert fake.writes() == [scpi]
 
@@ -184,6 +240,21 @@ class TestModeAndSetpoints:
         with pytest.raises(ELoadBackendError, match="input off before changing the mode to CR"):
             driver.mode("CR")
         assert fake.writes() == []
+
+    @pytest.mark.parametrize("current, mode", [
+        ("CCCV", "CC"), ("CRCV", "CR"), ("CPCV", "CP"), ("CPCV", "CW"),
+    ])
+    @pytest.mark.parametrize("input_reply", ["1", "0"])
+    def test_plus_cv_mode_counts_as_its_base_mode(self, current, mode, input_reply):
+        # With the input on the request is not refused; with it off the +CV is not dropped.
+        driver, fake = _driver({":MODE?": [current], ":INPut?": [input_reply]})
+        driver.mode(mode)
+        assert fake.writes() == []
+
+    def test_cc_setpoint_in_cccv_with_the_input_on_only_writes_the_value(self):
+        driver, fake = _driver({":MODE?": ["CCCV"], ":INPut?": ["1"]})
+        driver.apply_setpoint("cc", 0.5)
+        assert fake.writes() == [":CURRent:VA 0.5"]
 
     def test_mode_read_returns_the_instruments_name(self):
         driver, _ = _driver({":MODE?": ["CCCV"]})
@@ -202,7 +273,7 @@ class TestModeAndSetpoints:
         ("cp", [":MODE CP", ":POWer:VA 1.2"]),
     ])
     def test_apply_setpoint_sets_mode_then_value(self, kind, writes):
-        driver, fake = _driver({":MODE?": ["CCCV"]})
+        driver, fake = _driver({":MODE?": ["CRCV" if kind == "cc" else "CCCV"]})
         driver.apply_setpoint(kind, 1.2)
         assert fake.writes() == writes
 
