@@ -19,6 +19,7 @@ from lager import Net, NetType
 | `connect()` | 连接并返回一个 pyserial Serial 对象 |
 | `get_baudrate()` | 获取已配置的波特率 |
 | `get_config()` | 获取该 Net 的原始配置 |
+| `console` | 该 Net 的控制台采集（参见[控制台采集](#控制台采集)） |
 
 ## 方法参考
 
@@ -135,6 +136,44 @@ print(config)
 | `usb_serial` | `str` | 用于设备识别的 USB 序列号 |
 | `channel` | `str` | 通道/端口号 |
 | `params` | `dict` | 串口参数（波特率等） |
+
+## 控制台采集
+
+`uart.console` 从 Box 上的采集读取该 Net 的控制台。它与 [`lager console`](/source/zh/reference/cli/console) 读取的是同一个采集。多个脚本和 CLI 用户可以同时读取一个控制台，读取不会从他们手中夺走串口。
+
+第一次使用 `console` 时，如果采集没有运行，会启动它。控制台对象带有一个游标。游标从获取该对象之后到达的那一行开始，因此 `expect()` 不会匹配更早的行。
+
+```python
+from lager import Net, NetType
+
+uart = Net.get('DUT_UART', type=NetType.UART)
+con = uart.console
+
+con.send('reboot')                                  # write a line
+m = con.expect(r'Booted in (\d+) ms', timeout=20)  # wait for a match
+print('boot time:', m.group(1), 'ms')
+
+for line in con.lines(since=-10):                   # the last 10 seconds
+    print(line.seq, line.t, line.text)
+```
+
+| 方法 | 说明 |
+|--------|-------------|
+| `expect(pattern, timeout=10, since=None)` | 等待与 `pattern`（字符串或已编译的正则表达式，用 `re.search` 查找）匹配的一行。返回一个带有 `group()`、`line` 和 `lines` 的匹配对象，并把游标移到匹配行之后。如果在时限内没有匹配，抛出 `ConsoleTimeout`（`TimeoutError` 的子类），异常的 `lines` 中是已到达的行 |
+| `lines(since=None, timeout=0, max_lines=None)` | Box 从 `since` 开始保存的行。`since` 可以是游标（`int`）、以负数表示的秒数（`-30`）、`'-2m'` 这样的文本、`'now'`，或表示全部行的 `None`。不移动游标 |
+| `read_new(timeout=0)` | 游标之后的行。最多等待 `timeout` 秒等第一行到达。移动游标 |
+| `send(text)` | 写入 `text` 和该 Net 的行结束符 |
+| `write(data, newline=False)` | 写入 `str` 或 `bytes` |
+| `release()` | 在写入租约到期前将其归还 |
+| `mark()` | 把游标移到当前位置并返回它 |
+| `cursor` | `expect()` 和 `read_new()` 开始的游标 |
+| `status()` | 采集状态（`running`、`paused` 等）和缓冲区游标 |
+
+每个 `Line` 有 `seq`（它的游标）、`t`（Unix 时间，单位为秒）、`text` 和 `partial`（对没有行结束符的提示符为 `True`）。
+
+**写入。** 同一时间只有一个客户端可以写入控制台。写入使该客户端获得写入租约，租约在其最后一次写入后保留 30 秒。在此期间来自其他客户端的写入会抛出 `ConsoleWriteInUse`，其 `held_by` 属性给出持有者。
+
+**`connect()` 和 `get_path()`。** 这两个方法仍像以前一样把串口交给脚本。如果该 Net 的采集正在运行，它会先暂停并关闭串口。当您关闭 `connect()` 返回的连接，或脚本退出时，采集重新打开串口。采集不记录暂停期间的行。如果只是读取，请使用 `console` 而不是 `connect()`。
 
 ## 示例
 
@@ -369,3 +408,4 @@ Lager Python SDK 提供两种进行串行通信的方式：
 - 设备路径在首次解析后会被缓存
 - 如果其他工具需要原始设备路径，请使用 `get_path()`
 - Net 配置中的串口参数可以在 `connect()` 中覆盖
+- 当 `connect()` 或 `get_path()` 持有串口时，该 Net 的控制台采集会暂停（参见[控制台采集](#控制台采集)）

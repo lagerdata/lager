@@ -183,6 +183,10 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager boxes lock` · **admin** (changes who may use a shared box) -- Lock a box to prevent others from using it. Options: `--box`, `--user`.
 - `lager boxes unlock` · **admin** -- Unlock a box so others can use it. Options: `--box`, `--force`, `--user`.
 
+## console
+
+- `lager console [NET_NAME]` · **read** (reads the box capture of a uart net and never takes the port from other readers; `--send` writes to the device (actuate). With no NET_NAME it lists the running captures) · JSON -- Read a DUT console from the box's capture. Options: `--box`, `--duration`, `--follow`, `--max-lines`, `--send`, `--since`, `--timestamps`, `--until`.
+
 ## custom
 
 - `lager custom [NET_NAME] [ACTION] [--ARG VALUE]...` · **actuate** · JSON -- Run an action on a custom-driver net. Options: `--box`.

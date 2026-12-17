@@ -1,0 +1,1 @@
+- `lager uart`, the Workbench terminal and `UARTNet.connect()`/`get_path()` still open the port exclusively. When a console capture of that net runs, it now pauses for them and resumes when they close the port. With no capture running, nothing changes. `console` is now a reserved name for custom drivers.

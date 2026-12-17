@@ -123,6 +123,53 @@ class UARTNet:
 
         # Cache the device path (lazy loaded)
         self._device_path: Optional[str] = None
+        self._console = None
+        # Pause lease on the box's console capture of this net, taken by the
+        # first raw access to the port (get_path/connect). See _yield_console.
+        self._console_lease: Optional[str] = None
+
+    @property
+    def console(self):
+        """This net's console capture: read it, wait on it, write to it.
+
+        Many readers (scripts, ``lager console`` users) share one capture,
+        so reading never takes the port from anyone. The first access starts
+        the capture if it is not running.
+
+        Example:
+            con = Net.get('DUT_UART', NetType.UART).console
+            con.send('version')
+            print(con.expect(r'v(\\d+\\.\\d+)', timeout=5).group(1))
+            recent = con.lines(since=-10)      # the last 10 seconds
+
+        Returns a :class:`lager.protocols.uart.console_client.Console`.
+        """
+        if self._console is None:
+            from .console_client import Console
+            self._console = Console(self.name)
+        return self._console
+
+    def _yield_console(self, device_path: Optional[str] = None) -> None:
+        """Ask the box's console capture of this net, if one runs, to let go
+        of the port before this script opens it directly.
+
+        The capture comes back when this process exits (or when the
+        connection from :meth:`connect` is closed). With no capture running
+        this is one fast local request and changes nothing.
+        """
+        if self._console_lease is not None:
+            return
+        from .console_client import pause_capture
+        self._console_lease = pause_capture(
+            self.name, device_path=device_path,
+            reason=f'script pid {__import__("os").getpid()} opened the port')
+
+    def _release_console(self) -> None:
+        if self._console_lease is None:
+            return
+        from .console_client import resume_capture
+        lease, self._console_lease = self._console_lease, None
+        resume_capture(self.name, lease)
 
     def get_path(self) -> str:
         """
@@ -155,6 +202,9 @@ class UARTNet:
             )
             self._device_path = bridge.device_path
 
+        # A caller that wants the path is about to open it: a console capture
+        # of this net lets go of the port until this process exits.
+        self._yield_console(self._device_path)
         return self._device_path
 
     def connect(self, **overrides) -> serial.Serial:
@@ -186,9 +236,29 @@ class UARTNet:
             **final_params
         )
 
+        # A console capture of this net (``lager console``) lets go of the
+        # port first; closing the returned connection gives it back.
+        self._yield_console(bridge.device_path)
+
         # Connect and return the serial connection
-        bridge._connect()
-        return bridge.serial_conn
+        try:
+            bridge._connect()
+        except Exception:
+            self._release_console()
+            raise
+        conn = bridge.serial_conn
+        real_close = conn.close
+
+        def close():
+            try:
+                real_close()
+            finally:
+                self._release_console()
+
+        # Instance attribute: Serial.__exit__ and every caller of close() get
+        # this one, and the object stays a real serial.Serial.
+        conn.close = close
+        return conn
 
     def get_baudrate(self) -> int:
         """Get the configured baudrate for this net."""

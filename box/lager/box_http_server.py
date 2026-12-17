@@ -512,6 +512,9 @@ def status():
             'eloadInputSwitch': _has_net_command,
             'batteryEsr': True,
             'supplyProtectionOff': True,
+            # /console on :9000: multi-reader console capture with cursors
+            # (`lager console`, UARTNet.console). Absent on an older box.
+            'console': True,
         },
     })
 
@@ -525,6 +528,13 @@ register_uart_socketio(socketio)
 # Register RTT WebSocket handlers (/rtt namespace, bi-directional RTT for
 # interactive defmt-rtt sessions)
 register_rtt_socketio(socketio)
+
+# Console capture (/console): multi-reader, cursor-addressed console history
+# for uart nets. Captures are opt-in; the ones saved with "console": true
+# start here. A failure to start one never stops the server.
+from lager.http_handlers.console import register_console_routes
+from lager.console import registry as console_registry
+register_console_routes(app)
 
 # Register supply HTTP and WebSocket handlers from modular http package
 register_supply_routes(app)
@@ -852,6 +862,8 @@ def signal_handler(signum, frame):
     logger.info(f"Received signal {sig_name}, shutting down gracefully...")
     # Cleanup any active UART sessions (using modular cleanup function)
     cleanup_uart_sessions()
+    # Stop console captures (closes their ports)
+    console_registry.stop_all()
     # Cleanup any active RTT sessions (releases RTT telnet connections)
     cleanup_rtt_sessions()
     # Cleanup any active supply sessions (using modular cleanup function)
@@ -902,6 +914,12 @@ def main():
     logger.info("  WS   /uart - Interactive UART (WebSocket, bidirectional)")
     logger.info("  WS   /supply - Supply monitoring and control (WebSocket, bidirectional)")
     logger.info("  WS   /battery - Battery monitoring and control (WebSocket, bidirectional)")
+    logger.info("  GET  /console/<net> - Console capture: read lines by cursor")
+
+    # Persistent console captures (saved nets with "console": true).
+    started = console_registry.autostart()
+    if started:
+        logger.info("Console capture started for: %s", ", ".join(started))
 
     try:
         # Run SocketIO server (handles both HTTP and WebSocket)

@@ -629,6 +629,22 @@ class ReleaseSessionTests(unittest.TestCase):
         self.assertTrue(stop.is_set(), "a released reader must be told to exit")
         self.assertEqual(driver.cleanup_calls, 1)
 
+    def test_release_gives_the_port_back_to_a_paused_console_capture(self):
+        # A wedged read loop never reaches its finally, so the release itself
+        # must lift the session's pause on a `lager console` capture.
+        stop = threading.Event()
+        self._register(stop)
+        session = uart_handlers.active_uart_sessions[self.SID]
+        resumed = []
+        orig = uart_handlers._resume_console
+        uart_handlers._resume_console = resumed.append
+        try:
+            uart_handlers._release_session(self.SID, session, 'force release')
+        finally:
+            uart_handlers._resume_console = orig
+
+        self.assertEqual(resumed, [self.SID])
+
     def test_release_is_idempotent(self):
         stop = threading.Event()
         self._register(stop)

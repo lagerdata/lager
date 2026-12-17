@@ -46,7 +46,7 @@ def terminal_cmd():
         raise SystemExit(1)
 
 # Communication commands (from cli.commands.communication)
-from .commands.communication import uart, ble, ble_sniffer, blufi, _wifi, usb, spi, i2c, router
+from .commands.communication import uart, console, ble, ble_sniffer, blufi, _wifi, usb, spi, i2c, router
 
 # Development commands (from cli.commands.development)
 from .commands.development import _debug, arm, python, devenv
@@ -198,7 +198,7 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
         ("Power", ["supply", "battery", "solar", "eload"]),
         ("Measurement & I/O", ["scope", "logic", "energy", "adc", "dac",
                                 "gpi", "gpo", "thermocouple", "dmm", "audio", "watt"]),
-        ("Communication", ["uart", "usb", "spi", "i2c", "ble", "ble-sniffer",
+        ("Communication", ["uart", "console", "usb", "spi", "i2c", "ble", "ble-sniffer",
                             "blufi", "router"]),
         ("Security", ["hsm"]),
         ("Box setup & management", ["hello", "boxes", "box-config", "dut",
@@ -329,6 +329,7 @@ cli.add_command(defaults)
 cli.add_command(devenv)
 cli.add_command(exec_)
 cli.add_command(uart)
+cli.add_command(console)
 cli.add_command(python)
 cli.add_command(_wifi)
 cli.add_command(webcam)
