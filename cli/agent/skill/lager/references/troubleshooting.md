@@ -14,6 +14,7 @@ to run next. This table is for when you need more.
 | 8 | `confirmation_required` | The command asks before it acts | Ask the human. Run it again with `--yes` only after approval |
 | 9 | `not_supported` | The box version or the instrument cannot do it | `lager hello --box BOX --json` for the version. Tell the human; `lager update` is theirs to run |
 | 10 | `read_only` | `LAGER_READ_ONLY` is set and the command is not a read | Do not unset it. Tell the human the exact command you need and why |
+| 11 | `policy_denied` | The box's bench policy or a net's safety limits refused the action (`rule` says why: protected net, not in the envelope, invalid policy, or a `safety_*` limit) | Do not retry or work around it. Tell the human the rule, the net and the action |
 | 1 | `failure` | Anything else | Read `problem` and `cause`. Run with `lager --debug` for the full detail |
 
 ## Common situations

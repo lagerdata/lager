@@ -8,7 +8,7 @@ Exit 12, ``bench_fault``: the bench failed, not the firmware.
   ``details`` names the net and instrument. The box says so in a ``fault``
   object on the 502, from ``/net/command``, ``/supply/command``,
   ``/battery/command`` and ``/usb/command``. A ``fault`` that says
-  ``bench_fault: false`` (a safety-limit refusal, an instrument not ready
+  ``bench_fault: false`` and no refusal ``reason`` (an instrument not ready
   yet) stays exit 1, and so does a 502 with no ``fault`` from an older box,
   whose text cannot tell the two apart. An instrument that is missing from
   USB stays exit 3.
@@ -104,7 +104,8 @@ class TestNetCommand:
         assert result.exit_code == exit_codes.FAILURE
         assert 'details' not in _lines(result.stderr)[0]['error']
 
-    def test_safety_refusal_from_current_box_stays_1(self, net_command):
+    def test_not_a_bench_fault_without_a_reason_stays_1(self, net_command):
+        # A fault with a safety_* reason exits 11 (test_policy_refusal_exit.py).
         result = net_command(502, {
             'success': False, 'error': 'Hardware error: 6.0 V is over the 5.0 V limit',
             'fault': {'bench_fault': False, 'net': 'vbat', 'role': 'power-supply'},

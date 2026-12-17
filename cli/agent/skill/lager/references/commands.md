@@ -413,6 +413,14 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets state` · **read** · JSON -- Show live hardware state for all saved nets. Options: `--box`.
 - `lager nets tui` · **interactive** -- Launch the interactive Net-Manager TUI. Options: `--box`.
 
+## policy
+
+- `lager policy clear` · **admin** -- Return a box to supervised mode with no protected nets. Options: `--box`, `--key`.
+- `lager policy init` · **admin** -- Pin your policy key on a box and install a supervised policy. Options: `--box`, `--key`, `--replace-signers`.
+- `lager policy set [DRAFT_FILE]` · **admin** · JSON -- Sign and install a bench policy on a box. Options: `--allow`, `--box`, `--expires`, `--key`, `--max-job-seconds`, `--mode`, `--protect`, `--python/--no-python`.
+- `lager policy show` · **read** · JSON -- Show the bench policy in force on a box. Options: `--box`.
+- `lager policy validate DRAFT_FILE` · **read** · JSON -- Check a policy draft without signing or installing it. Options: `--box`.
+
 ## python
 
 - `lager python [RUNNABLE] [ARGS...]` · **actuate** (runs a script on the box; the script decides what it touches) -- Run Python script on box. Options: `--add-file`, `--box`, `--console`, `--continue`, `--detach`, `--download`, `--env`, `--kill`, `--kill-all`, `--label`, `--passenv`, `--port`, `--reattach`, `--signal`, `--timeout`.

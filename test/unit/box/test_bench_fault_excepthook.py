@@ -13,8 +13,9 @@ Bench faults on the box: the typed exceptions, exit 12, and the 502 reply.
   ``InvalidNetError`` still carries the net name in ``args[0]``;
   ``DeviceError`` still carries its payload.
 * ``/net/command`` adds a ``fault`` object to its 502s: ``bench_fault`` true
-  with the net's instrument for an instrument failure, false for a
-  safety-limit refusal or an instrument still getting ready. An unknown net
+  with the net's instrument for an instrument failure, false (with the
+  refusal's ``reason``) for a safety-limit refusal, and false for an
+  instrument still getting ready. An unknown net
   keeps its old 500.
 """
 
@@ -89,8 +90,8 @@ class TestScriptExit:
         'assert 3.1 == 3.3, "rail low"',
         'raise ValueError("bad arg")',
         'from lager.nets.net import InvalidNetError; raise InvalidNetError("vbatt")',
-        'from lager.nets.device import DeviceError; '
-        'raise DeviceError({"error": "over limit", "reason": "safety_limit_exceeded"})',
+        # A safety-limit refusal is not a bench fault either; it exits 11
+        # (test_policy_refusal_exit.py).
     ])
     def test_everything_else_still_exits_1(self, tmp_path, raise_line):
         result = _run_script(tmp_path, f'''
@@ -245,7 +246,9 @@ class TestNetCommandFault:
         from lager.nets.device import DeviceError
         status, body = post(DeviceError({'error': 'over', 'reason': 'safety_limit_exceeded'}))
         assert status == 502
-        assert body['fault'] == {'bench_fault': False, 'net': 'vbat', 'role': 'power-supply'}
+        # The reason rides along so the CLI exits 11 (policy_denied).
+        assert body['fault'] == {'bench_fault': False, 'net': 'vbat', 'role': 'power-supply',
+                                 'reason': 'safety_limit_exceeded'}
 
     def test_unknown_net_keeps_its_old_500(self, post):
         from lager.nets.net import InvalidNetError

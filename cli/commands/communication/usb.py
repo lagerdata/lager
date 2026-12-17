@@ -151,6 +151,8 @@ def _invoke_remote(
             emit(out, lambda _: click.echo(f"[OK] {message}"))
         return
 
+    from ...agent.policy import die_if_refused
+    die_if_refused(result)
     fault = bench_fault_details(resp.status_code, result)
     if fault is not None:
         die_bench_fault(str(result.get('error') or 'USB command failed'), fault,

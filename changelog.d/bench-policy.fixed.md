@@ -1,0 +1,1 @@
+- Per-net `safety_limits` now apply to the channel setters that `Net.get()` sends for Rigol DP700/DP800 and Siglent SPD1000 supplies, and a net's `allow_destructive: false` now also stops `flash()` and `erase()` called from a `lager python` script.

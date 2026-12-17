@@ -24,7 +24,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Dict, Any
 
 # Import all debug functions at startup (once!)
-from lager import safety
+from lager import policy, safety
 from lager.debug import (
     connect_jlink,
     disconnect,
@@ -544,6 +544,21 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         """Override to use our logger."""
         logger.info(format % args)
+
+    def refused_by_policy(self, net: Any, action: str) -> bool:
+        """Answer 403 and return True when the bench policy refuses ``action``.
+
+        Checked in this service, not by the caller: the script that asked for
+        the flash cannot reach past it. The body is the policy's own, so the
+        CLI maps it to exit code 11.
+        """
+        try:
+            policy.check(safety.resolve_net_name(net, action), action)
+        except (policy.PolicyDenied, safety.UnidentifiedNet) as refused:
+            logger.warning(str(refused))
+            self.send_json_response(403, refused.as_dict())
+            return True
+        return False
 
     def send_json_response(self, status_code: int, data: Dict[str, Any]):
         """Send JSON response."""
@@ -1085,6 +1100,8 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
         try:
             halt = data.get('halt', False)
             net = data.get('net') or {}
+            if self.refused_by_policy(net, 'reset'):
+                return
             backend = resolve_backend(net)
             serial, slot, _gdb_port, _swo_port, _telnet_port, _rtt_port = _resolve_probe(net)
             _openocd_telnet, openocd_tcl_port = _openocd_ports_for_slot(slot)
@@ -1164,6 +1181,8 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
         """
         try:
             net = data.get('net') or {}
+            if self.refused_by_policy(net, 'halt'):
+                return
             backend = resolve_backend(net)
             if backend != BACKEND_OPENOCD:
                 self.send_error_response(
@@ -1215,11 +1234,14 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             import os
 
             net = data.get('net', {})
+            if self.refused_by_policy(net, 'flash'):
+                return
             try:
                 safety.check_destructive(net, 'flash')
             except safety.DestructiveOperationRefused as refused:
                 logger.warning(str(refused))
-                self.send_error_response(403, str(refused))
+                # The refusal's reason lets the CLI exit 11 (policy_denied).
+                self.send_json_response(403, {**refused.as_dict(), 'status': 'error'})
                 return
             device_type = _resolve_device_type(net)
             backend = resolve_backend(net)
@@ -1474,11 +1496,14 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
         """
         try:
             net = data.get('net', {})
+            if self.refused_by_policy(net, 'erase'):
+                return
             try:
                 safety.check_destructive(net, 'erase')
             except safety.DestructiveOperationRefused as refused:
                 logger.warning(str(refused))
-                self.send_error_response(403, str(refused))
+                # The refusal's reason lets the CLI exit 11 (policy_denied).
+                self.send_json_response(403, {**refused.as_dict(), 'status': 'error'})
                 return
             device_type = _resolve_device_type(net)
             speed = data.get('speed', '4000')

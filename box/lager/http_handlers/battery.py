@@ -18,9 +18,11 @@ from flask_socketio import SocketIO, emit
 from lager.dispatchers.helpers import resolve_net_proxy
 from lager.exceptions import BatteryBackendError
 from lager.nets.device import ConnectionFailed, DeviceError, Device, describe_error
+from lager.policy import PolicyDenied
 
 from .request_body import json_object_body, monitor_interval, params_object
-from .bench_fault import fault_body, is_bench_fault
+from . import policy_gate
+from .bench_fault import fault_body, is_bench_fault, refusal_reason
 from .state import (
     active_battery_sessions,
     active_battery_sessions_lock,
@@ -157,6 +159,10 @@ def register_battery_routes(app: Flask) -> None:
 
             if not netname or not action:
                 return jsonify({'success': False, 'error': 'netname and action are required'}), 400
+
+            refused = policy_gate.refusal(netname, policy_gate.power_action(action, params))
+            if refused is not None:
+                return refused
 
             # Cross-role conflict check: refuse if a supply TUI is currently
             # monitoring the same Keithley. See
@@ -430,7 +436,14 @@ def register_battery_routes(app: Flask) -> None:
                 # the instrument, masking the real message.
                 logger.warning(
                     f"[HTTP] Battery command {action} on {netname} rejected by driver: {e}")
-                return jsonify({'success': False, 'error': _device_error_message(e)}), 200
+                body = {'success': False, 'error': _device_error_message(e)}
+                reason = refusal_reason(e)
+                if reason:
+                    # Refused by the net's safety limits: the CLI exits 11.
+                    body['fault'] = fault_body(netname, 'battery', False, reason=reason)
+                return jsonify(body), 200
+            except PolicyDenied as e:
+                return jsonify({'success': False, **e.as_dict()}), 403
             except ConnectionFailed as e:
                 logger.exception(f"[HTTP] Battery command {action} on {netname} failed at hardware_service")
                 return jsonify({'success': False, 'error': f'Hardware service error: {e}',
@@ -709,6 +722,11 @@ def register_battery_socketio(socketio: SocketIO) -> None:
 
             if not action:
                 emit('battery_command_response', {'success': False, 'error': 'action is required'})
+                return
+
+            denied = policy_gate.denial(netname, policy_gate.power_action(action, params))
+            if denied is not None:
+                emit('battery_command_response', {'success': False, **denied})
                 return
 
             import threading

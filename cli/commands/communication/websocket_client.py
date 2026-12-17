@@ -141,6 +141,8 @@ class UARTWebSocketClient:
         self.session_info = {}
         # The box's `error` event, or another failure, in capture mode.
         self.failure = None
+        # The box's refusal (reason 'policy_denied' or 'safety_*'), if any.
+        self.policy_denied = None
         # True once a failure was printed (an envelope from connection_error).
         self.failure_shown = False
         self.output_lock = threading.Lock()  # Lock for stdout access
@@ -284,6 +286,8 @@ class UARTWebSocketClient:
     def bounded_exit_code(self) -> int:
         """The exit code of a read that ended on its own (no error)."""
         from ... import exit_codes
+        if self.policy_denied is not None:
+            return exit_codes.POLICY_DENIED
         if self.stop_reason is None:
             # The box ended the session before any bound was reached; its
             # error (if any) is already on stderr.
@@ -375,6 +379,12 @@ class UARTWebSocketClient:
     def _on_error(self, data):
         """Handle error messages."""
         message = data.get('message', 'Unknown error')
+        from ...agent.policy import is_refusal_reason
+        if is_refusal_reason(data.get('reason')):
+            # Exit 11, not 1: the bench policy or the net's safety limits
+            # refused the write. See cli.agent.policy for the same mapping
+            # on HTTP responses.
+            self.policy_denied = data
         if self.capture:
             fixes = []
             if data.get('code') == 'net_in_use':

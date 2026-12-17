@@ -39,6 +39,9 @@ to check, and `lager agent guide --topic commands` for every command.
 Every command has a class. `lager agent guide --topic commands` lists the
 class of each one.
 
+`lager hello --box BOX --json` reports the box's bench policy as `policy.mode`.
+If it is absent or `supervised`, follow the rules below unchanged.
+
 | Class | What it does | What you do |
 |-------|--------------|-------------|
 | `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments` (see below), `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` (a read holds the port: a second reader on that net fails until it ends) | Run it |
@@ -196,6 +199,7 @@ lager debug SWD flash --hex build/app.hex --json --box BOX     # after approval;
 | 8 | `confirmation_required` | Needs approval | Ask the human, then add `--yes` |
 | 9 | `not_supported` | Box or instrument cannot do it | Report it |
 | 10 | `read_only` | `LAGER_READ_ONLY` is set and this is not a read | Tell the human; do not unset it |
+| 11 | `policy_denied` | The box's bench policy or a net's safety limits refused it | Do not retry or work around it; report the rule to the human |
 | 12 | `bench_fault` | An instrument or debug probe failed; `error.details` names it | Not a firmware bug. Report the instrument to the human; do not change the firmware for it |
 
 `lager python`, `lager exec` and `lager lease` exit with the code of what they

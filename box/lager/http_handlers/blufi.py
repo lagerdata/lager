@@ -390,6 +390,12 @@ def handle_command(data):
                 "|version|set_mode|custom_data) is required",
             }, 400
 
+        if action in ("provision", "set_mode", "custom_data"):
+            from . import policy_gate
+            denied = policy_gate.denial(policy_gate.RESERVED_BLUFI, "write")
+            if denied is not None:
+                return {"success": False, **denied}, 403
+
         try:
             with bt_adapter_lock:
                 require_no_ble_session()

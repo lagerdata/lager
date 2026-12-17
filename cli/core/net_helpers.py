@@ -604,6 +604,8 @@ def post_net_command(
         die(str(error), exit_code=exit_codes.NOT_FOUND,
             cause="The instrument of this net is not on the box's USB bus, or does not answer.",
             fixes=[f"lager instruments --box {box_addr}", f"lager nets --box {box_addr}"])
+    from ..agent.policy import die_if_refused
+    die_if_refused(result)
     fault = bench_fault_details(resp.status_code, result)
     if fault is not None:
         die_bench_fault(str(error), fault, netname=netname, box=box_addr)
@@ -1093,6 +1095,15 @@ def run_script_json(ctx: click.Context, box: str, impl_script: str, data: dict,
         # The box's excepthook writes one {"bench_fault": {...}} line before
         # it exits 12; take it out of the text and into the envelope.
         fault, err = _pop_bench_fault_line(err)
+    if code == exit_codes.POLICY_DENIED:
+        # Likewise {"policy_denied": {...}} before exit 11: the bench policy
+        # or the net's safety limits refused what the script asked for.
+        refusal, err = _pop_bench_fault_line(err, key="policy_denied")
+        from ..agent.policy import policy_denied_error
+        body = dict(refusal or {})
+        lines = err or out
+        body.setdefault("error", lines[-1] if lines else f"the box script {impl_script} was refused")
+        policy_denied_error(body).die()
 
     lines = err or out
     problem = lines[-1] if lines else f"the box script {impl_script} failed"
@@ -1110,17 +1121,21 @@ def run_script_json(ctx: click.Context, box: str, impl_script: str, data: dict,
     die(problem, cause="\n".join(lines[:-1]) or None, exit_code=status)
 
 
-def _pop_bench_fault_line(lines: list[str]) -> tuple[dict | None, list[str]]:
-    """Split a box script's ``{"bench_fault": {...}}`` stderr line from the rest."""
+def _pop_bench_fault_line(lines: list[str], key: str = "bench_fault"
+                          ) -> tuple[dict | None, list[str]]:
+    """Split a box script's ``{"<key>": {...}}`` stderr line from the rest.
+
+    ``key`` is ``bench_fault`` (exit 12) or ``policy_denied`` (exit 11).
+    """
     for index in range(len(lines) - 1, -1, -1):
         line = lines[index]
-        if not line.startswith('{"bench_fault"'):
+        if not line.startswith('{"%s"' % key):
             continue
         try:
             parsed = json.loads(line)
         except ValueError:
             continue
-        fault = parsed.get("bench_fault") if isinstance(parsed, dict) else None
+        fault = parsed.get(key) if isinstance(parsed, dict) else None
         if isinstance(fault, dict):
             return fault, lines[:index] + lines[index + 1:]
     return None, lines

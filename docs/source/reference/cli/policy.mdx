@@ -1,0 +1,153 @@
+---
+title: Policy
+description: Set what agents and scripts can change on a box without a human approving each step
+---
+
+A bench policy tells a box which changes it accepts without a human approval for each step. A human signs the policy once. The box then enforces it for every caller: the CLI, `lager python` scripts, MCP clients, and the control plane.
+
+## Modes
+
+| Mode | What the box allows |
+|------|---------------------|
+| `supervised` | Everything, as before. This is the default, and a box with no policy runs in this mode. Agents ask a human before each change. |
+| `envelope` | Only the actions that the policy lists for each net. A `lager python` script runs only when the policy allows scripts. |
+| `autonomous` | Every action, except on protected nets. |
+
+The box applies these rules in every mode:
+
+- Per-net `safety_limits` apply. The policy records the limits that each net has when a human signs the policy. The box enforces the lower of the recorded and the saved value.
+- The box never changes a protected net, not even to turn it off.
+- The box always allows turning an output off, except on a protected net.
+- The box checks each safe-state restore after a `lager python` job against the policy. It never restores a protected net.
+
+An `envelope` or `autonomous` policy expires after 8 hours, or after the time that you set with `--expires`. The maximum is 7 days. After expiry, the box runs in `supervised` mode. Protected nets and the recorded limits stay in force.
+
+When the box refuses an action, the command exits with code 11 (`policy_denied`). The JSON error envelope names the rule, the net, and the action. A refusal by the safety limits of a net also exits with code 11, with or without a policy. A `lager python` script that does not catch a refusal also exits with code 11.
+
+## Syntax
+
+```bash
+lager policy show [--box BOX] [--json]
+lager policy validate DRAFT_FILE [--box BOX] [--json]
+lager policy init [--box BOX] [--key PATH] [--replace-signers]
+lager policy set [DRAFT_FILE] [--box BOX] [--mode MODE] [--allow NET=ACTION[,ACTION]]
+                 [--protect NET] [--python/--no-python] [--max-job-seconds N]
+                 [--expires DURATION] [--key PATH] [--json]
+lager policy clear [--box BOX] [--key PATH]
+```
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `show` | Show the policy in force on a box: its mode, state, expiry, and signer |
+| `validate` | Check a draft policy file without signing it |
+| `init` | Pin your signing key on a box, and install a `supervised` policy |
+| `set` | Sign a policy and install it on a box |
+| `clear` | Return a box to `supervised` mode with no protected nets |
+
+## Options
+
+| Option | Description |
+|--------|-------------|
+| `--box TEXT` | Lager Box name or IP address |
+| `--mode` | `supervised`, `envelope`, or `autonomous` |
+| `--allow NET=ACTIONS` | `envelope` mode: allow these actions on a net. Give the option once for each net. |
+| `--protect NET` | Never change this net, in any mode. Give the option once for each net. |
+| `--python / --no-python` | Allow or refuse `lager python` scripts |
+| `--max-job-seconds N` | The longest `lager python` job that the box accepts |
+| `--expires DURATION` | How long the policy lasts, for example `8h` or `2d` |
+| `--key PATH` | The signing key. The default is `~/.lager/policy_key`. |
+| `--replace-signers` | `init` only: make this key the only key that the box accepts |
+| `--json` | Print the result as one JSON object |
+
+## Actions
+
+| Action | Nets |
+|--------|------|
+| `flash`, `erase`, `reset`, `halt` | Debug nets |
+| `send` | UART nets, and RTT writes on debug nets |
+| `set`, `enable`, `disable` | Supply, battery, e-load, and solar nets |
+| `write` | GPIO outputs, DAC, I2C, SPI, and HSM nets |
+| `enable`, `disable`, `cycle` | USB nets |
+| `move` | Arm and actuate nets |
+| `any` | Any net, including a custom driver |
+
+The box does not check reads. It also does not check nets that only measure, such as scope, ADC, thermocouple, and watt-meter nets.
+
+Some operations do not have a net. To allow one of them, name it under `nets` like a net:
+
+| Name | Operation |
+|------|-----------|
+| `dfu` | `lager usb dfu download` and `detach` |
+| `ble` | BLE writes and pairing |
+| `blufi` | BluFi provisioning |
+| `power-up` | `lager nets power-up --apply` |
+
+## Usage
+
+Pin your key once for each box. The command creates the key if it does not exist, and asks you for its passphrase:
+
+```bash
+lager policy init --box my-lager-box
+```
+
+Let an agent flash the DUT and set its supply for 4 hours. Protect the hub port that powers the box's own instruments:
+
+```bash
+lager policy set --box my-lager-box --mode envelope \
+  --allow SWD=flash,reset --allow VDD_MAIN=set,enable \
+  --protect HUB_PORT_3 --python --max-job-seconds 900 --expires 4h
+```
+
+Start from a draft file, in JSON or YAML:
+
+```yaml
+mode: envelope
+nets:
+  SWD: [flash, reset]
+  VDD_MAIN: [set, enable, disable]
+protected: [HUB_PORT_3]
+python:
+  allowed: true
+  max_job_seconds: 900
+```
+
+```bash
+lager policy validate draft.yaml --box my-lager-box
+lager policy set draft.yaml --box my-lager-box
+```
+
+Before it signs, `set` shows the policy and each net's address and limits, and asks you to confirm.
+
+An agent reads the mode from `lager hello`:
+
+```bash
+lager hello --box my-lager-box --json
+```
+
+```json
+{"box": "my-lager-box", "online": true, "policy": {"state": "active", "mode": "envelope", "expires_at": "2026-12-18T00:00:00Z", "hash": "sha256:..."}}
+```
+
+## How the box knows that a human set the policy
+
+A human signs the policy with an SSH key that has a passphrase. `ssh-keygen` asks for the passphrase at the terminal. Without a terminal, `init`, `set`, and `clear` stop with exit code 8. These commands also refuse a key that has no passphrase.
+
+- Do not add the policy key to `ssh-agent`. Any process that can use the agent can then sign a policy.
+- Do not give the passphrase to an agent.
+
+`lager policy set` writes the signed policy to `~/.lager/policy/` on the box host over SSH. The box container reads that directory, but it cannot write to it. The box refuses a policy with a signature that does not verify. The policy is tamper-proof except against a script that escapes to the host.
+
+If the policy directory has a pinned key but no valid policy, the box refuses every action except turning outputs off. `lager policy show` then reports the state as `invalid`, and gives the reason. To turn the bench policy off, delete the files in `~/.lager/policy/` on the box host. Keep the directory: the box container reads it through a mount.
+
+## Limits
+
+The box enforces the policy for every request that uses the lager API or the box's services. A `lager python` script that opens a device or a driver directly does not go through these checks. Anyone who has SSH access to the box host can change the policy directory.
+
+The box container must start with the policy directory mounted. A box that started before this feature reports no policy. Run `lager update` on such a box before you set a policy.
+
+## See also
+
+- [Overview: exit codes](/source/reference/cli/overview#exit-codes)
+- [Hello](/source/reference/cli/hello)

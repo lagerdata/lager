@@ -315,8 +315,11 @@ An uncaught `LagerBackendError` ends a `lager python` script with exit code 12
 firmware. A failed `assert` and all other errors still exit 1.
 
 `InvalidNetError` is a `LagerBackendError`, but it is a mistake in the script.
-It exits 1. A refusal by the safety limits of a net also exits 1.
-`lager.is_bench_fault(e)` tells you if an exception gives exit 12.
+It exits 1. `lager.is_bench_fault(e)` tells you if an exception gives exit 12.
+
+An uncaught refusal ends a `lager python` script with exit code 11
+(`policy_denied`). The box's bench policy or the safety limits of a net
+refused the action. See [lager policy](/source/reference/cli/policy).
 
 Set `LAGER_PRESERVE_EXCEPTHOOK=1` to keep the default Python behavior. Then
 every uncaught exception exits 1.
