@@ -19,6 +19,7 @@ from lager import Net, NetType
 | `connect()` | Connect and return a pyserial Serial object |
 | `get_baudrate()` | Get the configured baudrate |
 | `get_config()` | Get the raw net configuration |
+| `console` | The console capture of the net (see [Console capture](#console-capture)) |
 
 ## Method Reference
 
@@ -139,6 +140,57 @@ print(config)
 | `usb_serial` | `str` | USB serial number for device identification |
 | `channel` | `str` | Channel/port number |
 | `params` | `dict` | Serial parameters (baudrate, etc.) |
+
+## Console capture
+
+`uart.console` reads the console of the net from the capture on the box. The
+capture is the same one that [`lager console`](/source/reference/cli/console)
+reads. Many scripts and CLI users can read one console at the same time, and a
+read does not take the port from them.
+
+The first use of `console` starts the capture if it does not run. The console
+object has a cursor. The cursor starts at the line that arrives after you get the
+object, so `expect()` does not match older lines.
+
+```python
+from lager import Net, NetType
+
+uart = Net.get('DUT_UART', type=NetType.UART)
+con = uart.console
+
+con.send('reboot')                                  # write a line
+m = con.expect(r'Booted in (\d+) ms', timeout=20)  # wait for a match
+print('boot time:', m.group(1), 'ms')
+
+for line in con.lines(since=-10):                   # the last 10 seconds
+    print(line.seq, line.t, line.text)
+```
+
+| Method | Description |
+|--------|-------------|
+| `expect(pattern, timeout=10, since=None)` | Wait for a line that matches `pattern` (a string or a compiled regular expression, searched with `re.search`). Returns a match with `group()`, `line` and `lines`. Moves the cursor to the line after the match. Raises `ConsoleTimeout`, a subclass of `TimeoutError`, if no line matches in time. The exception has the lines that arrived in `lines` |
+| `lines(since=None, timeout=0, max_lines=None)` | The lines the box holds from `since`. `since` is a cursor (`int`), an age in seconds as a negative number (`-30`), text such as `'-2m'`, `'now'`, or `None` for all lines. Does not move the cursor |
+| `read_new(timeout=0)` | The lines after the cursor. Waits up to `timeout` seconds for the first line. Moves the cursor |
+| `send(text)` | Write `text` and the line ending of the net |
+| `write(data, newline=False)` | Write `str` or `bytes` |
+| `release()` | Give the write lease back before it expires |
+| `mark()` | Move the cursor to now, and return it |
+| `cursor` | The cursor that `expect()` and `read_new()` start from |
+| `status()` | The capture state (`running`, `paused`, ...) and the buffer cursors |
+
+Each `Line` has `seq` (its cursor), `t` (Unix time in seconds), `text` and
+`partial` (`True` for a prompt that has no line ending).
+
+**Writes.** One client at a time can write to a console. A write gives the
+client the write lease for 30 seconds after its last write. A write from a
+different client during this time raises `ConsoleWriteInUse`. Its `held_by`
+attribute names the holder.
+
+**`connect()` and `get_path()`.** These methods give the script the port, as
+before. If a capture of the net runs, it pauses and closes the port first. When
+you close the connection that `connect()` returned, or when the script exits, the
+capture opens the port again. The capture does not record the lines from the
+time of the pause. Use `console` instead of `connect()` when you only read.
 
 ## Examples
 
@@ -373,3 +425,4 @@ Use **raw pyserial** when:
 - Device paths are cached after first resolution
 - Use `get_path()` if you need the raw device path for other tools
 - Serial parameters from net configuration can be overridden in `connect()`
+- A console capture of the net pauses while `connect()` or `get_path()` has the port (see [Console capture](#console-capture))

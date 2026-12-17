@@ -1,0 +1,154 @@
+---
+title: Console
+description: Read the console of a DUT from the box capture, with history and cursors
+---
+
+Read the console output of a device under test (DUT) from the Lager Box. The box
+keeps the recent output of a UART net, with a time and a cursor on each line. Many
+readers can read the same console at the same time. A read does not take the port
+from other readers.
+
+## Syntax
+
+```bash
+lager console [NETNAME] [OPTIONS]
+```
+
+## Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `NETNAME` | UART net name (optional if a default UART net is set). With no net, the command lists the captures that run on the box |
+
+## Options
+
+| Option | Description |
+|--------|-------------|
+| `--box BOX` | Lager Box name or IP address |
+| `--since CURSOR\|AGE\|now` | Start at a cursor (from an earlier `next_cursor`), at an age such as `-30s` or `-2m`, or at `now`. Default: all the lines the box holds. With `--until`, `--follow` or `--send`, the default is `now` |
+| `--until REGEX` | Wait for a line that matches this regular expression, then exit |
+| `--duration SECONDS` | Read for this time at most. The minimum is 0.1 |
+| `--max-lines N` | Stop after this number of lines |
+| `-f` / `--follow` | Print new lines until you push Ctrl+C, or until `--duration` or `--until` stops the read |
+| `--send TEXT` | Write `TEXT` and the line ending of the net to the device, then read the lines that follow |
+| `-t` / `--timestamps` | Show the time at which the box received each line |
+| `--json` | Print one JSON object with the lines and `next_cursor` |
+
+---
+
+## How the capture works
+
+- The first read of a net starts the capture of that net. If nobody reads or writes
+  the console for 10 minutes, the capture stops.
+- A saved UART net with `"console": true` starts its capture when the box starts.
+  This capture does not stop.
+- The box holds approximately 1 MiB of text for each net. When the buffer is full,
+  the box removes the oldest lines. The capture is in memory only. A box restart
+  removes it.
+- Each line has a cursor. The cursor of the first line is 0, and each line after it
+  increases the cursor by 1. Give the `next_cursor` of a read to `--since`, and the
+  next read starts where the last read stopped.
+- If lines were removed before you read them, the JSON output has
+  `"truncated": true`.
+- Text with no line ending, for example a `login: ` prompt, becomes a line after the
+  device sends no data for 0.2 seconds.
+
+### Other users of the port
+
+`lager uart`, the Workbench terminal and a script that calls `connect()` or
+`get_path()` on the net open the port exclusively, as before. When one of them opens
+the port, the capture pauses and closes the port. When that user closes the port,
+the capture opens it again. The console shows a `[lager] capture paused` line and a
+`[lager] capture resumed` line at those points. The capture does not record the
+lines from the time of the pause.
+
+### Writes
+
+One client at a time can write to a console. A write gives that client the write
+lease. The lease stays with the client for 30 seconds after its last write. When a
+different client tries to write during this time, the box refuses the write and the
+exit code is 6.
+
+---
+
+## Usage
+
+### Read the history
+
+```bash
+# All the lines the box holds
+lager console SERIAL1 --box my-lager-box
+
+# The last 30 seconds, with the time of each line
+lager console SERIAL1 --since -30s --timestamps --box my-lager-box
+
+# Print new lines until Ctrl+C
+lager console SERIAL1 --follow --box my-lager-box
+```
+
+### Wait for a line (scripts and AI agents)
+
+```bash
+# Wait up to 20 seconds for the boot banner
+lager console SERIAL1 --until 'Booted' --duration 20 --box my-lager-box
+
+# Send a command, and read until the reply appears (5 seconds maximum)
+lager console SERIAL1 --send 'version' --until 'v[0-9.]+' --duration 5 --box my-lager-box
+```
+
+The exit code is 0 when `--until` finds a match, or when the time limit or the line
+limit stops the read. If `--until` finds no match before `--duration` ends, the exit
+code is 5. `--send` needs `--until`, `--duration` or `--max-lines`.
+
+`--send` writes to the device. An AI agent must get approval from a human before it
+uses `--send`. A read without `--send` changes nothing.
+
+### Continue from a cursor
+
+```bash
+lager console SERIAL1 --json --box my-lager-box
+# {"net": "SERIAL1", "lines": [{"seq": 0, "t": 1765960000.12, "text": "boot"}, ...],
+#  "next_cursor": 42, "truncated": false, "stopped_by": "end", ...}
+
+lager console SERIAL1 --since 42 --json --box my-lager-box
+```
+
+### List the running captures
+
+```bash
+lager console --box my-lager-box
+```
+
+---
+
+## JSON output
+
+| Key | Description |
+|-----|-------------|
+| `net` | The net name |
+| `lines` | The lines read. Each line has `seq` (its cursor), `t` (Unix time in seconds) and `text`. A line from a prompt that has no line ending also has `"partial": true` |
+| `next_cursor` | The value to give to `--since` for the next read |
+| `first_cursor` | The cursor of the oldest line that the box holds |
+| `truncated` | `true` if the box removed lines before this read got them |
+| `stopped_by` | `end`, `matched`, `duration`, `max_lines` or `interrupted` |
+| `matched` | With `--until` only: `true` if a line matched |
+| `state` | The capture state: `running`, `paused`, `waiting` or `reconnecting` |
+
+---
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | The read ended normally, or `--until` found a match |
+| 3 | No UART net has this name, or its adapter is not connected |
+| 5 | `--until` found no match before `--duration` ended |
+| 6 | A different client holds the write lease (`--send` only) |
+| 9 | The box runs a version of lager that has no console capture |
+
+---
+
+## See Also
+
+- [UART](/source/reference/cli/uart) - Open a UART port directly, or in interactive mode
+- [UART Net (Python)](/source/reference/python/uart) - `console.expect()` and `console.lines()` in a script on the box

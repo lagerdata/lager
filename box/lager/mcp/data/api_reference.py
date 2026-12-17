@@ -147,11 +147,15 @@ API_REFERENCE: dict[str, dict] = {
             {"name": "get_path", "sig": "get_path() -> str", "desc": "Get the /dev/ttyUSBx device path"},
             {"name": "get_baudrate", "sig": "get_baudrate() -> int", "desc": "Get the default baudrate from net config"},
             {"name": "get_config", "sig": "get_config() -> dict", "desc": "Get full UART configuration"},
+            {"name": "console.expect", "sig": "console.expect(pattern, timeout=10, since=None) -> ConsoleMatch", "desc": "Wait for a console line matching a regex (re.search). Raises ConsoleTimeout (a TimeoutError) on no match. Reads the box's shared capture, so other readers keep working."},
+            {"name": "console.lines", "sig": "console.lines(since=None, timeout=0, max_lines=None) -> list[Line]", "desc": "Buffered console lines (seq, t, text) from a cursor, an age in seconds (-30), 'now', or None for everything held"},
+            {"name": "console.send", "sig": "console.send(text) -> int", "desc": "Write one line (adds the net's line ending) under the console write lease"},
         ],
         "gotchas": [
             "connect() returns a standard pyserial Serial object — use ser.write(), ser.read(), ser.readline() etc.",
             "Always close the serial connection when done (use try/finally or with-statement pattern).",
-            "For UART expect-style patterns: read in a loop, check for pattern match, respect timeouts.",
+            "For expect-style patterns use uart.console.expect(r'READY', timeout=20) instead of a read loop. The console is shared: `lager console` users and other scripts can read at the same time.",
+            "connect() and get_path() pause the box's console capture of the net until the connection is closed or the script exits; use uart.console when you only read.",
         ],
         "example_snippet": (
             'from lager import Net, NetType\n'

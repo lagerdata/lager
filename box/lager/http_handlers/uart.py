@@ -262,7 +262,37 @@ def _uart_read_loop(socketio, session_id, netname, driver, stop_event):
             driver._cleanup()
         except Exception as e:
             logger.error(f"Error cleaning up UART driver for session {session_id}: {e}")
+        # Give the port back to a console capture this session paused.
+        _resume_console(session_id)
         logger.info(f"UART read thread stopped for session {session_id}")
+
+
+def _console_lease(session_id) -> str:
+    return f'uart-session:{session_id}'
+
+
+def _pause_console(session_id, netname, device_path) -> None:
+    """Pause any console capture reading this net or device. Never raises.
+
+    The session opens the port exclusively, as it always has; a capture
+    (`lager console`) that holds it closes it first and reopens it when the
+    session ends (see _resume_console). With no capture running, a no-op.
+    """
+    try:
+        from lager.console import registry
+        registry.pause_for(_console_lease(session_id), name=netname,
+                           device_path=device_path,
+                           reason=f'lager uart session on {netname}')
+    except Exception as e:  # noqa: BLE001 -- a capture must never block uart
+        logger.warning("Could not pause the console capture for %s: %s", netname, e)
+
+
+def _resume_console(session_id) -> None:
+    try:
+        from lager.console import registry
+        registry.resume(_console_lease(session_id))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not resume the console capture for %s: %s", session_id, e)
 
 
 def _client_gone(socketio, session_id) -> bool:
@@ -375,6 +405,9 @@ def _release_session(session_id, session, reason: str, notify: str | None = None
             logger.error(
                 "Error cleaning up released UART session %s: %s", session_id, e)
     active_uart_sessions.pop(session_id, None)
+    # A wedged read loop never reaches its finally, so give the port back to a
+    # console capture here too. resume() is idempotent.
+    _resume_console(session_id)
 
 
 def _reclaim_if_stale(session_id, session) -> bool:
@@ -652,14 +685,18 @@ def register_uart_socketio(socketio: SocketIO) -> None:
                                 ))
                                 return
 
+                _pause_console(request.sid, netname, device_path)
                 driver._connect()
             except UARTBackendError as e:
+                _resume_console(request.sid)
                 emit('error', {'message': str(e)})
                 return
             except FileNotFoundError as e:
+                _resume_console(request.sid)
                 emit('error', {'message': f'UART device not found: {str(e)}'})
                 return
             except Exception as e:
+                _resume_console(request.sid)
                 emit('error', {'message': _readable_open_error(netname, locals().get('driver'), e)})
                 return
 

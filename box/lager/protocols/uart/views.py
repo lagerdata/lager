@@ -76,9 +76,22 @@ def stream_uart_net(netname: str, overrides: dict, interactive: bool) -> Respons
             mimetype='application/json'
         )
 
+    import uuid
+    from lager.console import registry as console_registry
+    console_lease = f'uart-stream:{uuid.uuid4().hex}'
     try:
         # Resolve the net and create driver
         driver = _resolve_net_and_driver(netname, overrides)
+
+        # A console capture reading this port lets go of it first, and takes
+        # it back when this stream ends (generate()'s finally, or the except
+        # clauses below when the open fails).
+        try:
+            console_registry.pause_for(console_lease, name=netname,
+                                       device_path=driver.device_path,
+                                       reason=f'uart stream on {netname}')
+        except Exception:  # noqa: BLE001 -- a capture must never block uart
+            pass
 
         # Connect to the serial port
         driver._connect()
@@ -167,6 +180,7 @@ def stream_uart_net(netname: str, overrides: dict, interactive: bool) -> Respons
                 except Exception as e:
                     import logging
                     logging.getLogger(__name__).error(f"Error during cleanup: {e}")
+                console_registry.resume(console_lease)
                 # Only yield disconnect message if we're not in GeneratorExit
                 if connection_active:
                     try:
@@ -185,18 +199,21 @@ def stream_uart_net(netname: str, overrides: dict, interactive: bool) -> Respons
         )
 
     except UARTBackendError as e:
+        console_registry.resume(console_lease)
         return Response(
             json.dumps({'error': str(e)}),
             status=400,
             mimetype='application/json'
         )
     except FileNotFoundError as e:
+        console_registry.resume(console_lease)
         return Response(
             json.dumps({'error': f'UART device not found: {str(e)}'}),
             status=404,
             mimetype='application/json'
         )
     except Exception as e:
+        console_registry.resume(console_lease)
         return Response(
             json.dumps({'error': f'Internal error: {str(e)}'}),
             status=500,

@@ -1,0 +1,132 @@
+---
+title: Console
+description: 从 Box 的采集中读取被测设备的控制台，带历史记录和游标
+---
+
+从 Lager Box 读取被测设备（DUT）的控制台输出。Box 保存一个 UART Net 最近的输出，每一行都带有时间和游标。多个读取者可以同时读取同一个控制台。读取不会从其他读取者手中夺走串口。
+
+## 语法
+
+```bash
+lager console [NETNAME] [OPTIONS]
+```
+
+## 参数
+
+| 参数 | 说明 |
+|----------|-------------|
+| `NETNAME` | UART Net 名称（设置了默认 UART Net 时可省略）。不指定 Net 时，命令列出 Box 上正在运行的采集 |
+
+## 选项
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--box BOX` | Lager Box 名称或 IP 地址 |
+| `--since CURSOR\|AGE\|now` | 从某个游标（之前一次读取的 `next_cursor`）、某个时长（例如 `-30s` 或 `-2m`）或 `now` 开始。默认：Box 保存的全部行。使用 `--until`、`--follow` 或 `--send` 时，默认为 `now` |
+| `--until REGEX` | 等待与该正则表达式匹配的一行，然后退出 |
+| `--duration SECONDS` | 最多读取这么长时间。最小值为 0.1 |
+| `--max-lines N` | 读取这么多行后停止 |
+| `-f` / `--follow` | 持续打印新行，直到您按下 Ctrl+C，或 `--duration`、`--until` 结束读取 |
+| `--send TEXT` | 把 `TEXT` 和该 Net 的行结束符写入设备，然后读取随后的行 |
+| `-t` / `--timestamps` | 显示 Box 收到每一行的时间 |
+| `--json` | 打印一个 JSON 对象，包含各行和 `next_cursor` |
+
+---
+
+## 采集的工作方式
+
+- 对某个 Net 的第一次读取会启动该 Net 的采集。如果 10 分钟内没有人读写该控制台，采集会停止。
+- 保存时带有 `"console": true` 的 UART Net 会在 Box 启动时启动采集。这种采集不会停止。
+- Box 为每个 Net 保存大约 1 MiB 的文本。缓冲区满时，Box 删除最旧的行。采集只在内存中，Box 重启后会清空。
+- 每一行都有一个游标。第一行的游标为 0，之后每一行加 1。把一次读取的 `next_cursor` 传给 `--since`，下一次读取就从上一次停止的位置开始。
+- 如果某些行在您读取之前已被删除，JSON 输出中会有 `"truncated": true`。
+- 没有行结束符的文本（例如 `login: ` 提示符）在设备 0.2 秒没有发送数据后成为一行。
+
+### 串口的其他使用者
+
+`lager uart`、Workbench 终端，以及对该 Net 调用 `connect()` 或 `get_path()` 的脚本，仍像以前一样独占打开串口。当其中之一打开串口时，采集暂停并关闭串口。当该使用者关闭串口后，采集重新打开它。控制台在这些位置显示 `[lager] capture paused` 行和 `[lager] capture resumed` 行。采集不记录暂停期间的行。
+
+### 写入
+
+同一时间只有一个客户端可以写入控制台。写入使该客户端获得写入租约。租约在该客户端最后一次写入后保留 30 秒。在此期间其他客户端尝试写入时，Box 拒绝写入，退出码为 6。
+
+---
+
+## 用法
+
+### 读取历史记录
+
+```bash
+# All the lines the box holds
+lager console SERIAL1 --box my-lager-box
+
+# The last 30 seconds, with the time of each line
+lager console SERIAL1 --since -30s --timestamps --box my-lager-box
+
+# Print new lines until Ctrl+C
+lager console SERIAL1 --follow --box my-lager-box
+```
+
+### 等待某一行（脚本和 AI 智能体）
+
+```bash
+# Wait up to 20 seconds for the boot banner
+lager console SERIAL1 --until 'Booted' --duration 20 --box my-lager-box
+
+# Send a command, and read until the reply appears (5 seconds maximum)
+lager console SERIAL1 --send 'version' --until 'v[0-9.]+' --duration 5 --box my-lager-box
+```
+
+`--until` 找到匹配，或时间上限、行数上限结束读取时，退出码为 0。如果 `--duration` 结束前 `--until` 没有找到匹配，退出码为 5。`--send` 需要 `--until`、`--duration` 或 `--max-lines`。
+
+`--send` 会写入设备。AI 智能体在使用 `--send` 之前必须获得人的批准。不带 `--send` 的读取不改变任何东西。
+
+### 从游标继续
+
+```bash
+lager console SERIAL1 --json --box my-lager-box
+# {"net": "SERIAL1", "lines": [{"seq": 0, "t": 1765960000.12, "text": "boot"}, ...],
+#  "next_cursor": 42, "truncated": false, "stopped_by": "end", ...}
+
+lager console SERIAL1 --since 42 --json --box my-lager-box
+```
+
+### 列出正在运行的采集
+
+```bash
+lager console --box my-lager-box
+```
+
+---
+
+## JSON 输出
+
+| 键 | 说明 |
+|-----|-------------|
+| `net` | Net 名称 |
+| `lines` | 读取到的行。每一行有 `seq`（它的游标）、`t`（Unix 时间，单位为秒）和 `text`。来自没有行结束符的提示符的行还带有 `"partial": true` |
+| `next_cursor` | 下一次读取时传给 `--since` 的值 |
+| `first_cursor` | Box 保存的最旧一行的游标 |
+| `truncated` | 如果 Box 在本次读取拿到某些行之前已将其删除，则为 `true` |
+| `stopped_by` | `end`、`matched`、`duration`、`max_lines` 或 `interrupted` |
+| `matched` | 仅在使用 `--until` 时出现：有一行匹配时为 `true` |
+| `state` | 采集状态：`running`、`paused`、`waiting` 或 `reconnecting` |
+
+---
+
+## 退出码
+
+| 退出码 | 含义 |
+|------|---------|
+| 0 | 读取正常结束，或 `--until` 找到了匹配 |
+| 3 | 没有这个名称的 UART Net，或其适配器未连接 |
+| 5 | `--duration` 结束前 `--until` 没有找到匹配 |
+| 6 | 另一个客户端持有写入租约（仅限 `--send`） |
+| 9 | Box 运行的 lager 版本没有控制台采集功能 |
+
+---
+
+## 另请参阅
+
+- [UART](/source/zh/reference/cli/uart) - 直接打开 UART 串口，或使用交互模式
+- [UART Net（Python）](/source/zh/reference/python/uart) - 在 Box 上的脚本中使用 `console.expect()` 和 `console.lines()`

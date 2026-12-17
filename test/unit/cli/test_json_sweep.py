@@ -61,6 +61,7 @@ NET_ARGS = {'net_name', 'netname', 'net', 'name'}
 OVERRIDES = {
     'arm move': ['arm', 'arm1', 'move', '--x', '0', '--y', '200', '--z', '0', '--yes'],
     'ble connect': ['ble', 'connect', 'AA:BB:CC:DD:EE:FF'],
+    'console': ['console', 'uart1'],
     'ble disconnect': ['ble', 'disconnect', 'AA:BB:CC:DD:EE:FF'],
     'ble info': ['ble', 'info', 'AA:BB:CC:DD:EE:FF'],
     'debug erase': ['debug', 'debug1', 'erase', '--yes'],
@@ -278,6 +279,12 @@ class FakeBox:
             resp = self._resp({})
             resp._content = b'\xd4\xc3\xb2\xa1' + b'\0' * 20  # a pcap header
             return resp
+        if url.rstrip('/').endswith(':9000/console'):
+            return self._resp({'consoles': []})
+        if '/console/' in url:
+            return self._resp({'net': 'uart1', 'lines': [], 'next_cursor': 0,
+                               'truncated': False, 'reason': 'timeout',
+                               'state': 'running', 'first_cursor': 0})
         if url.endswith('/uart/nets/list'):
             return self._resp({'nets': [n for n in self.nets if n['role'] == 'uart']})
         if url.endswith('/nets/list'):

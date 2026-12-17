@@ -42,7 +42,7 @@ is the name in brackets below.
 | `DAC` | `output(v)`, `get_voltage()` | `dac` |
 | `I2C` | `scan()`, `read(address=, num_bytes=)`, `write(address=, data=[...])`, `write_read(address=, data=[...], num_bytes=)`, `config(...)` | `i2c` |
 | `SPI` | `read(n_words=)`, `write([...])`, `read_write([...])`, `transfer(n_words=, data=[...])`, `config(...)` | `spi` |
-| `UART` | `connect(baudrate=...)` returns a pyserial port: `write()`, `readline()`, `close()` | `uart` |
+| `UART` | `console.expect(regex, timeout=)`, `console.lines(since=)`, `console.send(text)` (the shared box capture: other readers keep working); `connect(baudrate=...)` returns a pyserial port: `write()`, `readline()`, `close()` | `uart` |
 | `Usb` | `enable()`, `disable()`, `toggle()`, `cycle()`, `state()`, `recover()` | `usb` |
 | `Analog` (scope) | `enable()`, `disable()`, `start_capture()`, `start_single_capture()`, `stop_capture()`, `measurement.frequency()`, `measurement.voltage_peak_to_peak()`, ... | `scope` |
 | `WattMeter` | `read()`, `read_voltage()`, `read_current()`, `read_all()` | `watt` |
