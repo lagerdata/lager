@@ -109,6 +109,8 @@ lager supply disable --yes
 <CodeGroup>
 
 ```python my_first_test.py
+import sys
+
 from lager import Net, NetType
 
 def main():
@@ -136,20 +138,25 @@ def main():
         voltage = sensor.input()
         print(f"Sensor reading: {voltage:.4f} V")
 
-        # 检查结果
+        # 检查结果。退出码就是结论：0 表示通过。
         if 2.0 <= voltage <= 3.0:
             print("PASS: Sensor voltage within expected range.")
-        else:
-            print(f"FAIL: Sensor voltage {voltage:.4f}V outside range [2.0, 3.0]")
+            return 0
+        print(f"FAIL: Sensor voltage {voltage:.4f}V outside range [2.0, 3.0]")
+        return 1
 
     finally:
-        # 始终清理，即使发生错误
+        # 始终清理，即使发生错误。即使电源没有关闭，
+        # 调试探针也会断开连接。
         print("Disabling power supply...")
-        psu.disable()
+        try:
+            psu.disable()
+        finally:
+            debug.disconnect()
         print("Done.")
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
 ```
 
 ```rust tests/my_first_test.rs
@@ -194,7 +201,7 @@ fn sensor_reads_in_range_after_boot() -> lager::Result<()> {
 </CodeGroup>
 
 <Note>
-清理可以保护您的硬件，所以两个版本都做了清理。Python 版本使用 `try/finally`，即使发生错误也会关闭电源。Rust 版本在断言之前关闭电源。更早的 `?` 错误同样会结束测试，并且失败信息会显示电源的状态。
+清理可以保护您的硬件，所以两个版本都做了清理。Python 版本使用 `try/finally`，即使发生错误也会关闭电源并断开调试探针。它的退出码就是结果：`sys.exit(main())` 在 FAIL 时以 1 退出，因此 `lager python` 和 CI 作业都能看到失败。Rust 版本在断言之前关闭电源。更早的 `?` 错误同样会结束测试，并且失败信息会显示电源的状态。
 </Note>
 
 ---

@@ -38,17 +38,22 @@ API_REFERENCE: dict[str, dict] = {
         "net_type_enum": "NetType.PowerSupply",
         "get_pattern": 'psu = Net.get("supply1", type=NetType.PowerSupply)',
         "methods": [
-            {"name": "set_voltage", "sig": "set_voltage(volts: float)", "desc": "Set output voltage (V)"},
-            {"name": "set_current", "sig": "set_current(amps: float)", "desc": "Set current limit (A)"},
-            {"name": "enable", "sig": "enable()", "desc": "Turn output on"},
-            {"name": "disable", "sig": "disable()", "desc": "Turn output off"},
-            {"name": "voltage", "sig": "voltage() -> float", "desc": "Read back measured voltage"},
-            {"name": "current", "sig": "current() -> float", "desc": "Read back measured current"},
-            {"name": "state", "sig": "state() -> dict", "desc": "Get output state (enabled, voltage, current, mode)"},
-            {"name": "set_ovp", "sig": "set_ovp(volts: float)", "desc": "Set over-voltage protection limit"},
-            {"name": "set_ocp", "sig": "set_ocp(amps: float)", "desc": "Set over-current protection limit"},
-            {"name": "clear_ovp", "sig": "clear_ovp()", "desc": "Clear OVP trip"},
-            {"name": "clear_ocp", "sig": "clear_ocp()", "desc": "Clear OCP trip"},
+            {"name": "set_voltage", "sig": "set_voltage(volts: float)", "desc": "Set the output voltage setpoint (V)"},
+            {"name": "set_current", "sig": "set_current(amps: float)", "desc": "Set the current limit (A)"},
+            {"name": "enable", "sig": "enable()", "desc": "Turn the output on"},
+            {"name": "disable", "sig": "disable()", "desc": "Turn the output off"},
+            {"name": "voltage", "sig": "voltage() -> float", "desc": "Read the measured output voltage (V). Takes no argument: use set_voltage() to set it"},
+            {"name": "current", "sig": "current() -> float", "desc": "Read the measured output current (A). Takes no argument: use set_current() to set the limit"},
+            {"name": "power", "sig": "power() -> float", "desc": "Read the measured output power (W)"},
+            {"name": "state", "sig": "state() -> dict", "desc": "Read the output state (enabled, setpoints, measurements, protection)"},
+            {"name": "set_ovp", "sig": "set_ovp(volts: float)", "desc": "Set the over-voltage protection limit (V)"},
+            {"name": "set_ocp", "sig": "set_ocp(amps: float)", "desc": "Set the over-current protection limit (A)"},
+            {"name": "get_ovp_limit", "sig": "get_ovp_limit() -> float", "desc": "Read the over-voltage protection limit (V)"},
+            {"name": "get_ocp_limit", "sig": "get_ocp_limit() -> float", "desc": "Read the over-current protection limit (A)"},
+            {"name": "is_ovp", "sig": "is_ovp() -> bool", "desc": "True when over-voltage protection has tripped"},
+            {"name": "is_ocp", "sig": "is_ocp() -> bool", "desc": "True when over-current protection has tripped"},
+            {"name": "clear_ovp", "sig": "clear_ovp()", "desc": "Clear an over-voltage protection trip"},
+            {"name": "clear_ocp", "sig": "clear_ocp()", "desc": "Clear an over-current protection trip"},
         ],
         "gotchas": [
             "Always call set_voltage() BEFORE enable() — enabling with no voltage set may use the last-programmed value.",
@@ -290,13 +295,21 @@ API_REFERENCE: dict[str, dict] = {
         "net_type_enum": "NetType.Battery",
         "get_pattern": 'batt = Net.get("battery1", type=NetType.Battery)',
         "methods": [
-            {"name": "enable", "sig": "enable()", "desc": "Enable battery simulator output"},
-            {"name": "disable", "sig": "disable()", "desc": "Disable battery simulator output"},
-            {"name": "soc", "sig": "soc(value: float)", "desc": "Set state of charge (0-100%)"},
-            {"name": "voc", "sig": "voc(value: float)", "desc": "Set open-circuit voltage (V)"},
-            {"name": "set_mode_battery", "sig": "set_mode_battery()", "desc": "Apply battery configuration to hardware"},
-            {"name": "terminal_voltage", "sig": "terminal_voltage() -> float", "desc": "Read terminal voltage"},
-            {"name": "current", "sig": "current() -> float", "desc": "Read current draw"},
+            {"name": "set_mode_battery", "sig": "set_mode_battery()", "desc": "Put the instrument in battery-simulator mode"},
+            {"name": "soc", "sig": "soc(percent: float | None = None) -> float | None", "desc": "Set the state of charge (0-100 %); with no value, read it"},
+            {"name": "voc", "sig": "voc(volts: float | None = None) -> float | None", "desc": "Set the open-circuit voltage (V); with no value, read it"},
+            {"name": "capacity", "sig": "capacity(amp_hours: float | None = None) -> float | None", "desc": "Set the capacity (Ah); with no value, read it"},
+            {"name": "current_limit", "sig": "current_limit(amps: float | None = None) -> float | None", "desc": "Set the current limit (A); with no value, read it"},
+            {"name": "ovp", "sig": "ovp(volts: float | None = None) -> float | None", "desc": "Set the over-voltage protection limit (V); with no value, read it"},
+            {"name": "ocp", "sig": "ocp(amps: float | None = None) -> float | None", "desc": "Set the over-current protection limit (A); with no value, read it"},
+            {"name": "clear_ovp", "sig": "clear_ovp()", "desc": "Clear an over-voltage protection trip"},
+            {"name": "clear_ocp", "sig": "clear_ocp()", "desc": "Clear an over-current protection trip"},
+            {"name": "enable", "sig": "enable()", "desc": "Turn the simulator output on"},
+            {"name": "disable", "sig": "disable()", "desc": "Turn the simulator output off"},
+            {"name": "terminal_voltage", "sig": "terminal_voltage() -> float", "desc": "Read the measured terminal voltage (V)"},
+            {"name": "current", "sig": "current() -> float", "desc": "Read the measured current (A). Takes no argument: use current_limit() to set the limit"},
+            {"name": "esr", "sig": "esr(ohms: float | None = None) -> float | None", "desc": "Read the live series resistance (ohms); with a value, set the series-resistance offset"},
+            {"name": "print_state", "sig": "print_state() -> dict", "desc": "Print and return the simulator state"},
         ],
         "gotchas": [
             "Call set_mode_battery() after configuring SOC/VOC to apply settings.",
@@ -839,8 +852,15 @@ API_REFERENCE: dict[str, dict] = {
 # API is procedural functions in box/lager/debug/api.py).
 
 _DRIVER_CLASSES: dict[str, str] = {
-    "PowerSupply":    "lager.power.supply.supply_net.SupplyNet",
-    "Battery":        "lager.power.battery.battery_net.BatteryNet",
+    # ``PowerSupply`` and ``Battery`` are deliberately absent. Net.get() hands
+    # back a ``Net`` whose __getattr__ goes to a per-instrument function mapper
+    # (``nets/mappers``), and only then to the driver. The mapper shadows the
+    # driver: a supply's ``voltage()`` is a measured read that takes no
+    # argument, while ``SupplyNet.voltage(value)`` sets it. Introspecting the
+    # ``SupplyNet`` / ``BatteryNet`` driver classes advertised that calling
+    # convention, and dropped ``set_voltage``/``power``/``is_ocp``. The curated
+    # lists above are checked against every instrument family by
+    # test/mcp/unit/test_api_reference_supply_battery.py.
     "ELoad":          "lager.power.eload.eload_net.ELoadNet",
     "GPIO":           "lager.io.gpio.gpio_net.GPIOBase",
     "ADC":            "lager.io.adc.adc_net.ADCBase",

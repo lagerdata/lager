@@ -97,7 +97,6 @@ _READ = _paths('''
     boxes list
     debug
     debug health
-    debug memrd
     debug status
     defaults
     defaults list
@@ -219,6 +218,7 @@ _ACTUATE = _paths('''
     debug erase
     debug flash
     debug gdbserver
+    debug memrd             # can halt or reset the target: see NOTES
     debug reset
     eload cc
     eload cp
@@ -466,7 +466,8 @@ SAFETY = _build()
 
 #: Commands whose class depends on their arguments.
 NOTES = {
-    'uart': 'reads; `--send` writes to the device (actuate). With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
+    'uart': 'reads; `--send` writes to the device (actuate). A read holds the port for itself while it runs: another `uart` on that net, or a script that opens it, fails until it ends, and `--force` takes it over from the other session. Keep reads bounded. With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
+    'debug memrd': 'not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`',
     'instruments': 'the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question',
     'scope start': '`--single` leaves the trigger in single mode after the capture',
     'gpi': 'on a LabJack, sets the pin to an input, which stops a level `gpo` drives on it',

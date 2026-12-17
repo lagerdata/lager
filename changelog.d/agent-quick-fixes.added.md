@@ -1,0 +1,1 @@
+- `lager debug NET flash --json` and `lager debug NET reset --json` print one result object with `net`, `image_sha256`, `format`, `bytes`, `erased` and `duration_s`, plus `halted` (and, for `flash`, `output` and `erase_range`). A failure under `--json` is the error object on stderr, with exit code 1 as before.

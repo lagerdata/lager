@@ -2,7 +2,7 @@
   "zh": {
     "getting-started/adding-first-lager-box.mdx": "440a28b7c557d651dbc5eb0c3095f731f52e45b8400138970098284627cf4cd8",
     "getting-started/architecture.mdx": "9657421620296b86c177df945e44a8cb08f9751a3c3a1255323c7c148f11b741",
-    "getting-started/first-test.mdx": "6e63e2e2ba320687c4864c1db909512f9dcc87be64d28ea265a04c0bb86fc1f5",
+    "getting-started/first-test.mdx": "0278f8f2f1bbf550c05448d883b3b480e01f0593da5122400720aa50802bb43c",
     "getting-started/glossary.mdx": "3d04c858693abe22593fa4e0e88b0410167b9078492869f4f4a7627799bd1e7d",
     "getting-started/interacting-with-nets.mdx": "b3f947d1578a85820a38c45ce2161ef137c64f976914195ba7036c660dad0e0e",
     "getting-started/overview.mdx": "430ea26be72457ad6f21b72288d1b035a41c9df0e17b1b6c684bfbb108142c96",
@@ -24,7 +24,7 @@
     "reference/cli/boxes.mdx": "f6beab181368d2698e12fcf8cbc8c1c1163b4bcfd6e38562f6e01be81f7b329e",
     "reference/cli/custom.mdx": "91f51b9472fc1d7800485ccb6b1a022311bb97f05d9b805ee992641bfd62d624",
     "reference/cli/dac.mdx": "ba9f2e04b1a1a3cfe0e48801e09f460e6bde211dc4c895f9d4cf21c58dead251",
-    "reference/cli/debug.mdx": "999e44bc47e0ba63043de47566896a675e3184d1073b84de9644fe46e58e5f22",
+    "reference/cli/debug.mdx": "aad09caa502aea1e2a4b290f43eab5343fd226c0f9101cdc61a00d2ad782f102",
     "reference/cli/defaults.mdx": "2753660395c895389c062c8e2cd32619f1adb687d1ee6906186d61ebd78fb6e1",
     "reference/cli/devenv.mdx": "337f46e4fc1c732feb3f7eb747f2923fcdaf6d22206e5e45ea67feb616e58d6e",
     "reference/cli/diagnose.mdx": "0e190b3ce0b2dffcbd8a7a64622a525edd553b40d20e439154a9f97cb0bb08e7",

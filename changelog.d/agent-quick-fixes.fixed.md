@@ -1,0 +1,4 @@
+- The MCP API reference for `PowerSupply` and `Battery` nets lists the methods a `lager python` script can call. It listed `voltage(value)` and `current(value)`, which raise `TypeError` on a supply net, and left out `set_voltage`, `power` and `is_ocp`.
+- `lager debug NET flash` with more than one `--bin` file stops before it erases the target. It used to erase the target and then stop.
+- The first-test guide and `docs/examples/demo_script.py` exit 1 when the test fails, and turn off the supply and disconnect the debug probe even when a step fails.
+- The `lager uart` help and the agent guide say that a read holds the port: a second reader on the same net fails until the first one ends.

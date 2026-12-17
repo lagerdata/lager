@@ -164,6 +164,7 @@ lager debug [NET_NAME] flash [OPTIONS]
 - `--erase-start ADDR` - 编程前擦除的起始地址，十六进制（`0x16000000`）或十进制。必须与 `--erase-size` 一起给出。
 - `--erase-size BYTES` - 从 `--erase-start` 起擦除的字节数：十进制、`0x` 十六进制，或带 `K`/`M` 后缀（例如 `2M`）。
 - `--halt / --no-halt` - 烧录之后让设备停住（默认 no-halt）
+- `--json` - 以一个 JSON 对象输出结果。参见下面的 **JSON 输出**
 
 <Note>`flash` **默认**会先擦除再编程，因此不需要任何标志就能得到干净状态（这正是 RTT 初始化所需要的）。只有当您有意保留现有闪存内容时才传 `--no-erase`。旧的 `--erase` 标志现在是空操作，仅为向后兼容而保留。</Note>
 
@@ -180,6 +181,24 @@ lager debug [NET_NAME] flash [OPTIONS]
 - J-Link 回读比对失败的行也会使命令失败：`Verification failed @ address 0x...`、`ERROR: Verify failed.` 或 `Error while programming flash: Verify failed.`。DA1469x 是例外。它的比对经过带缓存的 XIP 窗口读取，对已经正确编程的器件也可能报告失败。在 DA1469x 上，只有 Box 的无缓存回读才会使命令失败。在 Box 上设置 `LAGER_DA1469_UNCACHED_VERIFY=1` 即可开启它。
 - J-Link 烧录失败时，会追加 `Diagnosis:` 行。这些行列出烧录期间使用该探针的其他 J-Link 程序。在 DA1469x 上，还会说明目标在编程期间是否复位。
 - 如果您的目标的 J-Link 输出中没有这些证据行，请在 CLI 的环境中设置 `LAGER_JLINK_REQUIRE_EVIDENCE=0`。这样 `flash` 和 `erase` 就不再要求它们。失败行仍会使命令失败。
+
+**JSON 输出：**
+
+使用 `--json` 时，`flash` 在 stdout 上打印一个 JSON 对象：
+
+```json
+{"net": "debug1", "image_sha256": "9f2c...", "format": "hex", "bytes": 182044, "erased": true, "duration_s": 6.412, "erase_range": null, "halted": false, "output": "..."}
+```
+
+- `image_sha256` 和 `bytes` 描述 CLI 发送给 Box 的镜像文件。
+- `format` 为 `hex`、`elf` 或 `bin`。`--bin` 烧录还带有 `address`。
+- 烧录前的擦除运行过时，`erased` 为 `true`。只有这时对象中才有 `erase_range`。
+- `--halt` 在烧录后让目标停住时，`halted` 为 `true`。
+- `output` 是烧录程序的输出。
+- `duration_s` 是命令所用的时间，单位为秒。
+- 失败时在 stderr 上打印错误对象，stdout 上不打印任何内容。退出码为 1，与文本模式相同。
+
+`erase --json` 和 `reset --json` 打印相同的 `net`、`image_sha256`、`format`、`bytes`、`erased` 和 `duration_s` 字段。
 
 **示例：**
 
@@ -218,6 +237,7 @@ lager debug [NET_NAME] reset [OPTIONS]
 - `--box TEXT` - Lager Box 名称或 IP
 - `--halt / --no-halt` - 复位后让设备停住（默认 no-halt）
 - `--force-reconnect` - 复位前强制干净重连
+- `--json` - 以一个 JSON 对象输出结果：`net`、`erased`（`false`）、`halted` 和 `duration_s`。`image_sha256`、`format` 和 `bytes` 为 `null`。失败时在 stderr 上打印错误对象，并以 1 退出
 
 **示例：**
 
@@ -261,7 +281,7 @@ lager debug [NET_NAME] erase [OPTIONS]
 
 0.50.0 及以上版本的 Box 接受该范围。在较旧的 Box 上，CLI 会在擦除之前拒绝这两个选项，并给出提到 `lager update` 的信息。Box 不会收到请求，因此也不会改为擦除它的默认范围。
 
-成功时 CLI 会打印 `Erase complete:` 和 Box 实际擦除的范围，例如 `Erase complete: 0x16000000-0x161FFFFF (2 MiB)`，或 `Erase complete: full chip`。早于 0.50.0 的 Box 不报告范围，此时 CLI 打印 `Erase complete!`。使用 `--json` 时，`erase_range` 字段包含 `start`、`end`（闭区间）、`length`、`source` 和 `text`。`source` 为 `request`、`script` 或 `default`。全片擦除时该字段为 `null`。
+成功时 CLI 会打印 `Erase complete:` 和 Box 实际擦除的范围，例如 `Erase complete: 0x16000000-0x161FFFFF (2 MiB)`，或 `Erase complete: full chip`。早于 0.50.0 的 Box 不报告范围，此时 CLI 打印 `Erase complete!`。使用 `--json` 时，`erase_range` 字段包含 `start`、`end`（闭区间）、`length`、`source` 和 `text`。`source` 为 `request`、`script` 或 `default`。全片擦除时该字段为 `null`。对象中还有 `flash --json` 的 `net`、`erased`（`true`）和 `duration_s` 字段。它的 `image_sha256`、`format` 和 `bytes` 字段为 `null`。
 
 **失败输出：**
 

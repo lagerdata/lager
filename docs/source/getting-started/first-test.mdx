@@ -109,6 +109,8 @@ You can write it in Python, which runs on the box through `lager python`. You ca
 <CodeGroup>
 
 ```python my_first_test.py
+import sys
+
 from lager import Net, NetType
 
 def main():
@@ -136,20 +138,25 @@ def main():
         voltage = sensor.input()
         print(f"Sensor reading: {voltage:.4f} V")
 
-        # Check the result
+        # Check the result. The exit code is the verdict: 0 is a pass.
         if 2.0 <= voltage <= 3.0:
             print("PASS: Sensor voltage within expected range.")
-        else:
-            print(f"FAIL: Sensor voltage {voltage:.4f}V outside range [2.0, 3.0]")
+            return 0
+        print(f"FAIL: Sensor voltage {voltage:.4f}V outside range [2.0, 3.0]")
+        return 1
 
     finally:
-        # Always clean up, even if an error occurs
+        # Always clean up, even if an error occurs. The debug probe
+        # disconnects even if the supply does not turn off.
         print("Disabling power supply...")
-        psu.disable()
+        try:
+            psu.disable()
+        finally:
+            debug.disconnect()
         print("Done.")
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
 ```
 
 ```rust tests/my_first_test.rs
@@ -194,7 +201,7 @@ fn sensor_reads_in_range_after_boot() -> lager::Result<()> {
 </CodeGroup>
 
 <Note>
-Cleanup protects your hardware, so both versions do it. The Python version uses `try/finally`, which disables the power supply even when an error occurs. The Rust version disables power before its assertion. An earlier `?` error also ends the test, and the failure shows the state of the supply.
+Cleanup protects your hardware, so both versions do it. The Python version uses `try/finally`, which disables the power supply and disconnects the debug probe even when an error occurs. Its exit code is the result. `sys.exit(main())` exits 1 on a FAIL, so `lager python` and CI see it. The Rust version disables power before its assertion. An earlier `?` error also ends the test, and the failure shows the state of the supply.
 </Note>
 
 ---

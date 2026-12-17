@@ -164,6 +164,7 @@ lager debug [NET_NAME] flash [OPTIONS]
 - `--erase-start ADDR` - First address of the erase before programming, hex (`0x16000000`) or decimal. Given together with `--erase-size`.
 - `--erase-size BYTES` - Bytes to erase from `--erase-start`: decimal, `0x` hex, or a `K`/`M` suffix such as `2M`.
 - `--halt / --no-halt` - Halt device after flashing (default: no-halt)
+- `--json` - Print the result as one JSON object. See **JSON output** below
 
 <Note>`flash` erases before programming **by default**, so no flag is needed for a
 clean state (this is what RTT initialization wants). Pass `--no-erase` only when
@@ -181,6 +182,24 @@ flag is now a no-op kept for backward compatibility.</Note>
 - A failed J-Link read-back compare also fails the command: `Verification failed @ address 0x...`, `ERROR: Verify failed.` or `Error while programming flash: Verify failed.`. A DA1469x is the exception. Its compare reads through the cached XIP window, and it can report a failure on a part that is programmed correctly. On a DA1469x, only the uncached read-back of the box fails the command. Set `LAGER_DA1469_UNCACHED_VERIFY=1` on the box to turn it on.
 - A failed J-Link flash adds `Diagnosis:` lines. They name any other J-Link program that used the probe during the flash. On a DA1469x, they also tell if the target reset during programming.
 - If your target's J-Link output does not contain these evidence lines, set `LAGER_JLINK_REQUIRE_EVIDENCE=0` in the environment of the CLI. The CLI then does not require them for `flash` and `erase`. Failure lines still fail the command.
+
+**JSON output:**
+
+With `--json`, `flash` prints one JSON object on stdout:
+
+```json
+{"net": "debug1", "image_sha256": "9f2c...", "format": "hex", "bytes": 182044, "erased": true, "duration_s": 6.412, "erase_range": null, "halted": false, "output": "..."}
+```
+
+- `image_sha256` and `bytes` describe the image file that the CLI sent to the box.
+- `format` is `hex`, `elf` or `bin`. A `--bin` flash also has `address`.
+- `erased` is `true` when the erase before programming ran. Only then is `erase_range` in the object.
+- `halted` is `true` when `--halt` halted the target after the flash.
+- `output` is the output of the programmer.
+- `duration_s` is the time the command took, in seconds.
+- A failure prints the error object on stderr and nothing on stdout. The exit code is 1, as in text mode.
+
+`erase --json` and `reset --json` print the same `net`, `image_sha256`, `format`, `bytes`, `erased` and `duration_s` fields.
 
 **Examples:**
 
@@ -219,6 +238,7 @@ lager debug [NET_NAME] reset [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 - `--halt / --no-halt` - Halt after reset (default: no-halt)
 - `--force-reconnect` - Force clean reconnect before reset
+- `--json` - Print the result as one JSON object: `net`, `erased` (`false`), `halted` and `duration_s`. `image_sha256`, `format` and `bytes` are `null`. A failure prints the error object on stderr and exits 1
 
 **Examples:**
 
@@ -261,7 +281,7 @@ lager debug [NET_NAME] erase [OPTIONS]
 
 A box on 0.50.0 or later accepts the range. On an older box, the CLI refuses the two options before the erase, with a message that names `lager update`. The box never sees the request, so it never erases its default range in place of yours.
 
-On success the CLI prints `Erase complete:` and the range the box erased, for example `Erase complete: 0x16000000-0x161FFFFF (2 MiB)`, or `Erase complete: full chip`. A box older than 0.50.0 does not report the range, and the CLI prints `Erase complete!`. With `--json`, the `erase_range` field carries `start`, `end` (inclusive), `length`, `source`, and `text`. `source` is `request`, `script`, or `default`. The field is `null` for a full chip erase.
+On success the CLI prints `Erase complete:` and the range the box erased, for example `Erase complete: 0x16000000-0x161FFFFF (2 MiB)`, or `Erase complete: full chip`. A box older than 0.50.0 does not report the range, and the CLI prints `Erase complete!`. With `--json`, the `erase_range` field carries `start`, `end` (inclusive), `length`, `source`, and `text`. `source` is `request`, `script`, or `default`. The field is `null` for a full chip erase. The object also has the `net`, `erased` (`true`) and `duration_s` fields of `flash --json`. Its `image_sha256`, `format` and `bytes` fields are `null`.
 
 **Failure output:**
 
