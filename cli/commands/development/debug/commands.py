@@ -1527,7 +1527,7 @@ def _box_supports_erase_range(client):
     raise _HealthProbeFailed(last_exc)
 
 
-def _require_erase_range(ctx, client, box):
+def _require_erase_range(ctx, client, box, json_output=False):
     """Exit 1, before any erase or flash traffic, unless the box reads the range."""
     try:
         supported = _box_supports_erase_range(client)
@@ -1537,9 +1537,8 @@ def _require_erase_range(ctx, client, box):
         if supported:
             return
         message = _ERASE_RANGE_UNSUPPORTED.format(box=box)
-    click.secho(message, fg='red', err=True)
-    client.close()
-    ctx.exit(1)
+    _fail(ctx, json_output, message, client=client,
+          text=lambda: click.secho(message, fg='red', err=True))
 
 
 def _erase_complete_line(result):
@@ -1555,6 +1554,76 @@ def _erase_complete_line(result):
         return "Erase complete: full chip"
     text = erased.get('text') if isinstance(erased, dict) else None
     return f"Erase complete: {text}" if text else "Erase complete!"
+
+
+# ---------------------------------------------------------------------------
+# --json for flash / erase / reset
+# ---------------------------------------------------------------------------
+#
+# The three commands print one result object with the same core keys, so a
+# caller reads them the same way:
+#
+#   net           the debug net
+#   image_sha256  SHA-256 of the image file sent to the box (null: no image)
+#   format        hex | elf | bin (null: no image)
+#   bytes         size of that file (null: no image)
+#   erased        true when this command erased the target
+#   duration_s    wall time of the command, seconds
+#
+# The exit codes are unchanged: a failure under --json is the error envelope
+# on stderr with exit 1, where the text mode prints red lines and exits 1.
+
+def _image_facts(path):
+    """``(sha256 hex, size in bytes)`` of the file at ``path``."""
+    import hashlib
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 16), b''):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _debug_result(net, started, *, erased, image=None, fmt=None):
+    """The core keys of a flash / erase / reset JSON result."""
+    import time
+    sha, size = _image_facts(image) if image is not None else (None, None)
+    return {
+        'net': net,
+        'image_sha256': sha,
+        'format': fmt,
+        'bytes': size,
+        'erased': erased,
+        'duration_s': round(time.monotonic() - started, 3),
+    }
+
+
+def _text(json_output, echo, *args, **kwargs):
+    """Print a progress or result line in text mode only.
+
+    Under --json, stdout holds the one result object and stderr holds only
+    JSON lines, so the human lines are left out (the programmer's own output
+    goes into the result instead).
+    """
+    if not json_output:
+        echo(*args, **kwargs)
+
+
+def _fail(ctx, json_output, problem, *, cause=None, client=None, text=None):
+    """End a flash / erase / reset failure with exit 1.
+
+    Under --json: the error envelope on stderr, nothing on stdout. Otherwise
+    ``text()`` prints the command's usual red lines.
+    """
+    if client is not None:
+        client.close()
+    if json_output:
+        from ....output import echo_error_envelope
+        echo_error_envelope(problem, cause=cause)
+    elif text is not None:
+        text()
+    ctx.exit(1)
 
 
 @click.command(cls=NetSubCommand)
@@ -1580,9 +1649,14 @@ def _erase_complete_line(result):
                    'On a DA1469x the range must lie inside 0x16000000-0x17FFFFFF.')
 @click.option('--halt/--no-halt', is_flag=True, default=False,
               help='Halt the device after flashing (keeps debugger connected)', show_default=True)
+@click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
+              help='Print one JSON object on stdout: net, image_sha256, format, bytes, '
+                   'erased, duration_s, halted, output')
 def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
-          erase_start, erase_size, halt):
+          erase_start, erase_size, halt, json_output):
     """Flash firmware to target"""
+    import time
+    started = time.monotonic()
 
     target_box = box
 
@@ -1601,8 +1675,8 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # An explicit erase range is checked before any box traffic.
     range_error = _erase_range_error(device_type, erase_start, erase_size, no_erase=no_erase)
     if range_error:
-        click.secho(range_error, fg='red', err=True)
-        ctx.exit(1)
+        _fail(ctx, json_output, range_error,
+              text=lambda: click.secho(range_error, fg='red', err=True))
     erase_range_requested = erase_start is not None
 
     # So is the image. `flash` erases by default, so a missing or doubled
@@ -1618,14 +1692,28 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
         from ....errors import die
         from .... import exit_codes
         die('Provide --hex, --elf, or --bin.', exit_code=exit_codes.USAGE)
+    if bin and len(bin) > 1:
+        # Checked here, before the erase, for the same reason as the file
+        # options above. It used to be found after the erase.
+        _fail(ctx, json_output, "Multiple binary files not supported yet",
+              text=lambda: click.secho("Multiple binary files not supported yet",
+                                       fg='red', err=True))
+
+    if hex:
+        image, image_format = hex, 'hex'
+    elif elf:
+        image, image_format = elf, 'elf'
+    else:
+        image, image_format = bin[0].path, 'bin'
 
     client = _get_service_client(target_box)
     if not client:
-        click.secho("Error: Failed to create debug service client", fg='red', err=True)
-        ctx.exit(1)
+        _fail(ctx, json_output, "Failed to create debug service client",
+              text=lambda: click.secho("Error: Failed to create debug service client",
+                                       fg='red', err=True))
 
     if erase_range_requested:
-        _require_erase_range(ctx, client, box or target_box)
+        _require_erase_range(ctx, client, box or target_box, json_output=json_output)
 
     # Auto-connect if not already connected
     if not _auto_connect_if_needed(
@@ -1661,15 +1749,16 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # USB handle, and chip_erase() and flash_device() each already sleep after
     # releasing it. --force-reconnect still asks for a clean session, and that
     # path warns and continues rather than aborting.
+    erased = False
+    erase_result = None
     if not no_erase:
         try:
             if erase_range_requested:
-                click.echo(
-                    f"Erasing flash memory ({_format_erase_range(erase_start, erase_size)})...",
-                    err=True,
-                )
+                _text(json_output, click.echo,
+                      f"Erasing flash memory ({_format_erase_range(erase_start, erase_size)})...",
+                      err=True)
             else:
-                click.echo("Erasing flash memory...", err=True)
+                _text(json_output, click.echo, "Erasing flash memory...", err=True)
             erase_result = client.erase(debug_net, speed='4000', transport='SWD',
                                         erase_start=erase_start, erase_size=erase_size)
             # /debug/erase answers 200 on the J-Link path whether or not the
@@ -1678,34 +1767,41 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             erase_failure = _erase_failure_line(
                 _joined_output(erase_result.get('output', '')))
             if erase_failure:
-                click.secho(f"Flash erase failed: {erase_failure}", fg='red', err=True)
-                client.close()
-                ctx.exit(1)
-            click.secho(_erase_complete_line(erase_result), fg='green', err=True)
+                _fail(ctx, json_output, f"Flash erase failed: {erase_failure}",
+                      cause="The target was NOT programmed.", client=client,
+                      text=lambda: click.secho(f"Flash erase failed: {erase_failure}",
+                                               fg='red', err=True))
+            erased = True
+            _text(json_output, click.secho, _erase_complete_line(erase_result),
+                  fg='green', err=True)
         except click.exceptions.Exit:
             raise
         except Exception as e:
-            click.secho(f"Flash erase failed: {_http_error_detail(e, 'Erase failed:')}",
-                        fg='red', err=True)
-            client.close()
-            ctx.exit(1)
+            detail = _http_error_detail(e, 'Erase failed:')
+            _fail(ctx, json_output, f"Flash erase failed: {detail}",
+                  cause="The target was NOT programmed.", client=client,
+                  text=lambda: click.secho(f"Flash erase failed: {detail}",
+                                           fg='red', err=True))
 
     # Force reconnect if requested for clean state
     if force_reconnect:
         try:
-            click.echo("Forcing clean reconnect...", err=True)
+            _text(json_output, click.echo, "Forcing clean reconnect...", err=True)
             # Disconnect
             client.disconnect(debug_net)
-            import time
             time.sleep(0.5)
             # Reconnect with force
             client.connect(
                 debug_net, force=True, halt=False,
                 jlink_script=jlink_script, openocd_config=openocd_config,
             )
-            click.echo("Reconnect complete", err=True)
+            _text(json_output, click.echo, "Reconnect complete", err=True)
         except Exception as e:
-            click.secho(f"Warning: Force reconnect failed: {e}", fg='yellow', err=True)
+            if json_output:
+                from ....output import warn
+                warn(f"Force reconnect failed: {e}")
+            else:
+                click.secho(f"Warning: Force reconnect failed: {e}", fg='yellow', err=True)
             # Continue anyway - user explicitly requested this
 
     # Flash firmware
@@ -1722,9 +1818,6 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
                                   jlink_script=jlink_script, openocd_config=openocd_config,
                                   run_after=not halt)
         elif bin:
-            if len(bin) > 1:
-                click.secho("Multiple binary files not supported yet", fg='red', err=True)
-                ctx.exit(1)
             bf = bin[0]
             result = client.flash(Path(bf.path), file_type='bin', address=bf.address, verbose=verbose,
                                       net=debug_net, jlink_script=jlink_script,
@@ -1737,27 +1830,32 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             # Output is a list of lines (verbose mode)
             output = '\n'.join(output)
         if output:
-            click.echo(output)
+            _text(json_output, click.echo, output)
 
         # /debug/flash answers 200 even when nothing was programmed. A newer
         # box says so in `programmed` / `error`; for an older one the returned
         # text is the only evidence.
         failure = _flash_verdict(result, output)
         if failure:
-            click.secho(f"\nFlash failed: {failure}", fg='red', err=True)
             if _is_verify_failure(failure):
                 consequence = ("Flash does not read back as the image: the target "
                                "holds a bad or partial image. Flash it again.")
             else:
                 consequence = ("The target was NOT programmed. If this ran without "
                                "--no-erase it is now erased.")
-            click.secho(consequence, fg='red', err=True)
-            client.close()
-            ctx.exit(1)
 
-        click.secho("\nFlashed!", fg='green')
+            def _say_failed():
+                click.secho(f"\nFlash failed: {failure}", fg='red', err=True)
+                click.secho(consequence, fg='red', err=True)
+            # The programmer's own output goes in the cause: it is the only
+            # record of what happened.
+            _fail(ctx, json_output, f"Flash failed: {failure}",
+                  cause=(consequence + "\n" + (output or '')[-2000:]).rstrip(),
+                  client=client, text=_say_failed)
+
+        _text(json_output, click.secho, "\nFlashed!", fg='green')
         if erase and 'DA1469' in device_type:
-            click.secho(
+            _text(json_output, click.secho,
                 "DA1469x: after erase, a cold halted attach before loadfile can fail. "
                 "If boot fails after erase+flash, power cycle and flash again.",
                 fg='cyan',
@@ -1766,30 +1864,46 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             )
     except requests.exceptions.HTTPError as e:
         error_detail = _http_error_detail(e, 'Flash failed:')
-
-        click.secho(f"Flash failed: {error_detail}", fg='red', err=True)
-        client.close()
-        ctx.exit(1)
+        _fail(ctx, json_output, f"Flash failed: {error_detail}", client=client,
+              text=lambda: click.secho(f"Flash failed: {error_detail}", fg='red', err=True))
     except (Exit, Abort):
         # Control flow, not a flash failure -- but the client still owns a
         # session on the box, so close it on the way out.
         client.close()
         raise
     except Exception as e:
-        click.secho(f"Flash failed: {e}", fg='red', err=True)
-        client.close()
-        ctx.exit(1)
+        flash_error = f"Flash failed: {e}"
+        _fail(ctx, json_output, flash_error, client=client,
+              text=lambda: click.secho(flash_error, fg='red', err=True))
 
     # Halt device if requested
+    halted = False
     if halt:
         try:
             client.reset(debug_net, halt=True)
-            click.secho("Flashed and halted!", fg='green')
+            halted = True
+            _text(json_output, click.secho, "Flashed and halted!", fg='green')
         except Exception as e:
-            click.secho(f"Warning: Failed to halt after flash: {e}", fg='yellow', err=True)
+            if json_output:
+                from ....output import warn
+                warn(f"Failed to halt after flash: {e}")
+            else:
+                click.secho(f"Warning: Failed to halt after flash: {e}", fg='yellow', err=True)
 
     # Keep debugger connected (no auto-disconnect)
     client.close()
+
+    if json_output:
+        from ....output import echo_json
+        payload = _debug_result(net_name or debug_net.get('name'), started,
+                                erased=erased, image=image, fmt=image_format)
+        if bin:
+            payload['address'] = bin[0].address
+        if erase_result is not None and 'erase_range' in erase_result:
+            payload['erase_range'] = erase_result['erase_range']
+        payload['halted'] = halted
+        payload['output'] = output
+        echo_json(payload)
 
 @click.command(cls=NetSubCommand)
 @click.pass_context
@@ -1815,7 +1929,12 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
 
     On J-Link, an nRF5340 application core erases its 1 MiB of internal
     flash and checks that it reads back as 0xFF. The UICR is not erased.
+
+    With --json, the box's result gains net, image_sha256, format, bytes
+    (null: erase sends no image), erased and duration_s.
     """
+    import time
+    started = time.monotonic()
 
     target_box = box
 
@@ -1832,8 +1951,8 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     # An explicit erase range is checked before any box traffic.
     range_error = _erase_range_error(device_type, erase_start, erase_size)
     if range_error:
-        click.secho(range_error, fg='red', err=True)
-        ctx.exit(1)
+        _fail(ctx, json_output, range_error,
+              text=lambda: click.secho(range_error, fg='red', err=True))
     erase_range_requested = erase_start is not None
 
     # Confirm the erase operation. Only --yes approves it. --json selects the
@@ -1869,11 +1988,12 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
 
     client = _get_service_client(target_box)
     if not client:
-        click.secho("Error: Failed to create debug service client", fg='red', err=True)
-        ctx.exit(1)
+        _fail(ctx, json_output, "Failed to create debug service client",
+              text=lambda: click.secho("Error: Failed to create debug service client",
+                                       fg='red', err=True))
 
     if erase_range_requested:
-        _require_erase_range(ctx, client, box or target_box)
+        _require_erase_range(ctx, client, box or target_box, json_output=json_output)
 
     # Auto-connect if not already connected
     if not _auto_connect_if_needed(
@@ -1924,17 +2044,14 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         )
         ctx.exit(1)
 
-    # Output results
-    if json_output:
-        from ....output import echo_json
-        echo_json(result)
-    elif not quiet:
+    # Output results. The JSON object is printed at the end, after the
+    # reconnect, so duration_s covers the whole command.
+    if not json_output and not quiet:
         click.secho(_erase_complete_line(result), fg='green')
 
     # Erase internally disconnects (requires exclusive hardware access via JLinkExe)
     # Always reconnect to restore debugger connection (force=True so gdbserver + script
     # re-init cleanly; avoids stale session after JLinkExe on DA1469x).
-    import time
     time.sleep(0.5)  # Give hardware time to be released
     if not quiet and not json_output:
         click.secho("Reconnecting debugger after erase...", fg='cyan', dim=True)
@@ -1961,6 +2078,13 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     # Keep debugger connected (no auto-disconnect)
     client.close()
 
+    if json_output:
+        from ....output import echo_json
+        # Merged into the box's own result, whose keys (output, erase_range,
+        # status, backend) stay as they were.
+        echo_json({**result, **_debug_result(net_name or debug_net.get('name'), started,
+                                              erased=True)})
+
 @click.command(cls=NetSubCommand)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
@@ -1968,8 +2092,13 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
               help='Halt the device after reset (keeps debugger connected)', show_default=True)
 @click.option('--force-reconnect', is_flag=True, default=False,
               help='Force disconnect and reconnect before reset for clean state')
-def reset(ctx, box, halt, force_reconnect):
+@click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
+              help='Print one JSON object on stdout: net, image_sha256, format, bytes, '
+                   'erased, duration_s, halted')
+def reset(ctx, box, halt, force_reconnect, json_output):
     """Reset target"""
+    import time
+    started = time.monotonic()
 
     target_box = box
 
@@ -1985,8 +2114,9 @@ def reset(ctx, box, halt, force_reconnect):
 
     client = _get_service_client(target_box)
     if not client:
-        click.secho("Error: Failed to create debug service client", fg='red', err=True)
-        ctx.exit(1)
+        _fail(ctx, json_output, "Failed to create debug service client",
+              text=lambda: click.secho("Error: Failed to create debug service client",
+                                       fg='red', err=True))
 
     # Auto-connect if not already connected (unless force-reconnect, which handles its own connection)
     if not force_reconnect:
@@ -2000,36 +2130,48 @@ def reset(ctx, box, halt, force_reconnect):
     # Force reconnect if requested for clean state
     if force_reconnect:
         try:
-            click.echo("Forcing clean reconnect...", err=True)
+            _text(json_output, click.echo, "Forcing clean reconnect...", err=True)
             client.disconnect(debug_net)
-            import time
             time.sleep(0.5)
             client.connect(
                 debug_net, force=True, halt=False,
                 jlink_script=jlink_script, openocd_config=openocd_config,
             )
-            click.echo("Reconnect complete", err=True)
+            _text(json_output, click.echo, "Reconnect complete", err=True)
         except Exception as e:
-            click.secho(f"Warning: Force reconnect failed: {e}", fg='yellow', err=True)
+            if json_output:
+                from ....output import warn
+                warn(f"Force reconnect failed: {e}")
+            else:
+                click.secho(f"Warning: Force reconnect failed: {e}", fg='yellow', err=True)
 
     # Reset device
     try:
-        result = client.reset(debug_net, halt=halt)
+        client.reset(debug_net, halt=halt)
         if halt:
-            click.secho("Reset complete (halted, debugger connected)", fg='green')
+            _text(json_output, click.secho,
+                  "Reset complete (halted, debugger connected)", fg='green')
         else:
-            click.secho("Reset complete (running, debugger connected)", fg='green')
+            _text(json_output, click.secho,
+                  "Reset complete (running, debugger connected)", fg='green')
     except Exception as e:
         error_msg = str(e)
         if "400" in error_msg or "No debugger connection" in error_msg:
-            click.secho("Error: No debugger connection found. Start GDB server first with: lager debug [NET_NAME] gdbserver --box [BOX_NAME]", fg='red', err=True)
+            problem = ("No debugger connection found. Start GDB server first with: "
+                       "lager debug [NET_NAME] gdbserver --box [BOX_NAME]")
         else:
-            click.secho(f"Error: {e}", fg='red', err=True)
-        client.close()
-        ctx.exit(1)
+            problem = error_msg
+        _fail(ctx, json_output, f"Reset failed: {problem}", client=client,
+              text=lambda: click.secho(f"Error: {problem}", fg='red', err=True))
 
     # Keep debugger connected (no auto-disconnect)
     client.close()
+
+    if json_output:
+        from ....output import echo_json
+        payload = _debug_result(net_name or debug_net.get('name'), started, erased=False)
+        payload['halted'] = halt
+        echo_json(payload)
 
 @click.command(cls=NetSubCommand, short_help="Read memory from target")
 @click.pass_context

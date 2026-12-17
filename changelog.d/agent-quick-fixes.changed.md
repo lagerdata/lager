@@ -1,0 +1,2 @@
+- `lager debug NET memrd` is now an `actuate` command, not a `read`: it can halt the target, and on a DA1469x it resets it. `LAGER_READ_ONLY=1` now refuses it, and the agent guide asks for approval before it runs.
+- `lager debug NET erase --json` adds `net`, `image_sha256`, `format`, `bytes`, `erased` and `duration_s` to the object it prints. The fields it printed before do not change.

@@ -195,11 +195,11 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager debug` · **read** -- Debug firmware and manage debug sessions. Options: `--box`.
 - `lager debug disconnect` · **actuate** -- Stop the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--keep-server`.
 - `lager debug erase` · **actuate** · JSON -- Erase flash memory on target. Options: `--box`, `--erase-size`, `--erase-start`, `--halt/--no-halt`, `--quiet`, `--speed`, `--yes`.
-- `lager debug flash` · **actuate** -- Flash firmware to target. Options: `--bin`, `--box`, `--elf`, `--erase-size`, `--erase-start`, `--force-reconnect`, `--halt/--no-halt`, `--hex`, `--no-erase`, `--verbose`.
+- `lager debug flash` · **actuate** · JSON -- Flash firmware to target. Options: `--bin`, `--box`, `--elf`, `--erase-size`, `--erase-start`, `--force-reconnect`, `--halt/--no-halt`, `--hex`, `--no-erase`, `--verbose`.
 - `lager debug gdbserver` · **actuate** (`--rtt` alone only reads, but starting the server can halt or reset the target) · JSON -- Start the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--duration`, `--force/--no-force`, `--gdb-port`, `--halt/--no-halt`, `--interactive`, `--local-port`, `--no-tunnel`, `--quiet`, `--reset`, `--rtt`, `--rtt-channel`, `--rtt-chunk-size`, `--rtt-reset`, `--rtt-search-addr`, `--rtt-search-size`, `--speed`.
 - `lager debug health` · **read** -- Check debug service health. Options: `--box`, `--verbose`.
-- `lager debug memrd START_ADDR LENGTH` · **read** · JSON -- Read memory from target. Options: `--box`, `--halt`, `--no-halt`, `--no-reset`.
-- `lager debug reset` · **actuate** -- Reset target. Options: `--box`, `--force-reconnect`, `--halt/--no-halt`.
+- `lager debug memrd START_ADDR LENGTH` · **actuate** (not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`) · JSON -- Read memory from target. Options: `--box`, `--halt`, `--no-halt`, `--no-reset`.
+- `lager debug reset` · **actuate** · JSON -- Reset target. Options: `--box`, `--force-reconnect`, `--halt/--no-halt`.
 - `lager debug status` · **read** · JSON -- Show debug net status and information. Options: `--box`.
 
 ## defaults
@@ -535,7 +535,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## uart
 
-- `lager uart [NET_NAME]` · **read** (reads; `--send` writes to the device (actuate). With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe) -- Connect to UART serial port. Options: `--baudrate`, `--box`, `--bytesize`, `--dsrdtr/--no-dsrdtr`, `--duration`, `--echo/--no-echo`, `--force`, `--interactive`, `--line-ending`, `--max-bytes`, `--opost/--no-opost`, `--parity`, `--rtscts/--no-rtscts`, `--send`, `--sessions`, `--stopbits`, `--until`, `--xonxoff/--no-xonxoff`.
+- `lager uart [NET_NAME]` · **read** (reads; `--send` writes to the device (actuate). A read holds the port for itself while it runs: another `uart` on that net, or a script that opens it, fails until it ends, and `--force` takes it over from the other session. Keep reads bounded. With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe) -- Connect to UART serial port. Options: `--baudrate`, `--box`, `--bytesize`, `--dsrdtr/--no-dsrdtr`, `--duration`, `--echo/--no-echo`, `--force`, `--interactive`, `--line-ending`, `--max-bytes`, `--opost/--no-opost`, `--parity`, `--rtscts/--no-rtscts`, `--send`, `--sessions`, `--stopbits`, `--until`, `--xonxoff/--no-xonxoff`.
 
 ## uninstall
 

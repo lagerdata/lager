@@ -41,8 +41,8 @@ class of each one.
 
 | Class | What it does | What you do |
 |-------|--------------|-------------|
-| `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments` (see below), `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` | Run it |
-| `actuate` | Changes an instrument or the DUT: supply/battery/solar/eload settings and enable, `debug flash/erase/reset`, `gpo`, `dac`, I2C/SPI writes, `uart --send`, `usb` power, `arm` moves, `python` scripts | Ask the human first |
+| `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments` (see below), `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` (a read holds the port: a second reader on that net fails until it ends) | Run it |
+| `actuate` | Changes an instrument or the DUT: supply/battery/solar/eload settings and enable, `debug flash/erase/reset/memrd` (`memrd` can halt or reboot the target), `gpo`, `dac`, I2C/SPI writes, `uart --send`, `usb` power, `arm` moves, `python` scripts | Ask the human first |
 | `admin` | Changes the box or the configuration: `nets add/delete/describe`, `box-config` changes, `update`, `install`, `uninstall`, `boxes add/delete/lock`, `defaults` changes | Ask the human first |
 | `interactive` | Needs a human at a terminal: `tui`, `terminal`, `ssh`, `devenv terminal` | Do not run it |
 
@@ -169,7 +169,7 @@ use the CLI command instead of a script:
 lager supply VDD state --box BOX --json
 lager adc VBUS_SENSE --box BOX --json
 lager uart UART0 --send 'version' --until 'v[0-9.]+' --duration 10 --box BOX
-lager debug SWD flash --hex build/app.hex --box BOX            # after approval
+lager debug SWD flash --hex build/app.hex --json --box BOX     # after approval; result names image_sha256
 ```
 
 ## Exit codes

@@ -56,6 +56,19 @@ class TestClassifyCall:
     def test_unknown_is_none(self):
         assert safety.classify_call('no such command', {}) is None
 
+    @pytest.mark.parametrize('given', [{}, {'no_halt': True, 'no_reset': True}])
+    def test_debug_memrd_actuates(self, given):
+        """memrd can halt the target, and on a DA1469x reset it (a reboot),
+        so it is never a plain read, whatever its options."""
+        params = {'halt': False, 'no_halt': False, 'no_reset': False, **given}
+        assert safety.classify('debug memrd') == safety.ACTUATE
+        assert safety.classify_call('debug memrd', params) == safety.ACTUATE
+        assert 'reboots the DUT' in safety.NOTES['debug memrd']
+
+    def test_uart_note_says_a_read_holds_the_port(self):
+        assert safety.classify('uart') == safety.READ
+        assert 'holds the port' in safety.NOTES['uart']
+
     # Set-or-read commands: the box only queries when the value is left out.
     SET_OR_READ = [
         ('dac', 'voltage', '1.2'),
@@ -153,6 +166,12 @@ class TestRefused:
         result = lager('python', str(script), '--box', 'bench-a')
         assert result.exit_code == exit_codes.READ_ONLY
         assert fake_box.execs == []
+
+    def test_debug_memrd_is_refused(self, lager, fake_box, ro):
+        fake_box.net('debug1', 'debug')
+        result = lager('debug', 'debug1', 'memrd', '0x20000000', '4', '--box', 'bench-a')
+        assert result.exit_code == exit_codes.READ_ONLY
+        assert fake_box.posts == []
 
     def test_a_supply_value_is_refused(self, lager, fake_box, ro):
         result = lager('supply', 'supply1', 'voltage', '3.3', '--box', 'bench-a', '--yes')

@@ -15,7 +15,7 @@ run any `lager` command, read the full guide: the `lager` skill, or
   `lager boxes`, `hello`, `nets`, `dut show`, `supply NET state`, `adc`,
   `debug NET status`.
 - Ask the human before anything `actuate` or `admin`: power, flash, erase,
-  reset, bus writes, `uart --send`, USB power, scope start, arm moves,
+  reset, `debug memrd` (it can halt or reboot the target), bus writes, `uart --send`, USB power, scope start, arm moves,
   `lager python` scripts, and any change to nets, boxes or box config. Add
   `--yes` only after approval, and only where the command has it.
 - A request for one specific action approves that action only. A step it

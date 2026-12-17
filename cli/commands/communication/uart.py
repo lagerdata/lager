@@ -493,6 +493,10 @@ def uart(ctx, netname, action, box, baudrate, bytesize, parity, stopbits, xonxof
     A plain read runs until Ctrl+C. For a script or an AI agent, bound it with
     --duration, --until, or --max-bytes, and use --send to write a command
     first.
+
+    A read holds the port for itself while it runs. Another session on the
+    same net, or a lager python script that opens it, fails until the read
+    ends; --force takes the net over from the other session.
     """
     import re
     bounded = duration is not None or until_pattern is not None or max_bytes is not None
