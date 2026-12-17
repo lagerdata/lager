@@ -1,6 +1,6 @@
 ---
 title: Bench Manifest
-description: 导出 Lager Box 为 AI 工具发布的实验台清单
+description: 导出 Lager Box 为 AI 工具发布的实验台清单，并让实验台进入其安全状态
 ---
 
 `lager bench` 读取**实验台清单**：一个 JSON 文档，把一台 Lager Box 描述给保存着多台 Box 副本的客户端，例如控制平面或面向整个机群的 MCP 主机。Box 在 `GET http://<box-ip>:9000/bench` 提供它，并由 [MCP 服务器](/source/zh/reference/mcp/overview)所读取的同一份已加载状态构建，因此两者永远不会不一致。相关概念请参阅[实验台清单](/source/zh/reference/mcp/overview#实验台清单)。
@@ -17,7 +17,7 @@ lager bench [COMMAND] [OPTIONS]
 
 | 选项 | 说明 |
 |--------|-------------|
-| `--box TEXT` | Lager Box 名称或 IP 地址（用于 `export`） |
+| `--box TEXT` | Lager Box 名称或 IP 地址（用于每个子命令） |
 | `--help` | 显示帮助信息并退出 |
 
 ## 命令
@@ -25,6 +25,7 @@ lager bench [COMMAND] [OPTIONS]
 | 命令 | 说明 |
 |---------|-------------|
 | `export` | 以 JSON 获取该 Box 的实验台清单 |
+| `safe` | 立即让每个声明了安全状态的 Net 进入该状态 |
 
 ## 命令参考
 
@@ -46,6 +47,45 @@ lager bench export --box my-lager-box --out my-lager-box.json
 | `--compact` | 输出一行 JSON，而不是缩进的文档。 |
 
 输出就是 Box 提供的清单本身，键已排序，因此同一台 Box 的两次导出可以干净地做 diff。
+
+### Safe
+
+立即让每个声明了安全状态的 Net 进入该状态。这与 Box 在每个 `lager python` 作业之后运行的恢复相同。
+
+```bash
+lager bench safe --box my-lager-box
+lager bench safe --box my-lager-box --yes --json
+```
+
+**选项：**
+
+| 选项 | 说明 |
+|--------|-------------|
+| `--box TEXT` | Lager Box 名称或 IP。 |
+| `--yes` | 不经确认提示直接应用。 |
+| `--json` | 以一个 JSON 对象打印恢复报告。 |
+
+命令先显示每个 Net、它的角色和它的安全状态，然后在应用之前询问。它为每个 Net 打印 `PASS` 或 `FAIL`。当 Box 恢复了每个 Net，或者没有 Net 声明安全状态时，它以状态 0 退出。当 Box 没有恢复某个 Net 时，它以状态 1 退出。
+
+## 安全状态
+
+已保存的 Net 可以声明一个**安全状态**：没有作业使用它时，其仪器所处的状态。用 [`lager nets set-safe-state`](/source/zh/reference/cli/nets#set-safe-state) 声明。
+
+| 角色 | 安全状态 |
+|------|-------------|
+| `power-supply`、`battery`、`solar`、`eload` | `off`：关闭输出或输入 |
+| `gpio` | `low` 或 `high` |
+| `dac` | `zero`：0 V |
+
+在每个 `lager python` 作业之后，Box 会应用每个已声明的安全状态。无论作业如何结束，它都会这样做：正常退出、未捕获的异常、`--timeout`、`--kill`，或者客户端断开连接。Box 等到作业的进程停止。恢复完成之前，下一个作业不会开始。
+
+- **需要主动启用。** Box 从不改变没有声明安全状态的 Net。如果没有 Net 声明安全状态，作业照旧运行。
+- **从不改变 USB 端口。** `usb` Net 不能有安全状态，因为端口可能为 Box 的仪器或调试探针供电。
+- **顺序。** Box 先恢复电源（`power-supply`、`battery`、`solar`），再恢复负载（`eload`），最后恢复信号（`dac`、`gpio`）。这样在电源轨关闭之后，信号不会通过 I/O 引脚为 DUT 供电。
+- **其他作业。** Box 无法看到脚本使用哪些 Net。如果一个作业结束时另一个 `lager python` 作业仍在运行，Box 不做恢复。最后一个结束的作业负责恢复实验台。
+- **失败。** 如果 Box 无法恢复某个 Net，它会继续处理其他 Net。作业会在标准错误上显示 `lager python: safe state not restored on <net>`。作业的退出码不变。
+
+每个作业的运行记录以 [`safeState`](https://github.com/lagerdata/lager/blob/main/docs/reference/run-record.md) 保存结果。`/status` 通过 `capabilities.benchSafeState` 声明这项功能。
 
 ## 清单包含什么
 
@@ -69,4 +109,4 @@ Box 把 `content_hash` 作为 `ETag` 头发送。客户端把它作为 `If-None-
 
 ## 较旧的 Box
 
-0.50.0 之前版本的 Box 不提供 `/bench`。`lager bench export` 会说明这一点并请您运行 `lager update --box <BOX>`；它不会把 404 当作空的实验台。
+0.50.0 之前版本的 Box 不提供 `/bench`。`lager bench export` 会说明这一点并请您运行 `lager update --box <BOX>`；它不会把 404 当作空的实验台。0.72.0 之前版本的 Box 没有安全状态，`lager bench safe` 会以同样的方式请您更新它。

@@ -987,7 +987,7 @@ the rule operates.
 
 | Exit code | Meaning |
 |---|---|
-| 124 | The `--timeout` time ended. The box sent SIGTERM. |
+| 124 | The `--timeout` time ended. The box sent SIGINT. |
 | 137 | The `--timeout` time ended. The box sent SIGKILL 5 seconds later. |
 | 12 | An instrument or a debug probe failed, and the script did not catch the error (`bench_fault`). |
 | 255 | The CLI did not get the exit code from the box. |
@@ -1649,7 +1649,7 @@ environment does not reach the script.
 | Command | Exit code | Meaning |
 |---|---|---|
 | `lager python` | the code of the script | The CLI does not change it. |
-| | 124 | The `--timeout` time ended. The box sent SIGTERM. |
+| | 124 | The `--timeout` time ended. The box sent SIGINT. |
 | | 137 | The `--timeout` time ended. The box sent SIGKILL. |
 | | 12 | An instrument or a debug probe failed, and the script did not catch the error (`bench_fault`). |
 | | 255 | The CLI did not get the exit code from the box. |

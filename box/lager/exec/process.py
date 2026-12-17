@@ -569,7 +569,60 @@ def _drain_file_to_queue(readable, fileno, q, stop_event, proc):
             pass
 
 
-def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
+def _call_job_end(on_job_end):
+    """Run a job-end hook. Never raises.
+
+    Returns the lines it asked to have shown on the job's stderr, as bytes,
+    each ending in a newline. [] when there is no hook or it failed.
+    """
+    if on_job_end is None:
+        return []
+    try:
+        lines = on_job_end() or []
+    except Exception:  # pylint: disable=broad-except
+        logger.exception('job-end hook failed')
+        return []
+    out = []
+    for line in lines:
+        data = line if isinstance(line, bytes) else str(line).encode('utf-8', errors='replace')
+        out.append(data if data.endswith(b'\n') else data + b'\n')
+    return out
+
+
+def _job_end_while_streaming(on_job_end):
+    """Generator: run the job-end hook on a thread, ticking while it works.
+
+    The hook may take a while (a safe-state restore talks to every declared
+    instrument), and the client is still reading the stream. Keepalives keep
+    a quiet stretch from looking like a dead box, and the idle ticks let the
+    HTTP layer notice a client that has gone. If the client goes, the hook
+    still finishes on its thread: GeneratorExit stops the ticking, not the
+    work.
+
+    Returns (via StopIteration) the hook's stderr lines.
+    """
+    result = {}
+
+    def run():
+        result['lines'] = _call_job_end(on_job_end)
+
+    worker = threading.Thread(target=run, name='lager-job-end', daemon=True)
+    worker.start()
+    last_keepalive = time.time()
+    while True:
+        worker.join(0.1)
+        if not worker.is_alive():
+            break
+        now = time.time()
+        if now - last_keepalive > KEEPALIVE_TIME:
+            last_keepalive = now
+            yield from emit(0, b'')
+        yield IDLE_TICK
+    return result.get('lines', [])
+
+
+def stream_process_output(proc, output_channel, cleanup_fns, recorder=None,
+                          on_job_end=None):
     """
     Stream output from a running process.
 
@@ -589,6 +642,12 @@ def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
         recorder: the run's RunRecorder, or None. Every frame is added to its
             log, and it is finalized before the exit frame is sent, so a
             client that asks for the record on reading that frame finds it.
+        on_job_end: optional callable run exactly once, after the child has
+            been reaped and before the record is finalized, however the
+            stream ends -- normally, or because the client went away. It
+            returns lines to show on the job's stderr (sent only while the
+            client is still there). The python executor uses it to put the
+            bench back into its safe state (lager.safe_state).
 
     Yields:
         bytes: Formatted output chunks with headers
@@ -610,6 +669,7 @@ def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
     drain_threads = []
     pending_eofs = 0
     client_gone = False
+    job_end_ran = False
 
     def _spawn_pipe_drain(readable, fileno):
         nonlocal pending_eofs
@@ -671,6 +731,15 @@ def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
 
         # All drains have finished. Reap the process and send final code.
         returncode = terminate_process(proc)
+        # The child is gone; anything that must happen before the bench is
+        # handed on happens now, before the exit frame tells the client the
+        # job is over.
+        job_end_ran = True
+        lines = yield from _job_end_while_streaming(on_job_end)
+        for line in lines:
+            if recorder is not None:
+                recorder.log_frame(2, line)
+            yield from emit(2, line)
         if recorder is not None:
             recorder.finalize(returncode)
         returncode = str(returncode)
@@ -710,6 +779,12 @@ def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
                 terminate_process(proc)
         except Exception:
             logger.exception('failed to terminate child process %s', getattr(proc, 'pid', '?'))
+        # The job-end hook runs on every way out, not only the normal one: a
+        # client that went away is exactly when nobody else will clean up.
+        # Nobody is listening for its lines any more.
+        if not job_end_ran:
+            job_end_ran = True
+            _call_job_end(on_job_end)
         # Every way out of the stream other than the normal end lands here
         # with the record still open: say how it ended.
         if recorder is not None and not recorder.finalized:
@@ -725,7 +800,7 @@ def stream_process_output(proc, output_channel, cleanup_fns, recorder=None):
 
 
 def stream_process_output_to_file(proc, output_channel, cleanup_fns, log_path, meta_path,
-                                  recorder=None):
+                                  recorder=None, on_job_end=None):
     """
     Stream output from a running process into a log file on disk.
 
@@ -741,6 +816,8 @@ def stream_process_output_to_file(proc, output_channel, cleanup_fns, log_path, m
         meta_path: Path to the meta.json file to update on completion
         recorder: the run's RunRecorder, or None. Captures every frame, not
             only those under MAX_LOG_SIZE: the record's log is the whole output.
+        on_job_end: as for stream_process_output. Its lines go to the log
+            before the exit marker.
     """
     fileno_map = {
         proc.stdout: 1,
@@ -748,6 +825,7 @@ def stream_process_output_to_file(proc, output_channel, cleanup_fns, log_path, m
     }
     if proc.stderr is not None:
         fileno_map[proc.stderr] = 2
+    job_end_ran = False
 
     try:
         readables = [proc.stdout, output_channel]
@@ -785,13 +863,20 @@ def stream_process_output_to_file(proc, output_channel, cleanup_fns, log_path, m
             returncode = terminate_process(proc)
 
             remaining = output_channel.read()
+            job_end_ran = True
+            lines = _call_job_end(on_job_end)
             if recorder is not None:
                 recorder.log_frame(fileno_map[output_channel], remaining)
+                for line in lines:
+                    recorder.log_frame(2, line)
                 recorder.finalize(returncode)
             returncode = str(returncode)
             if not cap_reached:
                 for part in emit(fileno_map[output_channel], remaining):
                     log_file.write(part)
+                for line in lines:
+                    for part in emit(2, line):
+                        log_file.write(part)
 
             # Always write the exit marker, even if cap was reached
             log_file.write(exit_marker(returncode))
@@ -802,6 +887,18 @@ def stream_process_output_to_file(proc, output_channel, cleanup_fns, log_path, m
     except Exception as exc:
         logger.exception('stream_process_output_to_file failed', exc_info=exc)
     finally:
+        if not job_end_ran and on_job_end is not None:
+            # The capture failed part way. Make sure the child is gone before
+            # the bench is restored under it, then restore. Only when there is
+            # something to restore: without a hook this path is unchanged.
+            try:
+                if proc.poll() is None:
+                    terminate_process(proc)
+            except Exception:  # pylint: disable=broad-except
+                logger.exception('failed to terminate child process %s',
+                                 getattr(proc, 'pid', '?'))
+            job_end_ran = True
+            _call_job_end(on_job_end)
         if recorder is not None and not recorder.finalized:
             recorder.finalize(proc.poll())
         do_cleanup(cleanup_fns)

@@ -82,6 +82,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## bench
 
 - `lager bench export` · **read** -- Fetch the box's bench manifest (nets, instruments, DUT context, capabilities) as JSON. Options: `--box`, `--compact`, `--out`.
+- `lager bench safe` · **actuate** · JSON -- Put every net that declares a safe state into it now. Options: `--box`, `--yes`.
 
 ## binaries
 
@@ -401,6 +402,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets rename NAME NEW_NAME` · **admin** -- Rename a saved net. Options: `--box`.
 - `lager nets set-capture NAME` · **admin** -- Pair a scope with the HDMI capture card its live view is taken from. Options: `--box`, `--clear`, `--device`, `--port`, `--screen`.
 - `lager nets set-power-up NET... LEVEL...` · **admin** -- Declare the level gpio nets power up at. Options: `--box`.
+- `lager nets set-safe-state NET... STATE...` · **admin** -- Declare what nets are put back to after every lager python job. Options: `--box`, `--role`.
 - `lager nets set-script NAME SCRIPT_PATH` · **admin** -- Attach a J-Link/OpenOCD script to a debug net. Options: `--backend`, `--box`.
 - `lager nets show NAME` · **read** · JSON -- Show full details of a saved net, including metadata. Options: `--box`.
 - `lager nets show-script NAME` · **read** -- Show a debug net's J-Link/OpenOCD script. Options: `--backend`, `--box`.

@@ -796,7 +796,7 @@ HIL 测试套件必须能发现缺陷，也必须在它根本没有测到任何�
 
 | 退出码 | 含义 |
 |---|---|
-| 124 | `--timeout` 时间到，Box 发送了 SIGTERM。 |
+| 124 | `--timeout` 时间到，Box 发送了 SIGINT。 |
 | 137 | `--timeout` 时间到，Box 在 5 秒后发送了 SIGKILL。 |
 | 12 | 仪器或调试探针发生故障，且脚本没有捕获该错误（`bench_fault`）。 |
 | 255 | CLI 没有从 Box 取到退出码。 |
@@ -1355,7 +1355,7 @@ lager whoami
 | 命令 | 退出码 | 含义 |
 |---|---|---|
 | `lager python` | 脚本的退出码 | CLI 不做修改。 |
-| | 124 | `--timeout` 时间到，Box 发送了 SIGTERM。 |
+| | 124 | `--timeout` 时间到，Box 发送了 SIGINT。 |
 | | 137 | `--timeout` 时间到，Box 发送了 SIGKILL。 |
 | | 12 | 仪器或调试探针发生故障，且脚本没有捕获该错误（`bench_fault`）。 |
 | | 255 | CLI 没有从 Box 取到退出码。 |

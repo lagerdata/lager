@@ -1616,6 +1616,60 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
     click.echo(f"Apply it with: lager nets apply-power-up --box {box or resolved_box}")
 
 
+_SAFE_STATES = ("off", "low", "high", "zero", "none")
+
+
+@nets.command("set-safe-state",
+              help="Declare what nets are put back to after every lager python job")
+@click.argument("items", nargs=-1, required=True, metavar="NET... STATE")
+@click.option("--role", default=None,
+              help="Only the records of this role, when one name is saved under several.")
+@click.option("--box", help="Lager Box name or IP")
+@click.pass_context
+def set_safe_state_cmd(ctx: click.Context, items: tuple, role: str | None,
+                       box: str | None) -> None:
+    """
+    STATE is one of:
+
+    \b
+      off   power-supply, battery, solar or eload: output/input disabled
+      low   gpio: driven low
+      high  gpio: driven high
+      zero  dac: 0 V
+      none  clear the declaration; the net is never touched
+
+    After every `lager python` job -- however it ended: normal exit, error,
+    --timeout, --kill, or a client that went away -- the box puts each net
+    that declares a safe state back into it, before the next job may start.
+    `lager bench safe` does the same on demand. Nets that declare none are
+    never touched, and USB hub ports cannot have a safe state.
+
+    The box checks each value against the net's role and refuses one that
+    does not fit.
+    """
+    if len(items) < 2:
+        raise click.UsageError("Give one or more net names, then the state "
+                               f"({', '.join(_SAFE_STATES)}).")
+    *names, state = items
+    state = state.strip().lower()
+    if state not in _SAFE_STATES:
+        raise click.UsageError(
+            f"STATE must be one of {', '.join(_SAFE_STATES)}, got '{items[-1]}'.")
+
+    resolved_box = _resolve_box(ctx, box)
+    value = None if state == "none" else state
+    body = {"safe_state": value}
+    if role:
+        body["role"] = role
+    for name in names:
+        _box_request(ctx, resolved_box, "PUT", f"/nets/{_quote(name, safe='')}/safe-state",
+                     json_body=body)
+        if value:
+            click.secho(f"'{name}' is put back to {value} after every job.", fg="green")
+        else:
+            click.secho(f"'{name}' has no safe state; it is never touched.", fg="green")
+
+
 def _power_up_backstops_ok(report: dict) -> bool:
     """False if a host-stored device reports that nothing will drive its levels.
 

@@ -237,6 +237,14 @@ except Exception as e:
     logger.warning("Bench manifest handler not available: %s", e)
     _has_bench_manifest = False
 
+# Import safe-state handler (PUT /nets/<name>/safe-state, POST /bench/safe)
+try:
+    from lager.http_handlers.safe_state_handler import register_safe_state_routes
+    _has_safe_state = True
+except Exception as e:
+    logger.warning("Safe-state handler not available: %s", e)
+    _has_safe_state = False
+
 # Import custom-devices handler (`lager nets assign` backend)
 try:
     from lager.http_handlers.custom_devices_handler import register_custom_devices_routes
@@ -482,6 +490,11 @@ def status():
             # box predating the route is read as "older box", not as "no
             # bench". Absent entirely on such a box, which reads as false.
             'benchManifest': _has_bench_manifest,
+            # PUT /nets/<name>/safe-state and GET|POST /bench/safe are served
+            # on :9000: a net's declared safe state, restored after every
+            # `lager python` job and by `lager bench safe`. A box predating
+            # them omits the key, which reads as false.
+            'benchSafeState': _has_safe_state,
             # GET /nets/state entries carry a structured ``enabled`` for roles
             # with an on/off output, present only when it was read. With this
             # set, a missing ``enabled`` means "not known"; a box predating it
@@ -595,6 +608,14 @@ if _has_bench_manifest:
     print("[INIT] Bench manifest REST endpoint registered", flush=True)
 else:
     print("[INIT] Bench manifest REST endpoint NOT available", flush=True)
+
+# Register safe-state REST handlers (if available)
+if _has_safe_state:
+    register_safe_state_routes(app)
+    logger.info("Safe-state REST endpoints registered")
+    print("[INIT] Safe-state REST endpoints registered", flush=True)
+else:
+    print("[INIT] Safe-state REST endpoints NOT available", flush=True)
 
 # Register custom-drivers REST handlers (if available)
 if _has_drivers:

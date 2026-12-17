@@ -207,6 +207,7 @@ _ACTUATE = _paths('''
     battery set
     battery soc
     battery voc
+    bench safe
     ble connect
     ble disconnect
     ble-sniffer stop
@@ -431,6 +432,7 @@ _ADMIN = _paths('''
     nets rename
     nets set-capture
     nets set-power-up
+    nets set-safe-state
     nets set-script
     router add-net
     router reset

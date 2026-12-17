@@ -71,9 +71,44 @@ IGNORES_SIGTERM = textwrap.dedent('''
     time.sleep(300)
 ''')
 
+# The deadline is SIGINT now, so a script that only ignores SIGTERM stops at
+# the deadline. The case --kill-after exists for is one that ignores both.
+IGNORES_THE_DEADLINE = textwrap.dedent('''
+    import signal, sys, time
+    signal.signal(signal.SIGTERM, lambda *a: None)
+    signal.signal(signal.SIGINT, lambda *a: None)
+    sys.stdout.write("up\\n"); sys.stdout.flush()
+    time.sleep(300)
+''')
+
+# Records which signal reached it, then exits the way a script whose own
+# teardown finished would. Idempotent, so GNU timeout's duplicate delivery
+# (see _wrap_with_timeout) cannot make this flaky.
+RECORDS_THE_DEADLINE_SIGNAL = textwrap.dedent('''
+    import signal, sys, time
+    def on(sig, frame):
+        with open(sys.argv[1], 'w') as f:
+            f.write(signal.Signals(sig).name)
+        sys.exit(0)
+    signal.signal(signal.SIGINT, on)
+    signal.signal(signal.SIGTERM, on)
+    time.sleep(300)
+''')
+
 
 class TestArgv:
     """What gets executed, for each shape of request."""
+
+    def test_the_deadline_signal_is_sigint(self):
+        # SIGINT is raised as KeyboardInterrupt, so the script's `finally`
+        # runs; timeout's default SIGTERM kills the interpreter outright.
+        argv = _wrap_with_timeout(['python3', 's.py'], 3, False)
+        assert '--signal=INT' in argv
+        assert argv.index('--signal=INT') < argv.index('--kill-after')
+
+    def test_a_detached_deadline_is_sigint_too(self):
+        argv = _wrap_with_timeout(['python3', 's.py'], 3, True)
+        assert '--signal=INT' in argv
 
     def test_deadline_carries_a_kill_after(self):
         argv = _wrap_with_timeout(['python3', 's.py'], 3, False)
@@ -149,9 +184,9 @@ class TestARealScriptThatIgnoresSigterm:
 
     DEADLINE = 2
 
-    def _run(self, argv_builder, tmp_path, bound):
+    def _run(self, argv_builder, tmp_path, bound, body=IGNORES_SIGTERM):
         script = tmp_path / 'ignores.py'
-        script.write_text(IGNORES_SIGTERM)
+        script.write_text(body)
         argv = argv_builder([sys.executable, str(script)])
         started = time.monotonic()
         try:
@@ -176,10 +211,14 @@ class TestARealScriptThatIgnoresSigterm:
         )
 
     def test_kill_after_stops_it(self, tmp_path):
-        """The fix: same script, the argv the executor now builds."""
+        """The fix: the argv the executor now builds, against a script that
+        survives its deadline signal. That signal is SIGINT now, so the script
+        ignores both; one that ignored only SIGTERM would stop at the deadline
+        (see test_the_deadline_reaches_the_script_as_sigint)."""
         rc, elapsed = self._run(
             lambda cmd: _wrap_with_timeout(cmd, self.DEADLINE, False),
             tmp_path, bound=self.DEADLINE + CLEANUP_GRACE_S + 15,
+            body=IGNORES_THE_DEADLINE,
         )
         # -9, NOT 137. This layer reports Python's returncode, which is
         # negative for a signal death; 137 is the shell's 128+N convention, and
@@ -198,9 +237,9 @@ class TestARealScriptThatIgnoresSigterm:
             f'took {elapsed:.1f}s; the grace window is {CLEANUP_GRACE_S}s'
         )
 
-    def test_a_well_behaved_script_still_exits_on_sigterm(self, tmp_path):
+    def test_a_well_behaved_script_still_exits_124(self, tmp_path):
         """The grace must not turn every timeout into a SIGKILL: a script that
-        honours SIGTERM should still exit 124, so its cleanup is not cut off."""
+        stops on its deadline signal exits 124, so its cleanup is not cut off."""
         script = tmp_path / 'polite.py'
         script.write_text('import time\ntime.sleep(300)\n')
         argv = _wrap_with_timeout([sys.executable, str(script)], 1, False)
@@ -208,6 +247,34 @@ class TestARealScriptThatIgnoresSigterm:
         assert proc.returncode == 124, (
             f'expected SIGTERM_EXIT_CODE 124, got {proc.returncode}'
         )
+
+    def test_the_deadline_reaches_the_script_as_sigint(self, tmp_path):
+        """SIGINT, not SIGTERM: CPython raises it as KeyboardInterrupt, so the
+        script's `finally` and `__exit__` teardown runs."""
+        script = tmp_path / 'records.py'
+        script.write_text(RECORDS_THE_DEADLINE_SIGNAL)
+        marker = tmp_path / 'signal.txt'
+        argv = _wrap_with_timeout([sys.executable, str(script), str(marker)], 1, False)
+        proc = subprocess.run(argv, capture_output=True, timeout=30)
+        assert marker.read_text() == 'SIGINT'
+        assert proc.returncode == 124, (
+            'a script that handled the deadline and exited 0 must still report '
+            f'the timeout, got {proc.returncode}'
+        )
+
+    def test_a_script_that_exits_nonzero_on_the_interrupt_still_reports_124(self, tmp_path):
+        """Exit 124 keeps meaning timeout whatever the script exits with."""
+        script = tmp_path / 'catches.py'
+        script.write_text(textwrap.dedent('''
+            import sys, time
+            try:
+                time.sleep(300)
+            except KeyboardInterrupt:
+                sys.exit(1)
+        '''))
+        argv = _wrap_with_timeout([sys.executable, str(script)], 1, False)
+        proc = subprocess.run(argv, capture_output=True, timeout=30)
+        assert proc.returncode == 124
 
 class TestTheCeilingFitsInsideTheClientsReadTimeout:
     """A deadline the client gives up on first is not a deadline.

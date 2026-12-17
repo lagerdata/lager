@@ -90,6 +90,7 @@ def _net_from_raw(raw: dict[str, Any]) -> NetDescriptor:
         observable=True,
         roles=info.role_names if info else [],
         safety_limits=None,
+        safe_state=raw.get("safe_state") or None,
         timing_constraints=None,
         instrument=instrument,
         channel=channel,

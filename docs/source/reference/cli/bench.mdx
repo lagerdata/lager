@@ -1,6 +1,6 @@
 ---
 title: Bench Manifest
-description: Export the bench manifest a Lager Box publishes for AI tooling
+description: Export the bench manifest a Lager Box publishes for AI tooling, and put the bench into its safe state
 ---
 
 `lager bench` reads the **bench manifest**: one JSON document that describes a
@@ -23,7 +23,7 @@ The `lager bench` group takes only `--help`. Pass `--box` to each subcommand.
 
 | Option | Description |
 |--------|-------------|
-| `--box TEXT` | Lager Box name or IP address (on `export`) |
+| `--box TEXT` | Lager Box name or IP address (on each subcommand) |
 | `--help` | Show help message and exit |
 
 ## Commands
@@ -31,6 +31,7 @@ The `lager bench` group takes only `--help`. Pass `--box` to each subcommand.
 | Command | Description |
 |---------|-------------|
 | `export` | Fetch the box's bench manifest as JSON |
+| `safe` | Put every net that declares a safe state into it now |
 
 ## Command Reference
 
@@ -53,6 +54,66 @@ lager bench export --box my-lager-box --out my-lager-box.json
 
 The output is the manifest exactly as the box served it, with keys sorted so
 two exports of the same box diff cleanly.
+
+### Safe
+
+Put every net that declares a safe state into that state now. This is the same
+restore that the box runs after each `lager python` job.
+
+```bash
+lager bench safe --box my-lager-box
+lager bench safe --box my-lager-box --yes --json
+```
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--box TEXT` | Lager Box name or IP. |
+| `--yes` | Apply without a confirmation prompt. |
+| `--json` | Print the restore report as one JSON object. |
+
+The command shows each net, its role and its safe state, then asks before it
+applies them. It prints `PASS` or `FAIL` for each net. It exits with status 0
+when the box restored every net, or when no net declares a safe state. It exits
+with status 1 when the box did not restore a net.
+
+## Safe states
+
+A saved net can declare a **safe state**: the state that its instrument goes to
+when no job uses it. Declare one with
+[`lager nets set-safe-state`](/source/reference/cli/nets#set-safe-state).
+
+| Role | Safe states |
+|------|-------------|
+| `power-supply`, `battery`, `solar`, `eload` | `off`: output or input disabled |
+| `gpio` | `low` or `high` |
+| `dac` | `zero`: 0 V |
+
+After each `lager python` job, the box applies every declared safe state. It
+does this however the job ended: a normal exit, an uncaught exception,
+`--timeout`, `--kill`, or a client that disconnected. The box waits until the
+job's processes stop. The next job does not start until the restore is
+complete.
+
+- **Opt-in.** The box never changes a net that declares no safe state. If no
+  net declares one, jobs run as before.
+- **USB ports are never changed.** A `usb` net cannot have a safe state,
+  because a port can supply power to an instrument of the box or to the debug
+  probe.
+- **Order.** The box restores power first (`power-supply`, `battery`, `solar`),
+  then loads (`eload`), then signals (`dac`, `gpio`). Thus a signal does not
+  supply power to a DUT through its I/O pins after its rail is off.
+- **Other jobs.** The box cannot see which nets a script uses. If another
+  `lager python` job runs when a job ends, the box does not restore. The last
+  job to end restores the bench.
+- **Failures.** If the box cannot restore a net, it continues with the other
+  nets. The job shows `lager python: safe state not restored on <net>` on
+  standard error. The exit code of the job does not change.
+
+The run record of each job holds the result as
+[`safeState`](https://github.com/lagerdata/lager/blob/main/docs/reference/run-record.md).
+`/status` advertises this feature as `capabilities.benchSafeState`.
 
 ## What the manifest contains
 
@@ -80,4 +141,5 @@ the same. `/status` advertises the route as `capabilities.benchManifest`.
 
 A box on a release before 0.50.0 does not serve `/bench`. `lager bench export`
 says so and asks you to run `lager update --box <BOX>`; it does not read the
-404 as an empty bench.
+404 as an empty bench. A box on a release before 0.72.0 has no safe states,
+and `lager bench safe` asks you to update it in the same way.

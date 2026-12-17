@@ -49,7 +49,12 @@ logger = logging.getLogger(__name__)
 # it cannot be imported here -- process.py imports this module, not the other way
 # round -- so the relationship is pinned by test_quiesce_bounds_cover_the_reap
 # instead. Change either side and that test tells you.
-STUCK_AFTER_S = 90.0
+#
+# It must also exceed QUIESCE_WAIT_S in lager.python.executor, which now covers
+# the reap plus a safe-state restore (94s today), or the registry could go
+# empty while a job is still waiting on it. It is also the ceiling on how long
+# a job that has ended may wait for its restore (begin_pending_restore).
+STUCK_AFTER_S = 110.0
 
 POLL_INTERVAL_S = 0.1
 
@@ -57,6 +62,11 @@ _lock = threading.Lock()
 
 # pid -> monotonic timestamp at which reaping began.
 _reaping = {}
+
+# token -> {'pids': (...), 'ended': monotonic | None}. A job whose bench must be
+# put back into its safe state (lager.safe_state) once it ends. See
+# pending_restore.
+_pending_restores = {}
 
 
 def pid_is_alive(pid):
@@ -263,6 +273,72 @@ class reaping_job:
         return False
 
 
+def begin_pending_restore(token, pids):
+    """Record that a job's end must be followed by a safe-state restore.
+
+    Registered when the job is SPAWNED, not when it ends, because the gap is
+    the whole problem: the job's PIDs drop out of the reaping registry the
+    moment they exit, and the restore starts a moment later on another code
+    path. Without an entry that spans that gap, a job waiting in
+    :func:`wait_until_clear` would see an idle bench and start driving it while
+    the restore is still switching rails off -- or worse, have its own rails
+    switched off by a restore that started after it did.
+
+    The entry does NOT block while any of ``pids`` is alive. A running job
+    holds nothing here: two jobs may run side by side exactly as before. It
+    starts blocking once every PID has exited, and stops when
+    :func:`finish_pending_restore` is called or :data:`STUCK_AFTER_S` after the
+    job ended, whichever comes first.
+    """
+    with _lock:
+        _pending_restores[token] = {
+            'pids': tuple(pid for pid in pids if pid is not None),
+            'ended': None,
+        }
+
+
+def finish_pending_restore(token):
+    """Drop a pending-restore entry; its restore is over (or was skipped)."""
+    with _lock:
+        _pending_restores.pop(token, None)
+
+
+class pending_restore:
+    """Context manager over :func:`begin_pending_restore` / :func:`finish_pending_restore`."""
+
+    def __init__(self, token, pids):
+        self._token = token
+        self._pids = pids
+
+    def __enter__(self):
+        begin_pending_restore(self._token, self._pids)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        finish_pending_restore(self._token)
+        return False
+
+
+def _restores_blocking(now):
+    """Labels of pending restores whose job has ended. Caller holds _lock."""
+    blocking = []
+    for token, entry in list(_pending_restores.items()):
+        if any(pid_is_alive(pid) for pid in entry['pids']):
+            continue
+        if entry['ended'] is None:
+            entry['ended'] = now
+        if now - entry['ended'] > STUCK_AFTER_S:
+            logger.warning(
+                'the safe-state restore after job %s has not finished %.0fs '
+                'after the job ended; releasing the bench anyway - it may not '
+                'be in its safe state.', token, now - entry['ended'],
+            )
+            del _pending_restores[token]
+            continue
+        blocking.append(f'restore:{str(token)[:8]}')
+    return blocking
+
+
 def reaping():
     """
     PIDs still shutting down, newest registration order not guaranteed.
@@ -270,6 +346,11 @@ def reaping():
     Prunes entries that have exited (the normal way an entry leaves, since a
     reaper that dies mid-escalation never gets to call :func:`finish`) and
     entries past :data:`STUCK_AFTER_S`.
+
+    Also includes, as ``restore:<job>`` strings, any job that has ended and
+    whose safe-state restore has not finished (see
+    :func:`begin_pending_restore`). Callers only test the list for emptiness
+    and print it.
     """
     now = time.monotonic()
     live = []
@@ -288,6 +369,7 @@ def reaping():
                 del _reaping[pid]
                 continue
             live.append(pid)
+        live.extend(_restores_blocking(now))
     return live
 
 

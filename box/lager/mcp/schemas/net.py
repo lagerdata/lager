@@ -47,6 +47,10 @@ class NetDescriptor(BaseModel):
     observable: bool = True
     roles: list[str] = Field(default_factory=list)  # CapabilityRole values
     safety_limits: SafetyLimits | None = None
+    safe_state: str | None = None
+    """What the box puts this net back to after every job (``off``, ``low``,
+    ``high``, ``zero``), or None when the net declares none. Set with
+    ``lager nets set-safe-state``; see ``lager.safe_state``."""
     timing_constraints: dict[str, Any] | None = None
     instrument: str = ""
     channel: str = ""
