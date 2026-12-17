@@ -1293,7 +1293,7 @@ def _build_hash_at_ref_shell_cmd(git_ref):
     """
     # Sanitize: only allow refs that git will accept as a single argument
     # (branch, tag, SHA, origin/main). Reject shell metacharacters.
-    if not git_ref or any(c in git_ref for c in ' \t\n\r;|&$`\\"\'<>(){}[]'):
+    if not _safe_git_ref(git_ref):
         return 'echo ""'
     # POSIX only — the remote login shell may be dash, and the repo's probe
     # tests execute these snippets under `sh`. No bash pattern substitution
@@ -1363,6 +1363,178 @@ def _read_daemon_hash(ssh_runner):
     """
     r = ssh_runner(_daemon_hash_shell_cmd())
     return r.stdout.strip() if r.returncode == 0 else ''
+
+
+# --- Target-ref reads for --check ------------------------------------------
+#
+# The probe reads the box's working tree as it is *before* the fetch. A real
+# update checks the target ref out first and then reads those files again, so
+# a --check that kept the probe's values described the old tree: on a large
+# version jump it could promise a daemon rebuild the update then skipped, or
+# call the udev rules in sync when the update went on to install new ones.
+# --check fetches the target ref already (Step 3); these read the same facts
+# out of the object DB at that ref with `git show`, which changes nothing in
+# the working tree.
+
+# Git paths (pre-flatten, `box/` prefix) of the installed-file sources the
+# probe compares, and the probe-fact key prefixes they feed.
+_UDEV_RULES_GIT_PATH = 'box/udev_rules/99-instrument.rules'
+_UDEV_RULES_INSTALLED = '/etc/udev/rules.d/99-instrument.rules'
+_MODPROBE_CONF_GIT_PATH = 'box/modprobe_d/blacklist-usbtmc.conf'
+_MODPROBE_CONF_INSTALLED = '/etc/modprobe.d/blacklist-usbtmc.conf'
+_DAEMON_GIT_SOURCE_PREFIX = 'box/oscilloscope-daemon'
+
+
+def _safe_git_ref(git_ref):
+    """True when ``git_ref`` can be pasted into a shell command as one word."""
+    return bool(git_ref) and not any(
+        c in git_ref for c in ' \t\n\r;|&$`\\"\'<>(){}[]')
+
+
+def _daemon_hash_at_ref_shell_cmd(git_ref, include=_DAEMON_SDK_INCLUDE):
+    """Shell snippet: `_daemon_hash_shell_cmd`'s digest, with the daemon's
+    Rust sources read at ``git_ref`` instead of from the working tree.
+
+    Each `sha256sum` line carries the path the file will have after the
+    checkout and flatten (``$HOME/box/oscilloscope-daemon/...``), and the
+    PicoTech headers are hashed from disk as before, all in one sorted walk,
+    so a checkout of ``git_ref`` hashes to the same value with either
+    snippet. Empty output when the ref has no daemon sources (the working-tree
+    snippet's "tree absent"), or when ``git_ref`` is not a plain ref.
+    """
+    if not _safe_git_ref(git_ref):
+        return 'echo ""'
+    prefix = _DAEMON_GIT_SOURCE_PREFIX
+    sdk_dirs = ' '.join(f'{include}/{d}' for d in _DAEMON_SDK_DIRS)
+    return (
+        'out=$(cd "$HOME/box" 2>/dev/null && '
+        f'_src=$(git ls-tree -r --name-only {git_ref} {prefix} 2>/dev/null '
+        "| grep -v '/target/' | grep -v '/\\.git/') && "
+        '[ -n "$_src" ] && { '
+        'printf \'%s\\n\' "$_src" | while IFS= read -r p; do '
+        'echo "$HOME/$p"; done; '
+        'for d in ' + sdk_dirs + '; do '
+        'if [ -d "$d" ]; then find "$d" -type f; fi; '
+        'done; '
+        '} | sort | while IFS= read -r f; do '
+        # The leading `(` on each pattern is POSIX, and bash 3.2 (macOS
+        # /bin/sh) needs it: without it the pattern's `)` ends the `$(...)`.
+        f'case "$f" in ("$HOME"/{prefix}/*) '
+        f'git show {git_ref}:"${{f#"$HOME"/}}" | sha256sum '
+        '| sed "s|  -\\$|  $f|" ;; '
+        '(*) sha256sum "$f" ;; esac; done'
+        '); '
+        '[ -n "$out" ] && echo "$out" | sha256sum | cut -d" " -f1'
+    )
+
+
+def _installed_file_at_ref_shell_cmd(git_ref, git_path, installed):
+    """Shell snippet: whether ``installed`` matches ``git_path`` at ``git_ref``.
+
+    Prints `SRC=1` and `SYNC=1|0` when the ref has the file, `SRC=0` and
+    `SYNC=0` when it does not, and nothing for a ref that is not a plain ref
+    (the caller then keeps the probe's values). The same comparison the probe
+    makes with `diff -q` against the working tree.
+    """
+    if not _safe_git_ref(git_ref):
+        return 'true'
+    return (
+        f'if git -C ~/box cat-file -e {git_ref}:{git_path} 2>/dev/null; then '
+        'echo "SRC=1"; '
+        f'if git -C ~/box show {git_ref}:{git_path} 2>/dev/null '
+        f'| cmp -s - {installed}; then echo "SYNC=1"; else echo "SYNC=0"; fi; '
+        'else echo "SRC=0"; echo "SYNC=0"; fi'
+    )
+
+
+def _target_ref_facts_shell_cmd(git_ref):
+    """One round trip: the target-dependent probe facts, read at ``git_ref``.
+
+    Emits `DAEMON=<hash>`, `UDEV_SRC=`, `UDEV_SYNC=`, `MODPROBE_SRC=` and
+    `MODPROBE_SYNC=` lines; `_apply_target_ref_facts` folds them in.
+
+    Emits nothing when the box cannot resolve ``git_ref`` to a commit, or
+    when ``git_ref`` is not a plain ref. Each read below reports "absent" for
+    a ref it cannot read (an empty daemon hash, `SRC=0`), and the snippet
+    still exits 0, so without this guard an unreadable ref would replace the
+    probe's values with "no daemon sources" and "rules file missing".
+    """
+    if not _safe_git_ref(git_ref):
+        return 'true'
+
+    def _tagged(tag, cmd):
+        return f'{{ {cmd}; }} | sed "s/^/{tag}_/"'
+    reads = '; '.join((
+        f'echo "DAEMON=$({_daemon_hash_at_ref_shell_cmd(git_ref)})"',
+        _tagged('UDEV', _installed_file_at_ref_shell_cmd(
+            git_ref, _UDEV_RULES_GIT_PATH, _UDEV_RULES_INSTALLED)),
+        _tagged('MODPROBE', _installed_file_at_ref_shell_cmd(
+            git_ref, _MODPROBE_CONF_GIT_PATH, _MODPROBE_CONF_INSTALLED)),
+    ))
+    return (
+        f'if git -C ~/box rev-parse -q --verify "{git_ref}^{{commit}}" '
+        f'>/dev/null 2>&1; then {reads}; fi'
+    )
+
+
+# Output key -> probe fact it replaces. `*_SRC_PATH` becomes the post-flatten
+# directory, which is where the update will find the file.
+_TARGET_REF_FACT_KEYS = {
+    'DAEMON': 'DAEMON_SOURCE_HASH',
+    'UDEV_SRC': 'UDEV_SRC_RULES',
+    'UDEV_SYNC': 'UDEV_IN_SYNC',
+    'MODPROBE_SRC': 'MODPROBE_SRC_CONFS',
+    'MODPROBE_SYNC': 'MODPROBE_IN_SYNC',
+}
+
+
+def _apply_target_ref_facts(stdout, facts):
+    """Fold `_target_ref_facts_shell_cmd` output over the probed facts.
+
+    Only keys the box answered are replaced, so a failed read leaves the
+    probe's (working-tree) value rather than inventing one.
+    """
+    seen = {}
+    for line in (stdout or '').splitlines():
+        key, sep, value = line.strip().partition('=')
+        if sep and key in _TARGET_REF_FACT_KEYS:
+            seen[key] = value
+    for key, value in seen.items():
+        facts[_TARGET_REF_FACT_KEYS[key]] = value
+    if 'UDEV_SRC' in seen:
+        facts['UDEV_SRC_PATH'] = '~/box/udev_rules' if seen['UDEV_SRC'] == '1' else ''
+    if 'MODPROBE_SRC' in seen:
+        facts['MODPROBE_SRC_PATH'] = '~/box/modprobe_d' if seen['MODPROBE_SRC'] == '1' else ''
+    return facts
+
+
+def _udev_state(facts):
+    """The probe's udev-rules facts as the verbose report words them."""
+    if not facts.get('UDEV_SRC_PATH', ''):
+        return 'source dir missing'
+    if facts.get('UDEV_SRC_RULES') != '1':
+        return 'rules file missing'
+    return 'in sync' if facts.get('UDEV_IN_SYNC') == '1' else 'update needed'
+
+
+def _modprobe_state(facts):
+    """The probe's modprobe.d facts as the verbose report words them."""
+    if not facts.get('MODPROBE_SRC_PATH', ''):
+        return 'source dir missing (older box code)'
+    if facts.get('MODPROBE_SRC_CONFS') != '1':
+        return 'blacklist file missing'
+    return 'in sync' if facts.get('MODPROBE_IN_SYNC') == '1' else 'update needed'
+
+
+def _read_target_ref_facts(ssh_runner, git_ref, facts):
+    """Replace the probe's working-tree facts with their values at ``git_ref``.
+
+    For --check with a pull pending; read-only on the box.
+    """
+    r = ssh_runner(_target_ref_facts_shell_cmd(git_ref))
+    if r.returncode == 0:
+        _apply_target_ref_facts(r.stdout, facts)
+    return facts
 
 
 def _read_box_source_version(ssh_runner):
@@ -3152,25 +3324,8 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             click.echo('  Remote URL:    WARNING did not migrate to HTTPS')
         click.echo(f'  Layout:        {"box/ subdir (will flatten)" if needs_flatten else "flat"}')
         click.echo(f'  Current:       {facts.get("GIT_LOG", "").strip() or "(unknown)"}')
-        _udev_path = facts.get('UDEV_SRC_PATH', '')
-        if not _udev_path:
-            _udev_state = 'source dir missing'
-        elif facts.get('UDEV_SRC_RULES') != '1':
-            _udev_state = 'rules file missing'
-        elif facts.get('UDEV_IN_SYNC') == '1':
-            _udev_state = 'in sync'
-        else:
-            _udev_state = 'update needed'
-        click.echo(f'  udev rules:    {_udev_state}')
-        _mp_path = facts.get('MODPROBE_SRC_PATH', '')
-        if not _mp_path:
-            _mp_state = 'source dir missing (older box code)'
-        elif facts.get('MODPROBE_SRC_CONFS') != '1':
-            _mp_state = 'blacklist file missing'
-        elif facts.get('MODPROBE_IN_SYNC') == '1':
-            _mp_state = 'in sync'
-        else:
-            _mp_state = 'update needed'
+        click.echo(f'  udev rules:    {_udev_state(facts)}')
+        _mp_state = _modprobe_state(facts)
         _usbtmc = 'loaded (will try to unload)' if facts.get('USBTMC_LOADED') == '1' else 'not loaded'
         click.echo(f'  modprobe.d:    {_mp_state} (usbtmc {_usbtmc})')
         _owner = facts.get('SUDOERS_OWNER', '')
@@ -3488,6 +3643,13 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             _check_target_hash = _read_build_hash_at_ref(
                 run_ssh_command_with_output, git_ref,
             )
+            # The daemon sources, udev rules and modprobe.d blacklist the
+            # update will act on are the target's, not the pre-fetch tree's
+            # the probe read. Read them at the fetched ref (no checkout).
+            _read_target_ref_facts(run_ssh_command_with_output, git_ref, facts)
+            if verbose:
+                click.echo(f'  udev rules:    {_udev_state(facts)} (at {git_ref})')
+                click.echo(f'  modprobe.d:    {_modprobe_state(facts)} (at {git_ref})')
         # The preview itself is rendered further down, once `needs_flatten`
         # and the container/deploy facts are in hand -- see `_deps_preview`.
         container_down = facts.get('LAGER_RUNNING', '') == '0'
@@ -3591,12 +3753,10 @@ def _update_logic(ctx, *, box, yes, version, verbose, check, force=False,
             container_status = 'will restart'
             est = '~90s (cached build)'
 
-        # Oscilloscope daemon. Computed from the probe's (pre-pull) facts,
-        # which is exact in the only case that can change the verdict: when
-        # no pull is pending, the probe's hash IS the current one. With a
-        # pull pending `will_change` is already true, so an approximate
-        # answer there cannot promise "nothing to do" wrongly — the failure
-        # mode `_deps_preview` exists to prevent.
+        # Oscilloscope daemon. With no pull pending the probe's hash is the
+        # current one; with a pull pending `_read_target_ref_facts` above
+        # replaced it with the hash at the target ref, which is what the
+        # update's start_box.sh will compute after the checkout.
         _daemon_check, _daemon_check_reason = _daemon_needs_build(
             facts, force=force)
 

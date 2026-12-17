@@ -1,0 +1,1 @@
+- `lager update --check` now previews the scope daemon rebuild, udev rules and modprobe.d blacklist from the target version instead of the files the box has before the update, so its preview agrees with what the update then does on a large version jump.
