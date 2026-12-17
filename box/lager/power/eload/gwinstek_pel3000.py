@@ -87,6 +87,12 @@ def _tty_for_address(address: str) -> Optional[str]:
     return None
 
 
+def _is_timeout(exc: Exception) -> bool:
+    if pyvisa is None or not isinstance(exc, pyvisa.errors.VisaIOError):
+        return False
+    return exc.error_code == pyvisa.constants.StatusCode.error_timeout
+
+
 def _decode_questionable(bits: float) -> list[str]:
     return [name for weight, name in QUESTIONABLE_BITS.items() if int(bits) & weight]
 
@@ -121,6 +127,7 @@ class GWInstekPEL3000(ELoadNet):
         self.visa_resource = raw_resource
         self._opened_tty: Optional[str] = None
         self._event_filter_set = False
+        self._connecting = False
         self.idn = ""
         if self.visa_resource is None:
             self._connect()
@@ -139,6 +146,13 @@ class GWInstekPEL3000(ELoadNet):
                 f"no matching /dev/ttyACM* port. Check the USB cable, and that "
                 f"the load's interface setting is USB.")
         from lager.util.device_lock import device_lock
+        self._connecting = True
+        try:
+            self._open_and_identify(tty, device_lock)
+        finally:
+            self._connecting = False
+
+    def _open_and_identify(self, tty: str, device_lock) -> None:
         try:
             self._rm = pyvisa.ResourceManager("@py")
             with device_lock(self.address, timeout=2.0):
@@ -149,6 +163,8 @@ class GWInstekPEL3000(ELoadNet):
             self.visa_resource = inst
             self._opened_tty = tty
             self._event_filter_set = False
+            # Bytes left in the port by an earlier session would answer *IDN?.
+            self._discard_input()
             self.idn = inst.query("*IDN?").strip()
         except pyvisa.errors.VisaIOError as e:
             self.close()
@@ -171,15 +187,52 @@ class GWInstekPEL3000(ELoadNet):
             return serial_id.port_exists(self._opened_tty)
         return True
 
-    def _write(self, command: str) -> None:
-        if self.visa_resource is None:
+    def _discard_input(self) -> None:
+        """Drop unread bytes, so a late reply is not read as the next answer."""
+        inst = self.visa_resource
+        if inst is None or pyvisa is None:
+            return
+        try:
+            inst.flush(pyvisa.constants.BufferOperation.discard_read_buffer)
+        except (pyvisa.errors.Error, OSError, NotImplementedError):
+            # Best effort: a session that cannot flush fails on its next IO instead.
+            return
+
+    def _ensure_open(self) -> None:
+        """Open the port, or reopen it when the tty this session opened is gone.
+
+        hardware_service keeps one driver per address and does not check
+        ``_is_connection_alive``, so a replugged load is reopened here.
+        """
+        if self._connecting:
+            return  # the error drain at open runs on the session being opened
+        if self.visa_resource is not None and self._is_connection_alive():
+            return
+        self.close()
+        self._connect()
+
+    def _io(self, op):
+        """Run ``op`` on the open resource; reopen once and retry if the session is stale."""
+        self._ensure_open()
+        try:
+            return op(self.visa_resource)
+        except Exception as e:
+            if _is_timeout(e):
+                # The reply may still arrive; drop it so it does not answer the next query.
+                self._discard_input()
+                raise
+            if not self._opened_tty:
+                raise
+            # Stale session, e.g. the load was replugged to the same tty number.
+            self.close()
             self._connect()
-        self.visa_resource.write(command)
+            return op(self.visa_resource)
+
+    def _write(self, command: str) -> None:
+        self._io(lambda inst: inst.write(command))
 
     def _query(self, command: str) -> str:
-        if self.visa_resource is None:
-            self._connect()
-        return self.visa_resource.query(command).strip()
+        return self._io(lambda inst: inst.query(command)).strip()
 
     def _query_float(self, command: str) -> float:
         return _parse_number(self._query(command), command)
@@ -219,7 +272,9 @@ class GWInstekPEL3000(ELoadNet):
         if mode_type not in self.MODE_TO_SCPI:
             raise ValueError(f"Invalid mode: {mode_type}. Must be CC, CV, CR, or CP/CW.")
         target = self.MODE_TO_SCPI[mode_type]
-        if self.mode() == target:
+        # A +CV mode (CCCV, CRCV, CPCV) is already in the target base mode;
+        # writing :MODE CC would drop the +CV.
+        if self.mode()[:2] == target:
             return None
         # By default the load turns its input off on a mode change (the Load Off
         # (Mode) setting), which would drop a load that something relies on.
