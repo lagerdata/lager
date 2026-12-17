@@ -198,6 +198,29 @@ def test_non_finite_option_is_a_usage_error_before_any_request(no_network, argv,
     assert no_network == []
 
 
+# Each blufi timeout widens the HTTP timeout by a fixed margin; a negative one
+# is refused locally, the same as a non-finite one. Zero is still accepted.
+BLUFI_TIMEOUTS = [
+    ["blufi", "scan", "--timeout", "{v}"],
+    ["blufi", "connect", "dev", "--timeout", "{v}"],
+    ["blufi", "provision", "dev", "--ssid", "s", "--password", "p", "--timeout", "{v}"],
+    ["blufi", "wifi-scan", "dev", "--timeout", "{v}"],
+    ["blufi", "wifi-scan", "dev", "--scan-timeout", "{v}"],
+    ["blufi", "status", "dev", "--timeout", "{v}"],
+    ["blufi", "version", "dev", "--timeout", "{v}"],
+]
+
+
+@pytest.mark.parametrize("argv", BLUFI_TIMEOUTS, ids=lambda a: " ".join(a).replace("{v}", "V"))
+def test_blufi_negative_timeout_is_a_usage_error_before_any_request(no_network, argv):
+    from cli.main import cli as root
+    args = [a.replace("{v}", "-1") for a in argv] + ["--box", "10.0.0.5"]
+    result = CliRunner().invoke(root, args)
+    assert result.exit_code == 2, (args, result.output)
+    assert "x>=0" in result.output, result.output
+    assert no_network == []
+
+
 @pytest.mark.parametrize("value", ["nan", "inf"])
 def test_scope_zoom_factor_refuses_non_finite(no_network, value):
     from cli.main import cli as root

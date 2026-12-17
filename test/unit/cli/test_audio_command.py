@@ -165,3 +165,30 @@ class TestNonObjectValue:
         result = invoke(args)
         assert result.exit_code == 1, result.output
         assert f"unexpected {action} reply for net 'mic1'" in result.output
+
+
+class TestDurationRange:
+    """A capture time the box would refuse is a usage error before any request.
+
+    A duration of -15 or less made the HTTP timeout (duration + margin) zero or
+    negative, which requests rejects with a bare ValueError: a traceback.
+    """
+
+    @pytest.mark.parametrize('args', [
+        ['mic1', 'level', '--duration', '-20'],
+        ['mic1', 'noise-floor', '--duration', '0'],
+        ['mic1', 'detect', '--duration', 'nan'],
+        ['mic1', 'wait-for-sound', '--timeout', '-30'],
+        ['mic1', 'wait-for-silence', '--timeout', '61'],
+        ['mic1', 'record', '--duration', '31'],
+        ['mic1', 'detect', '--threshold-dbfs', 'nan'],
+    ])
+    def test_out_of_range_is_a_usage_error(self, box, args):
+        result = invoke(args)
+        assert result.exit_code == 2, result.output
+        assert box == []
+
+    def test_bounds_are_accepted(self, box):
+        assert invoke(['mic1', 'level', '--duration', '0.1']).exit_code == 0
+        assert invoke(['mic1', 'level', '--duration', '60']).exit_code == 0
+        assert len(box) == 2

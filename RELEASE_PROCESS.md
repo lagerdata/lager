@@ -196,7 +196,7 @@ Pushing the tag triggers two workflows in parallel:
 Wait for Validate Tag to go green, then download the artifact:
 
 ```bash
-gh run list --repo lagerdata/lager --workflow release-validation.yml --limit 1
+gh run list --repo lagerdata/lager --workflow release-validation.yml --branch vX.Y.Z --limit 1
 gh run download <run-id> --repo lagerdata/lager --name dist-vX.Y.Z --dir dist
 ```
 
@@ -204,13 +204,18 @@ Do **not** rebuild locally. The artifact is the set of bytes the validation prov
 rebuild is a different, unproven build. (If the workflow is red, the tag has a real problem
 -- fix it before anything reaches PyPI.)
 
-A red box-image publish does **not** block the PyPI upload. `lager install` and
-`lager update` build on the box when no image exists, so a release without an
-image still works, but it is much slower. Pulling is on by default, so every
-box that updates to that release builds on the box. That takes 10 to 20
-minutes from a cold cache, and `lager update` keeps the box down for the
-whole build.
-Fix the publish before you announce the release, and before you cut the next one.
+Also wait for **Release: Publish Box Image** to go green for the same tag. A red
+publish blocks the PyPI upload:
+
+```bash
+gh run list --repo lagerdata/lager --workflow box-image-publish.yml --branch vX.Y.Z --limit 1
+```
+
+`lager install` and `lager update` build on the box when no image exists, so a
+release without an image still works, but it is much slower. Pulling is on by
+default, so every box that updates to that release builds on the box. That takes
+10 to 20 minutes from a cold cache, and `lager update` keeps the box down for the
+whole build. Fix the cause and re-run the failed publish run before you go on.
 
 ### 8. Upload to PyPI
 
