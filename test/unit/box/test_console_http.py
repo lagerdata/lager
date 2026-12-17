@@ -145,6 +145,77 @@ class TestRoutes:
         assert client.delete('/console/uart1').status_code == 404
 
 
+
+SECRET = '/srv/private/token-1234'
+
+
+class TestRepliesCarryNoExceptionText:
+    """Error replies are built from the net name, the parameter, the state and
+    the lease holder; an exception's own text only reaches the box log."""
+
+    def _assert_clean(self, r):
+        assert SECRET not in r.get_data(as_text=True)
+
+    def test_unknown_net(self, client, monkeypatch):
+        def factory(name):
+            raise registry.UnknownConsole(f'lookup failed in {SECRET}')
+        monkeypatch.setattr(registry, 'source_factory', factory)
+        r = client.get('/console/nope')
+        assert r.status_code == 404 and r.get_json()['code'] == 'not_found'
+        assert r.get_json()['error'] == "'nope' is not a saved uart net on this box"
+        self._assert_clean(r)
+
+    def test_missing_device(self, client, monkeypatch):
+        def factory(name):
+            raise FileNotFoundError(2, 'No such file', SECRET)
+        monkeypatch.setattr(registry, 'source_factory', factory)
+        r = client.get('/console/uart1')
+        assert r.status_code == 503 and r.get_json()['code'] == 'device_missing'
+        assert r.get_json()['net'] == 'uart1'
+        self._assert_clean(r)
+
+    @pytest.mark.parametrize('query', ['since=SECRETVALUE', 'since=-SECRETs',
+                                       'wait=SECRET', 'max_lines=SECRET',
+                                       'until=(SECRET'])
+    def test_bad_arguments_do_not_echo_the_value_or_the_parser_error(self, client, query):
+        r = client.get(f'/console/uart1?{query}')
+        assert r.status_code == 400 and r.get_json()['code'] == 'bad_request'
+        text = r.get_data(as_text=True).lower()
+        assert 'secret' not in text and 'position' not in text
+
+    def test_bad_hex(self, client):
+        r = client.post('/console/uart1/write', json={'holder': 'a', 'data_hex': 'zz'})
+        assert r.status_code == 400 and r.get_json()['code'] == 'bad_request'
+        assert 'position' not in r.get_json()['error']
+
+    def test_write_in_use_names_the_holder(self, client):
+        client.post('/console/uart1/write', json={'holder': 'agent-a', 'text': 'x'})
+        r = client.post('/console/uart1/write', json={'holder': 'agent-b', 'text': 'y'})
+        body = r.get_json()
+        assert r.status_code == 409 and body['code'] == 'write_in_use'
+        assert body['held_by'] == 'agent-a'
+        assert body['error'] == "another client is writing to console 'uart1': agent-a"
+
+    def test_not_running_names_the_state(self, client):
+        client.get('/console/uart1')
+        assert wait_for(_running)
+        client.post('/console/uart1/pause', json={'lease': 'L1'})
+        body = client.post('/console/uart1/write', json={'holder': 'a', 'text': 'x'}).get_json()
+        assert body['code'] == 'not_running' and body['state'] == 'paused'
+        assert body['error'] == "console 'uart1' is paused; it cannot be written now"
+
+    def test_a_device_write_error_is_logged_not_returned(self, client, ports, caplog):
+        def boom(data):
+            raise OSError(5, f'I/O error on {SECRET}')
+        ports['uart1'].write = boom
+        with caplog.at_level('ERROR'):
+            r = client.post('/console/uart1/write', json={'holder': 'a', 'text': 'x'})
+        assert r.status_code == 500 and r.get_json()['code'] == 'write_failed'
+        assert r.get_json()['error'] == "write to console 'uart1' failed; see the box log"
+        self._assert_clean(r)
+        assert SECRET in caplog.text
+
+
 class TestPythonClient:
     def test_expect_sees_only_lines_after_the_console_was_opened(self, server, ports):
         ports['uart1'].incoming.put(b'READY old\n')
