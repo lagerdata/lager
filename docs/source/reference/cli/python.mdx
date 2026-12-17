@@ -218,10 +218,17 @@ lager python analysis.py --box my-lager-box --timeout 300
 - A detached run has no cap. The box applies the value only when you give one.
 
 When a script exceeds the timeout, the box sends the signals:
-- First, SIGTERM is sent. The CLI prints `Script terminated due to timeout.` and
-  exits with code 124
+- First, SIGINT is sent. Python raises it as `KeyboardInterrupt`, so the
+  `finally` blocks and context managers of the script run. The CLI prints
+  `Script terminated due to timeout.` and exits with code 124, also when the
+  script catches the interrupt and exits with a different code
 - If the script does not exit within 5 seconds, SIGKILL is sent. The CLI prints
   `Script forcibly killed due to timeout.` and exits with code 137
+
+Do not rely only on `finally` to switch off power. A script can ignore the
+interrupt, or stop in an instrument call. Declare a
+[safe state](/source/reference/cli/bench#safe-states) for each power net. The
+box then switches it off after the job, however the job ended.
 
 ## Structured Output
 
@@ -298,7 +305,7 @@ Files are available in the same directory as your script on the box.
 |-----------|---------|
 | 0 | Success |
 | 255 | The CLI did not get the exit code from the box. It prints `Failed to retrieve script exit code.` |
-| 124 | Script terminated by SIGTERM (timeout) |
+| 124 | Script stopped at its `--timeout` (SIGINT) |
 | 137 | Script killed by SIGKILL (timeout, force) |
 | 128+N | Script stopped by signal N |
 | Other | Script's own exit code |

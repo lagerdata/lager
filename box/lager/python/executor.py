@@ -44,6 +44,7 @@ from lager.exec.process import (
 )
 from lager.exec import quiesce
 from lager.exec.quiesce import pid_is_alive as _pid_is_alive
+from lager import safe_state
 from .job_lock import DetachedJobLock
 from . import run_record
 from .exceptions import (
@@ -128,7 +129,19 @@ START_FAILURE_EXIT_CODE = 1
 # Reaching this ceiling still means a job is wedged rather than cleaning up, and
 # we proceed with a warning: an indefinite block would turn one stuck script into
 # a permanently unusable box.
-QUIESCE_WAIT_S = CLEANUP_MAX_S + 2 * TERMINATE_GRACE_S + 5.0
+#
+# A job whose nets declare a safe state is not over when its process is: the box
+# then restores those nets (lager.safe_state), and the next job must not start
+# driving the bench until that is done. The restore is bounded by its request
+# timeout below, so that is part of the worst case too.
+#
+# The :9000 service that serves POST /bench/safe. Same container, so loopback.
+NET_SERVICE_PORT = 9000
+# How long the job-end restore request may take: the restore's own budget plus
+# room for the request itself.
+SAFE_STATE_REQUEST_TIMEOUT_S = safe_state.RESTORE_MAX_S + 5.0
+QUIESCE_WAIT_S = (CLEANUP_MAX_S + 2 * TERMINATE_GRACE_S
+                  + SAFE_STATE_REQUEST_TIMEOUT_S + 5.0)
 
 
 
@@ -156,20 +169,37 @@ def _wrap_with_timeout(command, timeout, detach):
     same way however it is being stopped. Longer would let a wedged job hold
     the bench past the point ``QUIESCE_WAIT_S`` assumes it has been reaped.
 
-    What the grace does NOT buy is a script's own ``finally``. Measured against
-    coreutils 9.1 and CPython 3: SIGTERM's default disposition terminates the
-    interpreter outright, so a ``try/finally`` around the work does not unwind
-    on this path -- and did not before this change either. (``_signal_targets``
-    reasons carefully about truncating cleanup, but that is about SIGINT, which
-    CPython does raise as ``KeyboardInterrupt``; ``timeout`` sends SIGTERM.) So
-    the grace is what it looks like -- a wait before force-killing -- and it
-    matters for the two cases that outlive SIGTERM: a script that installs its
-    own handler, and one wedged in an uninterruptible call where no grace
-    length would have helped.
+    The deadline signal is SIGINT, not timeout's default SIGTERM. CPython
+    raises SIGINT as ``KeyboardInterrupt``, which unwinds the stack, so the
+    script's ``finally`` blocks, context-manager ``__exit__``s and ``atexit``
+    hooks run -- the code that switches rails off. SIGTERM's default
+    disposition terminates the interpreter outright and skips all of them;
+    that is what the deadline used to send, so a timed-out script used to
+    leave its bench live. SIGINT is also what ``terminate_process`` leads
+    with when a client goes away, so every way of stopping a job now gives
+    its teardown the same chance.
 
-    Making the deadline run bench teardown would mean sending SIGINT instead
-    (``timeout --signal=INT``), which changes the exit code a script can report
-    and is a larger behavioural change than the deadline not working.
+    Not a guarantee, and the docstring should not pretend otherwise. GNU
+    timeout delivers its signal twice -- once to the child, once to the
+    process group it created -- measured at the C level with a wakeup fd on
+    coreutils 9.1 (the box image) and 9.10. CPython usually folds the pair
+    into one ``KeyboardInterrupt`` because they arrive microseconds apart, but
+    when the second lands after the first has started unwinding, it
+    interrupts the ``finally``: 16 of 20 runs of a multi-step teardown
+    completed on 9.10, 20 of 20 on the box image. The same pair is what
+    ``terminate_process`` already produces when it SIGINTs the wrapper. So
+    SIGINT makes a script's teardown run where SIGTERM never let it, and the
+    box's safe-state restore (``lager.safe_state``), which runs after the
+    process tree is gone, is what guarantees the bench ends safe.
+
+    The exit code does not change. GNU timeout exits 124 whenever its deadline
+    fired, whatever status the child itself exits with (we do not pass
+    ``--preserve-status``), so a script that catches ``KeyboardInterrupt``
+    and exits 1 still reports 124. A script that ignores SIGINT, or whose
+    teardown is still running ``CLEANUP_GRACE_S`` later, is SIGKILLed and
+    reports 137, as before. Whatever its teardown did not get to, the box's
+    safe-state restore (``lager.safe_state``) covers after the process is
+    gone.
 
     Args:
         command: the job's argv
@@ -327,8 +357,12 @@ def _timeout_argv(seconds):
     A duration of 0 disables the timeout (coreutils), so the wrapper is inert
     on the attached default path and --kill-after never comes into play.
     Verified against coreutils 9.1 rather than assumed.
+
+    ``--signal=INT`` is what lets the script's own teardown run at the
+    deadline; see ``_wrap_with_timeout``.
     """
-    return ['/usr/bin/timeout', '--kill-after', str(CLEANUP_GRACE_S), str(seconds)]
+    return ['/usr/bin/timeout', '--signal=INT', '--kill-after', str(CLEANUP_GRACE_S),
+            str(seconds)]
 
 def _release_hardware_service_direct_usb_claims():
     """Best-effort handoff: drop hardware_service's direct-USB claims.
@@ -370,6 +404,105 @@ def _release_hardware_service_direct_usb_claims():
         logger.warning("Direct USB claim release failed; script may hit "
                        "exclusive-claim errors on LabJack/FT232H/Aardvark/"
                        "Joulescope/PPK2 devices: %s", e)
+
+def _other_live_jobs(lager_process_id):
+    """PIDs of lager python jobs other than ``lager_process_id`` still running."""
+    mine = set(_scan_lager_pids(f'LAGER_PROCESS_ID={lager_process_id}'.encode()))
+    return [pid for pid in _scan_lager_pids(b'LAGER_PROCESS_ID=')
+            if pid not in mine and _pid_is_alive(pid)]
+
+
+def _request_safe_state_restore(lager_process_id):
+    """Ask the :9000 service to restore every declared safe state.
+
+    The restore runs there, not here, because that process is where instrument
+    sessions are routed from (through hardware_service); this one only runs
+    scripts. Never raises: a restore that could not even be asked for is
+    reported like any other failed restore.
+
+    Returns:
+        dict: the restore report (see lager.safe_state.apply)
+    """
+    try:
+        import requests
+        resp = requests.post(
+            f'http://127.0.0.1:{NET_SERVICE_PORT}/bench/safe',
+            json={'reason': 'job-end', 'job': lager_process_id},
+            timeout=SAFE_STATE_REQUEST_TIMEOUT_S,
+        )
+    except Exception as exc:  # pylint: disable=broad-except
+        return safe_state.error_report(
+            'job-end', lager_process_id,
+            f"could not reach the box's net service on :{NET_SERVICE_PORT}: {exc}")
+    if resp.status_code != 200:
+        return safe_state.error_report(
+            'job-end', lager_process_id,
+            f'the net service answered HTTP {resp.status_code}: {resp.text[:200]}')
+    try:
+        report = resp.json()
+    except ValueError:
+        report = None
+    if not isinstance(report, dict):
+        return safe_state.error_report(
+            'job-end', lager_process_id, 'the net service answered with no report')
+    return report
+
+
+# How a job-end restore is carried out. A module attribute so the end-to-end
+# tests can run the restore in-process against a simulated instrument instead
+# of over HTTP to a :9000 service that is not there.
+restore_safe_state = _request_safe_state_restore
+
+
+def make_safe_state_hook(lager_process_id, recorder=None, nets=None):
+    """The job-end hook that puts the bench back into its safe state.
+
+    Returns None when no saved net declares a safe state, so a box that uses
+    none of this runs every job exactly as it did before.
+
+    The hook is handed to the stream functions in lager.exec.process, which
+    run it once the job's process tree is gone, on every way the job can end.
+    It must be paired with ``quiesce.begin_pending_restore(lager_process_id,
+    ...)`` at spawn; it ends that entry itself, whatever happens, so the next
+    job is held exactly until the restore is over.
+
+    The restore is skipped -- deferred -- while any other lager python job is
+    still running: the box cannot tell which nets a script uses, so restoring
+    every declared net would cut power out from under the other job. That
+    job's own end restores the bench.
+
+    Args:
+        lager_process_id: the job's id
+        recorder: the run's RunRecorder, or None; gets the report
+        nets: saved nets to decide on, or None to read them
+
+    Returns:
+        callable or None: the hook, returning stderr lines for any net not
+        restored.
+    """
+    if not safe_state.any_declared(nets):
+        return None
+
+    def hook():
+        try:
+            others = _other_live_jobs(lager_process_id)
+            if others:
+                report = safe_state.skipped_report(
+                    'job-end', lager_process_id,
+                    'deferred: another lager python job is still running '
+                    f'(pid(s) {", ".join(str(p) for p in others)}); the last '
+                    'job to end restores the bench')
+                logger.info('safe state: %s', report['skipped'])
+            else:
+                report = restore_safe_state(lager_process_id)
+            if recorder is not None:
+                recorder.set_safe_state(report)
+            return safe_state.failure_lines(report)
+        finally:
+            quiesce.finish_pending_restore(lager_process_id)
+
+    return hook
+
 
 # Nice-value delta we *try* to apply to scripts so they aren't out-scheduled
 # by the half-dozen other Python services sharing the lager container
@@ -529,8 +662,8 @@ class PythonExecutor:
             timeout: Maximum execution time in seconds. 0 means no limit.
                 Attached jobs are capped at MAX_TIMEOUT, with a warning;
                 detached jobs are not (see _wrap_with_timeout). Enforced by
-                /usr/bin/timeout, which sends SIGTERM at the deadline and
-                SIGKILL CLEANUP_GRACE_S later.
+                /usr/bin/timeout, which sends SIGINT at the deadline (so the
+                script's ``finally`` runs) and SIGKILL CLEANUP_GRACE_S later.
             stdout_is_stderr: Redirect stderr to stdout
             client_ip: IP address of the client (for logging)
             muxes: Multiplexer configuration JSON
@@ -562,6 +695,15 @@ class PythonExecutor:
                 recorder=recorder,
             )
 
+        # Only a box on which some net declares a safe state gets a job-end
+        # restore. Everywhere else this is None and the job runs exactly as
+        # before. The restore is keyed by the job id, so make sure there is one.
+        hook = None
+        lager_process_id = None
+        if safe_state.any_declared():
+            lager_process_id, env_vars = resolve_lager_process_id(env_vars)
+            hook = make_safe_state_hook(lager_process_id, recorder)
+
         try:
             proc, output_channel = self._prepare_and_spawn(
                 script_file=script_file,
@@ -580,7 +722,10 @@ class PythonExecutor:
             if recorder is not None:
                 recorder.finalize(None, ended='start-failed')
             raise
-        return stream_process_output(proc, output_channel, self.cleanup_fns, recorder=recorder)
+        if hook is not None:
+            quiesce.begin_pending_restore(lager_process_id, [proc.pid])
+        return stream_process_output(proc, output_channel, self.cleanup_fns, recorder=recorder,
+                                     on_job_end=hook)
 
     @staticmethod
     def validate_request(script_file, module_zip):
@@ -877,11 +1022,14 @@ class PythonExecutor:
                 if recorder is not None:
                     recorder.finalize(None, ended='start-failed')
                 raise
+            hook = make_safe_state_hook(lager_process_id, recorder)
+            if hook is not None:
+                quiesce.begin_pending_restore(lager_process_id, [proc.pid])
             update_meta(meta_path, pid=proc.pid, status=STATUS_RUNNING)
             job_lock.start()
             stream_process_output_to_file(
                 proc, output_channel, self.cleanup_fns, log_path, meta_path,
-                recorder=recorder,
+                recorder=recorder, on_job_end=hook,
             )
         except Exception as exc:
             logger.exception(
@@ -892,6 +1040,9 @@ class PythonExecutor:
                 + f'{type(exc).__name__}: {exc}\n'.encode('utf-8', errors='replace')
             )
         finally:
+            # Backstop for a job-end restore entry whose hook never ran; a
+            # no-op when it did (the hook ends its own entry).
+            quiesce.finish_pending_restore(lager_process_id)
             job_lock.stop()
             # Backstop. A no-op when the capture loop already wrote a real exit
             # code; the guarantee is that nothing leaves a job at 'starting' or

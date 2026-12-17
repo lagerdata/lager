@@ -891,6 +891,16 @@ class RunRecorder:
 
     # -- finishing --
 
+    def set_safe_state(self, report):
+        """Attach the job-end safe-state restore report (lager.safe_state).
+
+        Recorded only on boxes where some net declares a safe state; every
+        other record is unchanged. Call before ``finalize``.
+        """
+        if self._finalized or not isinstance(report, dict):
+            return
+        self.record['safeState'] = report
+
     def _outputs(self):
         """Every file in the run's output folder, then any file an older
         client named with ``--download BOX_PATH`` that is not already listed."""

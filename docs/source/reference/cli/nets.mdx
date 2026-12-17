@@ -29,6 +29,7 @@ lager nets [OPTIONS] [COMMAND]
 | `rename` | Rename an existing net |
 | `set-capture` | Pair a Rigol scope with the HDMI capture card its live view comes from |
 | `set-power-up` | Declare the level a `gpio` net powers up at |
+| `set-safe-state` | Declare the state a net goes back to after each `lager python` job |
 | `apply-power-up` | Apply each device's power-up levels from its `gpio` nets, or check them |
 | `add` | Add a new net |
 | `add-all` | Auto-create all available nets from connected instruments |
@@ -715,6 +716,36 @@ This command only records the level on the box. To apply it, run [`apply-power-u
 ```bash
 lager nets set-power-up PUMP_EN FAN_EN low --box my-lager-box
 lager nets apply-power-up --box my-lager-box
+```
+
+### `set-safe-state`
+
+Declare the state that nets go back to after each `lager python` job. The box
+applies it however the job ended, and before the next job starts. See
+[Safe states](/source/reference/cli/bench#safe-states).
+
+```bash
+lager nets set-safe-state NET... STATE [OPTIONS]
+```
+
+**Arguments:**
+- `NET...` - One or more saved nets
+- `STATE` - `off` (`power-supply`, `battery`, `solar`, `eload`), `low` or `high` (`gpio`), `zero` (`dac`), or `none` to clear the declaration
+
+The box checks the state against the role of each net, and refuses a state that
+does not apply. A `usb` net cannot have a safe state. A net with no safe state
+is never changed.
+
+**Options:**
+- `--role TEXT` - Change only the records of this role, when two nets have the same name
+- `--box TEXT` - Lager Box name or IP
+
+**Example:**
+
+```bash
+lager nets set-safe-state VDD_MAIN VBAT off --box my-lager-box
+lager nets set-safe-state RESET_N low --box my-lager-box
+lager bench safe --box my-lager-box
 ```
 
 ### `apply-power-up`

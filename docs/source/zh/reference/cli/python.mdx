@@ -200,9 +200,11 @@ lager python analysis.py --box my-lager-box --timeout 300
 - 分离运行没有上限。只有当您给出数值时，Box 才会应用它。
 
 当脚本超过超时时间时，Box 会依次发送信号：
-- 先发送 SIGTERM。CLI 打印 `Script terminated due to timeout.` 并以 124 退出
+- 先发送 SIGINT。Python 把它作为 `KeyboardInterrupt` 抛出，因此脚本的 `finally` 块和上下文管理器会运行。CLI 打印 `Script terminated due to timeout.` 并以 124 退出，即使脚本捕获了中断并以其他代码退出也是如此
 - 如果脚本在 5 秒内没有退出，再发送 SIGKILL。CLI 打印
   `Script forcibly killed due to timeout.` 并以 137 退出
+
+不要只依靠 `finally` 来关闭电源。脚本可能忽略中断，或者停在一次仪器调用中。请为每个电源 Net 声明[安全状态](/source/zh/reference/cli/bench#安全状态)。这样无论作业如何结束，Box 都会在作业之后关闭它。
 
 ## 结构化输出
 
@@ -280,7 +282,7 @@ lager python flash_and_test.py --box my-lager-box --add-file firmware.hex --add-
 |-----------|---------|
 | 0 | 成功 |
 | 255 | CLI 没有从 Box 取到退出码。它会打印 `Failed to retrieve script exit code.` |
-| 124 | 脚本被 SIGTERM 终止（超时） |
+| 124 | 脚本在其 `--timeout` 时停止（SIGINT） |
 | 137 | 脚本被 SIGKILL 终止（超时，强制） |
 | 128+N | 脚本被信号 N 停止 |
 | 其他 | 脚本自身的退出码 |

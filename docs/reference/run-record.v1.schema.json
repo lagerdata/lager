@@ -573,6 +573,113 @@
           "type": "null"
         }
       ]
+    },
+    "safeState": {
+      "description": "Optional. Present only when some saved net declares a safe_state: the box's restore of those nets after the job ended. See run-record.md.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "reason",
+        "job",
+        "startedAt",
+        "durationS",
+        "nets",
+        "skipped",
+        "error"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "job": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "durationS": {
+          "type": "number",
+          "minimum": 0
+        },
+        "nets": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "role",
+              "target",
+              "ok",
+              "error"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "role": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "target": {
+                "type": "string",
+                "maxLength": 16
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "error": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "skipped": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   },
   "$defs": {

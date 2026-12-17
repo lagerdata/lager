@@ -124,6 +124,7 @@ All hashes are SHA-256, lowercase hex.
 | `retention` | §6.7. |
 | `clientAsserted` | §6.8. Null when the client sent nothing. |
 | `scriptAsserted` | §6.9. Null when the script asserted nothing. |
+| `safeState` | §6.10. Optional: absent unless some saved net declares a `safe_state`. |
 
 ### 6.1 `box`
 
@@ -288,6 +289,28 @@ The box records them verbatim and does not verify them.
   with a letter or digit. Values are strings (at most 4096 characters),
   numbers, booleans or null.
 - At most 256 keys. The last value written for a key wins.
+
+### 6.10 `safeState`
+
+Optional, added in v1 as a minor change (§9). Present only on a box where at
+least one saved net declares a `safe_state`, and then on every record: the box
+puts those nets back into their safe state after the job's processes are gone,
+however the job ended, and before the next job may start. Observer: the box.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | True when every declared net was restored, or the restore was deliberately skipped. |
+| `reason` | Why the restore ran: `job-end` here. |
+| `job` | The job id the restore followed. |
+| `startedAt` | When the restore started. |
+| `durationS` | How long it took, in seconds. |
+| `nets` | One entry per declared net, in restore order (power first, then loads, then signal outputs). |
+| `skipped` | Null, or why the restore was not run: another job was still running, so restoring every declared net would have cut power out from under it. The last job to end restores the bench. |
+| `error` | Null, or why the restore could not be run at all. |
+
+Each `nets` entry has `name`, `role`, `target` (the safe state applied), `ok`,
+and `error` (null when `ok`). A failed restore does not change `exit`: the
+script's result is the script's result.
 
 ## 7. Privacy
 

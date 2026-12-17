@@ -29,6 +29,7 @@ lager nets [OPTIONS] [COMMAND]
 | `rename` | 重命名已有的 Net |
 | `set-capture` | 将 Rigol 示波器与提供其实时视图的 HDMI 采集卡配对 |
 | `set-power-up` | 声明 `gpio` Net 的上电电平 |
+| `set-safe-state` | 声明 Net 在每个 `lager python` 作业之后回到的状态 |
 | `apply-power-up` | 根据各设备的 `gpio` Net 应用或检查其上电电平 |
 | `add` | 添加一个新的 Net |
 | `add-all` | 根据已连接的仪器自动创建全部可用的 Net |
@@ -697,6 +698,32 @@ lager nets set-power-up NET... LEVEL [OPTIONS]
 ```bash
 lager nets set-power-up PUMP_EN FAN_EN low --box my-lager-box
 lager nets apply-power-up --box my-lager-box
+```
+
+### `set-safe-state`
+
+声明 Net 在每个 `lager python` 作业之后回到的状态。无论作业如何结束，Box 都会在下一个作业开始之前应用它。请参阅[安全状态](/source/zh/reference/cli/bench#安全状态)。
+
+```bash
+lager nets set-safe-state NET... STATE [OPTIONS]
+```
+
+**参数：**
+- `NET...` - 一个或多个已保存的 Net
+- `STATE` - `off`（`power-supply`、`battery`、`solar`、`eload`）、`low` 或 `high`（`gpio`）、`zero`（`dac`），或 `none` 以清除声明
+
+Box 会根据每个 Net 的角色检查该状态，并拒绝不适用的状态。`usb` Net 不能有安全状态。没有安全状态的 Net 从不被改变。
+
+**选项：**
+- `--role TEXT` - 当两个 Net 同名时，只更改该角色的记录
+- `--box TEXT` - Lager Box 名称或 IP
+
+**示例：**
+
+```bash
+lager nets set-safe-state VDD_MAIN VBAT off --box my-lager-box
+lager nets set-safe-state RESET_N low --box my-lager-box
+lager bench safe --box my-lager-box
 ```
 
 ### `apply-power-up`
