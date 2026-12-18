@@ -146,6 +146,10 @@ _READ = _paths('''
     router system-info
     router wireless-clients
     router wireless-interfaces
+    runs
+    runs download
+    runs list
+    runs show
     scope
     scope cursor
     scope display

@@ -32,6 +32,7 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 | `--label KEY=VALUE` | | Multiple | | Add a label to the run record, for example an execution ID |
 | `--pytest` | | Flag | | Run pytest over the file or folder, and record each test (see [Running pytest](#running-pytest)) |
 | `--test-timeout SECONDS` | | Number | | With `--pytest`, the time limit for the setup and body of each test |
+| `--json` | | Flag | | Print one JSON object on stdout (see [JSON Summary](#json-summary)) |
 | `--help` | | Flag | | Show help message and exit |
 
 **Arguments:**
@@ -124,6 +125,37 @@ The run record lists every file in the output folder, with or without
 computer. Outside `lager python`, `lager.output_dir()` returns a `lager-output`
 folder in the current directory, so the script still runs on your computer.
 
+## JSON Summary
+
+Add `--json` (or use `lager --output json`, or `LAGER_OUTPUT=json`) to get one
+JSON object on stdout when an attached run ends. The script's own stdout and
+stderr go to stderr while it runs, so stdout holds only that object:
+
+```bash
+lager python tests/ --pytest --json --box my-lager-box 2>script.log
+```
+
+```json
+{"run_id": "3f6c2a9e-...", "box": "my-lager-box", "exit_code": 1, "reason": "exited",
+ "results_summary": {"passed": 11, "failed": 1, "error": 0, "skipped": 0, "total": 12},
+ "results": [{"nodeid": "test_power.py::test_rail", "outcome": "failed", "errorKind": "assertion"}],
+ "firmware": [{"net": "debug1", "state": "flashed", "sha256": "..."}],
+ "safe_state": null, "record": null, "record_available": true}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `run_id` | The run, for `lager runs show` and `lager runs download` |
+| `exit_code` | The exit code of the command, the same as without `--json` |
+| `reason` | How the run ended: `exited`, `timeout`, `cancelled` or `disconnected` |
+| `results_summary`, `results` | The per-test results of the run record. Null when the script reported none |
+| `firmware` | What lager last wrote to each debug net when the run started (`dutState.firmware`). `firmware_at_end` is added when a flash during the run changed it |
+| `safe_state` | What the box restored when the run ended (`safeState`) |
+| `record` | The path of the saved record with `--download`, else null |
+| `record_available` | False when the box did not send the record. The fields from the record are then null |
+
+The box keeps the record of each run either way: see [`lager runs`](/source/reference/cli/runs).
+
 ## Detached Mode
 
 Run scripts in the background without waiting for output:
@@ -136,7 +168,7 @@ lager python long_running.py --box my-lager-box --detach
 # To kill: lager python --kill 7f3c... --box my-lager-box
 ```
 
-With `lager --output json` or `LAGER_OUTPUT=json`, the command prints one object instead:
+With `--json`, `lager --output json` or `LAGER_OUTPUT=json`, the command prints one object instead:
 `{"process_id": "...", "box": "...", "reattach": "...", "kill": "..."}`.
 
 In detached mode:
@@ -369,7 +401,8 @@ what ran, on which box, in which state, and what came out:
 Where the record is kept:
 
 - **On the box, for every run.** The box keeps the records of its most recent
-  500 runs.
+  500 runs. [`lager runs`](/source/reference/cli/runs) lists, shows and
+  downloads them.
 - **In the box's outbox, if a collector manages the box.** A collector is a
   service that takes each record from the box and keeps it somewhere else.
   These records stay in the outbox until the collector takes them.

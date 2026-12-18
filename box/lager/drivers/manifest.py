@@ -81,7 +81,7 @@ RESERVED_TYPES = frozenset({
     'agent', 'authorize', 'bench', 'binaries', 'ble', 'blufi', 'box', 'box-config',
     'boxes', 'console', 'custom', 'defaults', 'devenv', 'diagnose', 'drivers', 'dut',
     'energy', 'exec', 'hello', 'install', 'install-wheel', 'instruments', 'lease',
-    'login', 'logout', 'logs', 'nets', 'policy', 'python', 'ssh', 'ssh-setup', 'supply',
+    'login', 'logout', 'logs', 'nets', 'policy', 'python', 'runs', 'ssh', 'ssh-setup', 'supply',
     'terminal', 'uninstall', 'update', 'watt', 'whoami',
     # Words a user could reasonably type that must stay unambiguous
     'custom-net', 'driver', 'help', 'net', 'version',

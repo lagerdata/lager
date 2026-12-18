@@ -1,0 +1,92 @@
+---
+title: Runs
+description: List, show and download the run records a Lager Box keeps
+---
+
+Every `lager python` run leaves a run record on the box, with or without
+`--download`. `lager runs` reads those records after the run: which runs there
+were, how each ended, its per-test results, and its output files. The commands
+only read the box. See [Run Record](/source/reference/cli/python#run-record)
+for what a record holds.
+
+## Syntax
+
+```bash
+lager runs COMMAND [OPTIONS]
+```
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `list` | List the box's run records, newest first |
+| `show` | Show one run record |
+| `download` | Download a run's record and output files |
+
+## Command Reference
+
+### `list`
+
+```bash
+lager runs list [--box BOX] [--limit N] [--before SEQ] [--json]
+```
+
+**Options:**
+- `--box BOX` - Lager Box name or IP address
+- `--limit N` - How many runs to list (1 to 500, default 20)
+- `--before SEQ` - Only runs with a box sequence number lower than `SEQ`
+- `--json` - Print one JSON object
+
+```bash
+lager runs list --box my-lager-box
+#  SEQ   RUN ID      STARTED                       EXIT   REASON   ENTRYPOINT   TESTS
+#  412   3f6c2a9e-...  2026-12-18T10:02:11.481233Z   1      exited   .            11/12 passed, 1 failed
+#  411   9b0d11f4-...  2026-12-18T09:58:40.120004Z   0      exited   test.py
+# More: lager runs list --box my-lager-box --before 411
+```
+
+With `--json`:
+`{"box": "...", "records": [...], "next": 411, "keep": 500}`. Each entry has
+`runId`, `boxSequence`, `startedAt`, `finishedAt`, `exit`, `entrypoint`,
+`runner`, `resultsSummary`, `firmware` and `labels`. Pass `next` to `--before`
+for the next page; it is null on the last page.
+
+A box on an older lager version cannot list its records. The command then
+exits 9 and tells you to run `lager update`.
+
+### `show`
+
+```bash
+lager runs show RUN_ID [--box BOX] [--json]
+```
+
+Prints how the run ended and the firmware on each debug net when it started.
+Then it prints each test with its outcome, and the number of output files. With `--json` it
+prints the whole record. A run the box does not have exits 3.
+
+### `download`
+
+```bash
+lager runs download RUN_ID [--box BOX] [--dest DIR] [--json]
+```
+
+**Options:**
+- `--dest DIR` - Folder to make the run folder in (default: the current directory)
+
+Makes a folder named after the run, as `lager python --download` does, and
+copies into it every output file the record lists and the record itself. The
+CLI then compares each file with the hash in the record. A file the box no
+longer has is reported, and the command still saves the rest.
+
+## How Many Runs the Box Keeps
+
+The box keeps the records and output files of its 500 most recent runs. To
+change that number, put `keep` in `/etc/lager/run_records/policy.json` on the
+box:
+
+```json
+{"keep": 2000}
+```
+
+The box uses any whole number from 10 to 100000. The record of a run counts
+against `keep` when the run ends.

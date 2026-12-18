@@ -596,6 +596,19 @@ class DirectHTTPSession:
         url = f'{self.base_url}/run-records/{quote(run_id, safe="")}'
         return self.session.get(url, timeout=(7, 20))
 
+    def list_run_records(self, box, limit=None, before=None):
+        """
+        List the box's final run records, newest first (GET /run-records).
+
+        A box that predates the listing answers 404.
+        """
+        params = {}
+        if limit is not None:
+            params['limit'] = int(limit)
+        if before is not None:
+            params['before'] = int(before)
+        return self.session.get(f'{self.base_url}/run-records', params=params, timeout=(7, 30))
+
     def kill_python(self, box, lager_process_id, sig=signal.SIGTERM):
         """
         Kill python process on box.

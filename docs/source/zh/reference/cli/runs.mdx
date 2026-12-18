@@ -1,0 +1,76 @@
+---
+title: Runs
+description: 列出、查看和下载 Lager Box 保留的运行记录
+---
+
+每次 `lager python` 运行都会在 Box 上留下一条运行记录，无论是否使用 `--download`。`lager runs` 在运行之后读取这些记录：有哪些运行、每次运行如何结束、它的每个测试的结果，以及它的输出文件。这些命令只读取 Box。记录包含的内容参见[运行记录](/source/zh/reference/cli/python#运行记录)。
+
+## 语法
+
+```bash
+lager runs COMMAND [OPTIONS]
+```
+
+## 命令
+
+| 命令 | 描述 |
+|---------|-------------|
+| `list` | 列出 Box 的运行记录，最新的在前 |
+| `show` | 显示一条运行记录 |
+| `download` | 下载一次运行的记录和输出文件 |
+
+## 命令参考
+
+### `list`
+
+```bash
+lager runs list [--box BOX] [--limit N] [--before SEQ] [--json]
+```
+
+**选项：**
+- `--box BOX` - Lager Box 名称或 IP 地址
+- `--limit N` - 列出多少次运行（1 到 500，默认 20）
+- `--before SEQ` - 只列出 Box 序号小于 `SEQ` 的运行
+- `--json` - 打印一个 JSON 对象
+
+```bash
+lager runs list --box my-lager-box
+#  SEQ   RUN ID      STARTED                       EXIT   REASON   ENTRYPOINT   TESTS
+#  412   3f6c2a9e-...  2026-12-18T10:02:11.481233Z   1      exited   .            11/12 passed, 1 failed
+#  411   9b0d11f4-...  2026-12-18T09:58:40.120004Z   0      exited   test.py
+# More: lager runs list --box my-lager-box --before 411
+```
+
+使用 `--json` 时：
+`{"box": "...", "records": [...], "next": 411, "keep": 500}`。每个条目包含 `runId`、`boxSequence`、`startedAt`、`finishedAt`、`exit`、`entrypoint`、`runner`、`resultsSummary`、`firmware` 和 `labels`。把 `next` 传给 `--before` 即可取得下一页；在最后一页它为 null。
+
+运行旧版 lager 的 Box 无法列出它的记录。这时命令以 9 退出，并提示你运行 `lager update`。
+
+### `show`
+
+```bash
+lager runs show RUN_ID [--box BOX] [--json]
+```
+
+打印运行如何结束、运行开始时每个调试 net 上的固件、每个测试及其结果，以及它写了多少个输出文件。使用 `--json` 时打印整条记录。Box 没有的运行以 3 退出。
+
+### `download`
+
+```bash
+lager runs download RUN_ID [--box BOX] [--dest DIR] [--json]
+```
+
+**选项：**
+- `--dest DIR` - 在哪个文件夹中创建运行文件夹（默认：当前目录）
+
+与 `lager python --download` 一样，创建一个以该次运行命名的文件夹，并把记录列出的每个输出文件和记录本身复制进去。然后 CLI 把每个文件与记录中的哈希进行比较。Box 上已经没有的文件会被报告，命令仍然保存其余文件。
+
+## Box 保留多少次运行
+
+Box 保留最近 500 次运行的记录和输出文件。要更改这个数量，在 Box 上的 `/etc/lager/run_records/policy.json` 中设置 `keep`：
+
+```json
+{"keep": 2000}
+```
+
+Box 接受 10 到 100000 之间的任何整数。一次运行在结束时计入 `keep`。

@@ -8,7 +8,6 @@ This module provides CLI commands for running Python scripts on Lager boxes.
 """
 import os
 import shutil
-import gzip
 import codecs
 import json
 import uuid
@@ -285,84 +284,44 @@ def _restore_stop_handlers():
             signal.signal(sig, original)
 
 
-def _download_one(session, box, box_path, local):
-    """Download one file from the box to ``local``. Returns True on success."""
-    try:
-        with session.download_file(box, box_path) as resp:
-            if resp.status_code >= 400:
-                if resp.status_code == 404:
-                    # The :9000 handler's file-missing 404 is JSON with an
-                    # 'error' key; a bare Flask HTML 404 means the route
-                    # itself is absent — an old box image without the
-                    # :9000 download-file endpoint.
-                    error_msg = (json_object(resp) or {}).get('error')
-                    if error_msg:
-                        click.secho(f'Failed to download {box_path}: {error_msg}', fg='red', err=True)
-                    else:
-                        click.secho(
-                            f'Failed to download {box_path}: this box image has no '
-                            f'download-file endpoint on :9000 — run: lager update',
-                            fg='red', err=True,
-                        )
-                else:
-                    error_msg = (json_object(resp) or {}).get('error', resp.text)
-                    click.secho(f'Failed to download {box_path}: HTTP {resp.status_code} - {error_msg}', fg='red', err=True)
-                return False
-
-            # DirectHTTPSession returns raw files, backend returns gzipped
-            # Detect format by checking magic bytes (gzip starts with 0x1f8b)
-            content = resp.content
-            is_gzipped = len(content) >= 2 and content[0] == 0x1f and content[1] == 0x8b
-            os.makedirs(os.path.dirname(local) or '.', exist_ok=True)
-            with open(local, 'wb') as f_out:
-                f_out.write(gzip.decompress(content) if is_gzipped else content)
-            return True
-    except requests.HTTPError as exc:
-        if hasattr(exc, 'response') and exc.response.status_code == 404:
-            click.secho(f'Failed to download {box_path}: File not found', fg='red', err=True)
-        else:
-            click.secho(f'Failed to download {box_path}: {exc}', fg='red', err=True)
-    except Exception as exc:  # pylint: disable=broad-except
-        click.secho(f'Failed to download {box_path}: {exc}', fg='red', err=True)
-    return False
+# Kept under its old name: the download code moved to cli/run_record.py so
+# `lager runs download` shares it.
+_download_one = _run_record.download_one
 
 
-def _download_run(session, box, run, download):
+def _download_run(session, box, run, download, record=None):
     """Fetch the run's record and, with ``download``, every output it lists.
 
     Everything lands in one folder named after the run, in the current
     directory: the outputs where the run wrote them below its output folder,
     and the record beside them. The files are then checked against the record.
+    ``record`` is used when the caller already fetched it. Returns the saved
+    record's path, or None.
     """
-    record = _run_record.fetch(session, box, run['run_id'])
     if record is None:
-        return
+        record = _run_record.fetch(session, box, run['run_id'])
+    if record is None:
+        return None
     folder = _run_record.run_folder(record, run['run_id'])
     downloaded = {}
     if download:
-        for entry in record.get('outputs') or []:
-            name = entry.get('name')
-            if not name or entry.get('sha256') is None:
-                continue  # an older client's --download BOX_PATH that did not exist
-            relative = _run_record.local_path(record, name)
-            if relative is None:
-                click.secho(f'Not downloading {name}: its name leaves the run folder', fg='red', err=True)
-                continue
-            local = os.path.join(folder, relative)
-            if _download_one(session, box, name, local):
-                downloaded[name] = local
-    if _run_record.save(record, folder) is None:
-        return
+        downloaded, _missing = _run_record.download_outputs(session, box, record, folder)
+    saved = _run_record.save(record, folder)
+    if saved is None:
+        return None
     for problem in _run_record.check(record, run['log_hasher'], downloaded):
         click.secho(f'Run record: {problem}', fg='yellow', err=True)
+    return saved
 
 
-def _do_exit(exit_code, box, session, download, run=None):
+def _do_exit(exit_code, box, session, download, run=None, summary=None):
     """Report the exit, download the run's files and record, and exit.
 
     ``run`` is ``{'run_id', 'log_hasher'}`` when this run's record should be
     fetched and saved, else None. ``download`` says whether its output files
-    come too; a run whose stream broke saves only the record.
+    come too; a run whose stream broke saves only the record. ``summary`` is
+    ``{'run_id', 'box'}`` under ``--json``: the record is fetched (saved only
+    with ``run``) and one summary object is printed on stdout.
     """
     if exit_code == FAILED_TO_RETRIEVE_EXIT_CODE:
         click.secho('Failed to retrieve script exit code.', fg='red', err=True)
@@ -383,8 +342,17 @@ def _do_exit(exit_code, box, session, download, run=None):
     # that often raced with libusb's async release-interface (surfaced as
     # [Errno 16] Resource busy). Removed.
 
-    if run is not None:
-        _download_run(session, box, run, download)
+    record = None
+    if summary is not None:
+        record = _run_record.fetch(session, box, summary['run_id'])
+    saved = None
+    # Under --json a record that could not be fetched is not asked for twice.
+    if run is not None and (summary is None or record is not None):
+        saved = _download_run(session, box, run, download, record=record)
+    if summary is not None:
+        from ...output import emit
+        emit(_run_record.summary(record, run_id=summary['run_id'], box=summary['box'],
+                                 exit_code=exit_code, saved=saved))
     sys.exit(exit_code)
 
 
@@ -485,7 +453,7 @@ def run_python_internal_get_output(ctx, runnable, box, env, passenv, kill, downl
     return run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=collect_output_callback)
 
 
-def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=None, dut_name=None, watch_stdin_resume=True, labels=None, save_run_record=False, runner=None, test_timeout=None):
+def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=None, dut_name=None, watch_stdin_resume=True, labels=None, save_run_record=False, runner=None, test_timeout=None, json_summary=False):
     _default_sigpipe()
     if extra_files is None:
         extra_files = []
@@ -784,6 +752,29 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
 
     log_hasher = _run_record.LogHasher()
     run = {'run_id': lager_process_id, 'log_hasher': log_hasher} if save_run_record else None
+    # `lager python` in JSON mode: stdout is kept for the one summary object
+    # printed at the end, so the script's own stdout goes to stderr with its
+    # stderr, as it comes. Only that command asks for it: the net commands
+    # that run a script through here print the script's stdout as their own.
+    from ...output import raw_stderr, wants_json
+    summary = None
+    if json_summary and callback is None and wants_json():
+        summary = {'run_id': lager_process_id, 'box': dut_name or box_ip}
+
+    def to_stdout(text):
+        if summary is None:
+            click.echo(text, nl=False)
+        else:
+            to_stderr(text)
+
+    def to_stderr(text):
+        if summary is None:
+            click.echo(text, nl=False, err=True)
+        else:
+            stream = raw_stderr()
+            stream.write(text)
+            stream.flush()
+
     try:
         done = False
         context = None
@@ -794,13 +785,16 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
                     return context
             else:
                 if datatype == StreamDatatypes.EXIT:
-                    _do_exit(normalize_exit_code(content), box_ip, session, download, run)
+                    _do_exit(normalize_exit_code(content), box_ip, session, download, run, summary)
                 elif datatype == StreamDatatypes.STDOUT:
-                    click.echo(content.decode("utf-8", errors="ignore"), nl=False)
+                    to_stdout(content.decode("utf-8", errors="ignore"))
                 elif datatype == StreamDatatypes.STDERR:
-                    click.echo(content.decode("utf-8", errors="ignore"), nl=False, err=True)
+                    to_stderr(content.decode("utf-8", errors="ignore"))
                 elif datatype == StreamDatatypes.OUTPUT:
-                    click.echo(content)
+                    if summary is None:
+                        click.echo(content)
+                    else:
+                        to_stderr(f'{content}\n')
 
         if not callback:
             # The stream ended with no exit frame: the connection dropped, or
@@ -808,7 +802,7 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
             # to the script, and it used to exit 0. Nothing is downloaded --
             # the files may be partial -- but the record, if the box wrote
             # one, says how the run ended.
-            _do_exit(FAILED_TO_RETRIEVE_EXIT_CODE, box_ip, session, False, run)
+            _do_exit(FAILED_TO_RETRIEVE_EXIT_CODE, box_ip, session, False, run, summary)
 
     except BrokenPipeError:
         # Pipeline downstream closed (e.g., lager python script.py | head).
@@ -1072,10 +1066,18 @@ def _handle_reattach(ctx, box_ip, process_id, session, dut_name):
                    'ARGS go to pytest (put them after --).')
 @click.option('--test-timeout', type=click.FloatRange(min=0), default=None,
               help='With --pytest: fail any test whose setup and body run longer than this many seconds.')
+@click.option('--json', 'as_json', is_flag=True, default=False,
+              help='Print one JSON object on stdout. Attached: when the run ends, a summary with the '
+                   'exit, the per-test results and the firmware on the DUT, and the script\'s own '
+                   'output goes to stderr. With --detach: the process ID and the commands to '
+                   'reattach or kill.')
 @click.argument('args', nargs=-1)
-def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_overwrite, signum, timeout, detach, port, org, add_file, reattach, continue_, console, labels, use_pytest, test_timeout, args):
+def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_overwrite, signum, timeout, detach, port, org, add_file, reattach, continue_, console, labels, use_pytest, test_timeout, as_json, args):
     """Run Python script on box"""
     _default_sigpipe()
+    if as_json:
+        from ...output import wants_json
+        wants_json(True)
     # --download used to take the path of one file on the box. Now it is a
     # flag, so an old command line would hand that path to the script as an
     # argument, or try to run it. Say what changed instead.
@@ -1242,6 +1244,7 @@ def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_ove
             # the record either way.
             labels=labels, save_run_record=download,
             runner=RUNNER_PYTEST if use_pytest else None, test_timeout=test_timeout,
+            json_summary=True,
         )
     finally:
         if heartbeat is not None:

@@ -516,6 +516,8 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             self._handle_download_file()
         elif self.path.startswith('/run-records/'):
             self._handle_run_record_get()
+        elif self.path == '/run-records' or self.path.startswith('/run-records?'):
+            self._handle_run_record_list()
         else:
             self.send_error_response(404, 'Not found')
 
@@ -535,6 +537,35 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             self.send_json_response(202, {'status': 'open', 'runId': run_id})
         else:
             self.send_error_response(404, f'No run record for {run_id}')
+
+    def _handle_run_record_list(self):
+        """GET /run-records?limit=N&before=SEQ - the newest final records, summarized.
+
+        Newest first by boxSequence. ``before`` is the ``next`` value of the
+        previous page. ``lager runs list`` reads this.
+        """
+        from urllib.parse import parse_qs, urlparse
+
+        query = parse_qs(urlparse(self.path).query)
+        params = {}
+        for name, default in (('limit', run_record.LIST_DEFAULT), ('before', None)):
+            raw = (query.get(name) or [None])[-1]
+            if raw is None or raw == '':
+                params[name] = default
+                continue
+            try:
+                value = int(raw)
+            except ValueError:
+                value = -1
+            if value < (1 if name == 'limit' else 0):
+                self.send_error_response(
+                    400, f"{name} must be a {'positive' if name == 'limit' else 'non-negative'} "
+                         f"integer, got {raw!r}")
+                return
+            params[name] = value
+        records, next_before = run_record.list_final(limit=params['limit'], before=params['before'])
+        self._send_record({'records': records, 'next': next_before,
+                           'keep': run_record.read_keep()})
 
     def _send_record(self, record):
         """Send a run record, gzip-compressed when the client accepts it.
