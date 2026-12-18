@@ -204,6 +204,8 @@ lager python analysis.py --box my-lager-box --timeout 300
 - 如果脚本在 5 秒内没有退出，再发送 SIGKILL。CLI 打印
   `Script forcibly killed due to timeout.` 并以 137 退出
 
+SIGINT 会在几微秒内两次到达脚本：一次发给脚本，一次发给它的进程组。脚本会忽略在第一次之后 1 秒内到达的第二个 SIGINT，因此第二个 SIGINT 不会中断它的 `finally` 块。要保留 Python 的默认处理程序，请使用 `--env LAGER_SIGINT_DEBOUNCE=0` 运行。
+
 不要只依靠 `finally` 来关闭电源。脚本可能忽略中断，或者停在一次仪器调用中。请为每个电源 Net 声明[安全状态](/source/zh/reference/cli/bench#安全状态)。这样无论作业如何结束，Box 都会在作业之后关闭它。
 
 ## 结构化输出

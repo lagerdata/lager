@@ -187,8 +187,12 @@ def _wrap_with_timeout(command, timeout, detach):
     when the second lands after the first has started unwinding, it
     interrupts the ``finally``: 16 of 20 runs of a multi-step teardown
     completed on 9.10, 20 of 20 on the box image. The same pair is what
-    ``terminate_process`` already produces when it SIGINTs the wrapper. So
-    SIGINT makes a script's teardown run where SIGTERM never let it, and the
+    ``terminate_process`` already produces when it SIGINTs the wrapper. The
+    script therefore starts with a sitecustomize that ignores a repeat SIGINT
+    within one second (``python/site/sitecustomize.py``, switched on by
+    ``_with_sigint_debounce``), so the pair is one ``KeyboardInterrupt``
+    whatever the timing. That still leaves a script that ignores the
+    interrupt, or one SIGKILLed when its teardown outlasts the grace; the
     box's safe-state restore (``lager.safe_state``), which runs after the
     process tree is gone, is what guarantees the bench ends safe.
 
@@ -363,6 +367,31 @@ def _timeout_argv(seconds):
     """
     return ['/usr/bin/timeout', '--signal=INT', '--kill-after', str(CLEANUP_GRACE_S),
             str(seconds)]
+
+
+# The sitecustomize that makes the script ignore a repeat SIGINT for a moment
+# (see python/site/sitecustomize.py for why GNU timeout sends two).
+SIGINT_DEBOUNCE_SITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'site')
+SIGINT_DEBOUNCE_FLAG = 'LAGER_SIGINT_DEBOUNCE'
+
+
+def _with_sigint_debounce(env):
+    """Return a copy of ``env`` that switches the SIGINT debounce on.
+
+    Puts ``SIGINT_DEBOUNCE_SITE_DIR`` first on PYTHONPATH and sets
+    ``LAGER_SIGINT_DEBOUNCE=1``, unless the job's own env already sets the
+    flag (``--env LAGER_SIGINT_DEBOUNCE=0`` is the way out). The directory is
+    still prepended then: it holds only the sitecustomize, which without the
+    flag just hands on to any other sitecustomize on the path.
+    """
+    env = dict(env)
+    if not os.path.isfile(os.path.join(SIGINT_DEBOUNCE_SITE_DIR, 'sitecustomize.py')):
+        return env
+    existing = env.get('PYTHONPATH')
+    env['PYTHONPATH'] = (SIGINT_DEBOUNCE_SITE_DIR
+                         + (os.pathsep + existing if existing else ''))
+    env.setdefault(SIGINT_DEBOUNCE_FLAG, '1')
+    return env
 
 def _release_hardware_service_direct_usb_claims():
     """Best-effort handoff: drop hardware_service's direct-USB claims.
@@ -849,6 +878,7 @@ class PythonExecutor:
             # Merge environment variables with current environment
             full_env = os.environ.copy()
             full_env.update(env_dict)
+            full_env = _with_sigint_debounce(full_env)
 
             # Execute directly. stdin is always DEVNULL: scripts run by
             # `lager python` never have an interactive stdin, and a dangling
@@ -1268,9 +1298,15 @@ def _signal_targets(pids, sig):
     Measured against GNU coreutils 9.7: signalling wrapper and script together
     delivers SIGINT to the script twice, and the second one lands inside the
     `finally` that is unwinding from the first, raises out of it, and
-    truncates the cleanup after roughly one step. Signalling either alone
-    delivers exactly once and the cleanup completes. One signal per process
+    truncates the cleanup after roughly one step. One signal per process
     group is the whole point of this function.
+
+    It halves the problem rather than removing it. Signalling the wrapper
+    alone is not exactly once either: GNU timeout forwards the signal to the
+    script's pid and then to its group, so the script still gets two
+    (measured at the C level on coreutils 9.1 and 9.10). CPython usually
+    folds that pair into one; the script's SIGINT debounce
+    (``python/site/sitecustomize.py``) covers the times it does not.
 
     Two things are deliberately still signalled directly:
 

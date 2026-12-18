@@ -1,0 +1,1 @@
+- `lager python` scripts now ignore a second SIGINT that arrives less than 1 second after the first. GNU `timeout` sends the deadline's SIGINT to the script and to its process group, and when the second one arrived late it interrupted the script's `finally` blocks. `asyncio.run` keeps its own Ctrl-C handling. `--env LAGER_SIGINT_DEBOUNCE=0` keeps the Python default handler.
