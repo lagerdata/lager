@@ -427,11 +427,15 @@ jobs:
       # once at the end. Under `shell: bash` (-e) a failing suite would
       # otherwise stop the step, and the report would show every later
       # suite's modules as uncovered.
+      # faulthandler_timeout prints every thread's stack when one test runs
+      # past 120 s. It works where --timeout=60 (a SIGALRM in the main thread)
+      # does not get through, so a hung suite leaves a trace in the log
+      # instead of going quiet until the job's 30-minute limit.
       - name: Run suites under coverage
         run: |
           set -x
           COV="--cov=cli --cov=box/lager --cov-append --cov-report="
-          BASE="-q --import-mode=importlib -c /dev/null --timeout=60"
+          BASE="-q --import-mode=importlib -c /dev/null --timeout=60 -o faulthandler_timeout=120"
           rm -f .coverage
           fail=0
           pytest test/unit/cli/                       $BASE $COV || fail=1
