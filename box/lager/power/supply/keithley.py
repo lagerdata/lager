@@ -15,6 +15,7 @@ except (ModuleNotFoundError, ImportError):
 from lager.instrument_wrappers.instrument_wrap import InstrumentWrapKeithley
 from lager.util.on_off import parse_on_off
 from .supply_net import (
+    reading,
     SupplyNet,
     LibraryMissingError,
     DeviceNotFoundError,
@@ -148,7 +149,7 @@ class Keithley2281S(SupplyNet):
 
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         """
         Set/read voltage. If protections provided, apply them safely.
         """
@@ -176,10 +177,12 @@ class Keithley2281S(SupplyNet):
             v = self._parse_voltage_from_response(v_raw)
             # Format consistently as a simple decimal number
             print(f"{GREEN}Voltage: {float(v):.4f}{RESET}")
+            return reading(v)
+        return None
 
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         """
         Set/read current limit. If protections provided, apply them safely.
         """
@@ -199,6 +202,8 @@ class Keithley2281S(SupplyNet):
         if value is None and ocp is None and ovp is None:
             i = self._meas_i() if self.output_is_enabled() else self._get_iset()
             print(f"{GREEN}Current: {i}{RESET}")
+            return reading(i)
+        return None
 
     def enable(self) -> None:
         """
@@ -382,7 +387,7 @@ class Keithley2281S(SupplyNet):
     def clear_overvoltage_protection_trip(self, channel=None) -> None:
         self.clear_ovp()
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         """Set or read over-current protection limit"""
         if value is not None:
             # Validate positive value
@@ -394,8 +399,9 @@ class Keithley2281S(SupplyNet):
         # Read current OCP limit
         ocp_limit = self._safe_query_no_mode(":SOUR1:CURR:PROT?", default="n/a")
         print(f"{GREEN}OCP Limit: {ocp_limit}{RESET}")
+        return reading(ocp_limit)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         """Set or read over-voltage protection limit"""
         if value is not None:
             # Validate positive value
@@ -413,6 +419,7 @@ class Keithley2281S(SupplyNet):
         # Read current OVP limit
         ovp_limit = self._safe_query_no_mode(":SOUR1:VOLT:PROT?", default="n/a")
         print(f"{GREEN}OVP Limit: {ovp_limit}{RESET}")
+        return reading(ovp_limit)
 
     def state(self) -> dict:
         """

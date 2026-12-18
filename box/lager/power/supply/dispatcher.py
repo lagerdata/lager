@@ -159,16 +159,18 @@ def _resolve_net_and_driver(netname: str):
 
 # --------- actions (called from supply.py) ---------
 
-def voltage(netname: str, value: float | None = None, ocp: float | None = None, ovp: float | None = None, **_):
+def voltage(netname: str, value: float | None = None, ocp: float | None = None, ovp: float | None = None, **_) -> float | None:
+    """Set the voltage (returns None), or print the present voltage and return it."""
     safety.check(netname, 'voltage', [], {'value': value, 'ocp': ocp, 'ovp': ovp}, role=SupplyDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.voltage(value=value, ocp=ocp, ovp=ovp)
+    return drv.voltage(value=value, ocp=ocp, ovp=ovp)
 
 
-def current(netname: str, value: float | None = None, ocp: float | None = None, ovp: float | None = None, **_):
+def current(netname: str, value: float | None = None, ocp: float | None = None, ovp: float | None = None, **_) -> float | None:
+    """Set the current limit (returns None), or print the present current and return it."""
     safety.check(netname, 'current', [], {'value': value, 'ocp': ocp, 'ovp': ovp}, role=SupplyDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.current(value=value, ocp=ocp, ovp=ovp)
+    return drv.current(value=value, ocp=ocp, ovp=ovp)
 
 
 def enable(netname: str, **_):
@@ -181,9 +183,10 @@ def disable(netname: str, **_):
     drv.disable()
 
 
-def state(netname: str, **_):
+def state(netname: str, **_) -> dict:
+    """Print the supply's state and return it."""
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.state()
+    return drv.state()
 
 
 def set_mode(netname: str, **_):
@@ -201,19 +204,21 @@ def clear_ovp(netname: str, **_):
     drv.clear_ovp()
 
 
-def ocp(netname: str, value: float | None = None, **_):
+def ocp(netname: str, value: float | None = None, **_) -> float | None:
+    """Set the OCP limit (returns None), or print it and return it."""
     safety.check(netname, 'ocp', [], {'value': value}, role=SupplyDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.ocp(value=value)
+    return drv.ocp(value=value)
 
 
-def ovp(netname: str, value: float | None = None, **_):
+def ovp(netname: str, value: float | None = None, **_) -> float | None:
+    """Set the OVP limit (returns None), or print it and return it."""
     safety.check(netname, 'ovp', [], {'value': value}, role=SupplyDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.ovp(value=value)
+    return drv.ovp(value=value)
 
 
 def get_full_state(netname: str, **_):
     """Get full state including setpoints and limits"""
     drv, ch = _dispatcher._resolve_net_and_driver(netname)
-    drv.get_full_state()
+    return drv.get_full_state()

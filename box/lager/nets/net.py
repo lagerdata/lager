@@ -10,7 +10,7 @@ import sys
 import json
 import threading
 import traceback
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, overload
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,9 @@ from .mappers import (
 # -------- debug net import (backward compatibility re-export) --------
 from .debug_net import DebugNet, _NullDebug, make_debug, _debug_available
 from lager.exceptions import LagerBackendError
+
+if TYPE_CHECKING:
+    from . import api
 
 # LabJack UD series (U3/U6). Matched explicitly rather than by a bare
 # "labjack" test, because the LabJack branches below are the fallback for
@@ -810,8 +813,161 @@ class Net:
 
         return None
 
+    # ---------- typed factory ----------
+    # One overload per NetType, so a type checker (and an editor) knows what
+    # Net.get returns: the protocol in lager.nets.api that every instrument
+    # family of the type provides. Runtime behavior is the def below.
+
+    @overload
     @classmethod
-    def get(cls, name, type, *, setup_function=None, teardown_function=None):
+    def get(cls, name: str, type: Literal[NetType.PowerSupply], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.PowerSupplyNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Battery], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.BatteryNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.ELoad], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.ELoadNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Solar], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.SolarNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Analog], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.AnalogNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Logic], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.LogicNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.GPIO], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.GPIONet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.ADC], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.ADCNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.DAC], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.DACNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Debug], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.DebugNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.UART], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.UARTNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.SPI], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.SPINet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.I2C], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.I2CNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Usb], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.UsbNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Thermocouple], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.ThermocoupleNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.WattMeter], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.WattMeterNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.EnergyAnalyzer], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.EnergyAnalyzerNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.DMM], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.DMMNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.BleSniffer], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.BleSnifferNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Audio], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.AudioNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Webcam], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.WebcamNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Hsm], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.HsmNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Rotation], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.RotationNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Wifi], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.WifiNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Router], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.RouterNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Actuate], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.ActuateNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Arm], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.ArmNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: NetType, *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> Any: ...
+    @classmethod
+    def get(cls, name: str, type: NetType, *, setup_function: Any = None,
+            teardown_function: Any = None) -> Any:
+        """The net called ``name`` of ``type``, ready to drive.
+
+        What it returns depends on the type and the instrument behind the
+        net; ``lager.nets.api`` has the protocol each type provides. A name
+        the box does not have raises ``InvalidNetError``, except on lookup
+        paths that return ``None`` instead (code that probes for a net relies
+        on that), so a script that may name a missing net checks for both.
+        """
         net = cls._get_unguarded(name, type, setup_function=setup_function,
                                  teardown_function=teardown_function)
         # Under a bench policy, nets driven in this process check it before

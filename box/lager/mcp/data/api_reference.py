@@ -45,6 +45,8 @@ API_REFERENCE: dict[str, dict] = {
             {"name": "voltage", "sig": "voltage() -> float", "desc": "Read the measured output voltage (V). Takes no argument: use set_voltage() to set it"},
             {"name": "current", "sig": "current() -> float", "desc": "Read the measured output current (A). Takes no argument: use set_current() to set the limit"},
             {"name": "power", "sig": "power() -> float", "desc": "Read the measured output power (W)"},
+            {"name": "voltage_setpoint", "sig": "voltage_setpoint() -> float", "desc": "Read the programmed voltage setpoint (V), not a measurement"},
+            {"name": "current_setpoint", "sig": "current_setpoint() -> float", "desc": "Read the programmed current limit (A), not a measurement"},
             {"name": "state", "sig": "state() -> dict", "desc": "Read the output state (enabled, setpoints, measurements, protection)"},
             {"name": "set_ovp", "sig": "set_ovp(volts: float)", "desc": "Set the over-voltage protection limit (V)"},
             {"name": "set_ocp", "sig": "set_ocp(amps: float)", "desc": "Set the over-current protection limit (A)"},

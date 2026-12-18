@@ -56,6 +56,14 @@ class KeysightE36000FunctionMapper:
     def power(self):
         return self.current() * self.voltage()
 
+    def voltage_setpoint(self):
+        """Read the programmed voltage setpoint (not a measurement)."""
+        return float(self.device.get_channel_voltage(source=self.net.channel))
+
+    def current_setpoint(self):
+        """Read the programmed current limit (not a measurement)."""
+        return float(self.device.get_channel_current(source=self.net.channel))
+
     def set_mode(self, mode):
         """
         Intentional no-op, set_mode is for Keithley which can function as battery or power supply.

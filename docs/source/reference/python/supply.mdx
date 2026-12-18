@@ -20,6 +20,8 @@ from lager import Net, NetType
 | `voltage()` | Read measured voltage |
 | `current()` | Read measured current |
 | `power()` | Read measured power |
+| `voltage_setpoint()` | Read the programmed voltage setpoint |
+| `current_setpoint()` | Read the programmed current limit |
 | `enable()` | Enable power output |
 | `disable()` | Disable power output |
 | `set_ovp()` | Set over-voltage protection threshold |
@@ -85,7 +87,9 @@ psu.set_current(0.5)  # Set limit to 0.5A
 
 ### `voltage()`
 
-Read the measured output voltage.
+Read the measured output voltage. On a Keithley 2281S with the output off, it returns the
+voltage setpoint instead. To read the setpoint on any supply, use
+[`voltage_setpoint()`](#voltage_setpoint).
 
 ```python
 v = psu.voltage()
@@ -96,7 +100,9 @@ print(f"Voltage: {v}V")
 
 ### `current()`
 
-Read the measured output current.
+Read the measured output current. On a Keithley 2281S with the output off, it returns the
+current limit instead. To read the limit on any supply, use
+[`current_setpoint()`](#current_setpoint).
 
 ```python
 i = psu.current()
@@ -115,6 +121,25 @@ print(f"Power: {p}W")
 ```
 
 **Returns:** `float` - Measured power in watts
+
+### `voltage_setpoint()`
+
+Read the programmed voltage setpoint. This is not a measurement: it is what
+[`set_voltage()`](#set_voltage-value) last set.
+
+```python
+psu.set_voltage(3.3)
+assert psu.voltage_setpoint() == 3.3
+```
+
+**Returns:** `float` - Voltage setpoint in volts
+
+### `current_setpoint()`
+
+Read the programmed current limit. This is not a measurement: it is what
+[`set_current()`](#set_current-value) last set.
+
+**Returns:** `float` - Current limit in amps
 
 ### `enable()`
 

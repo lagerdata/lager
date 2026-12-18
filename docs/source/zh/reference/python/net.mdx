@@ -64,6 +64,18 @@ scope = Net.get('PROBE', type=NetType.Analog)
 
 **返回：** 与该 Net 角色对应的对象。对大多数角色而言，这是一个角色专用的类，例如 `LabJackGPIO`、`DebugNet`、`UARTNet`、`YubiHsm2` 或某个电源函数映射器。这些类提供该角色页面上的方法，但不一定有 `enable()` 和 `disable()`。
 
+`Net.get` 带有类型标注。对每个 `NetType`，它返回 `lager.nets.api` 中的一个协议（也可以从 `lager` 导入）：`PowerSupplyNet`、`BatteryNet`、`DebugNet`、`GPIONet`、`UARTNet` 等。协议列出该类型的每台仪器都具备的方法。编辑器或类型检查器据此找出对该 Net 没有的方法的调用。可以用它来标注辅助函数：
+
+```python
+from lager import Net, NetType, PowerSupplyNet
+
+def power_up(psu: PowerSupplyNet, volts: float) -> None:
+    psu.set_voltage(volts)
+    psu.enable()
+
+power_up(Net.get('VDD', type=NetType.PowerSupply), 3.3)
+```
+
 ### `Net.list_saved()`
 
 列出 Lager Box 上配置的全部 Net。

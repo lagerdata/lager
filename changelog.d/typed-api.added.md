@@ -1,0 +1,2 @@
+- `Net.get(name, type=NetType.X)` is typed: each net type has a protocol in `lager.nets.api` (`PowerSupplyNet`, `DebugNet`, `GPIONet`, ...), also importable from `lager`, and `Net.get` returns it for that type, so an editor or a type checker knows which methods a net has. The objects `Net.get` returns do not change.
+- Power-supply nets add `voltage_setpoint()` and `current_setpoint()`, which read the programmed setpoints. `voltage()` and `current()` keep reading the output.

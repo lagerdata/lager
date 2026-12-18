@@ -16,6 +16,7 @@ except (ImportError, ModuleNotFoundError):
 from lager.instrument_wrappers.instrument_wrap import InstrumentWrap
 from lager.util.on_off import parse_on_off
 from .supply_net import (
+    reading,
     SupplyNet,
     SupplyBackendError,
     LibraryMissingError,
@@ -674,23 +675,27 @@ class EA(SupplyNet):
 
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         # EA requires careful sequencing to avoid "Settings conflict" errors
         self._apply_safe_settings_sequence(voltage=value, current=None, ocp=ocp, ovp=ovp)
         
         if value is None:
             v = self._meas_v() if self._enabled() else self._get_vset()
             print(f"Voltage: {v if (not v or v.endswith('V')) else f'{v} V'}")
+            return reading(v)
+        return None
 
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         # EA requires careful sequencing to avoid "Settings conflict" errors  
         self._apply_safe_settings_sequence(voltage=None, current=value, ocp=ocp, ovp=ovp)
         
         if value is None:
             i = self._meas_i() if self._enabled() else self._get_iset()
             print(f"Current: {i if (not i or i.endswith('A')) else f'{i} A'}")
+            return reading(i)
+        return None
 
     def enable(self) -> None:
         # Idempotent: if the output is already on, do NOT toggle it off/on.
@@ -735,7 +740,7 @@ class EA(SupplyNet):
     def clear_ovp(self) -> None:
         self.clear_overvoltage_protection_trip()
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         """Set or read over-current protection limit"""
         if value is not None:
             # Validate positive value
@@ -747,8 +752,9 @@ class EA(SupplyNet):
         # Read current OCP limit
         ocp_limit = self._get_ocp()
         print(f"{GREEN}OCP Limit: {ocp_limit}{RESET}")
+        return reading(ocp_limit)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         """Set or read over-voltage protection limit"""
         if value is not None:
             # Validate positive value
@@ -771,6 +777,7 @@ class EA(SupplyNet):
         # Read current OVP limit
         ovp_limit = self._get_ovp()
         print(f"{GREEN}OVP Limit: {ovp_limit}{RESET}")
+        return reading(ovp_limit)
 
     def state(self) -> dict:
         on = self._enabled()

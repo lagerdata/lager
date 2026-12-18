@@ -86,6 +86,14 @@ class EAMapper:
     def power(self):
         return self.device.measure_power()
 
+    def voltage_setpoint(self):
+        """Read the programmed voltage setpoint (not a measurement)."""
+        return float(self.device.get_channel_voltage())
+
+    def current_setpoint(self):
+        """Read the programmed current limit (not a measurement)."""
+        return float(self.device.get_channel_current())
+
     # ------------------------------- output ------------------------------
 
     def enable(self):

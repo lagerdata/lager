@@ -200,7 +200,7 @@ class KeithleyBattery(BatteryNet):
         except (TypeError, ValueError):
             return None
 
-    def mode(self, mode_type: str | None = None) -> None:
+    def mode(self, mode_type: str | None = None) -> str | None:
         if mode_type is None:
             try:
                 method = SimMethod.from_cmd(self._safe_query(":BATT:SIM:METH?", "STAT"))
@@ -211,35 +211,35 @@ class KeithleyBattery(BatteryNet):
             return name
         self.set_mode(mode_type)
 
-    def soc(self, value: float | None = None) -> None:
+    def soc(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:SOC?', 'n/a')
             print(f"{GREEN}{raw}%{RESET}")
             return self._num(raw)
         self.set_soc(value)
 
-    def voc(self, value: float | None = None) -> None:
+    def voc(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:VOC?', 'n/a')
             print(f"{GREEN}{raw} V{RESET}")
             return self._num(raw)
         self.set_voc(value)
 
-    def voltage_full(self, value: float | None = None) -> None:
+    def voltage_full(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:VOC:FULL?', 'n/a')
             print(f"{GREEN}{raw} V{RESET}")
             return self._num(raw)
         self.set_volt_full(value)
 
-    def voltage_empty(self, value: float | None = None) -> None:
+    def voltage_empty(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:VOC:EMPT?', 'n/a')
             print(f"{GREEN}{raw} V{RESET}")
             return self._num(raw)
         self.set_volt_empty(value)
 
-    def capacity(self, value: float | None = None) -> None:
+    def capacity(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:CAP:LIM?', 'n/a')
             print(f"{GREEN}{raw} Ah{RESET}")
@@ -251,7 +251,7 @@ class KeithleyBattery(BatteryNet):
             if abs(actual - value) > 0.01:  # Allow small quantization differences
                 print(f"{RED}WARNING: Capacity clamped from {value:.3g}Ah to {actual:.3g}Ah (instrument limit){RESET}", file=sys.stderr)
 
-    def current_limit(self, value: float | None = None) -> None:
+    def current_limit(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:CURR:LIM?', 'n/a')
             print(f"{GREEN}{raw} A{RESET}")
@@ -263,21 +263,21 @@ class KeithleyBattery(BatteryNet):
             if abs(actual - value) > 0.001:  # Allow small quantization differences
                 print(f"{RED}WARNING: Current limit clamped from {value:.3f}A to {actual:.3f}A (instrument limit){RESET}", file=sys.stderr)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:TVOL:PROT?', 'n/a')
             print(f"{GREEN}{raw} V{RESET}")
             return self._num(raw)
         self.set_ovp(value)
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         if value is None:
             raw = self._safe_query(':BATT:SIM:CURR:PROT?', 'n/a')
             print(f"{GREEN}{raw} A{RESET}")
             return self._num(raw)
         self.set_ocp(value)
 
-    def model(self, partnumber: str | None = None) -> None:
+    def model(self, partnumber: str | None = None) -> str | None:
         if partnumber is None:
             name = self.current_model()
             print(f"{GREEN}{name}{RESET}")

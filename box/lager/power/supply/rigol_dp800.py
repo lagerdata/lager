@@ -7,7 +7,7 @@ import os
 from decimal import Decimal
 import pyvisa
 
-from lager.power.supply.supply_net import SupplyNet, SupplyBackendError, LibraryMissingError, DeviceNotFoundError
+from lager.power.supply.supply_net import reading, SupplyNet, SupplyBackendError, LibraryMissingError, DeviceNotFoundError
 from lager.instrument_wrappers.instrument_wrap import InstrumentWrap
 from lager.util.on_off import parse_on_off
 
@@ -117,7 +117,7 @@ class RigolDP800(SupplyNet):
 
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         ch = self.channel
         if ocp is not None:
             self.set_overcurrent_protection_value(ocp, channel=ch)
@@ -218,10 +218,11 @@ class RigolDP800(SupplyNet):
         v = self.measure_voltage(ch)
         # Format consistently as a simple decimal number
         print(f"{GREEN}Voltage: {float(v):.4f}{RESET}")
+        return reading(v)
 
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         ch = self.channel
         if ocp is not None:
             self.set_overcurrent_protection_value(ocp, channel=ch)
@@ -247,6 +248,7 @@ class RigolDP800(SupplyNet):
         # Read current limit setpoint (not measurement)
         c_setpoint = self.get_channel_current(source=ch)
         print(f"{GREEN}Current: {float(c_setpoint):.4f}{RESET}")
+        return reading(c_setpoint)
 
     def enable(self) -> None:
         self.enable_output(channel=self.channel)
@@ -304,7 +306,7 @@ class RigolDP800(SupplyNet):
         except Exception:
             pass
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         """Set or read over-current protection limit"""
         ch = self.channel
         if value is not None:
@@ -318,8 +320,9 @@ class RigolDP800(SupplyNet):
         # Read current OCP limit
         ocp_limit = self.get_overcurrent_protection_value(ch)
         print(f"{GREEN}OCP Limit: {ocp_limit}{RESET}")
+        return reading(ocp_limit)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         """Set or read over-voltage protection limit"""
         ch = self.channel
         if value is not None:
@@ -345,6 +348,7 @@ class RigolDP800(SupplyNet):
         # Read current OVP limit
         ovp_limit = self.get_overvoltage_protection_value(ch)
         print(f"{GREEN}OVP Limit: {ovp_limit}{RESET}")
+        return reading(ovp_limit)
 
     def get_full_state(self) -> dict:
         """Get full state including measurements, setpoints, and limits"""

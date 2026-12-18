@@ -4,6 +4,7 @@
 from __future__ import annotations
 import abc
 
+from lager.util.reading import reading
 # Import unified exceptions from centralized module
 from lager.exceptions import (
     SupplyBackendError,
@@ -12,7 +13,7 @@ from lager.exceptions import (
 )
 
 # Re-export for backward compatibility
-__all__ = ['SupplyBackendError', 'LibraryMissingError', 'DeviceNotFoundError', 'SupplyNet']
+__all__ = ['SupplyBackendError', 'LibraryMissingError', 'DeviceNotFoundError', 'SupplyNet', 'reading']
 
 
 def _safe(fn, default=None):
@@ -35,15 +36,15 @@ class SupplyNet(abc.ABC):
     @abc.abstractmethod
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
-        """Set or read the net's voltage. If `value` is provided, set the output voltage; otherwise read and print the present voltage."""
+                ovp: float | None = None) -> float | None:
+        """Set or read the net's voltage. If `value` is provided, set the output voltage and return None; otherwise print the present voltage and return it."""
         raise NotImplementedError
 
     @abc.abstractmethod
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
-        """Set or read the net's current. If `value` is provided, set the output current; otherwise read and print the present current."""
+                ovp: float | None = None) -> float | None:
+        """Set or read the net's current. If `value` is provided, set the output current and return None; otherwise print the present current and return it."""
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -80,13 +81,13 @@ class SupplyNet(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def ocp(self, value: float | None = None) -> None:
-        """Set or read over-current protection limit. If `value` is provided, set the OCP limit; otherwise read and print the current OCP limit."""
+    def ocp(self, value: float | None = None) -> float | None:
+        """Set or read over-current protection limit. If `value` is provided, set the OCP limit; otherwise print the current OCP limit and return it."""
         raise NotImplementedError
 
     @abc.abstractmethod
-    def ovp(self, value: float | None = None) -> None:
-        """Set or read over-voltage protection limit. If `value` is provided, set the OVP limit; otherwise read and print the current OVP limit."""
+    def ovp(self, value: float | None = None) -> float | None:
+        """Set or read over-voltage protection limit. If `value` is provided, set the OVP limit; otherwise print the current OVP limit and return it."""
         raise NotImplementedError
 
     def _resolve_channel(self, channel):
