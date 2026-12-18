@@ -434,6 +434,7 @@ _ADMIN = _paths('''
     nets remove-script
     nets rename
     nets set-capture
+    nets set-console
     nets set-power-up
     nets set-safe-state
     nets set-script

@@ -11,8 +11,31 @@ from __future__ import annotations
 import contextlib
 import os as _os
 
+import logging
+
 from .constants import NetType
 from lager.exceptions import DebugBackendError
+
+logger = logging.getLogger(__name__)
+
+
+def _classified(exc):
+    """Mark a flash / erase failure as a bench fault only when the probe failed.
+
+    A ``DebugBackendError`` is a bench fault by default, so an uncaught one
+    ends a ``lager python`` script with exit 12. A target that does not
+    answer, an image that failed to program or did not read back, is not the
+    bench: it may be the firmware the script just flashed. Those keep exit 1,
+    as ``lager debug NET flash`` does (see ``lager.debug.failure``).
+    """
+    try:
+        from lager.debug.failure import classify
+        reason, bench = classify(str(exc))
+        exc.reason = reason
+        exc.bench_fault = bool(bench) or reason is None
+    except Exception:  # pylint: disable=broad-except
+        pass
+    return exc
 
 
 # Shared temp path the HTTP debug service writes OpenOCD configs to. DebugNet
@@ -1337,7 +1360,7 @@ try:
             return self._self_heal(_halt)
 
         @_policy_gated('flash')
-        def flash(self, firmware_path, flash_address=None):
+        def flash(self, firmware_path, flash_address=None, *, version=None):
             """Flash firmware to device. Returns combined output as a string.
 
             ``.hex`` and ``.elf`` files carry their own load addresses in the
@@ -1352,6 +1375,13 @@ try:
             Raises ``RuntimeError`` when the probe reports the flash failed:
             nothing programmed, or a failed read-back compare, on J-Link as
             on OpenOCD. The message carries the failing line and the output.
+
+            A successful flash is recorded as this net's current image
+            (``lager dut show --json``, and ``dutState.firmware`` in the run
+            record): the file's SHA-256, name, format and size, the time,
+            ``version`` if given, and whether the read-back compare passed.
+            The same facts are on :attr:`last_flash` afterwards. Recording
+            never fails the flash.
             """
             import os
             ext = os.path.splitext(firmware_path)[1].lower()
@@ -1375,10 +1405,12 @@ try:
                 # one target. A DA1469x takes the absolute XIP address
                 # (0x16000000), exactly as on the J-Link path.
                 address = flash_address if ext == '.bin' else None
-                return '\n'.join(flash_target(
+                output = '\n'.join(flash_target(
                     self._openocd_rpc(timeout=FLASH_RPC_TIMEOUT_S),
                     self.device, firmware_path, address=address,
                 ))
+                self._record_flash(firmware_path, ext, flash_address, output, version)
+                return output
             if ext == '.hex':
                 files = ([firmware_path], [], [])
             elif ext == '.bin':
@@ -1392,9 +1424,52 @@ try:
                 script_file=self._jlink_script_path,
             ))
             if failure:
-                raise DebugBackendError(
-                    f"flash on debug net '{self.name}' failed: {failure}\n{output}")
+                raise _classified(DebugBackendError(
+                    f"flash on debug net '{self.name}' failed: {failure}\n{output}"))
+            self._record_flash(firmware_path, ext, flash_address, output, version)
             return output
+
+        #: What the last successful :meth:`flash` on this object wrote: the
+        #: record entry (sha256, fileName, format, bytes, verified, ...), or
+        #: None before any flash.
+        last_flash = None
+
+        def _record_flash(self, firmware_path, ext, flash_address, output, version):
+            try:
+                from ..debug import failure as _failure
+                from ..util import dut_images as _image_record
+                verified, _note = _failure.verify_outcome(str(output or '').splitlines())
+                sha, size = _image_record.sha256_file(firmware_path)
+                fmt = ext.lstrip('.')
+                entry = _image_record.record_flash(
+                    self.name, sha256=sha, size=size, file_name=firmware_path,
+                    fmt=fmt, address=flash_address if fmt == 'bin' else None,
+                    version=version, verified=verified,
+                    source=_image_record.SOURCE_SCRIPT,
+                )
+                self.last_flash = entry or {
+                    'net': self.name, 'sha256': sha, 'bytes': size, 'format': fmt,
+                    'verified': verified, 'version': version,
+                }
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("could not record the image flashed on debug net %s",
+                               self.name, exc_info=True)
+
+        def _record_erase(self, start, length):
+            try:
+                from ..util import dut_images as _image_record
+                if self.backend == BACKEND_OPENOCD:
+                    from ..debug.openocd_flash import resolve_erase_range
+                    full = resolve_erase_range(self.device, start, length) is None
+                else:
+                    from ..debug.api import jlink_erase_plan
+                    full = jlink_erase_plan(self.device, self._jlink_script_path,
+                                            start=start, length=length) is None
+                _image_record.record_erase(self.name, full=full,
+                                           source=_image_record.SOURCE_SCRIPT)
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("could not record the erase on debug net %s",
+                               self.name, exc_info=True)
 
         @_policy_gated('erase')
         def erase(self, start=None, length=None):
@@ -1436,10 +1511,12 @@ try:
                     # Not a DebugError: _self_heal retries a DebugError, and
                     # J-Link already answered this erase. DebugBackendError
                     # is still a RuntimeError, as this was before.
-                    raise DebugBackendError(
-                        f"erase on debug net '{self.name}' failed: {failure}\n{output}")
+                    raise _classified(DebugBackendError(
+                        f"erase on debug net '{self.name}' failed: {failure}\n{output}"))
                 return output
-            return self._self_heal(_erase)
+            output = self._self_heal(_erase)
+            self._record_erase(start, length)
+            return output
 
         def read_memory(self, address, length):
             """Read memory from target device."""

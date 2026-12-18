@@ -21,7 +21,7 @@ The Net-based API provides methods for embedded debugging operations.
 | `disconnect()` | Disconnect from target |
 | `reset(halt)` | Reset the device |
 | `halt()` | Halt the target where it is, without a reset (OpenOCD only) |
-| `flash(firmware_path, flash_address=None)` | Flash firmware to device |
+| `flash(firmware_path, flash_address=None, *, version=None)` | Flash firmware to device |
 | `erase(start=None, length=None)` | Erase flash (full chip on most targets, a 1 MiB QSPI range on DA1469x, or the range given) |
 | `read_memory(address, length)` | Read memory from device |
 | `status()` | Get connection status |
@@ -200,7 +200,7 @@ J-Link has no standalone halt-in-place primitive, because `reset_device` and
 supported route.
 </Note>
 
-### `flash(firmware_path, flash_address=None)`
+### `flash(firmware_path, flash_address=None, *, version=None)`
 
 Flash firmware to the device.
 
@@ -224,13 +224,25 @@ print(output)
 |-----------|------|-------------|
 | `firmware_path` | `str` | Path to firmware file (.hex, .bin, or .elf) |
 | `flash_address` | `int` | Load address for a `.bin`. Required for `.bin`, ignored for `.hex` / `.elf`, which carry their own |
+| `version` | `str` | Optional. A version label recorded with the image |
 
 **Returns:** `str` - Combined output from flash operation
 
 **Raises:** `RuntimeError` when the probe reports that the flash failed, on both
 backends. On J-Link, that is a flash that programmed nothing or a failed read-back
 compare, the same lines that fail `lager debug <net> flash`. The message holds the
-failing line and the output.
+failing line and the output. The error is a `DebugBackendError`, which is a
+`RuntimeError`. Uncaught, it ends the script with exit 12 (`bench_fault`) only when
+the probe failed. A target that does not answer, an image that did not program and
+a failed compare end it with exit 1, as `lager debug <net> flash` does. The error's
+`reason` gives the cause in one word.
+
+**Image record:** a successful `flash()` updates the record of the image on the
+target of this net. `lager dut show --json` shows the record, and every run record
+carries it as `dutState.firmware`. The record holds the SHA-256, name, format and
+size of the file, and the time. It also holds `version`, `verified` (the read-back
+compare), `source: script` and the id of this run. `dbg.last_flash` holds the same entry afterwards. A record
+that cannot be written does not fail the flash.
 
 **Note:** A `.bin` has no embedded address, so `flash()` raises without
 `flash_address` rather than defaulting to `0x0`. Pass the target's flash base:
@@ -297,6 +309,9 @@ output = dbg.erase(0x16000000, 2 * 1024 * 1024)
 did not confirm the erase. The message holds the failing line and the output.
 The self-heal does not run the erase again. On OpenOCD, a failed erase raises as
 before.
+
+A successful `erase()` updates the image record: a full erase sets it to `erased`,
+and an erase of a range sets it to `modified`.
 
 ### `read_memory(address, length)`
 

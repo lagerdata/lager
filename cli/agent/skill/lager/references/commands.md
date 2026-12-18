@@ -200,11 +200,11 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager debug` · **read** -- Debug firmware and manage debug sessions. Options: `--box`.
 - `lager debug disconnect` · **actuate** -- Stop the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--keep-server`.
 - `lager debug erase` · **actuate** · JSON -- Erase flash memory on target. Options: `--box`, `--erase-size`, `--erase-start`, `--halt/--no-halt`, `--quiet`, `--speed`, `--yes`.
-- `lager debug flash` · **actuate** · JSON -- Flash firmware to target. Options: `--bin`, `--box`, `--elf`, `--erase-size`, `--erase-start`, `--force-reconnect`, `--halt/--no-halt`, `--hex`, `--no-erase`, `--verbose`.
+- `lager debug flash` · **actuate** · JSON -- Flash firmware to target. Options: `--bin`, `--box`, `--console`, `--elf`, `--erase-size`, `--erase-start`, `--force-reconnect`, `--fw-version`, `--halt/--no-halt`, `--hex`, `--no-erase`, `--no-git`, `--timeout`, `--verbose`, `--verify`, `--wait-boot`.
 - `lager debug gdbserver` · **actuate** (`--rtt` alone only reads, but starting the server can halt or reset the target) · JSON -- Start the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--duration`, `--force/--no-force`, `--gdb-port`, `--halt/--no-halt`, `--interactive`, `--local-port`, `--no-tunnel`, `--quiet`, `--reset`, `--rtt`, `--rtt-channel`, `--rtt-chunk-size`, `--rtt-reset`, `--rtt-search-addr`, `--rtt-search-size`, `--rtt-timeout`, `--speed`, `--until`.
 - `lager debug health` · **read** -- Check debug service health. Options: `--box`, `--verbose`.
 - `lager debug memrd START_ADDR LENGTH` · **actuate** (not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`) · JSON -- Read memory from target. Options: `--box`, `--halt`, `--no-halt`, `--no-reset`.
-- `lager debug reset` · **actuate** · JSON -- Reset target. Options: `--box`, `--force-reconnect`, `--halt/--no-halt`.
+- `lager debug reset` · **actuate** · JSON -- Reset target. Options: `--box`, `--console`, `--force-reconnect`, `--halt/--no-halt`, `--timeout`, `--wait-boot`.
 - `lager debug status` · **read** · JSON -- Show debug net status and information. Options: `--box`.
 
 ## defaults
@@ -277,7 +277,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 - `lager dut add-doc` · **admin** -- Attach a schematic / datasheet / firmware reference to the active DUT. Options: `--box`, `--external-id`, `--external-url`, `--kind`, `--notes`, `--pages`, `--repo-path`, `--title`, `--url`.
 - `lager dut edit` · **admin** -- Open the DUT context in $EDITOR. Options: `--box`.
-- `lager dut show` · **read** -- Print the current DUT context as JSON. Options: `--box`.
+- `lager dut show` · **read** · JSON -- Print the current DUT context as JSON. Options: `--box`.
 
 ## eload
 
@@ -405,6 +405,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets remove-script NAME` · **admin** -- Remove a debug net's J-Link/OpenOCD script. Options: `--backend`, `--box`.
 - `lager nets rename NAME NEW_NAME` · **admin** -- Rename a saved net. Options: `--box`.
 - `lager nets set-capture NAME` · **admin** -- Pair a scope with the HDMI capture card its live view is taken from. Options: `--box`, `--clear`, `--device`, `--port`, `--screen`.
+- `lager nets set-console DEBUG_NET UART_NET|NONE` · **admin** -- Name the uart net that carries a debug net's DUT console. Options: `--box`.
 - `lager nets set-power-up NET... LEVEL...` · **admin** -- Declare the level gpio nets power up at. Options: `--box`.
 - `lager nets set-safe-state NET... STATE...` · **admin** -- Declare what nets are put back to after every lager python job. Options: `--box`, `--role`.
 - `lager nets set-script NAME SCRIPT_PATH` · **admin** -- Attach a J-Link/OpenOCD script to a debug net. Options: `--backend`, `--box`.

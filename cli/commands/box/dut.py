@@ -231,14 +231,71 @@ def box_dut() -> None:
     """Manage /etc/lager/bench.json's DUT context block."""
 
 
+def _read_firmware(box_ip: str):
+    """The image lager last wrote to each debug net, or None if the box has no
+    record of it (older box) or did not answer. Never fails the command."""
+    try:
+        from ..development.debug.service_client import DebugServiceClient
+        client = DebugServiceClient(box_ip, service_port=8765, ssh_tunnel=False)
+        try:
+            body = client.get_images()
+        finally:
+            client.close()
+    except SystemExit:
+        raise
+    except Exception:  # pylint: disable=broad-except
+        return None
+    images = body.get("images") if isinstance(body, dict) else None
+    return images if isinstance(images, dict) else None
+
+
+def _firmware_lines(firmware) -> list[str]:
+    lines = []
+    for net in sorted(firmware or {}):
+        entry = firmware[net] or {}
+        state = entry.get("state")
+        if state == "erased":
+            lines.append(f"{net}: erased")
+            continue
+        sha = (entry.get("sha256") or "")[:12]
+        name = entry.get("fileName") or "?"
+        extra = [x for x in (entry.get("version"),
+                             (entry.get("git") or {}).get("describe")) if x]
+        label = f" ({', '.join(extra)})" if extra else ""
+        mark = " [modified by a range erase]" if state == "modified" else ""
+        lines.append(f"{net}: {name}{label} sha256 {sha}... "
+                     f"flashed {entry.get('flashedAt')}{mark}")
+    return lines
+
+
 @box_dut.command("show", help="Print the current DUT context as JSON.")
 @click.option("--box", help="Lager Box name or IP")
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Print one object: {dut: <the DUT context>, firmware: {<debug net>: "
+                   "<the image lager last wrote to it>}}.")
 @click.pass_context
-def show_cmd(ctx: click.Context, box: Optional[str]) -> None:
+def show_cmd(ctx: click.Context, box: Optional[str], json_output: bool) -> None:
+    """
+    Without --json, stdout is the DUT context alone, exactly as before, and
+    the firmware lager last wrote to each debug net is summarized on stderr.
+    """
     resolved = _resolve_box(ctx, box)
     payload = _read_bench_json(resolved)
     _, value = _extract_dut_block(payload)
+    firmware = _read_firmware(resolved)
+    if json_output:
+        if firmware is None:
+            from ...output import warn
+            warn("The box keeps no record of the firmware on its targets "
+                 "(it predates it, or its debug service did not answer).")
+        click.echo(json.dumps({"dut": value, "firmware": firmware}, indent=2))
+        return
     click.echo(json.dumps(value, indent=2))
+    lines = _firmware_lines(firmware)
+    if lines:
+        click.echo("Firmware last written by lager:", err=True)
+        for line in lines:
+            click.echo(f"  {line}", err=True)
 
 
 @box_dut.command(

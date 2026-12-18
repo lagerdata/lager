@@ -110,6 +110,9 @@ CLIENT_FIELD = 'run_record'
 
 # Environment variable that tells a script where to write its assertions.
 SCRIPT_ASSERT_ENV = 'LAGER_RUN_ASSERTIONS'
+#: The run's id, for code in the run that records something about it: a
+#: ``DebugNet.flash()`` names the run in the DUT image record.
+RUN_ID_ENV = 'LAGER_RUN_ID'
 
 # Each run gets a folder of its own for the files it produces. Everything in it
 # is hashed into the record's outputs, and `lager python --download` brings it
@@ -579,6 +582,33 @@ def read_box_state(etc=ETC_LAGER, host_etc=HOST_ETC):
     }
 
 
+def read_dut_state():
+    """``dutState`` for a new record: the image lager last wrote to each
+    debug net's target (``lager.util.dut_images``), or None if it cannot be
+    read. Never raises: the record matters more than this block."""
+    try:
+        from lager.util import dut_images
+        return {'firmware': dut_images.snapshot()}
+    except Exception:  # pylint: disable=broad-except
+        logger.warning('run record: could not read the DUT image record', exc_info=True)
+        return None
+
+
+def _add_firmware_at_end(dut_state):
+    """Add ``firmwareAtEnd`` when the images changed during the run: a script
+    that flashed or erased a target ran partly against each image."""
+    if not isinstance(dut_state, dict):
+        return
+    try:
+        from lager.util import dut_images
+        at_end = dut_images.snapshot()
+    except Exception:  # pylint: disable=broad-except
+        logger.warning('run record: could not re-read the DUT image record', exc_info=True)
+        return
+    if at_end != dut_state.get('firmware'):
+        dut_state['firmwareAtEnd'] = at_end
+
+
 def read_box(root, etc=ETC_LAGER, host_etc=HOST_ETC, sys_devices=SYS_DEVICES):
     name = (_read_text(os.path.join(etc, 'box_id'))
             or _read_text(os.path.join(host_etc, 'hostname')))
@@ -794,7 +824,7 @@ class RunRecorder:
     @property
     def env(self):
         """Environment variables the run's process should carry."""
-        return {SCRIPT_ASSERT_ENV: self.script_path}
+        return {SCRIPT_ASSERT_ENV: self.script_path, RUN_ID_ENV: self.run_id}
 
     # -- construction --
 
@@ -846,6 +876,7 @@ class RunRecorder:
                 'retention': {'mode': mode, 'maxBlobBytes': blob_max() if mode == MODE_COLLECTED else 0},
                 'clientAsserted': client.get('asserted'),
                 'scriptAsserted': None,
+                'dutState': read_dut_state(),
             }
             recorder = cls(root, mode, run_id, record, int(timeout_seconds or 0),
                            client.get('downloads', []))
@@ -955,6 +986,7 @@ class RunRecorder:
                 'log': {'sha256': log_sha, 'size': self._log_size, 'retained': log_retained},
                 'scriptAsserted': read_script_assertions(self.script_path),
             })
+            _add_firmware_at_end(self.record.get('dutState'))
             publish_final(self.root, self.record, self.mode)
             for path in (self.open_path, self.cancel_path, self.script_path):
                 _unlink_quietly(path)

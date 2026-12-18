@@ -222,8 +222,13 @@ class DebugServiceClient:
     def flash(self, firmware_file: Path, file_type: str = 'hex',
               address: Optional[int] = None, verbose: bool = False, net: Optional[Dict[str, Any]] = None,
               jlink_script: Optional[str] = None, openocd_config: Optional[str] = None,
-              run_after: bool = True) -> Dict[str, Any]:
+              run_after: bool = True,
+              image_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Flash firmware to target.
+
+        ``image_meta`` (file name, version, source-control state) goes in
+        the box's record of the image now on the target. An older box
+        ignores it.
 
         ``run_after=False`` (``lager debug flash --halt``) asks the box to
         leave the core halted after a J-Link flash instead of starting the new
@@ -250,6 +255,8 @@ class DebugServiceClient:
             data['jlink_script'] = jlink_script
         if openocd_config:
             data['openocd_config'] = openocd_config
+        if image_meta:
+            data['image_meta'] = image_meta
         if file_type == 'hex':
             data['hexfile'] = {'content': content}
         elif file_type == 'elf':
@@ -351,6 +358,14 @@ class DebugServiceClient:
         payload = {'net': net or {}, 'probe': bool(probe)}
         timeout = 20 if probe else 5
         return self._request('POST', '/debug/status', json=payload, timeout=timeout).json()
+
+    def get_images(self, net: Optional[str] = None) -> Dict[str, Any]:
+        """The image lager last wrote to each debug net (``GET /debug/images``).
+
+        Raises ``requests.HTTPError`` (404) on a box that predates the record.
+        """
+        params = {'net': net} if net else None
+        return self._request('GET', '/debug/images', params=params, timeout=10).json()
 
     def get_service_health(self, detailed: bool = False) -> Dict[str, Any]:
         """Get service health information."""

@@ -1816,6 +1816,40 @@ def register_nets_routes(app: Flask) -> None:
         logger.info("power-up level for net '%s' set to %s", name, level)
         return jsonify({'ok': True, 'name': name, 'power_up': level})
 
+    @app.route('/nets/<name>/console', methods=['PUT'])
+    def nets_set_console(name):
+        """Set or clear the uart net that carries a debug net's DUT console.
+
+        Body: ``{"console_net": "<uart net>" | null}``. ``lager debug NET
+        flash|reset --wait-boot`` watches that net's console when no
+        ``--console`` is given. Merges like ``/power-up``: no other field on
+        the net is disturbed.
+        """
+        payload = request.get_json(force=True, silent=True)
+        if not isinstance(payload, dict) or 'console_net' not in payload:
+            return jsonify({'error': 'body must be {"console_net": "<uart net>" | null}'}), 400
+        value = payload['console_net']
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            return jsonify({'error': 'console_net must be a uart net name or null'}), 400
+
+        nets = [dict(n) for n in Net.get_local_nets()]
+        matched = [n for n in nets if n.get('name') == name and n.get('role') == 'debug']
+        if not matched:
+            return jsonify({'error': "no saved debug net named '%s'" % name}), 404
+        console = value.strip() if value is not None else None
+        if console is not None and not any(
+                n.get('name') == console and n.get('role') == 'uart' for n in nets):
+            return jsonify({'error': "no saved uart net named '%s'" % console}), 400
+
+        for record in matched:
+            if console:
+                record['console_net'] = console
+            else:
+                record.pop('console_net', None)
+        Net.save_local_nets(nets)
+        logger.info("console net for debug net '%s' set to %s", name, console)
+        return jsonify({'ok': True, 'name': name, 'console_net': console})
+
     @app.route('/nets/power-up', methods=['POST'])
     def nets_power_up():
         """Check or write every LabJack's boot config from its declared nets.

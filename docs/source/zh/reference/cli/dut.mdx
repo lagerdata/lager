@@ -39,7 +39,12 @@ lager dut [COMMAND] [OPTIONS]
 
 ```bash
 lager dut show --box my-lager-box
+lager dut show --json --box my-lager-box
 ```
+
+不带 `--json` 时，stdout 中只有 DUT 上下文，与以前相同。lager 最近一次写入每个调试 Net 的固件会在 stderr 上汇总。
+
+使用 `--json` 时，stdout 中是一个对象：`dut` 是 DUT 上下文，`firmware` 把每个调试 Net 映射到 lager 最近一次写入它的镜像。参见[镜像记录](/source/zh/reference/cli/debug#flash)。在不保存记录的 Box 上，`firmware` 为 `null`。
 
 ### Edit
 

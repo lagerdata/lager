@@ -29,6 +29,7 @@ lager nets [OPTIONS] [COMMAND]
 | `rename` | Rename an existing net |
 | `set-capture` | Pair a Rigol scope with the HDMI capture card its live view comes from |
 | `set-power-up` | Declare the level a `gpio` net powers up at |
+| `set-console` | Name the `uart` net that carries a `debug` net's DUT console |
 | `set-safe-state` | Declare the state a net goes back to after each `lager python` job |
 | `apply-power-up` | Apply each device's power-up levels from its `gpio` nets, or check them |
 | `add` | Add a new net |
@@ -716,6 +717,33 @@ This command only records the level on the box. To apply it, run [`apply-power-u
 ```bash
 lager nets set-power-up PUMP_EN FAN_EN low --box my-lager-box
 lager nets apply-power-up --box my-lager-box
+```
+
+### `set-console`
+
+Name the `uart` net that carries the console of the DUT behind a `debug` net.
+`lager debug NET flash --wait-boot` and `lager debug NET reset --wait-boot` then
+watch that console when no `--console` is given. See
+[Waiting for the boot banner](/source/reference/cli/debug#flash).
+
+```bash
+lager nets set-console DEBUG_NET UART_NET [OPTIONS]
+```
+
+**Arguments:**
+- `DEBUG_NET` - A saved `debug` net
+- `UART_NET` - A saved `uart` net, or `none` to clear it
+
+The net keeps the name in its `console_net` field. No other field changes.
+
+**Options:**
+- `--box TEXT` - Lager Box name or IP
+
+**Example:**
+
+```bash
+lager nets set-console debug1 uart1 --box my-lager-box
+lager debug debug1 reset --wait-boot "app ready" --box my-lager-box
 ```
 
 ### `set-safe-state`

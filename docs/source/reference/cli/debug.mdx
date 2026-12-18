@@ -169,6 +169,12 @@ lager debug [NET_NAME] flash [OPTIONS]
 - `--erase-start ADDR` - First address of the erase before programming, hex (`0x16000000`) or decimal. Given together with `--erase-size`.
 - `--erase-size BYTES` - Bytes to erase from `--erase-start`: decimal, `0x` hex, or a `K`/`M` suffix such as `2M`.
 - `--halt / --no-halt` - Halt device after flashing (default: no-halt)
+- `--verify` - Fail (exit 1) unless the read-back compare of the programmer passed. Without it, a compare that was skipped or did not finish is only a warning. A box too old to report the compare exits 9 before anything is flashed
+- `--fw-version TEXT` - A version label that the box records with the image. See **The image record** below
+- `--no-git` - Do not record the repository state (commit, `describe`, dirty) of the folder that holds the image
+- `--wait-boot REGEX` - After flashing, wait until `REGEX` appears on the console of the DUT. See **Waiting for the boot banner** below
+- `--console UART_NET` - The uart net that `--wait-boot` watches. Default: the `console_net` saved on the debug net (`lager nets set-console`)
+- `--timeout SECONDS` - How long `--wait-boot` waits for its pattern (default: 10)
 - `--json` - Print the result as one JSON object. See **JSON output** below
 
 <Note>`flash` erases before programming **by default**, so no flag is needed for a
@@ -180,31 +186,70 @@ flag is now a no-op kept for backward compatibility.</Note>
 
 **Failure output:**
 
-- If the erase before programming fails, `flash` prints `Flash erase failed:` and the error, then exits 1. It does not program the target.
-- If programming fails, `flash` prints `Flash failed:` and the failing line, then `The target was NOT programmed. If this ran without --no-erase it is now erased.` It exits 1.
-- If the read-back compare fails, `flash` prints `Flash failed:` and the failing line, then `Flash does not read back as the image: the target holds a bad or partial image. Flash it again.` It exits 1.
+- If the erase before programming fails, `flash` prints `Flash erase failed:` and the error. It does not program the target.
+- If programming fails, `flash` prints `Flash failed:` and the failing line, then `The target was NOT programmed. If this ran without --no-erase it is now erased.`
+- If the read-back compare fails, `flash` prints `Flash failed:` and the failing line, then `Flash does not read back as the image: the target holds a bad or partial image. Flash it again.`
 - On J-Link, the output of the probe decides. These lines fail the command: a connect failure, a probe that another client holds, and a failed RAMCode download. Examples are `Selected interface (SWD) is not supported by the connected probe.` and `Failed to download RAMCode!`. The `erase` section below lists the connect-failure lines. Success also needs J-Link's own evidence: a `J-Link: Flash download:` line (or `O.K.`) after `Downloading file`. A flash without it did not program the target, and it fails.
 - A failed J-Link read-back compare also fails the command: `Verification failed @ address 0x...`, `ERROR: Verify failed.` or `Error while programming flash: Verify failed.`. A DA1469x is the exception. Its compare reads through the cached XIP window, and it can report a failure on a part that is programmed correctly. On a DA1469x, only the uncached read-back of the box fails the command. Set `LAGER_DA1469_UNCACHED_VERIFY=1` on the box to turn it on.
 - A failed J-Link flash adds `Diagnosis:` lines. They name any other J-Link program that used the probe during the flash. On a DA1469x, they also tell if the target reset during programming.
 - If your target's J-Link output does not contain these evidence lines, set `LAGER_JLINK_REQUIRE_EVIDENCE=0` in the environment of the CLI. The CLI then does not require them for `flash` and `erase`. Failure lines still fail the command.
+
+**Exit codes:**
+
+`flash`, `erase` and `reset` exit with the code that names the cause. With `--json`, the error object has the same code, and `details.reason` gives the cause in one word.
+
+| Code | Name | When |
+| --- | --- | --- |
+| 0 | | The command succeeded |
+| 1 | `failure` | The target did not answer the probe (`target_not_responding`), the image did not program (`programming_failed`), the read-back compare failed (`verify_failed`), or `--verify` found no completed compare (`verify_inconclusive`) |
+| 3 | `not_found` | The debug net, the probe it names, or the `--console` net does not exist |
+| 4 | `unreachable` | The box or its debug service did not answer |
+| 5 | `timeout` | A request to the box timed out, or `--wait-boot` saw no match in `--timeout` (`boot_banner_not_seen`) |
+| 6 | `locked` | Another operation on the box is using the probe (`probe_busy`) |
+| 9 | `not_supported` | The box is too old for an option that was given |
+| 12 | `bench_fault` | The probe failed: it is not on USB, another program holds it, or its program on the box stopped (`probe_unusable`, `probe_error`). `details.net` names the debug net |
+
+A target that does not answer the probe exits 1, not 12. An unpowered target looks the same as a target whose new firmware locked or reassigned the debug pins. Only the second is caused by the firmware. On exit 12, check the probe with `lager instruments`. Do not change the firmware.
 
 **JSON output:**
 
 With `--json`, `flash` prints one JSON object on stdout:
 
 ```json
-{"net": "debug1", "image_sha256": "9f2c...", "format": "hex", "bytes": 182044, "erased": true, "duration_s": 6.412, "erase_range": null, "halted": false, "output": "..."}
+{"net": "debug1", "image_sha256": "9f2c...", "format": "hex", "bytes": 182044, "erased": true, "duration_s": 6.412, "erase_range": null, "halted": false, "verified": true, "recorded": true, "image": {"net": "debug1", "state": "flashed", "sha256": "9f2c...", "fileName": "app.hex", "version": "1.4.2", "...": "..."}, "output": "..."}
 ```
 
 - `image_sha256` and `bytes` describe the image file that the CLI sent to the box.
 - `format` is `hex`, `elf` or `bin`. A `--bin` flash also has `address`.
 - `erased` is `true` when the erase before programming ran. Only then is `erase_range` in the object.
 - `halted` is `true` when `--halt` halted the target after the flash.
+- `verified` is `true` when the read-back compare of the programmer passed. It is `null` when the compare was skipped or did not finish, and `verify_note` then gives the line. It is also `null` when the box is too old to report it.
+- `recorded` is `true` when the box recorded the image. `image` is that record (see **The image record**), or `null`.
+- `boot` is present with `--wait-boot`: `console`, `pattern`, `matched`, `line` (the line that matched), `cursor`, `next_cursor` and `after_s`.
 - `output` is the output of the programmer.
 - `duration_s` is the time the command took, in seconds.
-- A failure prints the error object on stderr and nothing on stdout. The exit code is 1, as in text mode.
+- A failure prints the error object on stderr and nothing on stdout. The exit code is the one in **Exit codes**, as in text mode.
 
 `erase --json` and `reset --json` print the same `net`, `image_sha256`, `format`, `bytes`, `erased` and `duration_s` fields.
+
+**The image record:**
+
+The box keeps a record of the image that lager last wrote to each debug net. The record holds the SHA-256 and size of the bytes that the box programmed, and the file name and format. It also holds the time, the `--fw-version` label, the repository state of the folder that holds the image, and `verified`. A `DebugNet.flash()` in a `lager python` script updates it too. `lager dut show --json` shows it, and every run record has it as `dutState.firmware`, so a test result names the firmware it ran against.
+
+- A full erase sets the record to `erased`. An erase of a range sets it to `modified`: the image fields stay, but they no longer describe all of flash.
+- Power loss does not change the record.
+- The record is what lager wrote, not a read of the target. A flash with another tool does not appear in it.
+
+**Waiting for the boot banner:**
+
+`--wait-boot REGEX` reads the console of the DUT with `lager console`. Before it flashes, the CLI marks the current end of the console, so it cannot miss a banner that is printed early. After the flash it waits until a new line matches `REGEX`. The console is the uart net given with `--console`, or the one saved on the debug net:
+
+```bash
+lager nets set-console debug1 uart1 --box my-lager-box
+lager debug debug1 flash --hex build/app.hex --wait-boot "app ready" --json --box my-lager-box
+```
+
+If no line matches within `--timeout` seconds, the command exits 5. The error object has `details.reason` `boot_banner_not_seen` and the last 50 console lines in `details.lines_seen`. Continue reading with `lager console NET --since <details.next_cursor>`. `--wait-boot` cannot be combined with `--halt`. A box without the console service exits 9 before anything is flashed. On a DA1469x programmed over OpenOCD, the loader leaves the chip in its boot ROM after the flash, so use `reset --wait-boot` instead.
 
 **Examples:**
 
@@ -227,6 +272,9 @@ lager debug flash --bin build/app.bin,0x16000000 --erase-start 0x16000000 --eras
 # Flash and halt for debugging
 lager debug flash --elf build/firmware.elf --halt --box my-lager-box
 
+# Flash, record a version, and wait for the boot banner on uart1
+lager debug flash --hex build/firmware.hex --fw-version 1.4.2 --wait-boot "app ready" --console uart1 --box my-lager-box
+
 # Verbose output for troubleshooting
 lager debug flash --hex build/firmware.hex --verbose --box my-lager-box
 ```
@@ -243,7 +291,10 @@ lager debug [NET_NAME] reset [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 - `--halt / --no-halt` - Halt after reset (default: no-halt)
 - `--force-reconnect` - Force clean reconnect before reset
-- `--json` - Print the result as one JSON object: `net`, `erased` (`false`), `halted` and `duration_s`. `image_sha256`, `format` and `bytes` are `null`. A failure prints the error object on stderr and exits 1
+- `--wait-boot REGEX` - After the reset, wait until `REGEX` appears on the console of the DUT. See **Waiting for the boot banner** under `flash`
+- `--console UART_NET` - The uart net that `--wait-boot` watches. Default: the `console_net` saved on the debug net
+- `--timeout SECONDS` - How long `--wait-boot` waits for its pattern (default: 10)
+- `--json` - Print the result as one JSON object: `net`, `erased` (`false`), `halted` and `duration_s`, and `boot` with `--wait-boot`. `image_sha256`, `format` and `bytes` are `null`. A failure prints the error object on stderr and exits with the code in **Exit codes** under `flash`
 
 **Examples:**
 
@@ -256,6 +307,9 @@ lager debug reset --halt --box my-lager-box
 
 # Force clean state before reset
 lager debug reset --force-reconnect --box my-lager-box
+
+# Reset and wait for the boot banner on the saved console net
+lager debug reset --wait-boot "app ready" --box my-lager-box
 ```
 
 ### `erase`
@@ -290,7 +344,7 @@ On success the CLI prints `Erase complete:` and the range the box erased, for ex
 
 **Failure output:**
 
-If the erase fails, `erase` prints `Erase failed:` and the error, then exits 1.
+If the erase fails, `erase` prints `Erase failed:` and the error. It exits with the code in **Exit codes** under `flash`: 1 for a target that does not answer, 12 for a probe that failed. A successful erase updates the image record.
 
 A box on 0.42.0 or later finds a J-Link attach failure itself and returns an error, which the CLI prints after `Erase failed:`.
 

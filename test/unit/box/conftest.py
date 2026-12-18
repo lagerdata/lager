@@ -116,3 +116,16 @@ assert os.path.realpath(_lager_file).startswith(os.path.realpath(BOX_DIR)), (
     f"`lager` resolved to {_lager_file}, which is not the in-repo box "
     f"package under {BOX_DIR}."
 )
+
+
+# The DUT image record (lager.util.dut_images) defaults to
+# /etc/lager/dut_images.json, and every flash or erase that reaches the debug
+# service writes it. Point it at a throwaway file for the whole suite, so no
+# test writes to the machine running it. A test that inspects the record sets
+# its own path.
+import tempfile as _tempfile  # noqa: E402
+
+os.environ.setdefault(
+    "LAGER_DUT_IMAGES_FILE",
+    os.path.join(_tempfile.mkdtemp(prefix="lager-dut-images-"), "dut_images.json"),
+)
