@@ -20,6 +20,8 @@ from lager import Net, NetType
 | `voltage()` | 读取实测电压 |
 | `current()` | 读取实测电流 |
 | `power()` | 读取实测功率 |
+| `voltage_setpoint()` | 读取已设定的电压设定值 |
+| `current_setpoint()` | 读取已设定的限流值 |
 | `enable()` | 打开电源输出 |
 | `disable()` | 关闭电源输出 |
 | `set_ovp()` | 设置过压保护阈值 |
@@ -85,7 +87,7 @@ psu.set_current(0.5)  # Set limit to 0.5A
 
 ### `voltage()`
 
-读取实测的输出电压。
+读取实测的输出电压。在输出关闭的 Keithley 2281S 上，它返回的是电压设定值。要在任何电源上读取设定值，请使用 [`voltage_setpoint()`](#voltage_setpoint)。
 
 ```python
 v = psu.voltage()
@@ -96,7 +98,7 @@ print(f"Voltage: {v}V")
 
 ### `current()`
 
-读取实测的输出电流。
+读取实测的输出电流。在输出关闭的 Keithley 2281S 上，它返回的是限流值。要在任何电源上读取限流值，请使用 [`current_setpoint()`](#current_setpoint)。
 
 ```python
 i = psu.current()
@@ -115,6 +117,23 @@ print(f"Power: {p}W")
 ```
 
 **返回：** `float` - 实测功率，单位瓦特
+
+### `voltage_setpoint()`
+
+读取已设定的电压设定值。它不是测量值，而是 [`set_voltage()`](#set_voltage-value) 最近一次设定的值。
+
+```python
+psu.set_voltage(3.3)
+assert psu.voltage_setpoint() == 3.3
+```
+
+**返回：** `float` - 电压设定值，单位伏特
+
+### `current_setpoint()`
+
+读取已设定的限流值。它不是测量值，而是 [`set_current()`](#set_current-value) 最近一次设定的值。
+
+**返回：** `float` - 限流值，单位安培
 
 ### `enable()`
 

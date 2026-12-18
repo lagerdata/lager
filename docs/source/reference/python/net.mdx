@@ -67,6 +67,22 @@ for example `LabJackGPIO`, `DebugNet`, `UARTNet`, `YubiHsm2` or a supply functio
 Those classes have the methods on the role's page, and they do not always have `enable()`
 and `disable()`.
 
+`Net.get` is typed. For each `NetType` it returns a protocol from `lager.nets.api`, also
+importable from `lager`: `PowerSupplyNet`, `BatteryNet`, `DebugNet`, `GPIONet`, `UARTNet`, and
+so on. A protocol lists the methods every instrument of that type has. An editor or a type
+checker uses it to find a call to a method the net does not have. Use one to annotate a
+helper:
+
+```python
+from lager import Net, NetType, PowerSupplyNet
+
+def power_up(psu: PowerSupplyNet, volts: float) -> None:
+    psu.set_voltage(volts)
+    psu.enable()
+
+power_up(Net.get('VDD', type=NetType.PowerSupply), 3.3)
+```
+
 ### `Net.list_saved()`
 
 List all nets configured on the Lager Box.

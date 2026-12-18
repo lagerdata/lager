@@ -27,13 +27,13 @@ class BatteryNet(ABC):
     """
 
     @abstractmethod
-    def mode(self, mode_type: str | None = None) -> None:
+    def mode(self, mode_type: str | None = None) -> str | None:
         """
         Set or read the battery simulation mode.
         
         Args:
             mode_type: Battery simulation mode ("static" or "dynamic").
-                      If None, reads and prints current mode.
+                      If None, prints and returns the mode.
         """
         pass
 
@@ -46,95 +46,95 @@ class BatteryNet(ABC):
         pass
 
     @abstractmethod
-    def soc(self, value: float | None = None) -> None:
+    def soc(self, value: float | None = None) -> float | None:
         """
         Set or read the battery state of charge.
         
         Args:
             value: State of charge percentage (0-100).
-                  If None, reads and prints current SOC.
+                  If None, prints and returns the SOC.
         """
         pass
 
     @abstractmethod
-    def voc(self, value: float | None = None) -> None:
+    def voc(self, value: float | None = None) -> float | None:
         """
         Set or read the battery open circuit voltage.
         
         Args:
             value: Open circuit voltage in volts.
-                  If None, reads and prints current VOC.
+                  If None, prints and returns the VOC.
         """
         pass
 
     @abstractmethod
-    def voltage_full(self, value: float | None = None) -> None:
+    def voltage_full(self, value: float | None = None) -> float | None:
         """
         Set or read the fully charged battery voltage.
         
         Args:
             value: Fully charged voltage in volts.
-                  If None, reads and prints current fully charged voltage.
+                  If None, prints and returns the fully charged voltage.
         """
         pass
 
     @abstractmethod
-    def voltage_empty(self, value: float | None = None) -> None:
+    def voltage_empty(self, value: float | None = None) -> float | None:
         """
         Set or read the fully discharged battery voltage.
         
         Args:
             value: Fully discharged voltage in volts.
-                  If None, reads and prints current fully discharged voltage.
+                  If None, prints and returns the fully discharged voltage.
         """
         pass
 
     @abstractmethod
-    def capacity(self, value: float | None = None) -> None:
+    def capacity(self, value: float | None = None) -> float | None:
         """
         Set or read the battery capacity.
         
         Args:
             value: Battery capacity in amp-hours.
-                  If None, reads and prints current capacity.
+                  If None, prints and returns the capacity.
         """
         pass
 
     @abstractmethod
-    def current_limit(self, value: float | None = None) -> None:
+    def current_limit(self, value: float | None = None) -> float | None:
         """
         Set or read the maximum charge/discharge current.
         
         Args:
             value: Maximum current in amps.
-                  If None, reads and prints current limit.
+                  If None, prints and returns the limit.
         """
         pass
 
     @abstractmethod
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         """
         Set or read the over-voltage protection threshold.
         
         Args:
             value: OVP threshold in volts.
-                  If None, reads and prints current OVP setting.
+                  If None, prints and returns the OVP setting.
         """
         pass
 
     @abstractmethod
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         """
         Set or read the over-current protection threshold.
         
         Args:
             value: OCP threshold in amps.
-                  If None, reads and prints current OCP setting.
+                  If None, prints and returns the OCP setting.
         """
         pass
 
     @abstractmethod
-    def model(self, partnumber: str | None = None) -> None:
+    def model(self, partnumber: str | None = None) -> str | None:
         """
         Set or read the battery model.
 
@@ -152,7 +152,7 @@ class BatteryNet(ABC):
 
         Args:
             partnumber: Battery model identifier (name or numeric slot).
-                       If None, reads and prints current model.
+                       If None, prints and returns the model.
         """
         pass
 
@@ -261,9 +261,9 @@ class BatteryNet(ABC):
         pass
 
     @abstractmethod
-    def print_state(self) -> None:
+    def print_state(self) -> dict:
         """
-        Print comprehensive battery simulator state including:
+        Print the battery simulator state and return it as a dict, including:
         - Terminal voltage
         - Current
         - ESR (Equivalent Series Resistance)

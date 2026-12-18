@@ -121,9 +121,9 @@ _dispatcher = BatteryDispatcher()
 # --------- actions (called from battery.py / CLI impl scripts) ---------
 
 def set_mode(netname: str, mode_type: str | None = None, **_):
-    """Set or read battery simulation mode."""
+    """Set or read battery simulation mode. A read prints the value and returns it."""
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.mode(mode_type)
+    return drv.mode(mode_type)
 
 
 def set_to_battery_mode(netname: str, **_):
@@ -139,79 +139,79 @@ def set(netname: str, **_):
 
 
 def set_soc(netname: str, value: float | None = None, **_):
-    """Set or read battery state of charge."""
+    """Set or read battery state of charge. A read prints the value and returns it."""
     if value is not None and not (0 <= value <= 100):
         raise BatteryBackendError("SOC must be between 0 and 100%")
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.soc(value=value)
+    return drv.soc(value=value)
 
 
 def set_voc(netname: str, value: float | None = None, **_):
-    """Set or read battery open circuit voltage."""
+    """Set or read battery open circuit voltage. A read prints the value and returns it."""
     if value is not None and value < 0:
         raise BatteryBackendError("Voltage cannot be negative")
     safety.check(netname, 'voc', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.voc(value=value)
+    return drv.voc(value=value)
 
 
 def set_volt_full(netname: str, value: float | None = None, **_):
-    """Set or read fully charged battery voltage."""
+    """Set or read fully charged battery voltage. A read prints the value and returns it."""
     if value is not None and value < 0:
         raise BatteryBackendError("Voltage cannot be negative")
     safety.check(netname, 'voltage_full', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.voltage_full(value=value)
+    return drv.voltage_full(value=value)
 
 
 def set_volt_empty(netname: str, value: float | None = None, **_):
-    """Set or read fully discharged battery voltage."""
+    """Set or read fully discharged battery voltage. A read prints the value and returns it."""
     if value is not None and value < 0:
         raise BatteryBackendError("Voltage cannot be negative")
     safety.check(netname, 'voltage_empty', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.voltage_empty(value=value)
+    return drv.voltage_empty(value=value)
 
 
 def set_capacity(netname: str, value: float | None = None, **_):
-    """Set or read battery capacity."""
+    """Set or read battery capacity. A read prints the value and returns it."""
     if value is not None and value <= 0:
         raise BatteryBackendError("Capacity must be positive")
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.capacity(value=value)
+    return drv.capacity(value=value)
 
 
 def set_current_limit(netname: str, value: float | None = None, **_):
-    """Set or read maximum charge/discharge current."""
+    """Set or read maximum charge/discharge current. A read prints the value and returns it."""
     if value is not None and value < 0.001:
         raise BatteryBackendError("Current limit must be at least 1mA (0.001A)")
     safety.check(netname, 'current_limit', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.current_limit(value=value)
+    return drv.current_limit(value=value)
 
 
 def set_ovp(netname: str, value: float | None = None, **_):
-    """Set or read over-voltage protection threshold."""
+    """Set or read over-voltage protection threshold. A read prints the value and returns it."""
     if value is not None and value < 0:
         raise BatteryBackendError("Voltage cannot be negative")
     safety.check(netname, 'ovp', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.ovp(value=value)
+    return drv.ovp(value=value)
 
 
 def set_ocp(netname: str, value: float | None = None, **_):
-    """Set or read over-current protection threshold."""
+    """Set or read over-current protection threshold. A read prints the value and returns it."""
     if value is not None and value < 0.001:
         raise BatteryBackendError("OCP limit must be at least 1mA (0.001A)")
     safety.check(netname, 'ocp', [], {'value': value}, role=BatteryDispatcher.ROLE)
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.ocp(value=value)
+    return drv.ocp(value=value)
 
 
 def set_model(netname: str, partnumber: str | None = None, **_):
-    """Set or read battery model."""
+    """Set or read battery model. A read prints the value and returns it."""
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.model(partnumber=partnumber)
+    return drv.model(partnumber=partnumber)
 
 
 def format_model_catalog(models) -> str:
@@ -298,9 +298,9 @@ def disable_battery(netname: str, **_):
 
 
 def print_state(netname: str, **_):
-    """Display comprehensive battery state."""
+    """Print the battery state and return it."""
     drv, _ = _dispatcher._resolve_net_and_driver(netname)
-    drv.print_state()
+    return drv.print_state()
 
 
 def clear(netname: str, **_):

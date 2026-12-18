@@ -42,6 +42,7 @@ from lager.util.on_off import parse_on_off
 from lager.instrument_wrappers.instrument_wrap import InstrumentWrap
 from lager.util.device_lock import device_lock
 from .supply_net import (
+    reading,
     SupplyNet,
     SupplyBackendError,
     LibraryMissingError,
@@ -479,7 +480,7 @@ class RigolDP700(SupplyNet):
 
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         if ocp is not None:
             self.set_overcurrent_protection_value(ocp)
             self.enable_overcurrent_protection()
@@ -495,10 +496,11 @@ class RigolDP700(SupplyNet):
             return
         v = self.get_channel_voltage()
         print(f"{GREEN}Voltage: {v:.4f}{RESET}")
+        return reading(v)
 
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         if ocp is not None:
             self.set_overcurrent_protection_value(ocp)
             self.enable_overcurrent_protection()
@@ -514,6 +516,7 @@ class RigolDP700(SupplyNet):
             return
         c = self.get_channel_current()
         print(f"{GREEN}Current: {c:.4f}{RESET}")
+        return reading(c)
 
     def enable(self) -> None:
         self.enable_output()
@@ -531,23 +534,27 @@ class RigolDP700(SupplyNet):
     def clear_ovp(self) -> None:
         self.clear_overvoltage_protection_trip()
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         if value is not None:
             if value < 0:
                 raise SupplyBackendError(f"OCP limit must be positive, got {value}A")
             self.set_overcurrent_protection_value(value)
             self.enable_overcurrent_protection()
             return
-        print(f"{GREEN}OCP Limit: {self.get_overcurrent_protection_value()}{RESET}")
+        limit = self.get_overcurrent_protection_value()
+        print(f"{GREEN}OCP Limit: {limit}{RESET}")
+        return reading(limit)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         if value is not None:
             if value < 0:
                 raise SupplyBackendError(f"OVP limit must be positive, got {value}V")
             self.set_overvoltage_protection_value(value)
             self.enable_overvoltage_protection()
             return
-        print(f"{GREEN}OVP Limit: {self.get_overvoltage_protection_value()}{RESET}")
+        limit = self.get_overvoltage_protection_value()
+        print(f"{GREEN}OVP Limit: {limit}{RESET}")
+        return reading(limit)
 
     def state(self) -> dict:
         enabled = self.output_is_enabled()

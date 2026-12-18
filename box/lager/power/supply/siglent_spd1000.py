@@ -51,6 +51,7 @@ except (ImportError, ModuleNotFoundError):  # pragma: no cover - box always has 
 from lager.util.device_lock import device_lock
 
 from .supply_net import (
+    reading,
     DeviceNotFoundError,
     LibraryMissingError,
     SupplyBackendError,
@@ -386,23 +387,27 @@ class SiglentSPD1000X(SupplyNet):
 
     def voltage(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         self._reject_protection(ocp, ovp)
         if value is not None:
             self.set_channel_voltage(value)
             print(f"{GREEN}Voltage set to: {value:.4f}V{RESET}")
             return
-        print(f"{GREEN}Voltage: {self.get_channel_voltage():.4f}{RESET}")
+        v = self.get_channel_voltage()
+        print(f"{GREEN}Voltage: {v:.4f}{RESET}")
+        return reading(v)
 
     def current(self, value: float | None = None,
                 ocp: float | None = None,
-                ovp: float | None = None) -> None:
+                ovp: float | None = None) -> float | None:
         self._reject_protection(ocp, ovp)
         if value is not None:
             self.set_channel_current(value)
             print(f"{GREEN}Current set to: {value:.4f}A{RESET}")
             return
-        print(f"{GREEN}Current: {self.get_channel_current():.4f}{RESET}")
+        c = self.get_channel_current()
+        print(f"{GREEN}Current: {c:.4f}{RESET}")
+        return reading(c)
 
     def enable(self) -> None:
         self.enable_output()
@@ -420,10 +425,10 @@ class SiglentSPD1000X(SupplyNet):
     def clear_ovp(self) -> None:
         self.clear_overvoltage_protection_trip()
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         raise _protection_unsupported("OCP")
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         raise _protection_unsupported("OVP")
 
     def _print_state(self, full: bool) -> None:

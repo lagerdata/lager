@@ -67,6 +67,16 @@ class RigolDP800FunctionMapper:
         result = self.measure_power(self.net.channel)
         return float(result) if result is not None else None
 
+    def voltage_setpoint(self):
+        """Read the programmed voltage setpoint as float (not a measurement)."""
+        result = self.get_channel_voltage(source=self.net.channel)
+        return float(result) if result is not None else None
+
+    def current_setpoint(self):
+        """Read the programmed current limit as float (not a measurement)."""
+        result = self.get_channel_current(source=self.net.channel)
+        return float(result) if result is not None else None
+
     def set_mode(self, mode):
         """
             Intentional no-op, set_mode is for Keithley which can function as battery or power supply

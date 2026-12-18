@@ -37,7 +37,7 @@ from lager.instrument_wrappers.keysight_defines import (
     InstrumentChannel,
     StatusCondition,
 )
-from .supply_net import SupplyNet, LibraryMissingError, DeviceNotFoundError, SupplyBackendError
+from .supply_net import reading, SupplyNet, LibraryMissingError, DeviceNotFoundError, SupplyBackendError
 
 logger = logging.getLogger(__name__)
 
@@ -818,11 +818,11 @@ class KeysightE36000(SupplyNet):
 
     # -------------------- SupplyNet API implementation --------------------
 
-    def voltage(self, value: float | None = None, ocp: float | None = None, ovp: float | None = None) -> None:
+    def voltage(self, value: float | None = None, ocp: float | None = None, ovp: float | None = None) -> float | None:
         """
         Set or read the output voltage for this channel.
         If `value` is provided, sets the voltage (and optional OCP/OVP limits).
-        If `value` is None, reads and prints the present voltage.
+        If `value` is None, prints the present voltage and returns it.
         """
         # Set operations (setpoint first, then protections)
         if value is not None:
@@ -850,12 +850,14 @@ class KeysightE36000(SupplyNet):
                 elif not v_str.endswith("V"):
                     v_str += " V"
             print(f"Voltage: {v_str}")
+            return reading(v)
+        return None
 
-    def current(self, value: float | None = None, ocp: float | None = None, ovp: float | None = None) -> None:
+    def current(self, value: float | None = None, ocp: float | None = None, ovp: float | None = None) -> float | None:
         """
         Set or read the output current for this channel.
         If `value` is provided, sets the current (and optional OCP/OVP limits).
-        If `value` is None, reads and prints the present current.
+        If `value` is None, prints the present current and returns it.
         """
         if value is not None:
             self.set_current(value, self.chan)
@@ -881,6 +883,8 @@ class KeysightE36000(SupplyNet):
                 elif not i_str.endswith("A"):
                     i_str += " A"
             print(f"Current: {i_str}")
+            return reading(i)
+        return None
 
     def enable(self) -> None:
         """Enable (turn on) the output for this channel."""
@@ -1103,7 +1107,7 @@ class KeysightE36000(SupplyNet):
         """Clear an OVP trip (over-voltage protection) on this channel."""
         self.clear_overvoltage_protection(self.chan)
 
-    def ocp(self, value: float | None = None) -> None:
+    def ocp(self, value: float | None = None) -> float | None:
         """Set or read over-current protection limit."""
         if value is not None:
             # Validation is now in set_overcurrent_protection()
@@ -1113,8 +1117,9 @@ class KeysightE36000(SupplyNet):
         # Read current OCP limit
         ocp_limit = self.get_overcurrent_protection(self.chan)
         print(f"{GREEN}OCP Limit: {ocp_limit}{RESET}")
+        return reading(ocp_limit)
 
-    def ovp(self, value: float | None = None) -> None:
+    def ovp(self, value: float | None = None) -> float | None:
         """Set or read over-voltage protection limit."""
         if value is not None:
             # Validation is now in set_overvoltage_protection()
@@ -1124,6 +1129,7 @@ class KeysightE36000(SupplyNet):
         # Read current OVP limit
         ovp_limit = self.get_overvoltage_protection(self.chan)
         print(f"{GREEN}OVP Limit: {ovp_limit}{RESET}")
+        return reading(ovp_limit)
 
     # -------------------- TUI-required methods --------------------
 

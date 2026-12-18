@@ -5,9 +5,10 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Type
+from typing import Any, Optional, Type
 
 from lager.dispatchers.base import BaseDispatcher
+from lager.util.reading import reading as _number
 from lager.exceptions import SolarBackendError, LibraryMissingError, DeviceNotFoundError
 from .ea import EA
 
@@ -161,7 +162,7 @@ def stop_solar_mode(netname: str, **_) -> None:
         raise SolarBackendError(f"Failed to stop solar simulator: {e}")
 
 
-def irradiance(netname: str, value: float | None = None, **_) -> None:
+def irradiance(netname: str, value: float | None = None, **_) -> Optional[float]:
     """Get or set the solar irradiance (W/m^2)."""
     drv = _dispatcher.resolve_driver(netname)
     # Validate irradiance value if setting
@@ -176,44 +177,55 @@ def irradiance(netname: str, value: float | None = None, **_) -> None:
     # Always print result for both GET and SET operations
     if result is not None and result.strip():
         print(f"{GREEN}{result}{RESET}")
+    return _number(result)
 
 
-def mpp_current(netname: str, **_) -> None:
+def mpp_current(netname: str, **_) -> Optional[float]:
     """Get the maximum power point current."""
     drv = _dispatcher.resolve_driver(netname)
     drv.connect_instrument()
-    print(f"{GREEN}{drv.mpp_current()}{RESET}")
+    result = drv.mpp_current()
+    print(f"{GREEN}{result}{RESET}")
+    return _number(result)
 
 
-def mpp_voltage(netname: str, **_) -> None:
+def mpp_voltage(netname: str, **_) -> Optional[float]:
     """Get the maximum power point voltage."""
     drv = _dispatcher.resolve_driver(netname)
     drv.connect_instrument()
-    print(f"{GREEN}{drv.mpp_voltage()}{RESET}")
+    result = drv.mpp_voltage()
+    print(f"{GREEN}{result}{RESET}")
+    return _number(result)
 
 
-def resistance(netname: str, value: float | None = None, **_) -> None:
+def resistance(netname: str, value: float | None = None, **_) -> Optional[float]:
     """Get or set the panel resistance."""
     drv = _dispatcher.resolve_driver(netname)
     drv.connect_instrument()
     if value is None:
-        print(f"{GREEN}{drv.resistance()}{RESET}")
+        result = drv.resistance()
     else:
         # Validate resistance value
         if value <= 0:
             raise SolarBackendError(f"Resistance must be positive, got: {value} Ohm")
-        print(f"{GREEN}{drv.resistance(value)}{RESET}")
+        result = drv.resistance(value)
+    print(f"{GREEN}{result}{RESET}")
+    return _number(result)
 
 
-def temperature(netname: str, **_) -> None:
+def temperature(netname: str, **_) -> Optional[float]:
     """Get the cell temperature."""
     drv = _dispatcher.resolve_driver(netname)
     drv.connect_instrument()
-    print(f"{GREEN}{drv.temperature()}{RESET}")
+    result = drv.temperature()
+    print(f"{GREEN}{result}{RESET}")
+    return _number(result)
 
 
-def voc(netname: str, **_) -> None:
+def voc(netname: str, **_) -> Optional[float]:
     """Get the open-circuit voltage."""
     drv = _dispatcher.resolve_driver(netname)
     drv.connect_instrument()
-    print(f"{GREEN}{drv.voc()}{RESET}")
+    result = drv.voc()
+    print(f"{GREEN}{result}{RESET}")
+    return _number(result)

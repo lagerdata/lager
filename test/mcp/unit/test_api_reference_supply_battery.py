@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from lager.mcp.data.api_reference import API_REFERENCE, _DRIVER_CLASSES
+from test.framework.api_surface import import_dotted as _import, net_chain, resolve
 
 netmod = pytest.importorskip("lager.nets.net")
 from lager.nets.constants import NetType  # noqa: E402
@@ -63,12 +64,6 @@ FAMILIES = [
 IDS = [f"{ref}-{instr}" for ref, _t, _r, instr, _d in FAMILIES]
 
 
-def _import(dotted):
-    mod_name, _, cls_name = dotted.rpartition(".")
-    mod = __import__(mod_name, fromlist=[cls_name])
-    return getattr(mod, cls_name)
-
-
 @pytest.fixture
 def make_net(monkeypatch):
     def build(net_type, role, instrument):
@@ -83,22 +78,9 @@ def make_net(monkeypatch):
     return build
 
 
-def _class_attr(cls, name):
-    """``name`` as defined on ``cls`` or a base, without ``__getattr__``."""
-    for klass in cls.__mro__:
-        if name in vars(klass):
-            return vars(klass)[name]
-    return None
-
-
 def _resolve(net, driver_cls, name):
     """(where, callable) for ``net.<name>``, following the runtime order."""
-    for where, cls in (("Net", type(net)), ("mapper", type(net.device)),
-                       ("driver", driver_cls)):
-        found = _class_attr(cls, name)
-        if found is not None:
-            return where, found
-    return None, None
+    return resolve(net_chain(net, driver_cls), name)
 
 
 def _listed_params(sig):
