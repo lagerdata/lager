@@ -58,6 +58,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+#: GET /status's policy error when the policy cannot be read at all. A literal,
+#: not imported: it must hold even when lager.policy itself fails to import.
+#: Equal to lager.policy.UNREADABLE_ERROR (test_status_policy_error.py).
+_POLICY_UNREADABLE = 'policy could not be read; see the box log'
+
 SECRET_KEY_PATH = '/etc/lager/secret_key'
 
 
@@ -430,9 +435,11 @@ def status():
     try:
         from lager import policy as _policy
         policy_summary = _policy.summary()
-    except Exception as e:  # noqa: BLE001 -- the health probe must answer
-        logger.warning("Could not read the bench policy: %s", e)
-        policy_summary = {'state': 'invalid', 'mode': 'supervised', 'error': str(e)}
+    except Exception:  # noqa: BLE001 -- the health probe must answer
+        # The exception goes to the log only: a reply must not carry it.
+        logger.warning("Could not read the bench policy", exc_info=True)
+        policy_summary = {'state': 'invalid', 'mode': 'supervised',
+                          'error': _POLICY_UNREADABLE}
 
     return jsonify({
         'healthy': True,
