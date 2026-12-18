@@ -70,6 +70,8 @@ from .run_assertions import output_dir, record_value
 # Net Abstraction (test points/signals)
 # =============================================================================
 from .nets.net import Net, NetType, InvalidNetError, SetupFunctionRequiredError
+# Typed, read-only reads of the bench: the DUT and each net's metadata.
+from . import bench
 # The typed surface of each net type (what Net.get returns), for type hints.
 from .nets.api import (
     ADCNet,
@@ -178,6 +180,8 @@ __all__ = [
     "NetType",
     "InvalidNetError",
     "SetupFunctionRequiredError",
+    # Bench reads (lager.bench.dut(), lager.bench.net())
+    "bench",
     # Typed net protocols (lager.nets.api)
     "ADCNet",
     "ActuateNet",

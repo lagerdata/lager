@@ -1,0 +1,1 @@
+- `lager python` scripts can read the bench's description: `lager.bench.dut()` returns the active DUT (`name`, `mcu`, `firmware`, `subsystems`, ...), and `Net.metadata(name)` (or `lager.bench.net(name)`) returns a net's `purpose`, `dut_connection`, `test_hints` and the `safety_limits` the box enforces. Both return read-only dataclasses.

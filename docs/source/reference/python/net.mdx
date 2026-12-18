@@ -20,6 +20,7 @@ from lager import InvalidNetError, SetupFunctionRequiredError
 |--------|-------------|
 | `Net.get()` | Create a Net instance for the specified net name and type |
 | `Net.list_saved()` | List all nets configured on the Lager Box |
+| `Net.metadata()` | Read what the bench says about a net: purpose, DUT connection, test hints, limits |
 | `Net.list_all_from_env()` | List nets from environment (legacy) |
 | `Net.get_local_nets()` | Get all local net configurations |
 | `Net.save_local_nets()` | Save multiple net configurations |
@@ -319,6 +320,42 @@ Get the net type.
 ```python
 print(net.type)  # NetType.PowerSupply
 ```
+
+## Bench Metadata
+
+A script can read the bench's description of the DUT and of each net. The data is what
+`lager dut show` and `lager nets show` report. `lager.bench` returns it as read-only
+dataclasses.
+
+```python
+from lager import Net, bench
+
+dut = bench.dut()               # the active DUT
+print(dut.name, dut.mcu, dut.firmware)
+
+vdd = Net.metadata('VDD')       # same as bench.net('VDD')
+print(vdd.purpose, vdd.dut_connection)
+for hint in vdd.test_hints:
+    print('hint:', hint)
+if vdd.safety_limits and vdd.safety_limits.max_voltage is not None:
+    assert target_v <= vdd.safety_limits.max_voltage
+```
+
+| Function | Returns |
+|----------|---------|
+| `bench.dut(name=None)` | The DUT called `name`, or the active DUT. With no DUT description, a `DutContext` whose `name` is `""`. An unknown name raises `LookupError` |
+| `bench.duts()` | Every DUT the bench describes |
+| `bench.net(name)` / `Net.metadata(name)` | The `NetMetadata` of a net, found by name or alias. An unknown name raises `InvalidNetError` |
+| `bench.nets()` | The `NetMetadata` of every saved net |
+
+`DutContext` has `name`, `active`, `board_profile`, `firmware`, `purpose`, `summary`, `mcu`,
+`key_peripherals`, `schematic_refs`, `datasheet_refs`, `firmware_refs`, `extra_docs` and
+`subsystems`.
+
+`NetMetadata` has `name`, `net_type`, `roles`, `aliases`, `purpose`, `dut_connection`,
+`test_hints`, `notes`, `tags`, `instrument`, `channel`, `safety_limits` and `safe_state`.
+`safety_limits` holds the limits the box enforces on the net: the saved ones, made stricter
+by the bench policy when one is in force.
 
 ## Examples
 
