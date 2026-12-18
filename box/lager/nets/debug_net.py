@@ -9,6 +9,7 @@ _NullDebug class when the debug module is not available.
 from __future__ import annotations
 
 import contextlib
+import os as _os
 
 from .constants import NetType
 from lager.exceptions import DebugBackendError
@@ -513,6 +514,93 @@ class _DefmtRtt:
 
 
 # -------- _NullDebug fallback (always defined for imports) --------
+class RttTimeout(TimeoutError):
+    """:meth:`RttSession.read_until` saw no match in time. ``text`` holds what arrived."""
+
+    def __init__(self, message, text):
+        super().__init__(message)
+        self.text = text
+
+
+class RttSession:
+    """What :meth:`DebugNet.rtt` returns: the backend's RTT session, plus two things.
+
+    * The RTT telnet port takes one client. If a console capture
+      (``lager console NET:rtt0``) reads this channel, it is paused on enter
+      and resumed on exit, as ``UARTNet.connect()`` does for a UART capture.
+    * :meth:`read_until` waits for a pattern in the text that arrives.
+
+    Every other attribute (``read_some``, ``write``, ...) is the backend
+    session's own.
+    """
+
+    #: Most text :meth:`read_until` keeps while it waits for a match.
+    MATCH_WINDOW = 64 * 1024
+
+    def __init__(self, inner, console_name):
+        self._inner = inner
+        self._console_name = console_name
+        self._lease = None
+        self._text = ''
+        self._decoder = None
+
+    def __enter__(self):
+        from lager.protocols.uart import console_client
+        self._lease = console_client.pause_capture(
+            self._console_name, reason=f'dbg.rtt() pid {_os.getpid()}')
+        try:
+            self._inner.__enter__()
+        except BaseException:
+            self._release()
+            raise
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return self._inner.__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self._release()
+
+    def _release(self):
+        lease, self._lease = self._lease, None
+        if lease:
+            from lager.protocols.uart import console_client
+            console_client.resume_capture(self._console_name, lease)
+
+    def __getattr__(self, name):
+        # Only reached for attributes this class does not define.
+        return getattr(self._inner, name)
+
+    def read_until(self, pattern, timeout=10.0):
+        """Read until *pattern* (a regex or compiled pattern) matches; return the match.
+
+        Matches against the text received by this call and earlier
+        ``read_until`` calls, decoded as UTF-8. The text up to the end of the
+        match is consumed, so the next call starts after it. Raises
+        :class:`RttTimeout` (a ``TimeoutError``) with the text received when
+        *timeout* seconds pass without a match.
+        """
+        import codecs
+        import re as _re
+        import time as _time
+        rx = pattern if hasattr(pattern, 'search') else _re.compile(pattern)
+        if self._decoder is None:
+            self._decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+        deadline = _time.monotonic() + max(0.0, float(timeout))
+        while True:
+            m = rx.search(self._text)
+            if m:
+                self._text = self._text[m.end():]
+                return m
+            remaining = deadline - _time.monotonic()
+            if remaining <= 0:
+                raise RttTimeout(
+                    f'no match for {rx.pattern!r} within {timeout} s', self._text)
+            data = self._inner.read_some(timeout=min(remaining, 0.25))
+            if data:
+                self._text = (self._text + self._decoder.decode(data))[-self.MATCH_WINDOW:]
+
+
 class _NullDebug:
     """Fallback debug class when debug module is not available."""
     def __init__(self, name, net_info=None):
@@ -532,6 +620,7 @@ class _NullDebug:
     def read_memory(self, *a, **k): raise DebugBackendError("Debug module not available")
     def rtt(self, *a, **k): raise DebugBackendError("Debug module not available")
     def rtt_defmt(self, *a, **k): raise DebugBackendError("Debug module not available")
+    def console(self, *a, **k): raise DebugBackendError("Debug module not available")
 
 
 def _drain(steps):
@@ -1407,9 +1496,23 @@ try:
         def rtt(self, channel=0, search_addr=None, search_size=None, chunk_size=None):
             """Open an RTT (Real-Time Transfer) session.
 
-            Returns a context manager exposing ``read_some(timeout=...)``
-            and ``write(data)``. The OpenOCD and J-Link implementations
-            behave identically from the caller's perspective.
+            Returns a context manager exposing ``read_some(timeout=...)``,
+            ``write(data)`` and ``read_until(pattern, timeout=...)``. The
+            OpenOCD and J-Link implementations behave identically from the
+            caller's perspective. A console capture of this channel
+            (``lager console NET:rtt0``) pauses while the session is open.
+            """
+            from lager.console.rtt_source import rtt_console_name
+            return RttSession(
+                self.open_rtt_session(channel=channel, search_addr=search_addr,
+                                      search_size=search_size, chunk_size=chunk_size),
+                rtt_console_name(self.name, channel))
+
+        def open_rtt_session(self, channel=0, search_addr=None, search_size=None,
+                             chunk_size=None):
+            """The backend's own RTT session, without the console-capture pause.
+
+            For the console capture itself; scripts use :meth:`rtt`.
             """
             if self.backend == BACKEND_OPENOCD:
                 return _OpenOcdRtt(
@@ -1425,6 +1528,24 @@ try:
                 serial=self.serial, rtt_telnet_port=self.rtt_telnet_port,
                 gdb_port=self.gdb_port,
             )
+
+        def console(self, channel=0):
+            """The console capture of RTT *channel*: history, ``expect``, many readers.
+
+            The same object ``UARTNet.console`` returns, for the capture named
+            ``NET:rtt<channel>``. It reads only while a GDB server runs for this
+            net, and pauses while :meth:`rtt` or ``gdbserver --rtt`` holds the
+            channel. For text logs; defmt output needs :meth:`rtt_defmt`.
+
+            Example:
+                dbg.connect()
+                con = dbg.console()
+                dbg.reset()
+                con.expect(r'Booted', timeout=10)
+            """
+            from lager.console.rtt_source import rtt_console_name
+            from lager.protocols.uart.console_client import Console
+            return Console(rtt_console_name(self.name, channel))
 
         def rtt_defmt(self, elf, channel=0, search_addr=None, search_size=None,
                       chunk_size=None, *, defmt_print_bin=None, read_timeout=0.5):
@@ -1552,4 +1673,5 @@ __all__ = [
     'DebugNet', '_NullDebug', 'make_debug', '_debug_available',
     'materialise_user_script', 'allocate_probe_slot',
     'openocd_speed_ladder', '_DefmtRtt', '_resolve_defmt_print',
+    'RttSession', 'RttTimeout',
 ]

@@ -36,7 +36,7 @@ is the name in brackets below.
 | `PowerSupply` | `set_voltage(v)`, `set_current(a)`, `enable()`, `disable()`, `voltage()`, `current()`, `power()`, `state()`, `set_ocp(a)`, `set_ovp(v)`, `is_ocp()`, `is_ovp()`, `clear_ocp()`, `clear_ovp()` | `supply` |
 | `Battery` | `set_mode_battery()`, `soc(pct)`, `voc(v)`, `capacity(ah)`, `current_limit(a)`, `enable()`, `disable()`, `terminal_voltage()`, `current()`, `print_state()` | `battery` |
 | `ELoad` | `mode(m)`, `current(a)`, `voltage(v)`, `resistance(ohm)`, `power(w)`, `enable()`, `disable()`, `measured_voltage()`, `measured_current()`, `measured_power()` | `eload` |
-| `Debug` | `connect()`, `flash(path)`, `erase()`, `reset()`, `halt()`, `read_memory(address, length)`, `rtt(channel)`, `disconnect()`, `status()` | `debug` |
+| `Debug` | `connect()`, `flash(path)`, `erase()`, `reset()`, `halt()`, `read_memory(address, length)`, `rtt(channel)` (with `read_until(pattern, timeout)`), `console(channel)` (`expect`, `lines`), `disconnect()`, `status()` | `debug` |
 | `GPIO` | `input()`, `output(0 or 1)`, `wait_for_level(level, timeout=s)` | `gpio` |
 | `ADC` | `input()` (volts) | `adc` |
 | `DAC` | `output(v)`, `get_voltage()` | `dac` |

@@ -398,6 +398,26 @@ class DebugServiceClient:
             if chunk:
                 yield chunk
 
+    def rtt_probe(self, net: Dict[str, Any], channel: int = 0,
+                  search_addr: Optional[int] = None, search_size: Optional[int] = None,
+                  chunk_size: Optional[int] = None) -> Dict[str, Any]:
+        """Ask whether the target's RTT control block can be found yet.
+
+        Returns ``{'found': bool, 'address': str|None, 'gdbserver_running':
+        bool, 'backend': str}``. Raises ``requests.HTTPError``; a 404 means the
+        box predates this endpoint.
+        """
+        data: Dict[str, Any] = {'net': net, 'channel': channel}
+        if search_addr is not None:
+            data['search_addr'] = search_addr
+        if search_size is not None:
+            data['search_size'] = search_size
+        if chunk_size is not None:
+            data['chunk_size'] = chunk_size
+        # One RAM scan; it can wait behind a flash on the same probe.
+        return self._request('POST', '/debug/rtt/probe', json=data,
+                             timeout=20 + PROBE_QUEUE_S).json()
+
     def close(self):
         """Close client session."""
         self.session.close()

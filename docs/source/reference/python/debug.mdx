@@ -27,6 +27,7 @@ The Net-based API provides methods for embedded debugging operations.
 | `status()` | Get connection status |
 | `rtt(channel, search_addr, search_size, chunk_size)` | Create RTT session for bidirectional communication (raw bytes) |
 | `rtt_defmt(elf, channel, search_addr, search_size, chunk_size)` | RTT session decoded through `defmt-print` (yields log lines)    |
+| `console(channel=0)` | The box's console capture of an RTT channel: history, `expect()`, many readers |
 | `session(...)` | Scoped session: connect on entry, guaranteed teardown on exit |
 
 ## Method Reference
@@ -411,8 +412,19 @@ with dbg.rtt(search_addr=0x20000000, search_size=0x10000) as rtt:
 **Returns:** RTT context manager with methods:
 - `read_some(timeout)` - Read available data with timeout (returns bytes or None)
 - `write(data)` - Write data to target (accepts bytes or str)
+- `read_until(pattern, timeout=10.0)` - Read until the text received matches `pattern` (a regular expression), and return the `re.Match`. The text up to the end of the match is consumed, so the next call starts after it. After `timeout` seconds with no match, it raises `RttTimeout`, a `TimeoutError` whose `text` attribute holds the text received
+
+```python
+with dbg.rtt() as rtt:
+    dbg.reset()
+    version = rtt.read_until(r'Firmware v(\d+\.\d+)', timeout=10).group(1)
+```
 
 **Note:** Debug connection must be active before using RTT. Call `connect()` first.
+
+**Console capture:** the RTT port of the probe takes one client. While the session is
+open, a console capture of the same channel (`lager console NET:rtt0`) pauses, and it
+resumes when the session closes.
 
 **Reconnect-aware (both backends):** the RTT reader re-attaches by itself when the
 GDB server or daemon restarts under it.
@@ -433,6 +445,25 @@ A flash that deliberately leaves the server down, such as on DA1469x, therefore
 cannot make the reader spin forever. The reader also cannot disturb a DA1469x that
 you left down on purpose. `rtt()` and `rtt_defmt()` take no `reconnect` argument, so
 reconnection is always on.
+
+### `console(channel=0)`
+
+Return the box's console capture of RTT `channel`: the same `Console` object that
+`UARTNet.console` returns, for the capture `NET:rtt<channel>`. Many readers share one
+capture, and it keeps the recent lines with a time and a cursor on each. The capture
+reads only while a GDB server runs for the net. It keeps text lines, so use
+`rtt_defmt()` for defmt output.
+
+```python
+dbg.connect()
+con = dbg.console()
+dbg.reset()
+con.expect(r'Booted', timeout=10)
+recent = con.lines(since=-30)   # the last 30 seconds
+```
+
+See [UART Net](/source/reference/python/uart#console-capture) for the `Console`
+methods.
 
 ## Examples
 

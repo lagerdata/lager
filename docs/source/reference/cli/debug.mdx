@@ -61,7 +61,9 @@ lager debug [NET_NAME] gdbserver [OPTIONS]
 - `--rtt-chunk-size HEX` - Read chunk size for the RTT search (hex, e.g., `0x1000`)
 - `--local-port PORT` - Local port for the tunnel on a box behind a gateway (default: the same port as the GDB server on the box)
 - `--no-tunnel` - On a box behind a gateway, start the GDB server and return without a tunnel to it
-- `--duration SECONDS` - Stream RTT for this time, then exit. Use it with `--rtt` or `--rtt-reset`, without `--interactive`
+- `--duration SECONDS` - Stream RTT for this time, then exit. Use it with `--rtt` or `--rtt-reset`, without `--interactive`. With `--until`, exit 5 if the pattern does not appear in time
+- `--until REGEX` - Stream RTT until the received text matches this regular expression, then exit 0. Use it with `--rtt` or `--rtt-reset`, without `--interactive`
+- `--rtt-timeout SECONDS` - The longest wait for the GDB server, and with `--rtt-reset` for the RTT control block (default: `10`). After it, the CLI shows a warning and streams
 
 **Examples:**
 
@@ -77,6 +79,9 @@ lager debug gdbserver --box my-lager-box --rtt
 
 # Capture boot sequence via RTT
 lager debug gdbserver --box my-lager-box --rtt-reset
+
+# Reset, then wait for a line from the boot log (exit 5 after 20 s without it)
+lager debug gdbserver --box my-lager-box --rtt-reset --until 'App started' --duration 20
 
 # Send commands to the target while reading its RTT output
 lager debug gdbserver --box my-lager-box --rtt --interactive
@@ -484,6 +489,22 @@ lager debug gdbserver --box my-lager-box --rtt-reset
 # Pipe to defmt-print for formatted output
 lager debug gdbserver --box my-lager-box --rtt 2>/dev/null | defmt-print -e firmware.elf
 ```
+
+After `--rtt-reset`, the CLI does not wait a fixed time for the firmware. It asks the box until the box finds the RTT control block in target RAM, and then starts the stream. A box older than this CLI does not answer that request, and the CLI then waits 3.5 seconds, as it did before.
+
+### Waiting for a line
+
+`--until REGEX` ends the stream when the text received so far matches the pattern. Use it in a script or an agent to wait for a boot banner or a test result, instead of `timeout`:
+
+```bash
+lager debug SWD gdbserver --box my-lager-box --rtt-reset --until 'Self-test (PASS|FAIL)' --duration 30
+```
+
+The command exits 0 on a match. With `--duration`, it exits 5 when the time runs out first. If the stream ends for another reason first, it exits 1. The pattern is matched against the text decoded as UTF-8, so it does not apply to defmt output.
+
+### RTT in the console capture
+
+`lager console NET:rtt0` reads RTT channel 0 of debug net `NET` from the box's console capture, with history, timestamps and many readers at once. See [lager console](/source/reference/cli/console#rtt-channels). The capture pauses while `gdbserver --rtt` streams the same channel.
 
 ### Decoding defmt logs
 

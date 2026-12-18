@@ -185,7 +185,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## console
 
-- `lager console [NET_NAME]` · **read** (reads the box capture of a uart net and never takes the port from other readers; `--send` writes to the device (actuate). With no NET_NAME it lists the running captures) · JSON -- Read a DUT console from the box's capture. Options: `--box`, `--duration`, `--follow`, `--max-lines`, `--send`, `--since`, `--timestamps`, `--until`.
+- `lager console [NET_NAME]` · **read** (reads the box capture of a uart net, or of RTT channel N as DEBUGNET:rttN, and never takes the port from other readers; `--send` writes to the device (actuate). With no NET_NAME it lists the running captures) · JSON -- Read a DUT console from the box's capture. Options: `--box`, `--duration`, `--follow`, `--max-lines`, `--send`, `--since`, `--timestamps`, `--until`.
 
 ## custom
 
@@ -201,7 +201,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager debug disconnect` · **actuate** -- Stop the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--keep-server`.
 - `lager debug erase` · **actuate** · JSON -- Erase flash memory on target. Options: `--box`, `--erase-size`, `--erase-start`, `--halt/--no-halt`, `--quiet`, `--speed`, `--yes`.
 - `lager debug flash` · **actuate** · JSON -- Flash firmware to target. Options: `--bin`, `--box`, `--elf`, `--erase-size`, `--erase-start`, `--force-reconnect`, `--halt/--no-halt`, `--hex`, `--no-erase`, `--verbose`.
-- `lager debug gdbserver` · **actuate** (`--rtt` alone only reads, but starting the server can halt or reset the target) · JSON -- Start the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--duration`, `--force/--no-force`, `--gdb-port`, `--halt/--no-halt`, `--interactive`, `--local-port`, `--no-tunnel`, `--quiet`, `--reset`, `--rtt`, `--rtt-channel`, `--rtt-chunk-size`, `--rtt-reset`, `--rtt-search-addr`, `--rtt-search-size`, `--speed`.
+- `lager debug gdbserver` · **actuate** (`--rtt` alone only reads, but starting the server can halt or reset the target) · JSON -- Start the GDB server for the probe (JLinkGDBServer or OpenOCD). Options: `--box`, `--duration`, `--force/--no-force`, `--gdb-port`, `--halt/--no-halt`, `--interactive`, `--local-port`, `--no-tunnel`, `--quiet`, `--reset`, `--rtt`, `--rtt-channel`, `--rtt-chunk-size`, `--rtt-reset`, `--rtt-search-addr`, `--rtt-search-size`, `--rtt-timeout`, `--speed`, `--until`.
 - `lager debug health` · **read** -- Check debug service health. Options: `--box`, `--verbose`.
 - `lager debug memrd START_ADDR LENGTH` · **actuate** (not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`) · JSON -- Read memory from target. Options: `--box`, `--halt`, `--no-halt`, `--no-reset`.
 - `lager debug reset` · **actuate** · JSON -- Reset target. Options: `--box`, `--force-reconnect`, `--halt/--no-halt`.

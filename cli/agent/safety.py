@@ -474,7 +474,7 @@ SAFETY = _build()
 
 #: Commands whose class depends on their arguments.
 NOTES = {
-    'console': 'reads the box capture of a uart net and never takes the port from other readers; `--send` writes to the device (actuate). With no NET_NAME it lists the running captures',
+    'console': 'reads the box capture of a uart net, or of RTT channel N as DEBUGNET:rttN, and never takes the port from other readers; `--send` writes to the device (actuate). With no NET_NAME it lists the running captures',
     'uart': 'reads; `--send` writes to the device (actuate). A read holds the port for itself while it runs: another `uart` on that net, or a script that opens it, fails until it ends, and `--force` takes it over from the other session. Keep reads bounded. With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
     'debug memrd': 'not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`',
     'instruments': 'the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question',

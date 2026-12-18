@@ -4,9 +4,9 @@ description: Read the console of a DUT from the box capture, with history and cu
 ---
 
 Read the console output of a device under test (DUT) from the Lager Box. The box
-keeps the recent output of a UART net, with a time and a cursor on each line. Many
-readers can read the same console at the same time. A read does not take the port
-from other readers.
+keeps the recent output of a UART net or of an RTT channel, with a time and a cursor
+on each line. Many readers can read the same console at the same time. A read does
+not take the port from other readers.
 
 ## Syntax
 
@@ -18,7 +18,7 @@ lager console [NETNAME] [OPTIONS]
 
 | Argument | Description |
 |----------|-------------|
-| `NETNAME` | UART net name (optional if a default UART net is set). With no net, the command lists the captures that run on the box |
+| `NETNAME` | UART net name, or `DEBUGNET:rttN` for RTT channel `N` of a debug net (optional if a default UART net is set). With no net, the command lists the captures that run on the box |
 
 ## Options
 
@@ -61,6 +61,30 @@ the port, the capture pauses and closes the port. When that user closes the port
 the capture opens it again. The console shows a `[lager] capture paused` line and a
 `[lager] capture resumed` line at those points. The capture does not record the
 lines from the time of the pause.
+
+### RTT channels
+
+The net name `DEBUGNET:rttN` reads RTT channel `N` of debug net `DEBUGNET`, for
+example `lager console SWD:rtt0`. The capture works as a UART capture does, with
+these differences:
+
+- The capture reads only while a GDB server runs for the debug net. Start one with
+  `lager debug DEBUGNET gdbserver`. Until then, the state is `waiting`.
+- The capture finds the RTT control block in target RAM through the probe. If the
+  firmware has not set up the control block yet, the capture tries again after 10
+  seconds.
+- The RTT port of the probe takes one client. The capture pauses while
+  `lager debug DEBUGNET gdbserver --rtt`, an interactive RTT session or a script that
+  calls `rtt()` on the debug net reads the same channel.
+- After a flash, the capture connects to the channel again.
+- `--send` writes to the down-channel of the same number.
+- The capture keeps text lines. For firmware that logs with defmt, use
+  `lager debug DEBUGNET gdbserver --rtt` with `defmt-print`.
+
+```bash
+lager debug SWD gdbserver --box my-lager-box
+lager console SWD:rtt0 --box my-lager-box --follow
+```
 
 ### Writes
 
@@ -141,7 +165,7 @@ lager console --box my-lager-box
 | Code | Meaning |
 |------|---------|
 | 0 | The read ended normally, or `--until` found a match |
-| 3 | No UART net has this name, or its adapter is not connected |
+| 3 | No UART net or debug net has this name, or its adapter is not connected |
 | 5 | `--until` found no match before `--duration` ended |
 | 6 | A different client holds the write lease (`--send` only) |
 | 9 | The box runs a version of lager that has no console capture |
@@ -152,3 +176,4 @@ lager console --box my-lager-box
 
 - [UART](/source/reference/cli/uart) - Open a UART port directly, or in interactive mode
 - [UART Net (Python)](/source/reference/python/uart) - `console.expect()` and `console.lines()` in a script on the box
+- [Debug](/source/reference/cli/debug#rtt-real-time-transfer-logging) - Stream RTT with `gdbserver --rtt`, and wait for a line with `--until`
