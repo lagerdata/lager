@@ -42,7 +42,16 @@ Print the current DUT context as JSON.
 
 ```bash
 lager dut show --box my-lager-box
+lager dut show --json --box my-lager-box
 ```
+
+Without `--json`, stdout holds the DUT context alone, as before. The firmware that
+lager last wrote to each debug net is summarized on stderr.
+
+With `--json`, stdout holds one object. `dut` is the DUT context. `firmware` maps
+each debug net to the image that lager last wrote to it. See
+[The image record](/source/reference/cli/debug#flash). `firmware` is `null` on a box
+that keeps no record.
 
 ### Edit
 

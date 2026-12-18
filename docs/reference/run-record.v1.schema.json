@@ -680,6 +680,37 @@
           ]
         }
       }
+    },
+    "dutState": {
+      "description": "Optional. Absent in records from older boxes; null when the box could not read its DUT image record. The image lager last wrote to each debug net's target when the run started, and firmwareAtEnd when a flash or erase during the run changed it. See run-record.md.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "firmware"
+          ],
+          "properties": {
+            "firmware": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/firmwareImage"
+              }
+            },
+            "firmwareAtEnd": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/firmwareImage"
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -698,6 +729,203 @@
     "key": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+    },
+    "firmwareImage": {
+      "description": "The image lager last wrote to one debug net's target. See run-record.md, dutState.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "net",
+        "state",
+        "sha256",
+        "fileName",
+        "format",
+        "bytes",
+        "address",
+        "flashedAt",
+        "version",
+        "git",
+        "verified",
+        "source",
+        "runId",
+        "updatedAt",
+        "note"
+      ],
+      "properties": {
+        "net": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "state": {
+          "enum": [
+            "flashed",
+            "erased",
+            "modified"
+          ]
+        },
+        "sha256": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fileName": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "oneOf": [
+            {
+              "enum": [
+                "hex",
+                "elf",
+                "bin"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "address": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "flashedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "git": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "describe",
+                "commit",
+                "dirty"
+              ],
+              "properties": {
+                "describe": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "commit": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dirty": {
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verified": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "enum": [
+            "cli",
+            "script"
+          ]
+        },
+        "runId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
     }
   }
 }

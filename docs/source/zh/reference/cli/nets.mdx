@@ -29,6 +29,7 @@ lager nets [OPTIONS] [COMMAND]
 | `rename` | 重命名已有的 Net |
 | `set-capture` | 将 Rigol 示波器与提供其实时视图的 HDMI 采集卡配对 |
 | `set-power-up` | 声明 `gpio` Net 的上电电平 |
+| `set-console` | 指定承载 `debug` Net 的 DUT 控制台的 `uart` Net |
 | `set-safe-state` | 声明 Net 在每个 `lager python` 作业之后回到的状态 |
 | `apply-power-up` | 根据各设备的 `gpio` Net 应用或检查其上电电平 |
 | `add` | 添加一个新的 Net |
@@ -698,6 +699,32 @@ lager nets set-power-up NET... LEVEL [OPTIONS]
 ```bash
 lager nets set-power-up PUMP_EN FAN_EN low --box my-lager-box
 lager nets apply-power-up --box my-lager-box
+```
+
+### `set-console`
+
+指定承载某个 `debug` Net 背后 DUT 控制台的 `uart` Net。之后，在没有给出
+`--console` 时，`lager debug NET flash --wait-boot` 和 `lager debug NET reset --wait-boot`
+会监视该控制台。参见[等待启动横幅](/source/zh/reference/cli/debug#flash)。
+
+```bash
+lager nets set-console DEBUG_NET UART_NET [OPTIONS]
+```
+
+**参数：**
+- `DEBUG_NET` - 已保存的 `debug` Net
+- `UART_NET` - 已保存的 `uart` Net，或 `none` 以清除
+
+该 Net 把这个名称保存在 `console_net` 字段中。其他字段都不变。
+
+**选项：**
+- `--box TEXT` - Lager Box 名称或 IP
+
+**示例：**
+
+```bash
+lager nets set-console debug1 uart1 --box my-lager-box
+lager debug debug1 reset --wait-boot "app ready" --box my-lager-box
 ```
 
 ### `set-safe-state`

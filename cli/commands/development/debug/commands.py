@@ -21,6 +21,7 @@ from ....core.param_types import (
 from ....box_storage import get_box_ip, get_box_name_by_ip, get_box_user
 from ....core.net_group import NetGroupHelpMixin, NetSubCommand
 from ....errors import LagerError
+from .... import exit_codes
 from ....output import confirm
 from ....gateway_auth import auth_server_for_box
 from ....gateway_tunnel import (
@@ -397,8 +398,21 @@ def _connect_failed(exc, client=None, what="auto-connecting to the debugger"):
                 detail = body['error']
         except Exception:  # pylint: disable=broad-except
             pass
-    die(f"the debugger did not connect: {detail}",
-        cause="Check the debug cable, that the target has power, and the probe LED.")
+    from .failure_codes import from_exception
+    code, details = from_exception(exc)
+    if code == exit_codes.BENCH_FAULT:
+        cause = ("The debug probe failed: it is missing, in use by another program, or "
+                 "its software on the box stopped. This is a bench fault, not a firmware "
+                 "failure.")
+        fixes = ["lager instruments", "lager hello"]
+    elif code == exit_codes.LOCKED:
+        cause = "Another operation on the box is using this debug probe."
+        fixes = ["Wait for it to finish, then retry."]
+    else:
+        cause = "Check the debug cable, that the target has power, and the probe LED."
+        fixes = None
+    die(f"the debugger did not connect: {detail}", cause=cause, fixes=fixes,
+        exit_code=code, details=details or None)
 
 
 def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
@@ -458,9 +472,8 @@ def _auto_connect_if_needed(client, debug_net, ctx, quiet=False,
             if not quiet:
                 _note("Reconnected!", fg='cyan', dim=True)
             return True
-        except Exception as exc:
-            click.secho(f"Error: the CLI did not reconnect to the target: {exc}", fg='red', err=True)
-            return False
+        except Exception as exc:  # pylint: disable=broad-except
+            _connect_failed(exc, client, what="reconnecting to the target")
 
     # Not connected, auto-connect
     if not quiet:
@@ -1721,8 +1734,14 @@ def _erase_complete_line(result):
 #   erased        true when this command erased the target
 #   duration_s    wall time of the command, seconds
 #
-# The exit codes are unchanged: a failure under --json is the error envelope
-# on stderr with exit 1, where the text mode prints red lines and exits 1.
+# flash also reports `verified` (the programmer's read-back compare: true,
+# or null when it was skipped or could not finish) and `image`, the box's
+# record of what is now on the target (`recorded` says whether it has one).
+# `--wait-boot` adds `boot`.
+#
+# A failure exits with the most specific documented code (failure_codes.py):
+# 3 / 4 / 5 / 6 / 9 / 12, else 1. Under --json it is the error envelope on
+# stderr, whose `details.reason` names the cause; in text mode, red lines.
 
 def _image_facts(path):
     """``(sha256 hex, size in bytes)`` of the file at ``path``."""
@@ -1761,20 +1780,205 @@ def _text(json_output, echo, *args, **kwargs):
         echo(*args, **kwargs)
 
 
-def _fail(ctx, json_output, problem, *, cause=None, client=None, text=None):
-    """End a flash / erase / reset failure with exit 1.
+def _fail(ctx, json_output, problem, *, cause=None, client=None, text=None,
+          exit_code=exit_codes.FAILURE, details=None, fixes=None):
+    """End a flash / erase / reset failure with ``exit_code`` (default 1).
 
-    Under --json: the error envelope on stderr, nothing on stdout. Otherwise
-    ``text()`` prints the command's usual red lines.
+    Under --json: the error envelope on stderr, nothing on stdout; its
+    ``details`` say why (``reason``) and, for a bench fault, which net.
+    Otherwise ``text()`` prints the command's usual red lines.
     """
     if client is not None:
         client.close()
     if json_output:
         from ....output import echo_error_envelope
-        echo_error_envelope(problem, cause=cause)
+        echo_error_envelope(problem, cause=cause, exit_code=exit_code,
+                            details=details or None, fixes=fixes)
     elif text is not None:
         text()
-    ctx.exit(1)
+    ctx.exit(exit_code)
+
+
+def _fail_for(ctx, json_output, problem, why, *, cause=None, client=None, text=None,
+              net_name=None):
+    """``_fail`` with ``why`` = ``(exit_code, details)`` from failure_codes.
+
+    A bench fault names the net and says so in text mode too.
+    """
+    code, details = why
+    details = dict(details or {})
+    if code == exit_codes.BENCH_FAULT:
+        details.setdefault('net', net_name)
+        bench_line = ("This is a bench fault, not a firmware failure: the debug probe "
+                      "failed. Check it with `lager instruments`.")
+        cause = (cause + "\n" + bench_line) if cause else bench_line
+        if text is not None:
+            inner = text
+
+            def text():
+                inner()
+                click.secho(bench_line, fg='red', err=True)
+    _fail(ctx, json_output, problem, cause=cause, client=client, text=text,
+          exit_code=code, details=details)
+
+
+def _require_feature(ctx, client, box, feature, option, json_output):
+    """Exit 9, before anything changes, unless the box's debug service lists ``feature``."""
+    try:
+        health = client.get_service_health()
+    except Exception:  # pylint: disable=broad-except
+        health = None
+    features = health.get('features') if isinstance(health, dict) else None
+    if feature in (features or []):
+        return
+    message = (f"The box at {box} cannot do {option}: its debug service is from before "
+               f"it. Update the box: lager update --box {box}")
+    _fail(ctx, json_output, message, client=client, exit_code=exit_codes.NOT_SUPPORTED,
+          details={'reason': 'box_too_old', 'feature': feature},
+          text=lambda: click.secho(message, fg='red', err=True))
+
+
+# ---------------------------------------------------------------------------
+# --wait-boot: watch the DUT console after a flash or reset
+# ---------------------------------------------------------------------------
+
+#: Default for --timeout: how long --wait-boot waits for its pattern.
+BOOT_TIMEOUT_S = 10.0
+#: Lines of console kept in a --wait-boot timeout's details.
+BOOT_LINES_KEPT = 50
+
+
+def _check_boot_flags(wait_boot, console, halt):
+    """The --wait-boot flag conflicts that need no box: checked first, before
+    the box is resolved or locked."""
+    if wait_boot is None and console is not None:
+        raise click.UsageError('--console is only used with --wait-boot.')
+    if wait_boot is not None and halt:
+        raise click.UsageError('--wait-boot cannot be used with --halt: a halted target '
+                               'does not boot.')
+
+
+def _boot_console(ctx, debug_net, wait_boot, console, halt, json_output):
+    """The uart net whose console --wait-boot watches, or None without --wait-boot.
+
+    ``--console`` wins; else the debug net's saved ``console_net``
+    (``lager nets set-console``). With neither, or with --halt (a halted
+    target never boots), it is a usage error, before anything changes.
+    """
+    if wait_boot is None:
+        if console is not None:
+            raise click.UsageError('--console is only used with --wait-boot.')
+        return None
+    if halt:
+        raise click.UsageError('--wait-boot cannot be used with --halt: a halted target '
+                               'does not boot.')
+    chosen = console or (debug_net.get('console_net') if isinstance(debug_net, dict) else None)
+    if not chosen:
+        name = debug_net.get('name') if isinstance(debug_net, dict) else 'NET'
+        raise click.UsageError(
+            f"--wait-boot needs a console to watch: pass --console UART_NET, or save one "
+            f"for this debug net with: lager nets set-console {name} UART_NET")
+    return chosen
+
+
+class _BootWatch:
+    """Pins the console cursor before a flash or reset, then waits for a pattern."""
+
+    def __init__(self, box_ip, console, pattern, timeout):
+        from ...communication.console import _Box
+        self.api = _Box(box_ip)
+        self.console = console
+        self.pattern = pattern
+        self.timeout = timeout
+        self.cursor = None
+
+    def start(self):
+        """Pin the cursor now. On a box without the console service, or a
+        console net it does not have, this exits (9 / 3) before anything is
+        flashed or reset. It also starts a capture that was not running."""
+        self.cursor = str(self.api.read(self.console, since='now', wait=0,
+                                        max_lines=1)['next_cursor'])
+
+    def wait(self):
+        """``(matched_line_or_None, lines_seen, next_cursor, after_s)``."""
+        import time
+        began = time.monotonic()
+        deadline = began + self.timeout
+        seen = []
+        cursor = self.cursor
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, seen, cursor, round(time.monotonic() - began, 3)
+            body = self.api.read(self.console, since=cursor, until=self.pattern,
+                                 wait=max(0.0, min(remaining, 60.0)), max_lines=1000)
+            cursor = str(body.get('next_cursor', cursor))
+            lines = body.get('lines') or []
+            seen.extend(lines)
+            del seen[:-BOOT_LINES_KEPT]
+            if body.get('reason') == 'matched':
+                hit = body.get('match')
+                if not isinstance(hit, dict):
+                    regex = re.compile(self.pattern)
+                    hit = next((line for line in reversed(lines)
+                                if regex.search(str(line.get('text', '')))),
+                               lines[-1] if lines else {})
+                return hit, seen, cursor, round(time.monotonic() - began, 3)
+            if body.get('reason') == 'closed':
+                return None, seen, cursor, round(time.monotonic() - began, 3)
+
+
+def _finish_boot_wait(ctx, watch, json_output, verb):
+    """Wait for the boot pattern; the ``boot`` result, or exit 5 (or 1 if the
+    capture stopped)."""
+    hit, seen, cursor, after_s = watch.wait()
+    # The box's cursors are integers; the read API takes them as text.
+    cursor = int(cursor) if str(cursor).isdigit() else cursor
+    if hit is not None:
+        _text(json_output, click.secho,
+              f"Boot pattern seen on {watch.console} after {after_s:.1f}s: "
+              f"{str(hit.get('text', '')).strip()}", fg='green', err=True)
+        return {
+            'console': watch.console,
+            'pattern': watch.pattern,
+            'matched': True,
+            'line': hit.get('text'),
+            'cursor': hit.get('seq'),
+            'next_cursor': cursor,
+            'after_s': after_s,
+        }
+    tail = [str(line.get('text', '')) for line in seen]
+    problem = (f"The target was {verb}, but {watch.pattern!r} did not appear on "
+               f"{watch.console} within {watch.timeout:g}s.")
+    cause = ("The firmware may not have booted, or prints something else. The last "
+             "console lines: " + repr('\n'.join(tail[-20:])[-2000:]))
+    details = {'reason': 'boot_banner_not_seen', 'console': watch.console,
+               'pattern': watch.pattern, 'lines_seen': tail, 'next_cursor': cursor}
+
+    def say():
+        click.secho(problem, fg='red', err=True)
+        click.secho(cause, fg='red', err=True)
+    _fail(ctx, json_output, problem, cause=cause, exit_code=exit_codes.TIMEOUT,
+          details=details,
+          fixes=[f'lager console {watch.console} --since {cursor}'],
+          text=say)
+
+
+def _image_meta(image, fw_version, no_git):
+    """What the client knows about the image, for the box's record."""
+    import os
+    meta = {'fileName': os.path.basename(image)}
+    if fw_version:
+        meta['version'] = fw_version
+    if not no_git:
+        try:
+            from ....run_record import image_git
+            vcs = image_git(image)
+        except Exception:  # pylint: disable=broad-except
+            vcs = None
+        if vcs:
+            meta['git'] = vcs
+    return meta
 
 
 @click.command(cls=NetSubCommand)
@@ -1800,14 +2004,39 @@ def _fail(ctx, json_output, problem, *, cause=None, client=None, text=None):
                    'On a DA1469x the range must lie inside 0x16000000-0x17FFFFFF.')
 @click.option('--halt/--no-halt', is_flag=True, default=False,
               help='Halt the device after flashing (keeps debugger connected)', show_default=True)
+@click.option('--verify', 'strict_verify', is_flag=True, default=False,
+              help="Fail (exit 1) unless the programmer's read-back compare passed. "
+                   "Without it a skipped or inconclusive compare is only a warning.")
+@click.option('--fw-version', default=None, metavar='TEXT',
+              help="A version label recorded with the image (lager dut show --json, "
+                   "run records). The image's repository state is recorded too.")
+@click.option('--no-git', is_flag=True, default=False,
+              help="Do not record the image's repository state (commit, describe, dirty).")
+@click.option('--wait-boot', default=None, metavar='REGEX',
+              help='After flashing, wait until REGEX appears on the DUT console. '
+                   'Exit 5 if it does not within --timeout.')
+@click.option('--console', default=None, metavar='UART_NET',
+              help="The uart net --wait-boot watches (default: the debug net's saved "
+                   "console_net; see lager nets set-console).")
+@click.option('--timeout', 'boot_timeout', type=click.FloatRange(min=0.1), default=BOOT_TIMEOUT_S,
+              show_default=True, help='Seconds --wait-boot waits for its pattern.')
 @click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
               help='Print one JSON object on stdout: net, image_sha256, format, bytes, '
-                   'erased, duration_s, halted, output')
+                   'erased, duration_s, halted, verified, image, output (and boot)')
 def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
-          erase_start, erase_size, halt, json_output):
-    """Flash firmware to target"""
+          erase_start, erase_size, halt, strict_verify, fw_version, no_git, wait_boot,
+          console, boot_timeout, json_output):
+    """Flash firmware to target
+
+    \b
+    Exit codes: 0 flashed; 1 the target did not answer, the image did not
+    program or did not read back; 3 no such net; 4 box unreachable;
+    5 timed out (or --wait-boot saw no match); 6 the probe is busy;
+    9 the box is too old for an option; 12 bench fault (the probe failed).
+    """
     import time
     started = time.monotonic()
+    _check_boot_flags(wait_boot, console, halt)
 
     target_box = box
 
@@ -1816,6 +2045,7 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     target_box, username = _resolve_box_with_username(ctx, target_box)
 
     debug_net = _get_debug_net(ctx, target_box, net_name)
+    boot_console = _boot_console(ctx, debug_net, wait_boot, console, halt, json_output)
 
     jlink_script, openocd_config = _resolve_debug_scripts(
         ctx, net_name or debug_net.get('name'), debug_net
@@ -1860,11 +2090,24 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     client = _get_service_client(target_box)
     if not client:
         _fail(ctx, json_output, "Failed to create debug service client",
+              exit_code=exit_codes.UNREACHABLE,
+              details={'reason': 'debug_service_unreachable'},
               text=lambda: click.secho("Error: Failed to create debug service client",
                                        fg='red', err=True))
 
     if erase_range_requested:
         _require_erase_range(ctx, client, box or target_box, json_output=json_output)
+    if strict_verify:
+        _require_feature(ctx, client, box or target_box, 'flash_verified', '--verify',
+                         json_output)
+
+    # Pin the console cursor before anything changes, so the boot banner
+    # cannot be missed, and so a box without the console service (exit 9) or
+    # an unknown console net (exit 3) stops this before the target is touched.
+    boot_watch = None
+    if boot_console is not None:
+        boot_watch = _BootWatch(target_box, boot_console, wait_boot, boot_timeout)
+        boot_watch.start()
 
     # Auto-connect if not already connected
     if not _auto_connect_if_needed(
@@ -1873,6 +2116,9 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     ):
         client.close()
         ctx.exit(1)
+
+    the_net_name = net_name or debug_net.get('name')
+    from .failure_codes import from_exception, from_reply
 
     # Erase flash before flashing (default behavior; skip with --no-erase).
     #
@@ -1918,10 +2164,12 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             erase_failure = _erase_failure_line(
                 _joined_output(erase_result.get('output', '')))
             if erase_failure:
-                _fail(ctx, json_output, f"Flash erase failed: {erase_failure}",
-                      cause="The target was NOT programmed.", client=client,
-                      text=lambda: click.secho(f"Flash erase failed: {erase_failure}",
-                                               fg='red', err=True))
+                _fail_for(ctx, json_output, f"Flash erase failed: {erase_failure}",
+                          from_reply(erase_result, text=erase_failure),
+                          cause="The target was NOT programmed.", client=client,
+                          net_name=the_net_name,
+                          text=lambda: click.secho(f"Flash erase failed: {erase_failure}",
+                                                   fg='red', err=True))
             erased = True
             _text(json_output, click.secho, _erase_complete_line(erase_result),
                   fg='green', err=True)
@@ -1929,10 +2177,12 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             raise
         except Exception as e:
             detail = _http_error_detail(e, 'Erase failed:')
-            _fail(ctx, json_output, f"Flash erase failed: {detail}",
-                  cause="The target was NOT programmed.", client=client,
-                  text=lambda: click.secho(f"Flash erase failed: {detail}",
-                                           fg='red', err=True))
+            _fail_for(ctx, json_output, f"Flash erase failed: {detail}",
+                      from_exception(e, text=detail),
+                      cause="The target was NOT programmed.", client=client,
+                      net_name=the_net_name,
+                      text=lambda: click.secho(f"Flash erase failed: {detail}",
+                                               fg='red', err=True))
 
     # Force reconnect if requested for clean state
     if force_reconnect:
@@ -1958,22 +2208,23 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # Flash firmware
     from pathlib import Path
 
+    image_meta = _image_meta(image, fw_version, no_git)
     try:
         # Flash the appropriate file type
         if hex:
             result = client.flash(Path(hex), file_type='hex', verbose=verbose, net=debug_net,
                                   jlink_script=jlink_script, openocd_config=openocd_config,
-                                  run_after=not halt)
+                                  run_after=not halt, image_meta=image_meta)
         elif elf:
             result = client.flash(Path(elf), file_type='elf', verbose=verbose, net=debug_net,
                                   jlink_script=jlink_script, openocd_config=openocd_config,
-                                  run_after=not halt)
+                                  run_after=not halt, image_meta=image_meta)
         elif bin:
             bf = bin[0]
             result = client.flash(Path(bf.path), file_type='bin', address=bf.address, verbose=verbose,
                                       net=debug_net, jlink_script=jlink_script,
                                       openocd_config=openocd_config,
-                                      run_after=not halt)
+                                      run_after=not halt, image_meta=image_meta)
 
         # Display flash output if available
         output = result.get('output', '')
@@ -2000,9 +2251,28 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
                 click.secho(consequence, fg='red', err=True)
             # The programmer's own output goes in the cause: it is the only
             # record of what happened.
-            _fail(ctx, json_output, f"Flash failed: {failure}",
-                  cause=(consequence + "\n" + (output or '')[-2000:]).rstrip(),
-                  client=client, text=_say_failed)
+            _fail_for(ctx, json_output, f"Flash failed: {failure}",
+                      from_reply(result, text=failure),
+                      cause=(consequence + "\n" + (output or '')[-2000:]).rstrip(),
+                      client=client, text=_say_failed, net_name=the_net_name)
+
+        verified = result.get('verified') if isinstance(result, dict) else None
+        verify_note = result.get('verify_note') if isinstance(result, dict) else None
+        if verified is not True and verify_note:
+            if json_output:
+                from ....output import warn
+                warn(f"The read-back compare did not confirm the image: {verify_note}")
+            else:
+                click.secho(f"Warning: the read-back compare did not confirm the image: "
+                            f"{verify_note}", fg='yellow', err=True)
+        if strict_verify and verified is not True:
+            problem = ("Flashed, but --verify: the programmer's read-back compare did not "
+                       "confirm the image.")
+            vcause = verify_note or "The box reported no completed compare for this flash."
+            _fail(ctx, json_output, problem, cause=vcause, client=client,
+                  details={'reason': 'verify_inconclusive', 'verify_note': verify_note},
+                  text=lambda: (click.secho(problem, fg='red', err=True),
+                                click.secho(vcause, fg='red', err=True)))
 
         _text(json_output, click.secho, "\nFlashed!", fg='green')
         if erase and 'DA1469' in device_type:
@@ -2015,8 +2285,10 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
             )
     except requests.exceptions.HTTPError as e:
         error_detail = _http_error_detail(e, 'Flash failed:')
-        _fail(ctx, json_output, f"Flash failed: {error_detail}", client=client,
-              text=lambda: click.secho(f"Flash failed: {error_detail}", fg='red', err=True))
+        _fail_for(ctx, json_output, f"Flash failed: {error_detail}",
+                  from_exception(e, text=error_detail), client=client,
+                  net_name=the_net_name,
+                  text=lambda: click.secho(f"Flash failed: {error_detail}", fg='red', err=True))
     except (Exit, Abort):
         # Control flow, not a flash failure -- but the client still owns a
         # session on the box, so close it on the way out.
@@ -2024,8 +2296,9 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
         raise
     except Exception as e:
         flash_error = f"Flash failed: {e}"
-        _fail(ctx, json_output, flash_error, client=client,
-              text=lambda: click.secho(flash_error, fg='red', err=True))
+        _fail_for(ctx, json_output, flash_error, from_exception(e), client=client,
+                  net_name=the_net_name,
+                  text=lambda: click.secho(flash_error, fg='red', err=True))
 
     # Halt device if requested
     halted = False
@@ -2044,6 +2317,8 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # Keep debugger connected (no auto-disconnect)
     client.close()
 
+    boot = _finish_boot_wait(ctx, boot_watch, json_output, 'flashed') if boot_watch else None
+
     if json_output:
         from ....output import echo_json
         payload = _debug_result(net_name or debug_net.get('name'), started,
@@ -2053,6 +2328,14 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
         if erase_result is not None and 'erase_range' in erase_result:
             payload['erase_range'] = erase_result['erase_range']
         payload['halted'] = halted
+        payload['verified'] = result.get('verified') if isinstance(result, dict) else None
+        if isinstance(result, dict) and result.get('verify_note'):
+            payload['verify_note'] = result['verify_note']
+        recorded = isinstance(result, dict) and isinstance(result.get('image'), dict)
+        payload['recorded'] = recorded
+        payload['image'] = result['image'] if recorded else None
+        if boot is not None:
+            payload['boot'] = boot
         payload['output'] = output
         echo_json(payload)
 
@@ -2140,11 +2423,16 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     client = _get_service_client(target_box)
     if not client:
         _fail(ctx, json_output, "Failed to create debug service client",
+              exit_code=exit_codes.UNREACHABLE,
+              details={'reason': 'debug_service_unreachable'},
               text=lambda: click.secho("Error: Failed to create debug service client",
                                        fg='red', err=True))
 
     if erase_range_requested:
         _require_erase_range(ctx, client, box or target_box, json_output=json_output)
+
+    the_net_name = net_name or debug_net.get('name')
+    from .failure_codes import from_exception, from_reply
 
     # Auto-connect if not already connected
     if not _auto_connect_if_needed(
@@ -2167,9 +2455,10 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
         result = client.erase(debug_net, speed=speed, transport='SWD',
                               erase_start=erase_start, erase_size=erase_size)
     except Exception as e:  # pylint: disable=broad-except
-        from ....errors import die
-        client.close()
-        die(f"Erase failed: {_http_error_detail(e, 'Erase failed:')}")
+        detail = _http_error_detail(e, 'Erase failed:')
+        _fail_for(ctx, json_output, f"Erase failed: {detail}",
+                  from_exception(e, text=detail), client=client, net_name=the_net_name,
+                  text=lambda: click.secho(f"Erase failed: {detail}", fg='red', err=True))
 
     # /debug/erase answers 200 on the J-Link path whether or not the probe ever
     # attached -- the box's chip_erase() is a generator that yields JLinkExe's
@@ -2178,22 +2467,21 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     erase_output = _joined_output(result.get('output', ''))
     failure = _erase_failure_line(erase_output)
     if failure:
-        client.close()
-        if json_output:
-            from ....errors import die
-            # The programmer's own output goes in the cause: it is the only
-            # record of what happened.
-            die(f"Erase failed: {failure}",
-                cause=("The target was NOT erased. Check that it is connected and powered.\n"
-                       + erase_output[-2000:]).rstrip())
-        if erase_output:
-            click.echo(erase_output)
-        click.secho(f"\nErase failed: {failure}", fg='red', err=True)
-        click.secho(
-            "The target was NOT erased. Check that it is connected and powered.",
-            fg='red', err=True,
-        )
-        ctx.exit(1)
+        def _say_erase_failed():
+            if erase_output:
+                click.echo(erase_output)
+            click.secho(f"\nErase failed: {failure}", fg='red', err=True)
+            click.secho(
+                "The target was NOT erased. Check that it is connected and powered.",
+                fg='red', err=True,
+            )
+        # The programmer's own output goes in the cause: it is the only
+        # record of what happened.
+        _fail_for(ctx, json_output, f"Erase failed: {failure}",
+                  from_reply(result, text=failure),
+                  cause=("The target was NOT erased. Check that it is connected and powered.\n"
+                         + erase_output[-2000:]).rstrip(),
+                  client=client, net_name=the_net_name, text=_say_erase_failed)
 
     # Output results. The JSON object is printed at the end, after the
     # reconnect, so duration_s covers the whole command.
@@ -2232,9 +2520,10 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
     if json_output:
         from ....output import echo_json
         # Merged into the box's own result, whose keys (output, erase_range,
-        # status, backend) stay as they were.
+        # status, backend, image) stay as they were.
         echo_json({**result, **_debug_result(net_name or debug_net.get('name'), started,
-                                              erased=True)})
+                                              erased=True),
+                   'recorded': isinstance(result.get('image'), dict)})
 
 @click.command(cls=NetSubCommand)
 @click.pass_context
@@ -2243,13 +2532,28 @@ def erase(ctx, box, speed, yes, quiet, json_output, erase_start, erase_size, hal
               help='Halt the device after reset (keeps debugger connected)', show_default=True)
 @click.option('--force-reconnect', is_flag=True, default=False,
               help='Force disconnect and reconnect before reset for clean state')
+@click.option('--wait-boot', default=None, metavar='REGEX',
+              help='After the reset, wait until REGEX appears on the DUT console. '
+                   'Exit 5 if it does not within --timeout.')
+@click.option('--console', default=None, metavar='UART_NET',
+              help="The uart net --wait-boot watches (default: the debug net's saved "
+                   "console_net; see lager nets set-console).")
+@click.option('--timeout', 'boot_timeout', type=click.FloatRange(min=0.1), default=BOOT_TIMEOUT_S,
+              show_default=True, help='Seconds --wait-boot waits for its pattern.')
 @click.option('--json', 'json_output', is_flag=True, default=json_flag_default,
               help='Print one JSON object on stdout: net, image_sha256, format, bytes, '
-                   'erased, duration_s, halted')
-def reset(ctx, box, halt, force_reconnect, json_output):
-    """Reset target"""
+                   'erased, duration_s, halted (and boot)')
+def reset(ctx, box, halt, force_reconnect, wait_boot, console, boot_timeout, json_output):
+    """Reset target
+
+    \b
+    Exit codes: 0 reset; 1 the target did not answer; 3 no such net;
+    4 box unreachable; 5 timed out (or --wait-boot saw no match);
+    6 the probe is busy; 9 the box is too old; 12 bench fault.
+    """
     import time
     started = time.monotonic()
+    _check_boot_flags(wait_boot, console, halt)
 
     target_box = box
 
@@ -2258,6 +2562,7 @@ def reset(ctx, box, halt, force_reconnect, json_output):
     target_box, username = _resolve_box_with_username(ctx, target_box)
 
     debug_net = _get_debug_net(ctx, target_box, net_name)
+    boot_console = _boot_console(ctx, debug_net, wait_boot, console, halt, json_output)
 
     jlink_script, openocd_config = _resolve_debug_scripts(
         ctx, net_name or debug_net.get('name'), debug_net
@@ -2266,8 +2571,15 @@ def reset(ctx, box, halt, force_reconnect, json_output):
     client = _get_service_client(target_box)
     if not client:
         _fail(ctx, json_output, "Failed to create debug service client",
+              exit_code=exit_codes.UNREACHABLE,
+              details={'reason': 'debug_service_unreachable'},
               text=lambda: click.secho("Error: Failed to create debug service client",
                                        fg='red', err=True))
+
+    boot_watch = None
+    if boot_console is not None:
+        boot_watch = _BootWatch(target_box, boot_console, wait_boot, boot_timeout)
+        boot_watch.start()
 
     # Auto-connect if not already connected (unless force-reconnect, which handles its own connection)
     if not force_reconnect:
@@ -2306,22 +2618,30 @@ def reset(ctx, box, halt, force_reconnect, json_output):
             _text(json_output, click.secho,
                   "Reset complete (running, debugger connected)", fg='green')
     except Exception as e:
+        from .failure_codes import from_exception
         error_msg = str(e)
         if "400" in error_msg or "No debugger connection" in error_msg:
             problem = ("No debugger connection found. Start GDB server first with: "
                        "lager debug [NET_NAME] gdbserver --box [BOX_NAME]")
+            why = (exit_codes.FAILURE, {'reason': 'not_connected'})
         else:
-            problem = error_msg
-        _fail(ctx, json_output, f"Reset failed: {problem}", client=client,
-              text=lambda: click.secho(f"Error: {problem}", fg='red', err=True))
+            problem = _http_error_detail(e)
+            why = from_exception(e, text=problem)
+        _fail_for(ctx, json_output, f"Reset failed: {problem}", why, client=client,
+                  net_name=net_name or debug_net.get('name'),
+                  text=lambda: click.secho(f"Error: {problem}", fg='red', err=True))
 
     # Keep debugger connected (no auto-disconnect)
     client.close()
+
+    boot = _finish_boot_wait(ctx, boot_watch, json_output, 'reset') if boot_watch else None
 
     if json_output:
         from ....output import echo_json
         payload = _debug_result(net_name or debug_net.get('name'), started, erased=False)
         payload['halted'] = halt
+        if boot is not None:
+            payload['boot'] = boot
         echo_json(payload)
 
 @click.command(cls=NetSubCommand, short_help="Read memory from target")

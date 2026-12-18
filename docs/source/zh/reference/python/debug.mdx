@@ -21,7 +21,7 @@ from lager import Net, NetType
 | `disconnect()` | 断开与目标的连接 |
 | `reset(halt)` | 复位设备 |
 | `halt()` | 让目标停在原地，不做复位（仅 OpenOCD） |
-| `flash(firmware_path, flash_address=None)` | 把固件烧录到设备 |
+| `flash(firmware_path, flash_address=None, *, version=None)` | 把固件烧录到设备 |
 | `erase(start=None, length=None)` | 擦除 Flash（多数目标为整片擦除，DA1469x 为 1 MiB 的 QSPI 范围，或给定的范围） |
 | `read_memory(address, length)` | 从设备读取内存 |
 | `status()` | 获取连接状态 |
@@ -162,7 +162,7 @@ dbg.halt()
 J-Link 没有独立的"就地暂停"原语，因为 `reset_device` 和 `gdb_reset` 都会先复位。在该后端上 `halt()` 会抛出 `NotImplementedError`，错误信息会指出"先暂停"的 `.JLinkScript` 才是受支持的途径。
 </Note>
 
-### `flash(firmware_path, flash_address=None)`
+### `flash(firmware_path, flash_address=None, *, version=None)`
 
 把固件烧录到设备。
 
@@ -186,10 +186,13 @@ print(output)
 |-----------|------|-------------|
 | `firmware_path` | `str` | 固件文件路径（.hex、.bin 或 .elf） |
 | `flash_address` | `int` | `.bin` 的加载地址。`.bin` 必须提供；`.hex` / `.elf` 自带地址，会忽略该参数 |
+| `version` | `str` | 可选。与镜像一起记录的版本标签 |
 
 **返回：** `str` - 烧录操作的合并输出
 
-**抛出：** 当探针报告烧录失败时，两种后端都会抛出 `RuntimeError`。在 J-Link 上，这指的是没有编程任何内容的烧录，或者回读比对失败，也就是会使 `lager debug <net> flash` 失败的那些行。消息包含出错的那一行和输出。
+**抛出：** 当探针报告烧录失败时，两种后端都会抛出 `RuntimeError`。在 J-Link 上，这指的是没有编程任何内容的烧录，或者回读比对失败，也就是会使 `lager debug <net> flash` 失败的那些行。消息包含出错的那一行和输出。该错误是 `DebugBackendError`，它也是 `RuntimeError`。未被捕获时，只有探针出故障才会让脚本以 12（`bench_fault`）退出。目标没有响应、镜像没有编程成功和比对失败时，脚本以 1 退出，与 `lager debug <net> flash` 相同。错误的 `reason` 用一个词给出原因。
+
+**镜像记录：** 成功的 `flash()` 会更新该 Net 的目标上镜像的记录，`lager dut show --json` 显示它，每条运行记录都以 `dutState.firmware` 带上它。记录包含文件的 SHA-256、名称、格式和大小、时间、`version`、`verified`（回读比对）、`source: script` 以及本次运行的 id。之后 `dbg.last_flash` 中是同一条记录。记录写入失败不会使烧录失败。
 
 **注意：** `.bin` 内部不带地址，因此缺少 `flash_address` 时 `flash()` 会抛错，而不是默认用 `0x0`。请传入目标的 Flash 基地址：STM32 为 `0x08000000`，nRF52 为 `0x00000000`，DA1469x QSPI 为 `0x16000000`。
 
@@ -226,6 +229,8 @@ output = dbg.erase(0x16000000, 2 * 1024 * 1024)
 **返回：** `str` - 擦除操作的合并输出
 
 **抛出：** 当 J-Link 什么也没有擦除时（它没有挂接上，或者没有确认擦除），抛出 `RuntimeError`。消息包含出错的那一行和输出。自愈不会再次执行擦除。在 OpenOCD 上，擦除失败照旧抛错。
+
+成功的 `erase()` 会更新镜像记录：全片擦除把它设为 `erased`，按范围擦除把它设为 `modified`。
 
 ### `read_memory(address, length)`
 

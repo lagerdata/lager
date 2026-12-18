@@ -42,6 +42,8 @@ from lager.debug.api import (
 )
 from lager.debug.target_probe import target_attached
 from lager.debug.probe_lock import ProbeBusyError, probe_lock
+from lager.debug import failure as debug_failure
+from lager.util import dut_images as image_record
 from lager.debug.erase_bounds import bounds_dict, validate_bounds
 from lager.debug.jlink import JLink
 from lager.debug.openocd_flash import resolve_erase_range as openocd_erase_range
@@ -529,7 +531,8 @@ SERVICE_VERSION = '1.0.0'
 # /health so a CLI can refuse a flag the box would silently ignore. A box
 # that predates the list answers with no ``features`` key at all, which reads
 # as "none". Append; never remove or rename an entry.
-SERVICE_FEATURES = ('erase_range', 'halt', 'connect_transport')
+SERVICE_FEATURES = ('erase_range', 'halt', 'connect_transport',
+                    'failure_reason', 'flash_verified', 'image_record')
 
 # Track active connections (with thread safety for concurrent access)
 active_connections = {}
@@ -562,6 +565,45 @@ def _erase_range_report(resolved):
 
 # Service start time
 start_time = None
+
+
+def _record_flash(net, data, flashed_path, fmt, address, verified):
+    """Record the image just programmed; the entry, or None if not recorded.
+
+    The hash is of the bytes the box wrote, never a value the client sent.
+    ``image_meta`` (file name, version, source-control state) is the
+    client's own description.
+    """
+    try:
+        name = net.get('name') if isinstance(net, dict) else None
+        if not name:
+            return None
+        meta = data.get('image_meta')
+        meta = meta if isinstance(meta, dict) else {}
+        sha, size = image_record.sha256_file(flashed_path)
+        return image_record.record_flash(
+            name, sha256=sha, size=size,
+            file_name=meta.get('fileName') or None, fmt=fmt,
+            address=address if fmt == 'bin' else None,
+            version=meta.get('version'), git=meta.get('git'),
+            verified=verified, source=image_record.SOURCE_CLI,
+            run_id=meta.get('runId'),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.exception('could not record the flashed image')
+        return None
+
+
+def _record_erase(net, *, full):
+    try:
+        name = net.get('name') if isinstance(net, dict) else None
+        if not name:
+            return None
+        return image_record.record_erase(name, full=full,
+                                         source=image_record.SOURCE_CLI)
+    except Exception:  # pylint: disable=broad-except
+        logger.exception('could not record the erase')
+        return None
 
 
 class DebugServiceHandler(BaseHTTPRequestHandler):
@@ -601,6 +643,18 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             'error': message,
             'status': 'error'
         })
+
+    def send_failure(self, status_code: int, message: str, *, net=None,
+                     text=None, exc=None, reason=None):
+        """An error reply that also says why, where that is known.
+
+        Adds ``reason`` and, for a probe that failed rather than a target or
+        an image, a ``fault`` object the CLI turns into exit 12. See
+        ``lager.debug.failure``.
+        """
+        net_name = net.get('name') if isinstance(net, dict) else None
+        self.send_json_response(status_code, debug_failure.failure_body(
+            message, net_name=net_name, text=text, exc=exc, reason=reason))
 
     def do_GET(self):
         """Handle GET requests."""
@@ -669,8 +723,24 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 logger.error(f"Error getting status: {e}", exc_info=True)
                 self.send_error_response(500, str(e))
+        elif self.path == '/debug/images' or self.path.startswith('/debug/images?'):
+            self.handle_images()
         else:
             self.send_error_response(404, 'Not Found')
+
+    def handle_images(self):
+        """The image lager last wrote to each debug net (``lager.util.dut_images``)."""
+        from urllib.parse import parse_qs, urlsplit
+        query = parse_qs(urlsplit(self.path).query)
+        net = (query.get('net') or [None])[0]
+        try:
+            if net:
+                self.send_json_response(200, {'net': net, 'image': image_record.read(net)})
+            else:
+                self.send_json_response(200, {'images': image_record.read()})
+        except Exception as e:  # pylint: disable=broad-except
+            logger.error(f"Error reading the image record: {e}", exc_info=True)
+            self.send_error_response(500, str(e))
 
     def do_POST(self):
         """Handle POST requests."""
@@ -708,7 +778,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                         handler(request_data)
                 except ProbeBusyError as busy:
                     logger.warning(str(busy))
-                    self.send_error_response(503, str(busy))
+                    self.send_failure(503, str(busy), reason=debug_failure.PROBE_BUSY)
             elif self.path == '/debug/info':
                 self.handle_info(request_data)
             elif self.path == '/debug/status':
@@ -1030,6 +1100,8 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
 
             # Provide more specific error messages based on the exception
             error_msg = str(e)
+            original_error = error_msg
+            busy_reason = None
             if "Could not connect to target" in error_msg or "Connecting to target failed" in error_msg:
                 error_msg = "Failed to connect to target device. Check that debug probe is connected and target is powered."
                 # Name the contention when that is what this is. Starting a
@@ -1041,6 +1113,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                 except Exception:
                     running, holder_pid = False, None
                 if running:
+                    busy_reason = debug_failure.PROBE_BUSY
                     error_msg = (
                         f"Debug probe {serial or ''} is already held by a running "
                         f"gdbserver (PID {holder_pid}). Stop it first with "
@@ -1066,7 +1139,8 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             elif "device" in error_msg.lower() and "not found" in error_msg.lower():
                 error_msg = f"Unknown device type '{device_type}'. Check net configuration."
 
-            self.send_error_response(500, error_msg)
+            self.send_failure(500, error_msg, net=net, text=original_error, exc=e,
+                              reason=busy_reason)
 
     def handle_disconnect(self, data: Dict[str, Any]):
         """Handle debug disconnect command — stop the running gdbserver.
@@ -1142,7 +1216,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                     rpc = OpenOcdRpc(port=openocd_tcl_port)
                     out = rpc.reset(halt=halt)
                 except OpenOcdRpcError as exc:
-                    self.send_error_response(500, str(exc))
+                    self.send_failure(500, str(exc), net=net, exc=exc)
                     return
                 logger.info(f'[RESET] OpenOCD reset complete, halt={halt}')
                 self.send_json_response(200, {
@@ -1192,7 +1266,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             self.send_error_response(400, 'No debugger connection found')
         except Exception as e:
             logger.error(f"Reset failed: {e}", exc_info=True)
-            self.send_error_response(500, str(e))
+            self.send_failure(500, str(e), net=data.get('net') or {}, exc=e)
 
     def handle_halt(self, data: Dict[str, Any]):
         """Handle debug halt: stop the core where it is. OpenOCD only.
@@ -1337,7 +1411,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                             logger.info('[FLASH] %s', line)
                             flash_output.append(line)
                     except FLASH_ERRORS as exc:
-                        self.send_error_response(500, str(exc))
+                        self.send_failure(500, str(exc), net=net, exc=exc)
                         return
 
                     if is_da1469x(device_type):
@@ -1353,6 +1427,11 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                     else:
                         logger.info('[FLASH] OpenOCD program complete')
 
+                    verified, verify_note = debug_failure.verify_outcome(flash_output)
+                    image = _record_flash(
+                        net, data, flash_path,
+                        'hex' if hexfile else 'elf' if elffile else 'bin',
+                        flash_address, verified)
                     self.send_json_response(200, {
                         'status': 'flash_complete',
                         'output': flash_output,
@@ -1360,6 +1439,9 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                         # A failed OpenOCD flash raises and answers 500.
                         'programmed': True,
                         'error': None,
+                        'verified': verified,
+                        'verify_note': verify_note,
+                        'image': image,
                     })
                     return
                 finally:
@@ -1488,12 +1570,37 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
 
                 # `programmed` / `error` let the CLI stop reading the log for
                 # a verdict. Older CLIs ignore them and still read the log.
-                self.send_json_response(200, {
+                # `reason` / `fault` say why it failed (lager.debug.failure),
+                # `verified` whether the read-back compare passed, and
+                # `image` what is now recorded as on the target.
+                reply = {
                     'status': 'flash_complete',
                     'output': flash_output,  # Include verbose output
                     'programmed': failure is None,
                     'error': failure,
-                })
+                }
+                if failure is None:
+                    verified, verify_note = debug_failure.verify_outcome(flash_output)
+                    if hexfiles:
+                        flashed, fmt, load_address = hexfiles[0], 'hex', None
+                    elif elffiles:
+                        flashed, fmt, load_address = elffiles[0], 'elf', None
+                    else:
+                        (flashed, load_address), fmt = binfiles[0], 'bin'
+                    reply['verified'] = verified
+                    reply['verify_note'] = verify_note
+                    reply['image'] = _record_flash(net, data, flashed, fmt,
+                                                   load_address, verified)
+                else:
+                    failed = debug_failure.failure_body(
+                        failure, net_name=net.get('name') if isinstance(net, dict) else None,
+                        text=failure + '\n' + '\n'.join(str(x) for x in flash_output))
+                    reply['verified'] = (False if failed.get('reason') == debug_failure.VERIFY_FAILED
+                                         else None)
+                    for key in ('reason', 'fault'):
+                        if key in failed:
+                            reply[key] = failed[key]
+                self.send_json_response(200, reply)
 
             finally:
                 # Clean up temp files
@@ -1505,7 +1612,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
 
         except Exception as e:
             logger.error(f"Flash failed: {e}", exc_info=True)
-            self.send_error_response(500, str(e))
+            self.send_failure(500, str(e), net=data.get('net') or {}, exc=e)
 
     def handle_erase(self, data: Dict[str, Any]):
         """Handle debug erase — backend-aware.
@@ -1569,7 +1676,7 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                         logger.info('[ERASE] %s', line)
                         erase_output.append(line)
                 except FLASH_ERRORS as exc:
-                    self.send_error_response(500, str(exc))
+                    self.send_failure(500, str(exc), net=net, exc=exc)
                     return
 
                 if is_da1469x(device_type):
@@ -1579,12 +1686,16 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
                 else:
                     logger.info('[ERASE] OpenOCD erase complete')
 
+                # A DA1469x with no range erases only the first MiB of QSPI,
+                # so it is a range erase as far as the record goes.
+                resolved_range = openocd_erase_range(device_type, erase_start, erase_size)
+                image = _record_erase(net, full=resolved_range is None)
                 self.send_json_response(200, {
                     'status': 'erase_complete',
                     'output': '\n'.join(erase_output) if erase_output else 'Erase completed',
                     'backend': BACKEND_OPENOCD,
-                    'erase_range': _erase_range_report(
-                        openocd_erase_range(device_type, erase_start, erase_size)),
+                    'erase_range': _erase_range_report(resolved_range),
+                    'image': image,
                 })
                 return
 
@@ -1628,22 +1739,25 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             if erase_failure:
                 joined = '\n'.join(erase_output)
                 logger.error('[ERASE] %s: %s', device_type, erase_failure)
-                self.send_error_response(
+                self.send_failure(
                     500,
                     f'Erase failed: {erase_failure}; nothing was erased.\n' + joined,
+                    net=net, text=erase_failure + '\n' + joined,
                 )
                 return
 
+            image = _record_erase(net, full=erase_plan is None)
             self.send_json_response(200, {
                 'status': 'erase_complete',
                 'output': '\n'.join(erase_output) if erase_output else 'Erase completed',
                 'backend': BACKEND_JLINK,
                 'erase_range': _erase_range_report(erase_plan),
+                'image': image,
             })
 
         except Exception as e:
             logger.error(f"Erase failed: {e}", exc_info=True)
-            self.send_error_response(500, str(e))
+            self.send_failure(500, str(e), net=data.get('net') or {}, exc=e)
 
     def handle_memrd(self, data: Dict[str, Any]):
         """Handle memory read — backend-aware.

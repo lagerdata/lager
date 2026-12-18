@@ -1616,6 +1616,39 @@ def set_power_up_cmd(ctx: click.Context, items: tuple, box: str | None) -> None:
     click.echo(f"Apply it with: lager nets apply-power-up --box {box or resolved_box}")
 
 
+@nets.command("set-console",
+              help="Name the uart net that carries a debug net's DUT console")
+@click.argument("debug_net", metavar="DEBUG_NET")
+@click.argument("uart_net", metavar="UART_NET|none")
+@click.option("--box", help="Lager Box name or IP")
+@click.pass_context
+def set_console_cmd(ctx: click.Context, debug_net: str, uart_net: str, box: str | None) -> None:
+    """
+    `lager debug DEBUG_NET flash|reset --wait-boot REGEX` then watches
+    UART_NET's console (`lager console`) when no --console is given. `none`
+    clears it.
+    """
+    resolved_box = _resolve_box(ctx, box)
+    value = None if uart_net.strip().lower() == "none" else uart_net.strip()
+    recs = _fetch_saved_nets(ctx, resolved_box)
+    problems = []
+    if not any(r.get("name") == debug_net and r.get("role") == "debug" for r in recs):
+        problems.append(f"no debug net named '{debug_net}' on {resolved_box}")
+    if value and not any(r.get("name") == value and r.get("role") == "uart" for r in recs):
+        problems.append(f"no uart net named '{value}' on {resolved_box}")
+    if problems:
+        for problem in problems:
+            click.secho(f"Error: {problem}", fg="red", err=True)
+        ctx.exit(1)
+
+    _box_request(ctx, resolved_box, "PUT", f"/nets/{_quote(debug_net, safe='')}/console",
+                 json_body={"console_net": value})
+    if value:
+        click.secho(f"'{debug_net}' --wait-boot watches the console of '{value}'.", fg="green")
+    else:
+        click.secho(f"'{debug_net}' has no saved console net.", fg="green")
+
+
 _SAFE_STATES = ("off", "low", "high", "zero", "none")
 
 

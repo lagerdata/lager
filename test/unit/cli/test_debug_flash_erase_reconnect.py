@@ -141,7 +141,8 @@ class FakeClient:
         return {"status": "disconnected"}
 
     def flash(self, firmware_file, file_type='hex', address=None, verbose=False,
-              net=None, jlink_script=None, openocd_config=None, run_after=True):
+              net=None, jlink_script=None, openocd_config=None, run_after=True,
+              image_meta=None):
         self.calls.append("flash")
         self.run_after = run_after
         result = {"status": "flash_complete", "output": self.flash_output}
@@ -572,7 +573,7 @@ class TestFlashVerdictFollowsTheProgrammer:
         line = "JLinkExe exited mid-session: Connecting to J-Link via USB...FAILED"
         client = FakeClient(flash_output="Flashing device DA14695 via JLinkExe...\n" + line + "\n")
         result = run_flash(client, ["--hex", hexfile, "--box", "mybox"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 12, result.output  # bench_fault: the probe failed
         assert f"Flash failed: {line}" in result.output
 
     def test_verdict_applies_to_no_erase_runs_too(self, hexfile):
@@ -740,7 +741,7 @@ class TestAProbeThatCannotBeUsedIsNotSuccess:
     def test_the_flash_fails_on_the_first_unusable_line(self, hexfile):
         client = FakeClient(flash_output=JLINK_PROBE_UNUSABLE)
         result = run_flash(client, ["--hex", hexfile, "--box", "mybox"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 12, result.output  # bench_fault: the probe failed
         assert ("Flash failed: Selected interface (SWD) is not supported by the "
                 "connected probe.") in result.output
         assert "Flashed!" not in result.output
@@ -757,7 +758,7 @@ class TestAProbeThatCannotBeUsedIsNotSuccess:
     def test_the_erase_fails_too(self):
         client = FakeClient(erase_output=JLINK_ERASE_PROBE_UNUSABLE)
         result = run_erase(client, ["--box", "mybox", "--yes"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 12, result.output  # bench_fault: the probe failed
         assert "Erase complete!" not in result.output
         assert "Selected interface (SWD) is not supported" in result.output
 
@@ -765,7 +766,7 @@ class TestAProbeThatCannotBeUsedIsNotSuccess:
         client = FakeClient(erase_output=JLINK_ERASE_PROBE_UNUSABLE,
                             flash_output=JLINK_PROGRAMMED)
         result = run_flash(client, ["--hex", hexfile, "--box", "mybox"])
-        assert result.exit_code == 1, result.output
+        assert result.exit_code == 12, result.output  # bench_fault: the probe failed
         assert "Flash erase failed" in result.output
         assert "flash" not in client.calls
 

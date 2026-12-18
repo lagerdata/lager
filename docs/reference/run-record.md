@@ -125,6 +125,7 @@ All hashes are SHA-256, lowercase hex.
 | `clientAsserted` | §6.8. Null when the client sent nothing. |
 | `scriptAsserted` | §6.9. Null when the script asserted nothing. |
 | `safeState` | §6.10. Optional: absent unless some saved net declares a `safe_state`. |
+| `dutState` | §6.11. Optional: absent in records from older boxes. |
 
 ### 6.1 `box`
 
@@ -311,6 +312,40 @@ however the job ended, and before the next job may start. Observer: the box.
 Each `nets` entry has `name`, `role`, `target` (the safe state applied), `ok`,
 and `error` (null when `ok`). A failed restore does not change `exit`: the
 script's result is the script's result.
+
+### 6.11 `dutState`
+
+Optional, added in v1 as a minor change (§9). Absent in records from a box
+that predates it; null when the box could not read its DUT image record.
+Observer: the box.
+
+| Field | Meaning |
+| --- | --- |
+| `firmware` | When the run started: one entry per debug net that lager has flashed or erased, sorted by net. Empty when it has done neither. |
+| `firmwareAtEnd` | Present only when a flash or erase during the run changed the entries: the same list when the run ended. The run then ran partly against each image. |
+
+Each entry is what lager last wrote to that debug net's target:
+
+| Field | Meaning |
+| --- | --- |
+| `net` | The debug net. |
+| `state` | `flashed`; `erased` after a full erase, with the image fields null; `modified` after an erase of a range, with the image fields kept but no longer describing all of flash. |
+| `sha256`, `bytes` | Of the bytes the box programmed, computed on the box. |
+| `fileName`, `format` | The image file's name (no directory) and `hex`, `elf` or `bin`. |
+| `address` | The load address of a `bin`; null otherwise. |
+| `flashedAt` | When the flash finished. |
+| `version` | The client's own label (`lager debug NET flash --fw-version`, `DebugNet.flash(version=)`). Null when none was given. |
+| `git` | Null, or `describe`, `commit` and `dirty` for the repository holding the image file, as the CLI saw them when it flashed. |
+| `verified` | True when the programmer's read-back compare passed; null when it was skipped or could not finish. |
+| `source` | `cli` (`lager debug NET flash` / `erase`) or `script` (`DebugNet.flash()` / `erase()` in a `lager python` run). |
+| `runId` | The run that wrote the entry, when a script did. |
+| `updatedAt` | When the entry last changed. |
+| `note` | Always `last written by lager`. |
+
+An entry is what lager wrote, not a reading of the target. A flash with another
+tool, or a target swapped on the bench, does not appear. Losing power does not
+change an entry. A box script runs as the same user as the debug service, so an
+entry identifies an image; it does not attest to it.
 
 ## 7. Privacy
 

@@ -78,7 +78,8 @@ class FakeClient:
                 "backend": "jlink", "erase_range": None}
 
     def flash(self, firmware_file, file_type='hex', address=None, verbose=False,
-              net=None, jlink_script=None, openocd_config=None, run_after=True):
+              net=None, jlink_script=None, openocd_config=None, run_after=True,
+              image_meta=None):
         self.calls.append("flash")
         self.flash_kwargs = {"file_type": file_type, "address": address,
                              "run_after": run_after}
