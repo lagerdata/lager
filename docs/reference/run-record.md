@@ -87,12 +87,13 @@ suffix: `2026-10-07T18:04:11.123456Z`.
 
 A box records in one of two modes, set in `/etc/lager/run_records/policy.json`
 as `{"mode": "local"}` or `{"mode": "collected"}`. With no file, the mode is
-`local`.
+`local`. The same file may hold `"keep": N`, how many final records (and run
+output folders) the box keeps: a whole number from 10 to 100000, default 500.
 
 | | `local` | `collected` |
 | --- | --- | --- |
 | Use | A plain box with nothing collecting records. | A box whose records a consumer collects (§8). |
-| Records kept | The most recent 500. | All of them, until the consumer collects them. Never pruned. |
+| Records kept | The most recent `keep` (default 500). | All of them, until the consumer collects them. Never pruned. |
 | Log and output bytes | Not retained. Hashes only. | Retained up to the cap in `retention.maxBlobBytes`. |
 | Cannot write a record | The run goes ahead unrecorded, and the box logs it. | **The box refuses the run** with HTTP 503. |
 
@@ -236,7 +237,7 @@ path on the box, and `size`, `sha256` and `retained` describe the file.
   its files were final.
 
 A client that downloads a file can check its bytes against this entry. The box
-keeps the output folders of its most recent 500 runs.
+keeps the output folders of its most recent `keep` runs (§5).
 
 ### 6.6 `log`
 
@@ -408,6 +409,13 @@ At most 2000 entries. `resultsSummary` counts them:
 - `GET :5000/run-records/<runId>` returns a final record from `final/`. It
   waits up to 10 seconds for a run that is still finishing, then answers 202.
   It answers 404 for a run the box has no record of.
+- `GET :5000/run-records?limit=N&before=SEQ` lists the records in `final/`,
+  newest first by `boxSequence`: `{"records": [...], "next": SEQ, "keep": N}`.
+  Each entry holds `runId`, `boxSequence`, `startedAt`, `finishedAt`, `exit`
+  (`code` and `reason`), `entrypoint`, `runner`, `resultsSummary`, `firmware`
+  (`dutState.firmware`) and `labels`. `limit` is 1 to 500 (default 50);
+  `before` returns only runs with a lower `boxSequence`, and `next` is the
+  value for the next page, null on the last. `lager runs list` reads it.
 - In `collected` mode, a consumer deletes an outbox record only after it has
   durably stored it. Lager never deletes from the outbox.
 - A blob is safe to delete once no outbox record references it and it is

@@ -424,7 +424,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## python
 
-- `lager python [RUNNABLE] [ARGS...]` · **actuate** (runs a script on the box; the script decides what it touches) -- Run Python script on box. Options: `--add-file`, `--box`, `--console`, `--continue`, `--detach`, `--download`, `--env`, `--kill`, `--kill-all`, `--label`, `--passenv`, `--port`, `--pytest`, `--reattach`, `--signal`, `--test-timeout`, `--timeout`.
+- `lager python [RUNNABLE] [ARGS...]` · **actuate** (runs a script on the box; the script decides what it touches) · JSON -- Run Python script on box. Options: `--add-file`, `--box`, `--console`, `--continue`, `--detach`, `--download`, `--env`, `--kill`, `--kill-all`, `--label`, `--passenv`, `--port`, `--pytest`, `--reattach`, `--signal`, `--test-timeout`, `--timeout`.
 
 ## router
 
@@ -441,6 +441,13 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager router system-info NETNAME` · **read** -- Get system resource information from a router net. Options: `--box`.
 - `lager router wireless-clients NETNAME` · **read** -- List connected wireless clients. Options: `--box`.
 - `lager router wireless-interfaces NETNAME` · **read** -- List wireless interfaces and their configuration. Options: `--box`.
+
+## runs
+
+- `lager runs` · **read** -- List, show and download the run records a box keeps.
+- `lager runs download RUN_ID` · **read** · JSON -- Download a run's record and output files into a folder named after the run. Options: `--box`, `--dest`.
+- `lager runs list` · **read** · JSON -- List the box's run records, newest first. Options: `--before`, `--box`, `--limit`.
+- `lager runs show RUN_ID` · **read** · JSON -- Show one run record: how the run ended, its tests and its outputs. Options: `--box`.
 
 ## scope
 

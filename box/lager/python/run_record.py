@@ -80,8 +80,16 @@ BLOB_MAX_ENV = 'LAGER_RUN_RECORD_BLOB_MAX'
 FREE_SPACE_SLACK = 16 * 1024 * 1024
 
 # final/ is the local store in local mode and a convenience copy for the
-# client's fetch in collected mode, where the outbox is the archive.
+# client's fetch in collected mode, where the outbox is the archive. How many
+# records (and run output folders) it keeps: {"keep": N} in policy.json
+# overrides the default, clamped to KEEP_MIN..KEEP_MAX.
 FINAL_KEEP = 500
+KEEP_MIN = 10
+KEEP_MAX = 100000
+
+# GET /run-records: records per page, by default and at most.
+LIST_DEFAULT = 50
+LIST_MAX = 500
 
 # How long GET /run-records/<id> waits for a run that is still finalizing.
 FETCH_WAIT_S = 10.0
@@ -206,7 +214,7 @@ def prepare_output_dir(run_id):
     except OSError as exc:
         logger.warning('run record: cannot create output folder %s: %s', path, exc)
         return {}
-    _prune_output_dirs(output_root(), keep=FINAL_KEEP)
+    _prune_output_dirs(output_root(), keep=read_keep())
     return {OUTPUT_DIR_ENV: path}
 
 
@@ -260,6 +268,22 @@ def read_mode(root=None):
     except (OSError, ValueError, AttributeError):
         return MODE_LOCAL
     return MODE_COLLECTED if mode == MODE_COLLECTED else MODE_LOCAL
+
+
+def read_keep(root=None):
+    """How many final records and run output folders the box keeps.
+
+    ``{"keep": N}`` in policy.json, clamped to KEEP_MIN..KEEP_MAX; FINAL_KEEP
+    when it is absent or not a whole number.
+    """
+    try:
+        with open(os.path.join(root or records_root(), 'policy.json')) as f:
+            keep = json.load(f).get('keep')
+    except (OSError, ValueError, AttributeError):
+        return FINAL_KEEP
+    if isinstance(keep, bool) or not isinstance(keep, int):
+        return FINAL_KEEP
+    return max(KEEP_MIN, min(KEEP_MAX, keep))
 
 
 def utc_timestamp(t=None):
@@ -1234,7 +1258,7 @@ def publish_final(root, record, mode):
             if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
                 raise
             _write_json_atomic(outbox_path, record)
-    _prune_final(dirs['final'])
+    _prune_final(dirs['final'], read_keep(root))
 
 
 def _prune_final(final_dir, keep=None):
@@ -1376,6 +1400,84 @@ def load_final(run_id, root=None, wait_s=FETCH_WAIT_S, poll_s=0.1):
         if time.monotonic() >= deadline:
             return 202, None
         time.sleep(poll_s)
+
+
+# final/ file name -> ((mtime_ns, size), summary). A final record never
+# changes once written, so a listing parses each file once per process.
+_SUMMARY_CACHE = {}
+
+
+def summarize(record):
+    """The fields of a final record that GET /run-records lists."""
+    code = record.get('code') if isinstance(record.get('code'), dict) else {}
+    exit_ = record.get('exit') if isinstance(record.get('exit'), dict) else {}
+    dut = record.get('dutState') if isinstance(record.get('dutState'), dict) else {}
+    client = record.get('clientAsserted') if isinstance(record.get('clientAsserted'), dict) else {}
+    return {
+        'runId': record.get('runId'),
+        'boxSequence': record.get('boxSequence'),
+        'startedAt': record.get('startedAt'),
+        'finishedAt': record.get('finishedAt'),
+        'exit': {'code': exit_.get('code'), 'reason': exit_.get('reason')},
+        'entrypoint': code.get('entrypoint'),
+        'runner': code.get('runner'),
+        'resultsSummary': record.get('resultsSummary'),
+        'firmware': dut.get('firmware'),
+        'labels': client.get('labels') or {},
+    }
+
+
+def _sequence(summary):
+    seq = summary.get('boxSequence')
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else -1
+
+
+def list_final(root=None, limit=LIST_DEFAULT, before=None):
+    """The newest final records, summarized: ``(summaries, next)``.
+
+    Newest first by boxSequence. ``before`` keeps only runs with a lower
+    boxSequence, so a caller pages by passing the ``next`` it was given;
+    ``next`` is None on the last page. A record that cannot be read is left
+    out rather than failing the listing.
+    """
+    limit = max(1, min(LIST_MAX, int(limit)))
+    final_dir = _dirs(root or records_root())['final']
+    try:
+        entries = [e for e in os.scandir(final_dir)
+                   if e.name.endswith('.json') and not e.name.startswith('.')]
+    except OSError:
+        return [], None
+    summaries = []
+    seen = set()
+    for entry in entries:
+        seen.add(entry.path)
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        key = (st.st_mtime_ns, st.st_size)
+        cached = _SUMMARY_CACHE.get(entry.path)
+        if cached is not None and cached[0] == key:
+            summaries.append(cached[1])
+            continue
+        try:
+            with open(entry.path) as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        summary = summarize(record)
+        _SUMMARY_CACHE[entry.path] = (key, summary)
+        summaries.append(summary)
+    for path in [p for p in _SUMMARY_CACHE if p not in seen]:
+        del _SUMMARY_CACHE[path]
+    if before is not None:
+        summaries = [s for s in summaries if _sequence(s) < before]
+    summaries.sort(key=_sequence, reverse=True)
+    page = summaries[:limit]
+    more = len(summaries) > limit
+    return page, (_sequence(page[-1]) if more and page else None)
 
 
 def outbox_size(root=None):

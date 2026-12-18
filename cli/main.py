@@ -50,6 +50,7 @@ from .commands.communication import uart, console, ble, ble_sniffer, blufi, _wif
 
 # Development commands (from cli.commands.development)
 from .commands.development import _debug, arm, python, devenv
+from .commands.development.runs import runs
 
 # Power commands (from commands/power/)
 from .commands.power.supply import supply
@@ -194,7 +195,7 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
     """
 
     COMMAND_SECTIONS = [
-        ("Debug & development", ["debug", "python", "arm", "devenv", "exec",
+        ("Debug & development", ["debug", "python", "runs", "arm", "devenv", "exec",
                                  "lease"]),
         ("Power", ["supply", "battery", "solar", "eload"]),
         ("Measurement & I/O", ["scope", "logic", "energy", "adc", "dac",
@@ -334,6 +335,7 @@ cli.add_command(exec_)
 cli.add_command(uart)
 cli.add_command(console)
 cli.add_command(python)
+cli.add_command(runs)
 cli.add_command(_wifi)
 cli.add_command(webcam)
 cli.add_command(scope)

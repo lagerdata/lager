@@ -231,6 +231,17 @@ class _StderrBackstop:
         return getattr(self._real, name)
 
 
+def raw_stderr():
+    """The real stderr, past the JSON-mode backstop.
+
+    For output lager passes through as it comes, such as a script's output
+    under ``lager python --json``: the backstop would hold each line until the
+    command ends and wrap it in JSON.
+    """
+    err = sys.stderr
+    return err._real if isinstance(err, _StderrBackstop) else err
+
+
 class json_stderr_backstop:
     """In JSON mode, keep stderr to JSON lines for any command.
 

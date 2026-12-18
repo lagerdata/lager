@@ -130,6 +130,7 @@
                 "pages": [
                   "source/reference/cli/debug",
                   "source/reference/cli/python",
+                  "source/reference/cli/runs",
                   "source/reference/cli/exec",
                   "source/reference/cli/devenv",
                   "source/reference/cli/binaries",
@@ -667,6 +668,7 @@
                 "pages": [
                   "source/zh/reference/cli/debug",
                   "source/zh/reference/cli/python",
+                  "source/zh/reference/cli/runs",
                   "source/zh/reference/cli/exec",
                   "source/zh/reference/cli/devenv",
                   "source/zh/reference/cli/binaries",

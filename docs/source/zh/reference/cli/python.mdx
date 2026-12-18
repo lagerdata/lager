@@ -32,6 +32,7 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 | `--label KEY=VALUE` | | 可多次 | | 为运行记录添加标签，例如执行 ID |
 | `--pytest` | | 标志 | | 对该文件或文件夹运行 pytest，并记录每个测试（参见下文的运行 pytest） |
 | `--test-timeout SECONDS` | | 数字 | | 与 `--pytest` 一起使用时，每个测试的 setup 和测试体的时间上限 |
+| `--json` | | 标志 | | 在 stdout 上打印一个 JSON 对象（参见下文的 JSON 摘要） |
 | `--help` | | 标志 | | 显示帮助信息并退出 |
 
 **参数：**
@@ -114,6 +115,35 @@ lager python test.py --box my-lager-box --download
 
 无论是否使用 `--download`，运行记录都会列出输出文件夹中的每个文件。不使用 `--download` 时，CLI 不会在你的电脑上保存任何内容。在 `lager python` 之外，`lager.output_dir()` 返回当前目录中的 `lager-output` 文件夹，因此脚本在你的电脑上也能运行。
 
+## JSON 摘要
+
+加上 `--json`（或使用 `lager --output json`，或 `LAGER_OUTPUT=json`），附加运行结束时会在 stdout 上得到一个 JSON 对象。脚本运行期间，它自己的 stdout 和 stderr 都输出到 stderr，因此 stdout 只包含这个对象：
+
+```bash
+lager python tests/ --pytest --json --box my-lager-box 2>script.log
+```
+
+```json
+{"run_id": "3f6c2a9e-...", "box": "my-lager-box", "exit_code": 1, "reason": "exited",
+ "results_summary": {"passed": 11, "failed": 1, "error": 0, "skipped": 0, "total": 12},
+ "results": [{"nodeid": "test_power.py::test_rail", "outcome": "failed", "errorKind": "assertion"}],
+ "firmware": [{"net": "debug1", "state": "flashed", "sha256": "..."}],
+ "safe_state": null, "record": null, "record_available": true}
+```
+
+| 字段 | 含义 |
+|-------|---------|
+| `run_id` | 该次运行，供 `lager runs show` 和 `lager runs download` 使用 |
+| `exit_code` | 命令的退出码，与不加 `--json` 时相同 |
+| `reason` | 运行如何结束：`exited`、`timeout`、`cancelled` 或 `disconnected` |
+| `results_summary`、`results` | 运行记录中的每个测试的结果。脚本没有报告任何结果时为 null |
+| `firmware` | 运行开始时 lager 最后写入每个调试 net 的内容（`dutState.firmware`）。运行期间的烧录改变了它时，会加上 `firmware_at_end` |
+| `safe_state` | 运行结束时 Box 恢复的内容（`safeState`） |
+| `record` | 使用 `--download` 时为已保存记录的路径，否则为 null |
+| `record_available` | Box 没有发送记录时为 false。这时来自记录的字段为 null |
+
+无论哪种情况，Box 都会保留每次运行的记录：参见 [`lager runs`](/source/zh/reference/cli/runs)。
+
 ## 分离模式
 
 在后台运行脚本，不等待输出：
@@ -126,7 +156,7 @@ lager python long_running.py --box my-lager-box --detach
 # To kill: lager python --kill 7f3c... --box my-lager-box
 ```
 
-使用 `lager --output json` 或 `LAGER_OUTPUT=json` 时，命令改为打印一个对象：
+使用 `--json`、`lager --output json` 或 `LAGER_OUTPUT=json` 时，命令改为打印一个对象：
 `{"process_id": "...", "box": "...", "reattach": "...", "kill": "..."}`。
 
 在分离模式下：
@@ -331,7 +361,7 @@ Box 为每次运行写一份运行记录。该记录是一个 JSON 文件。它�
 
 记录保存的位置：
 
-- **Box 上，每次运行都会保存。** Box 保留最近 500 次运行的记录。
+- **Box 上，每次运行都会保存。** Box 保留最近 500 次运行的记录。[`lager runs`](/source/zh/reference/cli/runs) 可以列出、查看和下载它们。
 - **Box 的发件箱（outbox）中，前提是有收集器管理该 Box。** 收集器是从 Box 取走每条记录并保存到其他地方的服务。记录会留在发件箱中，直到收集器取走。
 - **你的电脑上，仅在使用 `--download` 时。** CLI 会把记录写为 `<process-id>.lager-run.json`，放在该次运行的文件夹中、下载的文件旁边（参见文件下载）。CLI 会把输出和下载的文件与记录中的哈希进行比较。如果不一致，CLI 会显示警告。
 

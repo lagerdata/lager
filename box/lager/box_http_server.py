@@ -501,6 +501,9 @@ def status():
             # records per-test results. An older box would ignore the field
             # and execute main.py, so the CLI refuses unless this is true.
             'pythonPytest': True,
+            # GET :5000/run-records lists the box's final run records
+            # (`lager runs list`). An older box answers it with 404.
+            'runRecordsList': True,
             # PUT /nets/<name>/safety-limits is served on :9000. The control
             # plane must not report a ceiling as enforced on a box that cannot
             # store one, and a version number cannot answer that: an import

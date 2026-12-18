@@ -303,6 +303,115 @@ def save(record, folder):
     return path
 
 
+def download_one(session, box, box_path, local):
+    """Download one file from the box to ``local``. Returns True on success."""
+    import gzip
+
+    import requests
+
+    from .core.net_helpers import json_object
+    try:
+        with session.download_file(box, box_path) as resp:
+            if resp.status_code >= 400:
+                if resp.status_code == 404:
+                    # The :9000 handler's file-missing 404 is JSON with an
+                    # 'error' key; a bare Flask HTML 404 means the route
+                    # itself is absent — an old box image without the
+                    # :9000 download-file endpoint.
+                    error_msg = (json_object(resp) or {}).get('error')
+                    if error_msg:
+                        click.secho(f'Failed to download {box_path}: {error_msg}', fg='red', err=True)
+                    else:
+                        click.secho(
+                            f'Failed to download {box_path}: this box image has no '
+                            f'download-file endpoint on :9000 — run: lager update',
+                            fg='red', err=True,
+                        )
+                else:
+                    error_msg = (json_object(resp) or {}).get('error', resp.text)
+                    click.secho(f'Failed to download {box_path}: HTTP {resp.status_code} - {error_msg}', fg='red', err=True)
+                return False
+
+            # DirectHTTPSession returns raw files, backend returns gzipped
+            # Detect format by checking magic bytes (gzip starts with 0x1f8b)
+            content = resp.content
+            is_gzipped = len(content) >= 2 and content[0] == 0x1f and content[1] == 0x8b
+            os.makedirs(os.path.dirname(local) or '.', exist_ok=True)
+            with open(local, 'wb') as f_out:
+                f_out.write(gzip.decompress(content) if is_gzipped else content)
+            return True
+    except requests.HTTPError as exc:
+        if hasattr(exc, 'response') and exc.response.status_code == 404:
+            click.secho(f'Failed to download {box_path}: File not found', fg='red', err=True)
+        else:
+            click.secho(f'Failed to download {box_path}: {exc}', fg='red', err=True)
+    except Exception as exc:  # pylint: disable=broad-except
+        click.secho(f'Failed to download {box_path}: {exc}', fg='red', err=True)
+    return False
+
+
+def download_outputs(session, box, record, folder):
+    """Download every output the record lists into ``folder``.
+
+    Returns ``(downloaded, missing)``: {box path: local path} for the files
+    that came back, and the box paths that did not (pruned, or never written).
+    """
+    downloaded, missing = {}, []
+    for entry in record.get('outputs') or []:
+        name = entry.get('name')
+        if not name or entry.get('sha256') is None:
+            continue  # an older client's --download BOX_PATH that did not exist
+        relative = local_path(record, name)
+        if relative is None:
+            click.secho(f'Not downloading {name}: its name leaves the run folder', fg='red', err=True)
+            continue
+        local = os.path.join(folder, relative)
+        if download_one(session, box, name, local):
+            downloaded[name] = local
+        else:
+            missing.append(name)
+    return downloaded, missing
+
+
+def summary(record, *, run_id, box, exit_code, saved=None):
+    """The one object ``lager python --json`` prints when an attached run ends.
+
+    ``record`` is the box's final record, or None when it could not be had;
+    the fields that come from it are then null. ``exit_code`` is this
+    process's exit code, whatever the record says.
+    """
+    record = record if isinstance(record, dict) else None
+    exit_ = (record or {}).get('exit') if isinstance((record or {}).get('exit'), dict) else {}
+    dut = (record or {}).get('dutState')
+    dut = dut if isinstance(dut, dict) else {}
+    out = {
+        'run_id': (record or {}).get('runId') or run_id,
+        'box': box,
+        'exit_code': exit_code,
+        'reason': exit_.get('reason') or _reason_from_exit(exit_code),
+        'results_summary': (record or {}).get('resultsSummary'),
+        'results': (record or {}).get('results'),
+        'firmware': dut.get('firmware'),
+        'safe_state': (record or {}).get('safeState'),
+        'record': saved,
+        'record_available': record is not None,
+    }
+    if dut.get('firmwareAtEnd') is not None:
+        out['firmware_at_end'] = dut['firmwareAtEnd']
+    return out
+
+
+def _reason_from_exit(exit_code):
+    """The record's exit reason, guessed from the exit code alone."""
+    from .core.utils import (
+        FAILED_TO_RETRIEVE_EXIT_CODE, SIGKILL_EXIT_CODE, SIGTERM_EXIT_CODE)
+    if exit_code == FAILED_TO_RETRIEVE_EXIT_CODE:
+        return 'disconnected'
+    if exit_code in (SIGTERM_EXIT_CODE, SIGKILL_EXIT_CODE):
+        return 'timeout'
+    return 'exited'
+
+
 def check(record, log_hasher, downloaded):
     """What disagrees between the box's record and what this client got."""
     problems = []
