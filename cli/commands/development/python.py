@@ -445,14 +445,52 @@ def collect_output_callback(datatype, content, context):
     return False, context
 
 
+RUNNER_PYTEST = 'pytest'
+
+
+def pytest_args(runnable, test_timeout, args):
+    """The arguments a ``--pytest`` run sends, ahead of the user's own.
+
+    A single file is uploaded under its own name and named to pytest, so it
+    runs whatever it is called (pytest itself collects only ``test_*.py``
+    from a folder). The per-test timeout is the plugin's own option.
+    """
+    lead = []
+    if os.path.isfile(runnable):
+        lead.append(os.path.basename(runnable))
+    if test_timeout:
+        lead.append(f'--lager-test-timeout={test_timeout:g}')
+    return tuple(lead) + tuple(args)
+
+
+def box_supports_pytest(box_ip):
+    """Whether the box runs ``runner=pytest`` (its /status capability).
+
+    False on any failure to ask: an older box ignores the field and would
+    run main.py instead, so not knowing is treated as not supported.
+    """
+    import requests
+    from ...core.custom_drivers import NET_HTTP_PORT
+    from ...gateway_auth import auth_headers_for_box
+    try:
+        resp = requests.get(f'http://{box_ip}:{NET_HTTP_PORT}/status',
+                            headers=auth_headers_for_box(box_ip), timeout=10)
+        caps = (json_object(resp) or {}).get('capabilities')
+    except Exception:  # pylint: disable=broad-except
+        return False
+    return isinstance(caps, dict) and caps.get('pythonPytest') is True
+
+
 def run_python_internal_get_output(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None):
     return run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=collect_output_callback)
 
 
-def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=None, dut_name=None, watch_stdin_resume=True, labels=None, save_run_record=False):
+def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_overwrite, signum, timeout, detach, port, org, args, extra_files=None, callback=None, dut_name=None, watch_stdin_resume=True, labels=None, save_run_record=False, runner=None, test_timeout=None):
     _default_sigpipe()
     if extra_files is None:
         extra_files = []
+    if runner:
+        args = pytest_args(runnable, test_timeout, args)
 
     # Every name must be set here: the value is read now, and a missing one
     # used to surface as a bare KeyError traceback.
@@ -504,6 +542,8 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
             post_data.append(('lock_holder', detach_lock_holder))
     if org:
         post_data.append(('org', org))
+    if runner:
+        post_data.append(('runner', runner))
 
     post_data.extend(
         zip(itertools.repeat('args'), args)
@@ -564,12 +604,15 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
                 del include_dirs[dest_path]
 
     if os.path.isfile(runnable):
-        if extra_files or include_dirs:
+        if extra_files or include_dirs or runner:
             # Single file with extra files or includes: create temp dir, zip everything as a module
             with tempfile.TemporaryDirectory() as temp_dir:
                 # Copy the main script to the temp directory as main.py
-                # (box expects main.py when running a module)
-                temp_script_path = os.path.join(temp_dir, 'main.py')
+                # (box expects main.py when running a module). A pytest run
+                # keeps the file's own name, so test ids read as the user wrote
+                # them; pytest_args() has already named it to pytest.
+                entry_name = os.path.basename(runnable) if runner else 'main.py'
+                temp_script_path = os.path.join(temp_dir, entry_name)
                 shutil.copy2(runnable, temp_script_path)
 
                 manifest = {}
@@ -585,7 +628,7 @@ def run_python_internal(ctx, runnable, box, env, passenv, kill, download, allow_
                     ctx.exit(1)
 
                 # main.py is a temporary copy; the file it came from is the runnable.
-                manifest['main.py'] = os.path.abspath(runnable)
+                manifest[entry_name] = os.path.abspath(runnable)
                 sent_module = (bytes(zipped_folder), manifest)
                 post_data.append(('module', zipped_folder))
         else:
@@ -1022,8 +1065,15 @@ def _handle_reattach(ctx, box_ip, process_id, session, dut_name):
 @click.option('--continue', 'continue_', default=None, help='Resume a script paused at a breakpoint, by process ID')
 @click.option('--console', default=None, help='Connect to the interactive console of a paused script, by process ID')
 @click.option('--label', 'labels', multiple=True, metavar='KEY=VALUE', help='Tag the run record, e.g. --label execution=1234 (unverified; repeatable)')
+@click.option('--pytest', 'use_pytest', is_flag=True, default=False,
+              help='Run pytest over RUNNABLE (a test file or folder) on the box, with lager.testing loaded. '
+                   'Each test becomes an entry in the run record, and junit.xml is written to the run\'s '
+                   'output folder. Exit 0 = all passed, 12 = a bench fault, 1 = anything else. '
+                   'ARGS go to pytest (put them after --).')
+@click.option('--test-timeout', type=click.FloatRange(min=0), default=None,
+              help='With --pytest: fail any test whose setup and body run longer than this many seconds.')
 @click.argument('args', nargs=-1)
-def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_overwrite, signum, timeout, detach, port, org, add_file, reattach, continue_, console, labels, args):
+def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_overwrite, signum, timeout, detach, port, org, add_file, reattach, continue_, console, labels, use_pytest, test_timeout, args):
     """Run Python script on box"""
     _default_sigpipe()
     # --download used to take the path of one file on the box. Now it is a
@@ -1105,6 +1155,12 @@ def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_ove
 
     labels = _run_record.parse_labels(labels)
 
+    if test_timeout and not use_pytest:
+        raise click.UsageError('--test-timeout needs --pytest')
+    if use_pytest and not box_supports_pytest(box_ip):
+        from ...errors import die
+        die("this box's Lager does not support --pytest, and would run the files as a script "
+            "instead. Update it with `lager update --box <BOX>`.", exit_code=1)
 
     # Pass the box name as an environment variable
     env = list(env) if env else []
@@ -1185,6 +1241,7 @@ def python(ctx, runnable, box, env, passenv, kill, kill_all, download, allow_ove
             # Only --download brings anything to this computer; the box keeps
             # the record either way.
             labels=labels, save_run_record=download,
+            runner=RUNNER_PYTEST if use_pytest else None, test_timeout=test_timeout,
         )
     finally:
         if heartbeat is not None:

@@ -86,7 +86,10 @@ def register_safe_state_routes(app: Flask) -> None:
     def bench_safe_apply():
         """Put every net that declares a safe state into it now.
 
-        Body (optional): ``{"reason": "cli" | "job-end", "job": "<id>"}``.
+        Body (optional): ``{"reason": "cli" | "job-end" | "test-teardown",
+        "job": "<id>", "nets": ["<name>", ...]}``. ``nets`` limits the restore
+        to those nets (lager.testing restores the nets one test used); absent,
+        every net that declares a safe state is restored.
         Always 200 with the report; ``ok`` says whether every net was
         restored. A failed net is a fact about the bench, not a bad request.
         """
@@ -96,6 +99,11 @@ def register_safe_state_routes(app: Flask) -> None:
         reason = str(payload.get('reason') or 'api')[:64]
         job = payload.get('job')
         job = str(job)[:64] if job else None
+        nets = Net.get_local_nets()
+        only = payload.get('nets')
+        if isinstance(only, list):
+            names = {n for n in only if isinstance(n, str)}
+            nets = [n for n in nets if isinstance(n, dict) and n.get('name') in names]
         with _restore_lock:
-            report = safe_state.apply(Net.get_local_nets(), reason=reason, job=job)
+            report = safe_state.apply(nets, reason=reason, job=job)
         return jsonify(report)

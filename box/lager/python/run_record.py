@@ -21,6 +21,7 @@ Layout under the records root (``/etc/lager/run_records``):
     open/<runId>.cancel   /python/kill asked this run to stop (holds the time)
     open/<runId>.log      the log being captured
     open/<runId>.script   key-values the script asserted (JSON lines)
+    open/<runId>.results  per-test results and measurements (JSON lines, lager.testing)
     final/<runId>.json    finished records, served by GET /run-records/<runId>
     outbox/<runId>.json   collected mode only: records for a consumer to take
     blobs/<sha256>        collected mode only: retained log and output bytes
@@ -113,6 +114,20 @@ SCRIPT_ASSERT_ENV = 'LAGER_RUN_ASSERTIONS'
 #: The run's id, for code in the run that records something about it: a
 #: ``DebugNet.flash()`` names the run in the DUT image record.
 RUN_ID_ENV = 'LAGER_RUN_ID'
+
+# Environment variable that tells lager.testing where to write per-test
+# results and measurements. Must match lager.testing.RESULTS_ENV.
+RESULTS_ENV = 'LAGER_RUN_RESULTS'
+
+# Bounds on the results a run may report (lager.testing).
+MAX_RESULTS = 2000
+MAX_ITEMS_PER_RESULT = 64
+MAX_NODEID_LEN = 512
+MAX_RESULT_MESSAGE_LEN = 4096
+MAX_UNIT_LEN = 32
+RESULT_OUTCOMES = ('passed', 'failed', 'error', 'skipped', 'xfailed', 'xpassed')
+RESULT_ERROR_KINDS = ('assertion', 'bench', 'timeout', 'exception')
+BENCH_FAULT_EXIT = 12
 
 # Each run gets a folder of its own for the files it produces. Everything in it
 # is hashed into the record's outputs, and `lager python --download` brings it
@@ -637,8 +652,22 @@ def _read_upload(upload):
     return None
 
 
-def describe_code(script_file=None, script_name=None, module_zip=None, args=None):
-    """The ``code`` section: what the box received, hashed by the box."""
+def describe_code(script_file=None, script_name=None, module_zip=None, args=None, runner=None):
+    """The ``code`` section: what the box received, hashed by the box.
+
+    ``runner`` is set only for a run that did not execute the upload itself
+    (``pytest``); a plain run's section is unchanged. A pytest run of a
+    folder has no ``main.py``: its entrypoint is the folder (``.``).
+    """
+    code = _describe_upload(script_file, script_name, module_zip, args)
+    if runner:
+        code['runner'] = runner
+        if code['kind'] == 'module':
+            code['entrypoint'] = '.'
+    return code
+
+
+def _describe_upload(script_file, script_name, module_zip, args):
     decoded_args = [a.decode('utf-8', errors='replace') if isinstance(a, bytes) else str(a)
                     for a in (args or [])]
     module_bytes = _read_upload(module_zip)
@@ -788,6 +817,152 @@ def read_script_assertions(path):
     return values or None
 
 
+def _finite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not (isinstance(value, float) and (value != value or value in (float('inf'), float('-inf'))))
+
+
+def _opt_number(value):
+    return value if _finite(value) else None
+
+
+def _clean_measurement(item):
+    name = item.get('name')
+    if not (isinstance(name, str) and _KEY_RE.match(name) and _finite(item.get('value'))):
+        return None
+    unit = item.get('unit')
+    return {
+        'name': name,
+        'value': item['value'],
+        'lo': _opt_number(item.get('lo')),
+        'hi': _opt_number(item.get('hi')),
+        'unit': unit if isinstance(unit, str) and len(unit) <= MAX_UNIT_LEN else None,
+        'ok': bool(item.get('ok')),
+    }
+
+
+def _clean_check(item):
+    message = item.get('message')
+    return {
+        'message': message[:MAX_RESULT_MESSAGE_LEN] if isinstance(message, str) else '',
+        'ok': bool(item.get('ok')),
+    }
+
+
+def _new_entry(nodeid):
+    return {'nodeid': nodeid, 'outcome': None, 'errorKind': None, 'durationS': None,
+            'message': None, 'measurements': [], 'checks': [], 'consoleExcerpt': None}
+
+
+def read_results(path, entrypoint=None, exit_code=None):
+    """The per-test results a run reported through lager.testing.
+
+    JSON lines of four kinds: ``result`` (one per pytest test), ``measurement``
+    and ``check`` (tagged with the test they were made in, or with no test
+    when a plain script made them), and ``session`` (how pytest ended).
+    Measurements and checks made outside any test become one entry named after
+    the entrypoint, whose outcome follows the exit code and the checks.
+
+    Returns ``(results, summary)``, or ``(None, None)`` when the run reported
+    nothing. Malformed lines are dropped, and every list is bounded.
+    """
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            lines = f.read(64 * 1024 * 1024).splitlines()
+    except OSError:
+        return None, None
+    entries = {}
+    session = None
+
+    def entry_for(nodeid):
+        if nodeid not in entries:
+            if len(entries) >= MAX_RESULTS:
+                return None
+            entries[nodeid] = _new_entry(nodeid)
+        return entries[nodeid]
+
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        kind = item.get('kind')
+        if kind == 'session':
+            status = item.get('pytestExitStatus')
+            reason = item.get('reason')
+            session = {
+                'pytestExitStatus': status if isinstance(status, int) and not isinstance(status, bool) else None,
+                'reason': reason[:256] if isinstance(reason, str) else None,
+            }
+            continue
+        nodeid = item.get('nodeid')
+        if nodeid is not None and not (isinstance(nodeid, str) and 0 < len(nodeid) <= MAX_NODEID_LEN):
+            continue
+        entry = entry_for(nodeid)
+        if entry is None:
+            continue
+        if kind == 'measurement':
+            measurement = _clean_measurement(item)
+            if measurement and len(entry['measurements']) < MAX_ITEMS_PER_RESULT:
+                entry['measurements'].append(measurement)
+        elif kind == 'check':
+            if len(entry['checks']) < MAX_ITEMS_PER_RESULT:
+                entry['checks'].append(_clean_check(item))
+        elif kind == 'result' and nodeid is not None:
+            outcome = item.get('outcome')
+            error_kind = item.get('errorKind')
+            message = item.get('message')
+            entry['outcome'] = outcome if outcome in RESULT_OUTCOMES else 'error'
+            entry['errorKind'] = error_kind if error_kind in RESULT_ERROR_KINDS else None
+            entry['durationS'] = (round(float(item['durationS']), 6)
+                                  if _finite(item.get('durationS')) and item['durationS'] >= 0 else None)
+            entry['message'] = message[-MAX_RESULT_MESSAGE_LEN:] if isinstance(message, str) else None
+
+    if not entries and session is None:
+        return None, None
+
+    results = []
+    for nodeid, entry in entries.items():
+        if nodeid is None:
+            entry['nodeid'] = (entrypoint or 'script')[:MAX_NODEID_LEN]
+            items_ok = all(m['ok'] for m in entry['measurements']) and all(c['ok'] for c in entry['checks'])
+            if exit_code == 0 and items_ok:
+                entry['outcome'] = 'passed'
+            else:
+                entry['outcome'] = 'failed' if exit_code is not None else 'error'
+                entry['errorKind'] = 'bench' if exit_code == BENCH_FAULT_EXIT else (
+                    'assertion' if not items_ok else 'exception')
+        elif entry['outcome'] is None:
+            # Measured, but the test never reported back: the run ended under it.
+            entry['outcome'] = 'error'
+            entry['message'] = 'the test did not finish'
+        results.append(entry)
+
+    summary = {outcome: 0 for outcome in RESULT_OUTCOMES}
+    for entry in results:
+        summary[entry['outcome']] += 1
+    summary['total'] = len(results)
+    summary['pytestExitStatus'] = session['pytestExitStatus'] if session else None
+    summary['reason'] = session['reason'] if session else None
+    return results, summary
+
+
+def _add_results(record, path, exit_code):
+    """Put ``results`` and ``resultsSummary`` on a record that has any.
+
+    A run that reported none keeps the record exactly as it was before
+    lager.testing existed.
+    """
+    entrypoint = (record.get('code') or {}).get('entrypoint')
+    results, summary = read_results(path, entrypoint, exit_code)
+    if results is not None:
+        record['results'] = results
+        record['resultsSummary'] = summary
+
+
 # ---------------------------------------------------------------- recorder ---
 
 class RunRecorder:
@@ -809,6 +984,7 @@ class RunRecorder:
         self.open_path = os.path.join(self.dirs['open'], f'{run_id}.json')
         self.log_path = os.path.join(self.dirs['open'], f'{run_id}.log')
         self.script_path = os.path.join(self.dirs['open'], f'{run_id}.script')
+        self.results_path = os.path.join(self.dirs['open'], f'{run_id}.results')
         self.cancel_path = os.path.join(self.dirs['open'], f'{run_id}.cancel')
         self.retain = mode == MODE_COLLECTED
         self._log_file = open(self.log_path, 'wb') if self.retain else None
@@ -824,14 +1000,15 @@ class RunRecorder:
     @property
     def env(self):
         """Environment variables the run's process should carry."""
-        return {SCRIPT_ASSERT_ENV: self.script_path, RUN_ID_ENV: self.run_id}
+        return {SCRIPT_ASSERT_ENV: self.script_path, RUN_ID_ENV: self.run_id,
+                RESULTS_ENV: self.results_path}
 
     # -- construction --
 
     @classmethod
     def begin(cls, run_id, *, script_file=None, script_name=None, module_zip=None,
               args=None, timeout_seconds=0, client_field=None, root=None,
-              etc=ETC_LAGER, host_etc=HOST_ETC, sys_devices=SYS_DEVICES):
+              etc=ETC_LAGER, host_etc=HOST_ETC, sys_devices=SYS_DEVICES, runner=None):
         """Open the record for a run the box has just accepted.
 
         Returns the recorder, or None when a local-mode box could not open one.
@@ -868,7 +1045,7 @@ class RunRecorder:
                 'finishedAt': None,
                 'box': read_box(root, etc, host_etc, sys_devices),
                 'boxState': read_box_state(etc, host_etc),
-                'code': describe_code(script_file, script_name, module_zip, args),
+                'code': describe_code(script_file, script_name, module_zip, args, runner),
                 'environmentPassed': client.get('passenv', []),
                 'exit': None,
                 'outputs': [],
@@ -987,8 +1164,9 @@ class RunRecorder:
                 'scriptAsserted': read_script_assertions(self.script_path),
             })
             _add_firmware_at_end(self.record.get('dutState'))
+            _add_results(self.record, self.results_path, code)
             publish_final(self.root, self.record, self.mode)
-            for path in (self.open_path, self.cancel_path, self.script_path):
+            for path in (self.open_path, self.cancel_path, self.script_path, self.results_path):
                 _unlink_quietly(path)
         except Exception:  # pylint: disable=broad-except
             logger.exception('run record: could not finalize run %s', self.run_id)
@@ -1128,7 +1306,7 @@ def sweep_lost(root=None):
         run_id = name[:-len('.json')]
         path = os.path.join(dirs['open'], name)
         leftovers = [os.path.join(dirs['open'], f'{run_id}{ext}')
-                     for ext in ('.json', '.log', '.cancel', '.script')]
+                     for ext in ('.json', '.log', '.cancel', '.script', '.results')]
         try:
             with open(path) as f:
                 record = json.load(f)
@@ -1152,6 +1330,7 @@ def sweep_lost(root=None):
                 'log': {'sha256': log_sha, 'size': log_size, 'retained': False},
                 'scriptAsserted': read_script_assertions(leftovers[3]),
             })
+            _add_results(record, leftovers[4], None)
             publish_final(root, record, mode)
             for leftover in leftovers:
                 _unlink_quietly(leftover)

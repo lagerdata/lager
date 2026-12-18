@@ -496,6 +496,11 @@ def status():
             # contracts as the :5000 python-exec service); lets the CLI
             # detect boxes that predate them.
             'binaries': _has_binaries,
+            # POST :5000/python accepts runner=pytest (`lager python
+            # --pytest`), which runs pytest with lager.testing loaded and
+            # records per-test results. An older box would ignore the field
+            # and execute main.py, so the CLI refuses unless this is true.
+            'pythonPytest': True,
             # PUT /nets/<name>/safety-limits is served on :9000. The control
             # plane must not report a ceiling as enforced on a box that cannot
             # store one, and a version number cannot answer that: an import

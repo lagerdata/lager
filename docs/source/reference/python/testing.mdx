@@ -1,0 +1,133 @@
+---
+title: Testing
+description: Measurements, checks and per-test results for bench tests, with an optional pytest plugin
+---
+
+`lager.testing` records what a test measured and whether each value was in its
+limits. Under `lager python`, the results go into the
+[run record](/source/reference/cli/python#run-record). An agent or a CI job can
+then read the result of each test, and not only the exit code.
+
+Two functions work in any script:
+
+```python
+from lager.testing import measure, check
+```
+
+The pytest plugin adds per-test results, per-test timeouts and net fixtures.
+`lager python --pytest` loads it. See
+[Running pytest](/source/reference/cli/python#running-pytest).
+
+## `measure(name, value, lo=None, hi=None, unit=None)`
+
+Records a measured value against its limits. Returns `True` when
+`lo <= value <= hi`.
+
+| Argument | Description |
+|----------|-------------|
+| `name` | 1 to 128 letters, digits and `. _ : / -`. The first character is a letter or a digit. |
+| `value` | The reading. It must be a finite number. |
+| `lo`, `hi` | Inclusive limits. `None` means no limit on that side. |
+| `unit` | An optional label, such as `V` or `mA`. At most 32 characters. |
+
+```python
+from lager import Net, NetType
+from lager.testing import measure
+
+supply = Net.get('vbat', type=NetType.PowerSupply)
+measure('vbat.current', supply.current(), hi=0.050, unit='A')
+```
+
+A name, value or limit that a run record cannot hold raises `ValueError`.
+
+## `check(condition, message='')`
+
+Records a pass or fail check. Returns `bool(condition)`.
+
+```python
+check('READY' in banner, 'DUT printed READY')
+```
+
+## Where the results go
+
+| Where the code runs | What happens |
+|---------------------|--------------|
+| A plain `lager python` script | Each call goes into one entry in the run record, named after the script. The entry passes when the script exits 0 and every call passed. A failed call does not stop the script. The exit code is still the verdict. |
+| `lager python --pytest` | Each call goes into the entry of the test that made it. A failed call also fails that test, after the test body has run to its end. Thus one bad reading does not hide the readings after it. |
+| Anywhere else | Nothing is written. Both functions still return their result, so a test runs on any computer. |
+
+## The pytest plugin
+
+`lager python --pytest` runs pytest with `lager.testing.plugin` loaded. To load
+it in a pytest run of your own on the box, add `-p lager.testing.plugin`.
+Nothing loads the plugin automatically.
+
+### Results
+
+Each test becomes one entry in the run record `results`. The entry has the test
+id, the outcome, the duration, the failure message, and every `measure` and
+`check` that the test made. `errorKind` tells you why a test failed:
+
+| `errorKind` | Cause |
+|-------------|-------|
+| `assertion` | An `assert` failed, or a `measure` or `check` failed |
+| `bench` | An instrument or a probe failed (`lager.is_bench_fault`) |
+| `timeout` | The per-test timeout stopped the test |
+| `exception` | The test raised a different exception |
+
+The run exits with one of these codes:
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | All tests passed. Skipped and expected failures count as passed. |
+| 12 | At least one test failed because of a bench fault. Fix the bench, not the firmware. |
+| 1 | Any other failure. This includes pytest's own codes 2 to 5, such as "no tests collected". The run record gives the cause. |
+
+The plugin also writes `junit.xml` to the [output folder](/source/reference/cli/python#file-downloads)
+of the run. `lager python --download` brings it back with the other files.
+
+### Per-test timeouts
+
+```python
+import pytest
+
+@pytest.mark.lager_timeout(30)
+def test_boot():
+    ...
+```
+
+`--test-timeout SECONDS` on `lager python --pytest` sets the same limit for every
+test. A marker overrides it. The limit covers the setup and the body of the test.
+When the limit is reached, the plugin raises `LagerTestTimeout` in the test.
+The fixtures of the test then tear down as usual. Teardown itself has no limit.
+
+### Net fixtures
+
+```python
+import pytest
+from lager.testing.fixtures import net_fixture
+
+vbat = net_fixture('vbat')
+
+def test_sleep_current(vbat):
+    vbat.set_voltage(3.7)
+    vbat.enable()
+    ...
+
+@pytest.mark.lager_net('uart0')
+def test_console(lager_net):
+    ...
+```
+
+- `net_fixture(name, role=None, fixture_name=None)` makes a fixture named after
+  the net. Use `fixture_name` when the net name is not a Python identifier.
+- The `lager_net` fixture gives the net that the `lager_net` marker names.
+- When the box has no saved net with that name, the test is skipped.
+- When `role` is given and the saved net has a different role, the test is an
+  error.
+
+When the test ends, a net that has a
+[safe state](/source/reference/cli/bench#safe-states) is put into that state. A
+net with no safe state stays as the test left it. When the restore fails, the
+test ends as an error with `errorKind` `bench`. The box also restores every
+declared net when the job ends, as it does for every `lager python` job.

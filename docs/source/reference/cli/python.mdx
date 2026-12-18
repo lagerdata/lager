@@ -30,6 +30,8 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 | `--continue TEXT` | | String | | Resume a script paused at a breakpoint, by its process ID |
 | `--console TEXT` | | String | | Connect to the interactive console of a paused script, by its process ID |
 | `--label KEY=VALUE` | | Multiple | | Add a label to the run record, for example an execution ID |
+| `--pytest` | | Flag | | Run pytest over the file or folder, and record each test (see [Running pytest](#running-pytest)) |
+| `--test-timeout SECONDS` | | Number | | With `--pytest`, the time limit for the setup and body of each test |
 | `--help` | | Flag | | Show help message and exit |
 
 **Arguments:**
@@ -80,6 +82,7 @@ The following environment variables are automatically available inside your scri
 | `LAGER_BOX` | Box name (if `--box` was provided) |
 | `LAGER_RUN_ASSERTIONS` | File that `lager.record_value()` writes to (see Run Record below) |
 | `LAGER_OUTPUT_DIR` | The run's output folder, which `lager.output_dir()` returns (see File Downloads below) |
+| `LAGER_RUN_RESULTS` | File that `lager.testing` writes the results of each test to (see Run Record below) |
 
 ## File Downloads
 
@@ -305,6 +308,38 @@ lager python flash_and_test.py --box my-lager-box --add-file firmware.hex --add-
 
 Files are available in the same directory as your script on the box.
 
+## Running pytest
+
+`--pytest` runs pytest on the box over a test file or a test folder:
+
+```bash
+lager python tests/ --box my-lager-box --pytest
+lager python tests/test_power.py --box my-lager-box --pytest --test-timeout 60
+lager python tests/ --box my-lager-box --pytest -- -k rail -x
+```
+
+- pytest finds the tests in a folder by its usual rules: files named
+  `test_*.py` or `*_test.py`.
+- A single file runs under its own name, whatever that name is.
+- The arguments after `--` go to pytest.
+- The box loads the [`lager.testing`](/source/reference/python/testing) plugin.
+  Each test then becomes one entry in the run record, with its outcome, its
+  duration and its measurements.
+- The box writes `junit.xml` to the output folder of the run. `--download`
+  brings it back.
+
+The exit code tells you what to do next:
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | All tests passed |
+| 12 | A test failed because an instrument or a probe failed. Fix the bench, not the firmware |
+| 1 | Any other failure, including "no tests collected" |
+
+The box must have this version of Lager or a later one. An older box does not
+know `--pytest`, so the CLI stops with an error and runs nothing. Use
+`lager update --box <BOX>` to update the box.
+
 ## Exit Codes
 
 | Exit Code | Meaning |
@@ -328,6 +363,8 @@ what ran, on which box, in which state, and what came out:
 - Why the run ended: it exited, it timed out, it was cancelled, or the client
   disconnected
 - The SHA-256 hash of the output and of each file in the run's output folder
+- The result of each test, with its measurements, when the run used
+  [`lager.testing`](/source/reference/python/testing)
 
 Where the record is kept:
 

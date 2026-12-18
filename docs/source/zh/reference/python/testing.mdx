@@ -1,0 +1,113 @@
+---
+title: 测试
+description: 测试台测试的测量值、检查和逐个测试的结果，以及可选的 pytest 插件
+---
+
+`lager.testing` 记录测试测量了什么，以及每个值是否在其限值之内。在 `lager python` 下，结果会进入[运行记录](/source/zh/reference/cli/python)。这样，智能体或 CI 作业就能读取每个测试的结果，而不仅仅是退出码。
+
+有两个函数可在任何脚本中使用：
+
+```python
+from lager.testing import measure, check
+```
+
+pytest 插件增加了逐个测试的结果、逐个测试的超时和 net fixture。`lager python --pytest` 会加载它。参见 [`lager python`](/source/zh/reference/cli/python) 中的"运行 pytest"。
+
+## `measure(name, value, lo=None, hi=None, unit=None)`
+
+针对限值记录一个测量值。当 `lo <= value <= hi` 时返回 `True`。
+
+| 参数 | 说明 |
+|----------|-------------|
+| `name` | 1 到 128 个字母、数字以及 `. _ : / -`。第一个字符必须是字母或数字。 |
+| `value` | 读数。必须是有限数值。 |
+| `lo`、`hi` | 包含边界的限值。`None` 表示该侧没有限值。 |
+| `unit` | 可选的单位标签，例如 `V` 或 `mA`。最多 32 个字符。 |
+
+```python
+from lager import Net, NetType
+from lager.testing import measure
+
+supply = Net.get('vbat', type=NetType.PowerSupply)
+measure('vbat.current', supply.current(), hi=0.050, unit='A')
+```
+
+运行记录无法容纳的名称、值或限值会引发 `ValueError`。
+
+## `check(condition, message='')`
+
+记录一次通过或失败的检查。返回 `bool(condition)`。
+
+```python
+check('READY' in banner, 'DUT printed READY')
+```
+
+## 结果的去向
+
+| 代码运行的位置 | 会发生什么 |
+|---------------------|--------------|
+| 普通的 `lager python` 脚本 | 每次调用都进入运行记录中的一个条目，该条目以脚本命名。当脚本以 0 退出且每次调用都通过时，该条目通过。失败的调用不会停止脚本。退出码仍然是最终结论。 |
+| `lager python --pytest` | 每次调用都进入发起它的那个测试的条目。失败的调用还会让该测试失败，但要等测试体运行到结束之后。因此，一个错误的读数不会掩盖它之后的读数。 |
+| 其他任何地方 | 不写入任何内容。两个函数仍然返回其结果，因此测试可以在任何电脑上运行。 |
+
+## pytest 插件
+
+`lager python --pytest` 会在加载 `lager.testing.plugin` 的情况下运行 pytest。要在 Box 上你自己的 pytest 运行中加载它，请添加 `-p lager.testing.plugin`。没有任何东西会自动加载该插件。
+
+### 结果
+
+每个测试都会成为运行记录 `results` 中的一个条目。该条目包含测试 id、结果、耗时、失败信息，以及该测试发起的每次 `measure` 和 `check`。`errorKind` 说明测试失败的原因：
+
+| `errorKind` | 原因 |
+|-------------|-------|
+| `assertion` | 某个 `assert` 失败，或某次 `measure` 或 `check` 失败 |
+| `bench` | 某台仪器或探针发生故障（`lager.is_bench_fault`） |
+| `timeout` | 逐个测试的超时停止了该测试 |
+| `exception` | 测试引发了其他异常 |
+
+运行以下列退出码之一结束：
+
+| 退出码 | 含义 |
+|-----------|---------|
+| 0 | 全部测试通过。跳过的测试和预期失败都算作通过。 |
+| 12 | 至少有一个测试因测试台故障而失败。请修复测试台，而不是固件。 |
+| 1 | 其他任何失败。这包括 pytest 自身的退出码 2 到 5，例如"没有收集到测试"。运行记录会给出原因。 |
+
+插件还会把 `junit.xml` 写入该次运行的[输出文件夹](/source/zh/reference/cli/python)。`lager python --download` 会把它与其他文件一起取回。
+
+### 逐个测试的超时
+
+```python
+import pytest
+
+@pytest.mark.lager_timeout(30)
+def test_boot():
+    ...
+```
+
+`lager python --pytest` 上的 `--test-timeout SECONDS` 为每个测试设置同样的上限。标记会覆盖它。该上限涵盖测试的 setup 和测试体。到达上限时，插件会在测试中引发 `LagerTestTimeout`。随后，该测试的 fixture 照常执行 teardown。teardown 本身没有时间上限。
+
+### Net fixture
+
+```python
+import pytest
+from lager.testing.fixtures import net_fixture
+
+vbat = net_fixture('vbat')
+
+def test_sleep_current(vbat):
+    vbat.set_voltage(3.7)
+    vbat.enable()
+    ...
+
+@pytest.mark.lager_net('uart0')
+def test_console(lager_net):
+    ...
+```
+
+- `net_fixture(name, role=None, fixture_name=None)` 创建一个以该 net 命名的 fixture。当 net 名称不是合法的 Python 标识符时，使用 `fixture_name`。
+- `lager_net` fixture 提供 `lager_net` 标记所指定的 net。
+- 当 Box 上没有该名称的已保存 net 时，该测试会被跳过。
+- 当给出了 `role`，而已保存 net 的角色不同时，该测试为错误。
+
+测试结束时，具有[安全状态](/source/zh/reference/cli/bench)的 net 会被置于该状态。没有安全状态的 net 保持测试留下的样子。当恢复失败时，该测试以错误结束，`errorKind` 为 `bench`。与每个 `lager python` 作业一样，作业结束时 Box 还会恢复每个声明了安全状态的 net。
