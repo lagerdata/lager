@@ -12,6 +12,11 @@ net = Net.get('NET_NAME', type=NetType.PowerSupply)
 `Net.list_saved()` returns the saved nets as dicts (`name`, `role`, and the
 metadata). A name that does not exist raises `lager.InvalidNetError`.
 
+`Net.metadata('NET_NAME')` returns what the bench says about a net (`purpose`,
+`dut_connection`, `test_hints`, and the `safety_limits` the box enforces), and
+`lager.bench.dut()` returns the DUT description (`name`, `mcu`, `firmware`,
+`subsystems`, ...), both as read-only dataclasses.
+
 The full reference for each type is at
 `https://docs.lagerdata.com/source/reference/python/<page>`, where `<page>`
 is the name in brackets below.

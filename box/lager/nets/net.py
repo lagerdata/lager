@@ -59,6 +59,7 @@ from lager.exceptions import LagerBackendError
 
 if TYPE_CHECKING:
     from . import api
+    from ..bench import NetMetadata
 
 # LabJack UD series (U3/U6). Matched explicitly rather than by a bare
 # "labjack" test, because the LabJack branches below are the fallback for
@@ -974,6 +975,17 @@ class Net:
         # each change (advisory; see lager.nets.policy_guard).
         from .policy_guard import guard_net
         return guard_net(name, type, net)
+
+    @staticmethod
+    def metadata(name: str) -> "NetMetadata":
+        """What the bench says about the net called ``name``: purpose, DUT
+        connection, test hints, safety limits. Same as ``lager.bench.net(name)``.
+
+        A read of the box's description, not of the instrument: it works for a
+        net whatever its type, and needs no ``Net.get`` first.
+        """
+        from ..bench import net as _bench_net
+        return _bench_net(name)
 
     @classmethod
     def _get_unguarded(cls, name, type, *, setup_function=None, teardown_function=None):
