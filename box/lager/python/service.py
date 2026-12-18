@@ -53,7 +53,7 @@ from werkzeug.sansio.multipart import (
 )
 
 from . import executor as _executor
-from .executor import PythonExecutor, process_dir_for, resolve_lager_process_id, MAX_TIMEOUT
+from .executor import PythonExecutor, process_dir_for, resolve_lager_process_id, MAX_TIMEOUT, RUNNERS
 from . import run_record
 from ..binaries import store as binaries_store
 
@@ -878,6 +878,18 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
                 400, f"timeout must be a non-negative integer, got {timeout_val!r}")
             return
 
+        # How to run the upload: absent = execute it (today's behavior);
+        # "pytest" = run pytest over it with lager.testing loaded. Anything
+        # else is refused rather than silently run the old way.
+        runner = get_field_value(fields.get('runner'))
+        if isinstance(runner, bytes):
+            runner = runner.decode('utf-8', errors='replace')
+        runner = runner or None
+        if runner is not None and runner not in RUNNERS:
+            self.send_error_response(
+                400, f"runner must be one of {', '.join(RUNNERS)}, got {runner!r}")
+            return
+
         # Bench policy: may a script run at all, and for how long? Judged on
         # the timeout the box will actually enforce (0 = none). Refused here,
         # before anything is uploaded or recorded as a run.
@@ -965,6 +977,7 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
                 args=args,
                 timeout_seconds=run_record.effective_timeout(timeout, detach, MAX_TIMEOUT),
                 client_field=fields.get(run_record.CLIENT_FIELD),
+                runner=runner,
             )
         except run_record.RunRecordUnavailable as e:
             self.send_error_response(503, str(e))
@@ -998,6 +1011,7 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
                 dut_commands=dut_commands,
                 lock_holder=lock_holder,
                 recorder=recorder,
+                runner=runner,
             ))
             return
 
@@ -1014,6 +1028,7 @@ class PythonServiceHandler(BaseHTTPRequestHandler):
             usb_mapping=usb_mapping,
             dut_commands=dut_commands,
             recorder=recorder,
+            runner=runner,
         ))
 
     def _handle_python_kill(self):

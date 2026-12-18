@@ -304,6 +304,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "runner": {
+          "description": "Optional. Present only when the box did not execute the upload itself: \"pytest\" for lager python --pytest.",
+          "enum": [
+            "pytest"
+          ]
         }
       }
     },
@@ -711,6 +717,229 @@
           "type": "null"
         }
       ]
+    },
+    "results": {
+      "description": "Optional (v1.1). Present only when the run reported results through lager.testing: one entry per pytest test, or one entry named after the script for measurements a plain script made. See run-record.md.",
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodeid",
+          "outcome",
+          "errorKind",
+          "durationS",
+          "message",
+          "measurements",
+          "checks",
+          "consoleExcerpt"
+        ],
+        "properties": {
+          "nodeid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed",
+              "error",
+              "skipped",
+              "xfailed",
+              "xpassed"
+            ]
+          },
+          "errorKind": {
+            "oneOf": [
+              {
+                "enum": [
+                  "assertion",
+                  "bench",
+                  "timeout",
+                  "exception"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationS": {
+            "oneOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measurements": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "value",
+                "lo",
+                "hi",
+                "unit",
+                "ok"
+              ],
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/key"
+                },
+                "value": {
+                  "type": "number"
+                },
+                "lo": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "hi": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "unit": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 32
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "checks": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "message",
+                "ok"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "maxLength": 4096
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "consoleExcerpt": {
+            "description": "Reserved for the DUT console lines captured during the test. Always null in this version.",
+            "type": "null"
+          }
+        }
+      }
+    },
+    "resultsSummary": {
+      "description": "Optional (v1.1). Present exactly when results is: counts per outcome, and how pytest ended.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed",
+        "failed",
+        "error",
+        "skipped",
+        "xfailed",
+        "xpassed",
+        "total",
+        "pytestExitStatus",
+        "reason"
+      ],
+      "properties": {
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "xfailed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "xpassed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pytestExitStatus": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   },
   "$defs": {
@@ -927,5 +1156,13 @@
         }
       }
     }
+  },
+  "dependentRequired": {
+    "results": [
+      "resultsSummary"
+    ],
+    "resultsSummary": [
+      "results"
+    ]
   }
 }

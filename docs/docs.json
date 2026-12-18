@@ -162,7 +162,8 @@
                 "group": "Development",
                 "pages": [
                   "source/reference/python/debug",
-                  "source/reference/python/breakpoints"
+                  "source/reference/python/breakpoints",
+                  "source/reference/python/testing"
                 ]
               },
               {
@@ -698,7 +699,8 @@
                 "group": "开发",
                 "pages": [
                   "source/zh/reference/python/debug",
-                  "source/zh/reference/python/breakpoints"
+                  "source/zh/reference/python/breakpoints",
+                  "source/zh/reference/python/testing"
                 ]
               },
               {

@@ -126,6 +126,8 @@ All hashes are SHA-256, lowercase hex.
 | `scriptAsserted` | §6.9. Null when the script asserted nothing. |
 | `safeState` | §6.10. Optional: absent unless some saved net declares a `safe_state`. |
 | `dutState` | §6.11. Optional: absent in records from older boxes. |
+| `results` | §6.12. Optional (v1.1): absent unless the run reported results through `lager.testing`. |
+| `resultsSummary` | §6.12. Present exactly when `results` is. |
 
 ### 6.1 `box`
 
@@ -192,8 +194,9 @@ What the box received, hashed by the box.
 | `kind` | `"script"` (a single file) or `"module"` (a zip). |
 | `archiveSha256` | For `module`, the hash of the zip as received. Null for `script`. |
 | `files` | One entry per file, `{path, size, sha256}`, sorted by `path`. For `script`, one entry. For `module`, every regular file in the zip, including files added with `--add-file` and `.lager` includes. `path` is the path inside the upload. `clientAsserted.files` maps it to the repository. |
-| `entrypoint` | The path the box executed. |
-| `args` | Arguments passed to the script. |
+| `entrypoint` | The path the box executed. For a `--pytest` run of a folder, `.` (the folder). |
+| `args` | Arguments passed to the script, or to pytest. |
+| `runner` | Optional (v1.1). `"pytest"` when the box ran pytest over the upload (`lager python --pytest`) instead of executing it. Absent otherwise. |
 
 ### 6.4 `exit`
 
@@ -347,6 +350,41 @@ tool, or a target swapped on the bench, does not appear. Losing power does not
 change an entry. A box script runs as the same user as the debug service, so an
 entry identifies an image; it does not attest to it.
 
+### 6.12 `results` and `resultsSummary`
+
+Optional, added in v1.1 as a minor change (§9). Present only when the run
+reported results through `lager.testing`: every `lager python --pytest` run,
+and a plain script that called `lager.testing.measure()` or `check()`. A run
+that reported none has neither field, so its record is exactly what it was
+before v1.1. Observer: the script. Like `scriptAsserted`, these are what the
+script reported, recorded verbatim within the bounds below and not verified.
+
+`results` has one entry per test, in the order the tests finished. Measurements
+and checks a plain script made outside any test form one entry whose `nodeid`
+is the `code.entrypoint`; its `outcome` is `passed` when the script exited 0
+and every measurement and check passed, else `failed` (or `error` for a `lost`
+run).
+
+| Field | Meaning |
+| --- | --- |
+| `nodeid` | pytest's id for the test, such as `test_power.py::test_rail`. At most 512 characters. |
+| `outcome` | `passed`, `failed`, `error` (setup or teardown failed, or the run ended under the test), `skipped`, `xfailed` or `xpassed`. |
+| `errorKind` | Null unless the test failed or errored. Then `assertion` (an assert, or a failed `measure`/`check`), `bench` (an instrument or probe failed: `lager.is_bench_fault`), `timeout` (the per-test timeout fired) or `exception` (any other exception). |
+| `durationS` | Setup, body and teardown together, in seconds. Null for the script entry. |
+| `message` | Null, or the failure or skip text, truncated to its last 4096 characters. |
+| `measurements` | Each `lager.testing.measure()` the test made, in order, at most 64: `name` (the key grammar of §6.9), `value`, `lo` and `hi` (inclusive limits, null for none), `unit` (null or at most 32 characters), and `ok` (the value was within its limits). |
+| `checks` | Each `lager.testing.check()` the test made, in order, at most 64: `message` and `ok`. |
+| `consoleExcerpt` | Reserved for the DUT console lines captured during the test. Always null in this version. |
+
+At most 2000 entries. `resultsSummary` counts them:
+
+| Field | Meaning |
+| --- | --- |
+| `passed`, `failed`, `error`, `skipped`, `xfailed`, `xpassed` | How many entries have that `outcome`. |
+| `total` | The number of entries. |
+| `pytestExitStatus` | pytest's own exit status, or null for a plain script. `lager python --pytest` maps it to the process exit: 0 when it is 0, 12 when any test has `errorKind` `bench`, else 1. pytest's 2-5 would collide with lager's exit codes. |
+| `reason` | Null, or why pytest ended other than by running its tests: `interrupted`, `pytest internal error`, `pytest usage error` or `no tests collected`. |
+
 ## 7. Privacy
 
 - Environment variable values never appear in a record, whether passed with
@@ -454,6 +492,7 @@ only reads it.
 ## 9. Versioning
 
 `schema` names the version. Adding an optional field is a minor change and
-keeps `v1`. Removing a field, changing a type, or changing how a value or hash
+keeps `v1`. This document calls the revisions within v1 by minor number:
+v1.1 added `results`, `resultsSummary` and `code.runner` (§6.12, §6.3). Removing a field, changing a type, or changing how a value or hash
 is computed requires `v2`. A consumer MUST reject a `schema` value it does not
 know.

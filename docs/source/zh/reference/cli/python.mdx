@@ -30,6 +30,8 @@ lager python [OPTIONS] [RUNNABLE] [ARGS]...
 | `--continue TEXT` | | 字符串 | | 按进程 ID 恢复一个在断点处暂停的脚本 |
 | `--console TEXT` | | 字符串 | | 按进程 ID 连接到已暂停脚本的交互式控制台 |
 | `--label KEY=VALUE` | | 可多次 | | 为运行记录添加标签，例如执行 ID |
+| `--pytest` | | 标志 | | 对该文件或文件夹运行 pytest，并记录每个测试（参见下文的运行 pytest） |
+| `--test-timeout SECONDS` | | 数字 | | 与 `--pytest` 一起使用时，每个测试的 setup 和测试体的时间上限 |
 | `--help` | | 标志 | | 显示帮助信息并退出 |
 
 **参数：**
@@ -80,6 +82,7 @@ lager python test.py --box my-lager-box --passenv SECRET_TOKEN
 | `LAGER_BOX` | Box 名称（提供了 `--box` 时） |
 | `LAGER_RUN_ASSERTIONS` | `lager.record_value()` 写入的文件（参见下文的运行记录） |
 | `LAGER_OUTPUT_DIR` | 该次运行的输出文件夹，即 `lager.output_dir()` 返回的路径（参见下文的文件下载） |
+| `LAGER_RUN_RESULTS` | `lager.testing` 写入每个测试结果的文件（参见下文的运行记录） |
 
 ## 文件下载
 
@@ -278,6 +281,32 @@ lager python flash_and_test.py --box my-lager-box --add-file firmware.hex --add-
 
 这些文件会与您的脚本位于 Box 上的同一目录中。
 
+## 运行 pytest
+
+`--pytest` 在 Box 上对一个测试文件或测试文件夹运行 pytest：
+
+```bash
+lager python tests/ --box my-lager-box --pytest
+lager python tests/test_power.py --box my-lager-box --pytest --test-timeout 60
+lager python tests/ --box my-lager-box --pytest -- -k rail -x
+```
+
+- pytest 按其通常规则在文件夹中查找测试：名为 `test_*.py` 或 `*_test.py` 的文件。
+- 单个文件以其原名运行，无论它叫什么名字。
+- `--` 之后的参数会传给 pytest。
+- Box 会加载 [`lager.testing`](/source/zh/reference/python/testing) 插件。每个测试随后成为运行记录中的一个条目，包含其结果、耗时和测量值。
+- Box 把 `junit.xml` 写入该次运行的输出文件夹。`--download` 会把它取回。
+
+退出码告诉你下一步该做什么：
+
+| 退出码 | 含义 |
+|-----------|---------|
+| 0 | 全部测试通过 |
+| 12 | 某个测试因仪器或探针故障而失败。请修复测试台，而不是固件 |
+| 1 | 其他任何失败，包括"没有收集到测试" |
+
+Box 必须运行此版本或更新版本的 Lager。旧的 Box 不认识 `--pytest`，因此 CLI 会报错停止，不运行任何内容。使用 `lager update --box <BOX>` 更新该 Box。
+
 ## 退出码
 
 | 退出码 | 含义 |
@@ -298,6 +327,7 @@ Box 为每次运行写一份运行记录。该记录是一个 JSON 文件。它�
 - 开始时间、结束时间和退出码
 - 运行结束的原因：正常退出、超时、被取消，或客户端断开连接
 - 输出以及该次运行输出文件夹中每个文件的 SHA-256 哈希
+- 当该次运行使用了 [`lager.testing`](/source/zh/reference/python/testing) 时，每个测试的结果及其测量值
 
 记录保存的位置：
 

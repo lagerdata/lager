@@ -349,6 +349,19 @@ def test_post_bench_safe_applies_and_reports(routes, monkeypatch):
     assert body['ok'] is True and body['reason'] == 'cli'
 
 
+def test_post_bench_safe_with_nets_restores_only_those(routes, monkeypatch):
+    # lager.testing's per-test teardown names the one net the test used.
+    client, store = routes
+    store['nets'].append(_net('EN', 'gpio', 'high'))
+    seen = []
+    monkeypatch.setattr(safe_state, 'DEFAULT_EXECUTORS',
+                        {('gpio', 'low'): seen.append, ('gpio', 'high'): seen.append})
+    body = client.post('/bench/safe', json={'reason': 'test-teardown', 'nets': ['EN']}).get_json()
+    assert seen == ['EN'] and body['ok'] is True and body['reason'] == 'test-teardown'
+    body = client.post('/bench/safe', json={'nets': ['nope']}).get_json()
+    assert seen == ['EN'] and body['nets'] == [] and body['ok'] is True
+
+
 def test_a_failed_restore_is_still_200_with_ok_false(routes, monkeypatch):
     client, _ = routes
 

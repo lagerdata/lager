@@ -424,7 +424,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## python
 
-- `lager python [RUNNABLE] [ARGS...]` · **actuate** (runs a script on the box; the script decides what it touches) -- Run Python script on box. Options: `--add-file`, `--box`, `--console`, `--continue`, `--detach`, `--download`, `--env`, `--kill`, `--kill-all`, `--label`, `--passenv`, `--port`, `--reattach`, `--signal`, `--timeout`.
+- `lager python [RUNNABLE] [ARGS...]` · **actuate** (runs a script on the box; the script decides what it touches) -- Run Python script on box. Options: `--add-file`, `--box`, `--console`, `--continue`, `--detach`, `--download`, `--env`, `--kill`, `--kill-all`, `--label`, `--passenv`, `--port`, `--pytest`, `--reattach`, `--signal`, `--test-timeout`, `--timeout`.
 
 ## router
 

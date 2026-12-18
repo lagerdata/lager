@@ -58,6 +58,30 @@ logger = logging.getLogger(__name__)
 
 MAX_TIMEOUT = 300
 
+# `runner` value that runs pytest over the upload instead of executing it.
+RUNNER_PYTEST = 'pytest'
+RUNNERS = (RUNNER_PYTEST,)
+
+# The JUnit report a pytest run writes into its output folder.
+JUNIT_FILENAME = 'junit.xml'
+
+
+def pytest_argv(target, output_dir=None):
+    """Arguments after the interpreter for a ``--pytest`` run of ``target``.
+
+    The lager.testing plugin is loaded explicitly, so nothing else on the box
+    sees it. ``-p no:cacheprovider`` keeps pytest from writing a .pytest_cache
+    into the upload folder. ``-rA`` lists every test's outcome at the end of
+    the log. The JUnit report goes into the run's output folder, so it is
+    hashed into the run record and comes back with ``--download``.
+    """
+    argv = ['-m', 'pytest', '-p', 'lager.testing.plugin', '-p', 'no:cacheprovider', '-rA']
+    if output_dir:
+        argv.append(f'--junitxml={os.path.join(output_dir, JUNIT_FILENAME)}')
+    argv.append(target)
+    return argv
+
+
 # The interpreter scripts run under: the box image's own Python. A module
 # constant so the end-to-end tests can point it at the test interpreter.
 SCRIPT_PYTHON = '/usr/local/bin/python3'
@@ -678,6 +702,7 @@ class PythonExecutor:
         usb_mapping=None,
         dut_commands=None,
         recorder=None,
+        runner=None,
     ):
         """
         Execute a Python script in the container.
@@ -699,6 +724,8 @@ class PythonExecutor:
             usb_mapping: USB device mapping JSON
             dut_commands: DUT command configuration JSON
             recorder: the run's RunRecorder, or None when it is not recorded
+            runner: None to run the script (or the module's main.py), or
+                RUNNER_PYTEST to run pytest over it with lager.testing loaded
 
         Returns:
             Generator yielding output chunks for streaming, or -- when
@@ -722,6 +749,7 @@ class PythonExecutor:
                 usb_mapping=usb_mapping,
                 dut_commands=dut_commands,
                 recorder=recorder,
+                runner=runner,
             )
 
         # Only a box on which some net declares a safe state gets a job-end
@@ -746,6 +774,7 @@ class PythonExecutor:
                 muxes=muxes,
                 usb_mapping=usb_mapping,
                 dut_commands=dut_commands,
+                runner=runner,
             )
         except Exception:
             if recorder is not None:
@@ -788,6 +817,7 @@ class PythonExecutor:
         muxes=None,
         usb_mapping=None,
         dut_commands=None,
+        runner=None,
     ):
         """
         Everything from upload to Popen. Returns ``(proc, output_channel)``.
@@ -864,7 +894,11 @@ class PythonExecutor:
             # belt-and-suspenders guarantee that block-buffering can't insert
             # latency in scripts that print() between time-critical I/O steps.
             command = [SCRIPT_PYTHON, '-u']
-            if script_file:
+            if runner == RUNNER_PYTEST:
+                target = (os.path.join(module_folder, os.path.basename(script.name))
+                          if script_file else module_folder)
+                command.extend(pytest_argv(target, env_dict.get('LAGER_OUTPUT_DIR')))
+            elif script_file:
                 command.append(os.path.join(module_folder, os.path.basename(script.name)))
             else:
                 command.append(os.path.join(module_folder, 'main.py'))
@@ -952,6 +986,7 @@ class PythonExecutor:
         dut_commands=None,
         lock_holder=None,
         recorder=None,
+        runner=None,
     ):
         """
         Register a detached job and hand it to a background thread.
@@ -1002,6 +1037,7 @@ class PythonExecutor:
             'muxes': muxes,
             'usb_mapping': usb_mapping,
             'dut_commands': dut_commands,
+            'runner': runner,
         }
 
         threading.Thread(
