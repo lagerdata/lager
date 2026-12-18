@@ -386,8 +386,15 @@ jobs:
   # touches; failing a PR on a percentage punishes unrelated work.
   coverage:
     name: coverage (report only)
+    # Pushes to main and manual runs only, not pull requests: on a PR it only
+    # held a runner and the "checks pending" state for 10-15 minutes, and a
+    # slow run showed as a failed check. Run the workflow by hand on a branch
+    # for that branch's numbers.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # All six unit suites run one after another under coverage. As they grew,
+    # a 15-minute limit cut the job off before the report.
+    timeout-minutes: 30
     env:
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/box
     steps:
