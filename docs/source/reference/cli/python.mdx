@@ -225,6 +225,12 @@ When a script exceeds the timeout, the box sends the signals:
 - If the script does not exit within 5 seconds, SIGKILL is sent. The CLI prints
   `Script forcibly killed due to timeout.` and exits with code 137
 
+The SIGINT gets to the script two times in a few microseconds: one time to the
+script and one time to its process group. The script ignores a second SIGINT
+that arrives less than 1 second after the first, so the second SIGINT does not
+stop its `finally` blocks. To keep the Python default handler, run with
+`--env LAGER_SIGINT_DEBOUNCE=0`.
+
 Do not rely only on `finally` to switch off power. A script can ignore the
 interrupt, or stop in an instrument call. Declare a
 [safe state](/source/reference/cli/bench#safe-states) for each power net. The
