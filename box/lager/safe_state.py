@@ -308,7 +308,7 @@ def _policy_refusal(step):
             return f'refused by the bench policy ({rule})'
         logger.exception("safe state: could not check net '%s' against the bench policy",
                          step['name'])
-        return f'could not check the bench policy: {exc}'
+        return 'could not check the bench policy; see the box log'
     return None
 
 

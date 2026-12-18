@@ -50,11 +50,20 @@ import binascii
 import datetime as _dt
 import hashlib
 import json
+import logging
 import os
 import struct
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+#: What ``error`` says when the policy files cannot be read or parsed. The
+#: exception itself goes to the box log, never into a reply: it can carry
+#: file paths and parser internals.
+UNREADABLE_ERROR = 'policy could not be read; see the box log'
+NOT_JSON_ERROR = 'policy.json is not valid JSON; see the box log'
 
 POLICY_DIR_ENV = 'LAGER_POLICY_DIR'
 DEFAULT_POLICY_DIR = '/etc/lager-policy'
@@ -454,8 +463,9 @@ def evaluate(signers_text: Optional[str], document_bytes: Optional[bytes],
         validate_document(doc)
     except PolicyError as exc:
         return invalid(str(exc), policy_hash)
-    except (ValueError, UnicodeDecodeError) as exc:
-        return invalid(f'{DOCUMENT_FILE} is not valid JSON: {exc}', policy_hash)
+    except (ValueError, UnicodeDecodeError):
+        logger.warning('bench policy: %s is not valid JSON', DOCUMENT_FILE, exc_info=True)
+        return invalid(NOT_JSON_ERROR, policy_hash)
 
     now = now or _utcnow()
     state = STATE_ACTIVE
@@ -525,9 +535,10 @@ def load(now: Optional[_dt.datetime] = None) -> EffectivePolicy:
             signers = _read(paths[0])
             document = _read(paths[1], binary=True)
             signature = _read(paths[2])
-        except OSError as exc:
+        except OSError:
             # The directory exists but cannot be read: refuse, do not open up.
-            value = EffectivePolicy(state=STATE_INVALID, error=f'cannot read the policy: {exc}')
+            logger.warning('bench policy: cannot read %s', base, exc_info=True)
+            value = EffectivePolicy(state=STATE_INVALID, error=UNREADABLE_ERROR)
         else:
             value = evaluate(signers, document, signature, now=current)
         _cache_key, _cache_value, _cache_checked_at = key, value, current
