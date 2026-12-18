@@ -140,7 +140,33 @@ _PROBE_LOCKED_ENDPOINTS = {
     '/debug/flash': 'flash',
     '/debug/erase': 'erase',
     '/debug/memrd': 'memrd',
+    # Short: one scan of target RAM for the RTT control block. Locked so it
+    # never reads RAM through the probe while a flash or reset holds it.
+    '/debug/rtt/probe': 'rtt_probe',
 }
+
+
+def _rtt_console_name(data):
+    """The console-capture name (``NET:rttN``) a /debug/rtt request reads, or None."""
+    net = data.get('net') if isinstance(data, dict) else None
+    name = net.get('name') if isinstance(net, dict) else None
+    channel = data.get('channel', 0) if isinstance(data, dict) else 0
+    if not isinstance(name, str) or not name or not isinstance(channel, int):
+        return None
+    return f'{name}:rtt{channel}'
+
+
+def _rtt_up_channel_listed(listing, channel):
+    """Whether OpenOCD's ``rtt channels`` output lists up-channel *channel*.
+
+    The listing has an ``Up-channels:`` section of ``<n>: <name> <size> <flags>``
+    lines; with no control block found, the command fails and *listing* is ''.
+    """
+    import re
+    if not listing or 'Up-channels' not in listing:
+        return False
+    up = listing.split('Up-channels', 1)[1].split('Down-channels', 1)[0]
+    return re.search(rf'^\s*{int(channel)}:', up, re.MULTILINE) is not None
 
 
 def _lock_serial(data):
@@ -1786,7 +1812,90 @@ class DebugServiceHandler(BaseHTTPRequestHandler):
             logger.error(f"Status failed: {e}", exc_info=True)
             self.send_error_response(500, str(e))
 
+    def handle_rtt_probe(self, data: Dict[str, Any]):
+        """Report whether the target's RTT control block can be found yet.
+
+        ``lager debug NET gdbserver --rtt-reset`` polls this after the reset,
+        in place of a fixed wait, and starts the stream once it answers
+        ``found: true``. One poll is one scan of the search range:
+
+        * J-Link: ``detect_and_configure_rtt``, which also tells J-Link the
+          address, as the stream would.
+        * OpenOCD: ``rtt setup`` and ``rtt start`` (both idempotent), then
+          ``rtt channels``, which lists up-channels only once the block is
+          found.
+
+        Always 200 with ``found``; a reply never carries exception text. A box
+        without this endpoint answers 404, and the CLI then waits as before.
+        """
+        reply = {'found': False, 'address': None, 'gdbserver_running': False,
+                 'backend': None}
+        try:
+            net = data.get('net') or {}
+            channel = data.get('channel', 0)
+            if not isinstance(channel, int) or channel < 0:
+                self.send_error_response(400, 'channel must be a non-negative integer')
+                return
+            backend = resolve_backend(net)
+            reply['backend'] = backend
+            serial, slot, gdb_port, _swo_port, _telnet_port, _rtt_port = _resolve_probe(net)
+            search_addr = data.get('search_addr', 0x20000000)
+            search_size = data.get('search_size', 0x10000)
+
+            if backend == BACKEND_OPENOCD:
+                if not get_openocd_status(serial=serial)['running']:
+                    self.send_json_response(200, reply)
+                    return
+                reply['gdbserver_running'] = True
+                _openocd_telnet, tcl_port = _openocd_ports_for_slot(slot)
+                rpc = OpenOcdRpc(port=tcl_port, timeout=5.0)
+                try:
+                    rpc.rtt_setup(search_addr=search_addr, search_size=search_size)
+                    rpc.rtt_start()
+                    listing = rpc.cmd('rtt channels')
+                except OpenOcdRpcError:
+                    logger.info('RTT probe: OpenOCD has no control block yet', exc_info=True)
+                    listing = ''
+                reply['found'] = _rtt_up_channel_listed(listing, channel)
+            else:
+                if not get_jlink_gdbserver_status(serial=serial)['running']:
+                    self.send_json_response(200, reply)
+                    return
+                reply['gdbserver_running'] = True
+                from .api import detect_and_configure_rtt
+                rtt_kwargs = {'device_type': _resolve_device_type(net),
+                              'serial': serial, 'gdb_port': gdb_port}
+                for key in ('search_addr', 'search_size', 'chunk_size'):
+                    if key in data:
+                        rtt_kwargs[key] = data[key]
+                result = detect_and_configure_rtt(**rtt_kwargs)
+                reply['found'] = bool(result.get('found'))
+                if reply['found']:
+                    reply['address'] = str(result.get('address'))
+            self.send_json_response(200, reply)
+        except Exception:
+            logger.exception('RTT probe failed')
+            self.send_error_response(500, 'RTT probe failed; see the debug service log')
+
     def handle_rtt(self, data: Dict[str, Any]):
+        """Stream RTT; pause a console capture of the same channel meanwhile.
+
+        The RTT telnet port takes one client. A capture on the box
+        (``lager console NET:rtt0``) gives it up for the length of the stream
+        and resumes after it, as a UART capture does for ``lager uart``.
+        """
+        from lager.protocols.uart import console_client
+        name = _rtt_console_name(data)
+        lease = None
+        if name is not None:
+            lease = console_client.pause_capture(name, reason='an RTT stream (/debug/rtt)')
+        try:
+            self._stream_rtt(data)
+        finally:
+            if lease:
+                console_client.resume_capture(name, lease)
+
+    def _stream_rtt(self, data: Dict[str, Any]):
         """Handle RTT streaming — backend-aware setup, identical TCP streaming.
 
         Both backends expose the same RTT-over-TCP interface (a telnet-ish

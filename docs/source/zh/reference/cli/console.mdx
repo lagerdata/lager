@@ -3,7 +3,7 @@ title: Console
 description: 从 Box 的采集中读取被测设备的控制台，带历史记录和游标
 ---
 
-从 Lager Box 读取被测设备（DUT）的控制台输出。Box 保存一个 UART Net 最近的输出，每一行都带有时间和游标。多个读取者可以同时读取同一个控制台。读取不会从其他读取者手中夺走串口。
+从 Lager Box 读取被测设备（DUT）的控制台输出。Box 保存一个 UART Net 或一个 RTT 通道最近的输出，每一行都带有时间和游标。多个读取者可以同时读取同一个控制台。读取不会从其他读取者手中夺走串口。
 
 ## 语法
 
@@ -15,7 +15,7 @@ lager console [NETNAME] [OPTIONS]
 
 | 参数 | 说明 |
 |----------|-------------|
-| `NETNAME` | UART Net 名称（设置了默认 UART Net 时可省略）。不指定 Net 时，命令列出 Box 上正在运行的采集 |
+| `NETNAME` | UART Net 名称，或表示调试 Net 的 RTT 通道 `N` 的 `DEBUGNET:rttN`（设置了默认 UART Net 时可省略）。不指定 Net 时，命令列出 Box 上正在运行的采集 |
 
 ## 选项
 
@@ -45,6 +45,22 @@ lager console [NETNAME] [OPTIONS]
 ### 串口的其他使用者
 
 `lager uart`、Workbench 终端，以及对该 Net 调用 `connect()` 或 `get_path()` 的脚本，仍像以前一样独占打开串口。当其中之一打开串口时，采集暂停并关闭串口。当该使用者关闭串口后，采集重新打开它。控制台在这些位置显示 `[lager] capture paused` 行和 `[lager] capture resumed` 行。采集不记录暂停期间的行。
+
+### RTT 通道
+
+Net 名称 `DEBUGNET:rttN` 读取调试 Net `DEBUGNET` 的 RTT 通道 `N`，例如 `lager console SWD:rtt0`。这种采集与 UART 采集的工作方式相同，区别如下：
+
+- 只有在该调试 Net 运行着 GDB 服务器时，采集才会读取。用 `lager debug DEBUGNET gdbserver` 启动一个。在此之前，状态为 `waiting`。
+- 采集通过探针在目标 RAM 中查找 RTT 控制块。如果固件还没有建立控制块，采集在 10 秒后再试。
+- 探针的 RTT 端口只接受一个客户端。当 `lager debug DEBUGNET gdbserver --rtt`、交互式 RTT 会话或对该调试 Net 调用 `rtt()` 的脚本读取同一个通道时，采集暂停。
+- 烧录之后，采集会重新连接到该通道。
+- `--send` 写入编号相同的下行通道。
+- 采集保存文本行。对于使用 defmt 打日志的固件，请将 `lager debug DEBUGNET gdbserver --rtt` 与 `defmt-print` 一起使用。
+
+```bash
+lager debug SWD gdbserver --box my-lager-box
+lager console SWD:rtt0 --box my-lager-box --follow
+```
 
 ### 写入
 
@@ -119,7 +135,7 @@ lager console --box my-lager-box
 | 退出码 | 含义 |
 |------|---------|
 | 0 | 读取正常结束，或 `--until` 找到了匹配 |
-| 3 | 没有这个名称的 UART Net，或其适配器未连接 |
+| 3 | 没有这个名称的 UART Net 或调试 Net，或其适配器未连接 |
 | 5 | `--duration` 结束前 `--until` 没有找到匹配 |
 | 6 | 另一个客户端持有写入租约（仅限 `--send`） |
 | 9 | Box 运行的 lager 版本没有控制台采集功能 |
@@ -130,3 +146,4 @@ lager console --box my-lager-box
 
 - [UART](/source/zh/reference/cli/uart) - 直接打开 UART 串口，或使用交互模式
 - [UART Net（Python）](/source/zh/reference/python/uart) - 在 Box 上的脚本中使用 `console.expect()` 和 `console.lines()`
+- [调试](/source/zh/reference/cli/debug#rtt（实时传输）日志) - 用 `gdbserver --rtt` 串流 RTT，并用 `--until` 等待某一行

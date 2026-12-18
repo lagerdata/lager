@@ -61,7 +61,9 @@ lager debug [NET_NAME] gdbserver [OPTIONS]
 - `--rtt-chunk-size HEX` - RTT 搜索的读取块大小（十六进制，例如 `0x1000`）
 - `--local-port PORT` - 在网关之后的 Box 上，隧道使用的本地端口（默认与 Box 上 GDB 服务器的端口相同）
 - `--no-tunnel` - 在网关之后的 Box 上，启动 GDB 服务器后直接返回，不建立隧道
-- `--duration SECONDS` - 流式读取 RTT 这段时间，然后退出。与 `--rtt` 或 `--rtt-reset` 一起使用，不能与 `--interactive` 一起使用
+- `--duration SECONDS` - 流式读取 RTT 这段时间，然后退出。与 `--rtt` 或 `--rtt-reset` 一起使用，不能与 `--interactive` 一起使用。与 `--until` 一起使用时，如果模式没有按时出现，以 5 退出
+- `--until REGEX` - 流式读取 RTT，直到收到的文本与该正则表达式匹配，然后以 0 退出。与 `--rtt` 或 `--rtt-reset` 一起使用，不能与 `--interactive` 一起使用
+- `--rtt-timeout SECONDS` - 等待 GDB 服务器的最长时间；使用 `--rtt-reset` 时，也是等待 RTT 控制块的最长时间（默认：`10`）。超时后，CLI 显示警告并开始串流
 
 **示例：**
 
@@ -77,6 +79,9 @@ lager debug gdbserver --box my-lager-box --rtt
 
 # Capture boot sequence via RTT
 lager debug gdbserver --box my-lager-box --rtt-reset
+
+# Reset, then wait for a line from the boot log (exit 5 after 20 s without it)
+lager debug gdbserver --box my-lager-box --rtt-reset --until 'App started' --duration 20
 
 # Send commands to the target while reading its RTT output
 lager debug gdbserver --box my-lager-box --rtt --interactive
@@ -483,6 +488,22 @@ lager debug gdbserver --box my-lager-box --rtt-reset
 # Pipe to defmt-print for formatted output
 lager debug gdbserver --box my-lager-box --rtt 2>/dev/null | defmt-print -e firmware.elf
 ```
+
+使用 `--rtt-reset` 后，CLI 不再等待固定的时间。它反复询问 Box，直到 Box 在目标 RAM 中找到 RTT 控制块，然后开始串流。比这个 CLI 旧的 Box 不回答这个请求，此时 CLI 像以前一样等待 3.5 秒。
+
+### 等待某一行
+
+`--until REGEX` 在目前收到的文本与模式匹配时结束串流。在脚本或智能体中，用它等待启动横幅或测试结果，而不是用 `timeout`：
+
+```bash
+lager debug SWD gdbserver --box my-lager-box --rtt-reset --until 'Self-test (PASS|FAIL)' --duration 30
+```
+
+匹配时命令以 0 退出。使用 `--duration` 时，如果时间先用完，以 5 退出。如果串流先因其他原因结束，以 1 退出。模式与按 UTF-8 解码的文本匹配，因此不适用于 defmt 输出。
+
+### 控制台采集中的 RTT
+
+`lager console NET:rtt0` 从 Box 的控制台采集中读取调试 Net `NET` 的 RTT 通道 0，带有历史记录、时间戳，并支持多个读取者同时读取。参见 [lager console](/source/zh/reference/cli/console#rtt-通道)。当 `gdbserver --rtt` 串流同一个通道时，采集暂停。
 
 ### 解码 defmt 日志
 

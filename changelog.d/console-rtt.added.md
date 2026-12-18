@@ -1,0 +1,3 @@
+- `lager console DEBUGNET:rttN` reads RTT channel `N` of a debug net from the box's console capture, with the same history, cursors, `--until` and many readers as a UART console. It reads while a GDB server runs for the net, and pauses while `gdbserver --rtt`, an interactive RTT session or a script's `rtt()` holds the channel.
+- `lager debug NET gdbserver --rtt --until REGEX` ends the RTT stream on a match (exit 0). With `--duration`, a pattern that does not appear in time exits 5.
+- Box Python API: the session from `dbg.rtt()` has `read_until(pattern, timeout=)`, and `dbg.console(channel=0)` returns the console capture of an RTT channel.

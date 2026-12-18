@@ -1,0 +1,1 @@
+- `lager debug NET gdbserver --rtt` and `--rtt-reset` no longer wait a fixed 3 s and 3.5 s before the stream. They poll the box until the GDB server runs and, after the reset, until the box finds the RTT control block, for up to `--rtt-timeout` seconds (default 10). A box without the new `/debug/rtt/probe` endpoint gets the old 3.5 s wait.

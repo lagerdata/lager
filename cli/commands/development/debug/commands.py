@@ -655,10 +655,18 @@ def _debug(ctx, box):
                    'without opening a local tunnel to it')
 @click.option('--duration', type=FiniteFloatRange(min=0.1), default=None, metavar='SECONDS',
               help='Stream RTT for this many seconds, then exit (requires --rtt or '
-                   '--rtt-reset; not with --interactive)')
+                   '--rtt-reset; not with --interactive). With --until, exit 5 if the '
+                   'pattern does not appear in time')
+@click.option('--until', 'until_pattern', default=None, metavar='REGEX',
+              help='Stream RTT until the received text matches this regular expression, '
+                   'then exit 0 (requires --rtt or --rtt-reset; not with --interactive)')
+@click.option('--rtt-timeout', type=FiniteFloatRange(min=0.5), default=10.0, show_default=True,
+              metavar='SECONDS',
+              help='Before streaming, wait up to this long for the GDB server and, with '
+                   '--rtt-reset, for the firmware to set up its RTT control block')
 def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, interactive,
               rtt_channel, reset, gdb_port, rtt_search_addr, rtt_search_size, rtt_chunk_size,
-              local_port, no_tunnel, duration):
+              local_port, no_tunnel, duration, until_pattern, rtt_timeout):
     """Start the GDB server for the probe (JLinkGDBServer or OpenOCD)
 
     On a box behind an authenticating gateway, the GDB port is reachable
@@ -674,6 +682,17 @@ def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, 
         raise click.UsageError(
             '--duration bounds a read-only RTT stream: use it with --rtt or '
             '--rtt-reset, and without --interactive.')
+    until = None
+    if until_pattern is not None:
+        if interactive or not (rtt or rtt_reset):
+            raise click.UsageError(
+                '--until bounds a read-only RTT stream: use it with --rtt or '
+                '--rtt-reset, and without --interactive.')
+        try:
+            until = re.compile(until_pattern)
+        except re.error as e:
+            raise click.BadParameter(f'not a valid regular expression: {e}',
+                                     param_hint="'--until'")
 
     # Validate GDB port range only when the user explicitly passed --gdb-port.
     if gdb_port is not None:
@@ -851,6 +870,7 @@ def gdbserver(ctx, box, force, halt, speed, quiet, json_output, rtt, rtt_reset, 
             rtt_channel=rtt_channel, reset=reset,
             rtt_search_addr=rtt_search_addr, rtt_search_size=rtt_search_size,
             rtt_chunk_size=rtt_chunk_size, tunnel=tunnel, duration=duration,
+            until=until, rtt_timeout=rtt_timeout,
         )
         if tunnel is not None and not streaming:
             _serve_tunnel_foreground(tunnel, box_label, net_label, quiet=quiet)
@@ -902,10 +922,129 @@ def _serve_tunnel_foreground(tunnel, box_label, net_label, *, quiet):
             click.secho(f"Stop it with: lager debug {net_label} disconnect --box {box_label}", err=True)
 
 
+#: How often the readiness polls below ask the box.
+_SERVER_POLL_S = 0.2
+#: One control-block poll scans target RAM through the probe; on a J-Link in
+#: all-stop mode the scan halts the core while it reads, so poll gently.
+_RTT_BLOCK_POLL_S = 0.5
+#: Before the probe endpoint existed, the CLI waited this long after a reset.
+_LEGACY_RTT_WAIT_S = 3.5
+
+
+def _wait_for_gdbserver(client, debug_net, deadline):
+    """Poll until the box reports the GDB server running, or *deadline* passes.
+
+    Returns True when it is running. Never raises: on a timeout or an error the
+    caller goes on as it did after its old fixed wait.
+    """
+    import time
+    while True:
+        try:
+            status = client.get_debug_status(debug_net)
+        except requests.exceptions.RequestException:
+            status = {}  # the box is busy or restarting the service: poll again
+        except Exception:  # noqa: BLE001 -- cannot ask; go on as before
+            return False
+        if status.get('gdbserver_running', status.get('connected')):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_SERVER_POLL_S)
+
+
+def _reset_when_attached(client, debug_net, deadline):
+    """Reset the target, retrying while the GDB server finishes attaching.
+
+    A server that has just started answers a reset with 400 "No debugger
+    connection found" for a moment. Retry that until *deadline*; any other
+    error, or that one past the deadline, is raised to the caller.
+    """
+    import time
+    while True:
+        try:
+            return client.reset(debug_net, halt=False)
+        except requests.exceptions.HTTPError as e:
+            response = getattr(e, 'response', None)
+            text = ''
+            try:
+                text = response.text if response is not None else ''
+            except Exception:  # noqa: BLE001
+                text = ''
+            not_yet = (response is not None and response.status_code == 400
+                       and 'No debugger connection' in text)
+            if not not_yet or time.monotonic() >= deadline:
+                raise
+        time.sleep(_SERVER_POLL_S)
+
+
+def _wait_for_rtt_block(client, debug_net, channel, search_params, deadline):
+    """Poll the box until the target's RTT control block is found.
+
+    Returns True when found, False at *deadline*, and None when the box has no
+    probe endpoint (it then waited the old fixed time instead).
+    """
+    import time
+    while True:
+        try:
+            reply = client.rtt_probe(debug_net, channel=channel, **search_params)
+        except requests.exceptions.HTTPError as e:
+            response = getattr(e, 'response', None)
+            if response is not None and response.status_code == 404:
+                # A box from before the probe endpoint: the old fixed wait.
+                time.sleep(_LEGACY_RTT_WAIT_S)
+                return None
+            reply = {}  # busy (503) or a failed scan: poll again
+        except requests.exceptions.RequestException:
+            reply = {}
+        except Exception:  # noqa: BLE001 -- cannot ask; wait as before
+            time.sleep(_LEGACY_RTT_WAIT_S)
+            return None
+        if reply.get('found'):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_RTT_BLOCK_POLL_S)
+
+
+class _UntilWatch:
+    """Matches ``--until`` against the RTT text streamed so far."""
+
+    #: Most recent text kept for matching, so a long stream cannot grow it.
+    WINDOW = 64 * 1024
+
+    def __init__(self, pattern):
+        import codecs
+        self.pattern = pattern
+        self.matched = False
+        self.bytes_seen = 0
+        self.text = ''
+        self._decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+
+    def feed(self, chunk: bytes) -> bool:
+        self.bytes_seen += len(chunk)
+        self.text = (self.text + self._decoder.decode(chunk))[-self.WINDOW:]
+        if self.pattern.search(self.text):
+            self.matched = True
+        return self.matched
+
+
+def _until_not_seen(watch, duration, elapsed):
+    """Exit for an RTT stream that ended before ``--until`` matched."""
+    from .... import exit_codes
+    from ....errors import die
+    tail = watch.text[-2000:]
+    cause = f"Read {watch.bytes_seen} bytes. The last of them: {tail!r}"
+    if duration is not None and elapsed >= duration - 0.5:
+        die("the --until pattern did not appear before --duration ended.",
+            cause=cause, exit_code=exit_codes.TIMEOUT)
+    die("the RTT stream ended before the --until pattern appeared.",
+        cause=cause, exit_code=exit_codes.FAILURE)
+
+
 def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
                             rtt_reset, interactive, rtt_channel, reset,
                             rtt_search_addr, rtt_search_size, rtt_chunk_size,
-                            tunnel, duration=None):
+                            tunnel, duration=None, until=None, rtt_timeout=10.0):
     """What `gdbserver` does once the server is up: RTT, a reset, or nothing.
 
     ``tunnel``, when set, serves the GDB port from a background thread for
@@ -939,16 +1078,12 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
     if rtt or rtt_reset:
         if tunnel is not None:
             tunnel.start()
-        # Wait for GDB server to fully initialize before attempting reset/RTT
-        # This prevents "No debugger connection found" errors
-        # The server takes ~2-3s to fully initialize:
-        # 1. Start the JLinkGDBServer process (~500ms)
-        # 2. Write PID file and detect running status (~500ms)
-        # 3. Initialize GDB server connection (~500ms)
-        # 4. Establish target connection and detect device (~1s)
-        # Note: Time varies based on probe type, target, and system load
+        # Wait for the box to report the GDB server running, instead of a
+        # fixed 3 s: usually well under a second, and bounded by --rtt-timeout.
+        # A reset below still retries while the server finishes attaching.
         import time
-        time.sleep(3.0)
+        deadline = time.monotonic() + rtt_timeout
+        _wait_for_gdbserver(client, debug_net, deadline)
         # Ignore SIGPIPE to prevent "Exception ignored in: <_io.TextIOWrapper>" messages
         # when the pipe is broken (e.g., defmt-print exits before we finish)
         # On Windows, SIGPIPE doesn't exist, so we need to handle that
@@ -963,7 +1098,7 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
             if not quiet:
                 click.echo("Resetting device to capture boot sequence...", err=True)
             try:
-                client.reset(debug_net, halt=False)
+                _reset_when_attached(client, debug_net, deadline)
             except requests.exceptions.HTTPError as e:
                 # Parse error response
                 error_msg = "Unknown error"
@@ -993,16 +1128,17 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
                 client.close()
                 ctx.exit(1)
 
-            # Wait for device to reset and firmware to boot
-            # This delay ensures:
-            # 1. Device completes reset cycle (~500ms)
-            # 2. Firmware boots and initializes RTT control block (~1-2s)
-            # 3. J-Link detects RTT control block in RAM (~500ms)
-            # 4. J-Link RTT telnet server becomes available (~500ms)
-            import time
+            # Wait for the firmware to set up its RTT control block after the
+            # reset: poll the box for it rather than sleep a fixed 3.5 s. A
+            # box without the probe endpoint gets the old fixed wait.
             if not quiet:
                 click.echo("Waiting for RTT initialization...", err=True)
-            time.sleep(3.5)  # Increased from 2.0s to 3.5s for better reliability
+            found = _wait_for_rtt_block(client, debug_net, rtt_channel,
+                                        rtt_search_params,
+                                        time.monotonic() + rtt_timeout)
+            if found is False and not quiet:
+                click.secho(f"Warning: no RTT control block found within {rtt_timeout:g} s; "
+                            "streaming anyway.", fg='yellow', err=True)
 
         if interactive:
             # Bi-directional session over the box's /rtt WebSocket namespace
@@ -1025,11 +1161,16 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
         if not quiet:
             click.echo("Starting RTT stream...", err=True)
 
+        watch = _UntilWatch(until) if until is not None else None
+        started = time.monotonic()
+        # Ctrl+C or a closed pipe ends the stream on purpose: no --until verdict.
+        stopped_here = False
         try:
             # Stream RTT data to stdout
             # --duration: the box ends the stream after that many seconds.
-            for chunk in client.rtt(net=debug_net, channel=rtt_channel, timeout=duration,
-                                    **rtt_search_params):
+            stream = client.rtt(net=debug_net, channel=rtt_channel, timeout=duration,
+                                **rtt_search_params)
+            for chunk in stream:
                 # Write directly to stdout in binary mode for maximum performance
                 import sys
                 try:
@@ -1037,22 +1178,32 @@ def _gdbserver_post_connect(ctx, client, debug_net, target_box, *, quiet, rtt,
                     sys.stdout.buffer.flush()
                 except BrokenPipeError:
                     # Pipe closed (e.g., defmt-print exited) - exit gracefully
+                    stopped_here = True
                     if not quiet:
                         click.echo("\nRTT stream stopped (pipe closed)", err=True)
                     break
+                if watch is not None and watch.feed(chunk):
+                    # Closing the generator closes the HTTP stream, so the box
+                    # ends its RTT session now.
+                    stream.close()
+                    break
         except KeyboardInterrupt:
             # User pressed Ctrl+C - graceful exit
+            stopped_here = True
             if not quiet:
                 click.echo("\nRTT stream stopped", err=True)
         except BrokenPipeError:
             # Pipe closed - exit gracefully without error message
             # This happens when piped command (e.g., defmt-print) exits first
+            stopped_here = True
             if not quiet:
                 click.echo("\nRTT stream stopped (pipe closed)", err=True)
         except Exception as e:
             click.secho(f"\nRTT stream error: {e}", fg='red', err=True)
         finally:
             client.close()
+        if watch is not None and not watch.matched and not stopped_here:
+            _until_not_seen(watch, duration, time.monotonic() - started)
     elif reset:
         client.reset(debug_net, halt=False)
         if not quiet:

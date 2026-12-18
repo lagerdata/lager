@@ -39,7 +39,14 @@ def _forget(capture: ConsoleCapture) -> None:
 
 
 def _default_source_factory(name: str):
-    """Build the capture source for saved net *name* (uart nets only, for now)."""
+    """Build the capture source for *name*: a saved uart net, or ``DEBUGNET:rttN``."""
+    from .rtt_source import make_rtt_source
+    try:
+        rtt = make_rtt_source(name)
+    except LookupError as e:
+        raise UnknownConsole(str(e)) from e
+    if rtt is not None:
+        return rtt
     from lager.protocols.uart.dispatcher import _resolve_net_and_driver, UARTBackendError
     try:
         driver = _resolve_net_and_driver(name, {})

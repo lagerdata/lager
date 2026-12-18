@@ -27,6 +27,7 @@ from lager import Net, NetType
 | `status()` | 获取连接状态 |
 | `rtt(channel, search_addr, search_size, chunk_size)` | 创建用于双向通信的 RTT 会话（原始字节） |
 | `rtt_defmt(elf, channel, search_addr, search_size, chunk_size)` | 经 `defmt-print` 解码的 RTT 会话（产出日志行）    |
+| `console(channel=0)` | Box 对某个 RTT 通道的控制台采集：历史记录、`expect()`、多个读取者 |
 | `session(...)` | 带作用域的会话：进入时连接，退出时保证拆除 |
 
 ## 方法参考
@@ -328,8 +329,17 @@ with dbg.rtt(search_addr=0x20000000, search_size=0x10000) as rtt:
 **返回：** RTT 上下文管理器，带有以下方法：
 - `read_some(timeout)` - 带超时读取可用数据（返回 bytes 或 None）
 - `write(data)` - 向目标写入数据（接受 bytes 或 str）
+- `read_until(pattern, timeout=10.0)` - 读取直到收到的文本与 `pattern`（正则表达式）匹配，并返回 `re.Match`。匹配结尾之前的文本会被消耗，因此下一次调用从它之后开始。`timeout` 秒内没有匹配时，抛出 `RttTimeout`，这是一种 `TimeoutError`，其 `text` 属性保存收到的文本
+
+```python
+with dbg.rtt() as rtt:
+    dbg.reset()
+    version = rtt.read_until(r'Firmware v(\d+\.\d+)', timeout=10).group(1)
+```
 
 **注意：** 使用 RTT 之前调试连接必须已经建立。请先调用 `connect()`。
+
+**控制台采集：** 探针的 RTT 端口只接受一个客户端。会话打开期间，同一通道的控制台采集（`lager console NET:rtt0`）会暂停，会话关闭后恢复。
 
 **具备重新挂接能力（两种后端都有）：** 当 GDB 服务器或守护进程在 RTT 读取器底下重启时，读取器会自行重新挂接。
 
@@ -338,6 +348,20 @@ with dbg.rtt(search_addr=0x20000000, search_size=0x10000) as rtt:
 - **OpenOCD。** 普通的烧录过程中守护进程一直在，因此套接字很少断开。万一断开了（守护进程被强制重启，或者 rtt-server 短暂重启），读取器会重新执行 `rtt setup` 和 `rtt server start` 并重新挂接。
 
 两种后端上的重新挂接都是有界的，上限为 30 秒。读取器只在服务器或守护进程重新起来之后才挂接，并且它绝不会去*启动*服务器。因此，像 DA1469x 那样有意让服务器保持停止的烧录，不会让读取器无限空转。读取器也不会扰动您有意让它停着的 DA1469x。`rtt()` 和 `rtt_defmt()` 都不接受 `reconnect` 参数，因此重新挂接始终是开启的。
+
+### `console(channel=0)`
+
+返回 Box 对 RTT 通道 `channel` 的控制台采集：与 `UARTNet.console` 返回的是同一种 `Console` 对象，对应采集 `NET:rtt<channel>`。多个读取者共享一个采集，它保存最近的行，每一行都带有时间和游标。只有在该 Net 运行着 GDB 服务器时，采集才会读取。它保存文本行，因此 defmt 输出请使用 `rtt_defmt()`。
+
+```python
+dbg.connect()
+con = dbg.console()
+dbg.reset()
+con.expect(r'Booted', timeout=10)
+recent = con.lines(since=-30)   # the last 30 seconds
+```
+
+`Console` 的方法请参见 [UART Net](/source/zh/reference/python/uart#控制台采集)。
 
 ## 示例
 
