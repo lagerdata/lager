@@ -171,7 +171,6 @@ lager debug [NET_NAME] flash [OPTIONS]
 - `--halt / --no-halt` - 烧录之后让设备停住（默认 no-halt）
 - `--verify` - 除非烧录程序的回读比对通过，否则失败（以 1 退出）。不带它时，被跳过或未能完成的比对只是一条警告。Box 版本太旧、无法报告比对结果时，在烧录任何内容之前以 9 退出
 - `--fw-version TEXT` - Box 与镜像一起记录的版本标签。参见下面的 **镜像记录**
-- `--no-git` - 不记录存放镜像的文件夹的仓库状态（commit、`describe`、是否有未提交修改）
 - `--wait-boot REGEX` - 烧录之后，等待 `REGEX` 出现在 DUT 的控制台上。参见下面的 **等待启动横幅**
 - `--console UART_NET` - `--wait-boot` 监视的 uart Net。默认：保存在调试 Net 上的 `console_net`（`lager nets set-console`）
 - `--timeout SECONDS` - `--wait-boot` 等待其模式的时间（默认 10）
@@ -233,7 +232,7 @@ lager debug [NET_NAME] flash [OPTIONS]
 
 **镜像记录：**
 
-Box 为每个调试 Net 记录 lager 最近一次写入的镜像：它所编程的字节的 SHA-256 和大小、文件名和格式、时间、`--fw-version` 标签、存放镜像的文件夹的仓库状态，以及 `verified`。`lager python` 脚本中的 `DebugNet.flash()` 也会更新它。`lager debug <net> status` 显示它（`--json` 中为 `last_image`），每条运行记录都以 `dutState.firmware` 带上它，因此测试结果会写明它针对的是哪个固件。
+Box 为每个调试 Net 记录 lager 最近一次写入的镜像：它所编程的字节的 SHA-256 和大小、文件名和格式、时间、`--fw-version` 标签，以及 `verified`。SHA-256 就是您所烧录文件本身的哈希值，因此对构建产物运行 `sha256sum` 即可找到它。记录中不包含仓库状态：烧录时的检出版本未必是构建该镜像所用的版本，例如发布构建或 OTA 镜像。`lager python` 脚本中的 `DebugNet.flash()` 也会更新它。`lager debug <net> status` 显示它（`--json` 中为 `last_image`），每条运行记录都以 `dutState.firmware` 带上它，因此测试结果会写明它针对的是哪个固件。
 
 - 全片擦除把记录设为 `erased`。按范围擦除把它设为 `modified`：镜像字段保留，但不再描述整个闪存。
 - 断电不会改变记录。

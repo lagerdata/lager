@@ -110,6 +110,7 @@ class FlashRecordTests(_StoreCase):
         run = _flash_jlink(['O.K.'], None, {'image_meta': {
             'fileName': 'app.hex', 'version': '1.2', 'sha256': 'f' * 64,
             'git': {'describe': 'v1.2', 'commit': 'abc', 'dirty': False}}})
+        # An older client may still send repository state; it is not kept.
         self.assertEqual(run.status, 200)
         self.assertIs(run.payload['verified'], True)
         image = run.payload['image']
@@ -119,6 +120,7 @@ class FlashRecordTests(_StoreCase):
         self.assertEqual((image['fileName'], image['version'], image['format']),
                          ('app.hex', '1.2', 'hex'))
         self.assertEqual(image['source'], 'cli')
+        self.assertNotIn('git', image)
         self.assertEqual(dut_images.read('swd'), image)
 
     def test_an_old_client_without_image_meta_is_still_recorded(self):

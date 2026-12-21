@@ -50,21 +50,29 @@ class _Store(unittest.TestCase):
 
 class RecordTests(_Store):
     def test_a_flash_records_what_was_written(self):
-        entry = self.flash(version='1.4.2', verified=True,
-                           git={'describe': 'v1.4.2-3-gabc', 'commit': 'abc', 'dirty': False,
-                                'extra': 'dropped'})
+        entry = self.flash(version='1.4.2', verified=True)
         self.assertEqual(entry['state'], 'flashed')
         self.assertEqual(entry['sha256'], SHA)
         self.assertEqual(entry['fileName'], 'app.hex')
         self.assertEqual(entry['format'], 'hex')
         self.assertEqual(entry['bytes'], 1234)
         self.assertEqual(entry['version'], '1.4.2')
-        self.assertEqual(entry['git'], {'describe': 'v1.4.2-3-gabc', 'commit': 'abc',
-                                        'dirty': False})
+        self.assertNotIn('git', entry)
         self.assertIs(entry['verified'], True)
         self.assertEqual(entry['source'], 'cli')
         self.assertEqual(entry['note'], 'last written by lager')
         self.assertEqual(dut_images.read('debug1'), entry)
+
+    def test_an_older_entry_loses_its_git_field(self):
+        # Written by a box before the record dropped repository state.
+        path = dut_images.store_path()
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'schema': 'lager.dut-images/v1', 'nets': {'debug1': {
+                'net': 'debug1', 'state': 'flashed', 'sha256': SHA, 'git': {'commit': 'abc'},
+            }}}, f)
+        self.assertNotIn('git', dut_images.read('debug1'))
+        self.assertNotIn('git', dut_images.snapshot()[0])
+        self.assertNotIn('git', dut_images.record_erase('debug1', full=False))
 
     def test_nets_are_kept_apart(self):
         self.flash('a', SHA)
@@ -78,7 +86,7 @@ class RecordTests(_Store):
         entry = dut_images.record_erase('debug1', full=True)
         self.assertEqual(entry['state'], 'erased')
         for key in ('sha256', 'fileName', 'format', 'bytes', 'flashedAt', 'version',
-                    'git', 'verified'):
+                    'verified'):
             self.assertIsNone(entry[key], key)
 
     def test_a_range_erase_keeps_the_image_but_marks_it_modified(self):
@@ -268,8 +276,7 @@ class RunRecordDutStateTests(_Store):
     def test_the_record_validates_against_the_schema(self):
         with open(os.path.join(_DOCS, 'run-record.v1.schema.json')) as f:
             schema = json.load(f)
-        self.flash(version='2.0', verified=True,
-                   git={'describe': 'v2', 'commit': 'c' * 40, 'dirty': True})
+        self.flash(version='2.0', verified=True)
         dut_images.record_erase('other', full=False)
         rec = self.begin('run-f')
         self.flash(sha=SHA2, fmt='bin', address=0x08000000, source='script')

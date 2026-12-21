@@ -43,7 +43,7 @@ from cli.output import note_json_flag  # noqa: E402
 NET = {"name": "debug1", "role": "debug", "channel": "NRF5340_XXAA_APP"}
 IMAGE = {"net": "debug1", "state": "flashed", "sha256": "a" * 64, "fileName": "fw.hex",
          "format": "hex", "bytes": 12, "address": None, "flashedAt": "2026-12-17T00:00:00.000000Z",
-         "version": None, "git": None, "verified": True, "source": "cli", "runId": None,
+         "version": None, "verified": True, "source": "cli", "runId": None,
          "updatedAt": "2026-12-17T00:00:00.000000Z", "note": "last written by lager"}
 
 
@@ -210,33 +210,23 @@ def test_verify_on_an_old_box_is_9_before_anything_is_flashed(hexfile):
 
 def test_the_file_name_and_version_go_to_the_box(hexfile):
     client = FakeClient()
-    run(debug_mod.flash, client, ["--hex", hexfile, "--fw-version", "1.4.2", "--no-git"])
+    run(debug_mod.flash, client, ["--hex", hexfile, "--fw-version", "1.4.2"])
     assert client.flash_kwargs["image_meta"] == {"fileName": "fw.hex", "version": "1.4.2"}
 
 
-def test_outside_a_repository_there_is_no_vcs_entry(hexfile):
+def test_no_repository_state_is_sent(hexfile):
+    """The box names the image by its SHA-256. A commit read from the checkout
+    at flash time would be wrong whenever the image was built elsewhere."""
     client = FakeClient()
-    with patch("cli.run_record.git_context", lambda path: (None, None)):
+    with patch("subprocess.run", side_effect=AssertionError("ran a command")):
         run(debug_mod.flash, client, ["--hex", hexfile])
-    assert "git" not in client.flash_kwargs["image_meta"]
+    assert client.flash_kwargs["image_meta"] == {"fileName": "fw.hex"}
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs the git executable")
-def test_inside_a_repository_the_commit_is_recorded(tmp_path):
-    repo = tmp_path / "fw"
-    repo.mkdir()
-    image = repo / "app.hex"
-    image.write_bytes(b":00000001FF\n")
-    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
-               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-    for args in (["init", "-q"], ["add", "app.hex"], ["commit", "-q", "-m", "x"]):
-        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
-    client = FakeClient()
-    run(debug_mod.flash, client, ["--hex", str(image)])
-    vcs = client.flash_kwargs["image_meta"]["git"]
-    assert len(vcs["commit"]) == 40
-    assert vcs["dirty"] is False
-    assert vcs["describe"]
+def test_no_git_is_not_an_option(hexfile):
+    result = CliRunner().invoke(debug_mod.flash, ["--hex", hexfile, "--no-git"], obj=_Obj())
+    assert result.exit_code == 2
+    assert "No such option" in result.output
 
 
 # ---------------------------------------------------------------------------

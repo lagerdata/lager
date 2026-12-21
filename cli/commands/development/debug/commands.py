@@ -1964,20 +1964,18 @@ def _finish_boot_wait(ctx, watch, json_output, verb):
           text=say)
 
 
-def _image_meta(image, fw_version, no_git):
-    """What the client knows about the image, for the box's record."""
+def _image_meta(image, fw_version):
+    """What the client knows about the image, for the box's record.
+
+    The box identifies the image by the SHA-256 of the bytes it receives.
+    No repository state is sent: the checkout at flash time need not be the
+    one the image was built from (a release build, a CI artifact, an OTA
+    image).
+    """
     import os
     meta = {'fileName': os.path.basename(image)}
     if fw_version:
         meta['version'] = fw_version
-    if not no_git:
-        try:
-            from ....run_record import image_git
-            vcs = image_git(image)
-        except Exception:  # pylint: disable=broad-except
-            vcs = None
-        if vcs:
-            meta['git'] = vcs
     return meta
 
 
@@ -2009,9 +2007,7 @@ def _image_meta(image, fw_version, no_git):
                    "Without it a skipped or inconclusive compare is only a warning.")
 @click.option('--fw-version', default=None, metavar='TEXT',
               help="A version label recorded with the image (lager debug NET status, "
-                   "run records). The image's repository state is recorded too.")
-@click.option('--no-git', is_flag=True, default=False,
-              help="Do not record the image's repository state (commit, describe, dirty).")
+                   "run records). The image itself is recorded by its SHA-256.")
 @click.option('--wait-boot', default=None, metavar='REGEX',
               help='After flashing, wait until REGEX appears on the DUT console. '
                    'Exit 5 if it does not within --timeout.')
@@ -2024,7 +2020,7 @@ def _image_meta(image, fw_version, no_git):
               help='Print one JSON object on stdout: net, image_sha256, format, bytes, '
                    'erased, duration_s, halted, verified, image, output (and boot)')
 def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
-          erase_start, erase_size, halt, strict_verify, fw_version, no_git, wait_boot,
+          erase_start, erase_size, halt, strict_verify, fw_version, wait_boot,
           console, boot_timeout, json_output):
     """Flash firmware to target
 
@@ -2208,7 +2204,7 @@ def flash(ctx, box, hex, elf, bin, verbose, force_reconnect, no_erase, erase,
     # Flash firmware
     from pathlib import Path
 
-    image_meta = _image_meta(image, fw_version, no_git)
+    image_meta = _image_meta(image, fw_version)
     try:
         # Flash the appropriate file type
         if hex:
@@ -2833,9 +2829,7 @@ def _image_line(entry):
         return f"erased {entry.get('updatedAt') or ''}".rstrip()
     sha = (entry.get('sha256') or '')[:12]
     name = entry.get('fileName') or '?'
-    extra = [x for x in (entry.get('version'),
-                         (entry.get('git') or {}).get('describe')) if x]
-    label = f" ({', '.join(extra)})" if extra else ''
+    label = f" ({entry['version']})" if entry.get('version') else ''
     mark = ' [modified by a range erase]' if state == 'modified' else ''
     return f"{name}{label} sha256 {sha}... flashed {entry.get('flashedAt')}{mark}"
 

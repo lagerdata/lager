@@ -334,12 +334,11 @@ Each entry is what lager last wrote to that debug net's target:
 | --- | --- |
 | `net` | The debug net. |
 | `state` | `flashed`; `erased` after a full erase, with the image fields null; `modified` after an erase of a range, with the image fields kept but no longer describing all of flash. |
-| `sha256`, `bytes` | Of the bytes the box programmed, computed on the box. |
+| `sha256`, `bytes` | Of the bytes the box programmed, computed on the box. These are the exact bytes of the file that was flashed, so `sha256` matches `sha256sum` of that file. It is the image's identity: no repository state is recorded, because the checkout at flash time need not be the one the image was built from. |
 | `fileName`, `format` | The image file's name (no directory) and `hex`, `elf` or `bin`. |
 | `address` | The load address of a `bin`; null otherwise. |
 | `flashedAt` | When the flash finished. |
 | `version` | The client's own label (`lager debug NET flash --fw-version`, `DebugNet.flash(version=)`). Null when none was given. |
-| `git` | Null, or `describe`, `commit` and `dirty` for the repository holding the image file, as the CLI saw them when it flashed. |
 | `verified` | True when the programmer's read-back compare passed; null when it was skipped or could not finish. |
 | `source` | `cli` (`lager debug NET flash` / `erase`) or `script` (`DebugNet.flash()` / `erase()` in a `lager python` run). |
 | `runId` | The run that wrote the entry, when a script did. |

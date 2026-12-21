@@ -171,7 +171,6 @@ lager debug [NET_NAME] flash [OPTIONS]
 - `--halt / --no-halt` - Halt device after flashing (default: no-halt)
 - `--verify` - Fail (exit 1) unless the read-back compare of the programmer passed. Without it, a compare that was skipped or did not finish is only a warning. A box too old to report the compare exits 9 before anything is flashed
 - `--fw-version TEXT` - A version label that the box records with the image. See **The image record** below
-- `--no-git` - Do not record the repository state (commit, `describe`, dirty) of the folder that holds the image
 - `--wait-boot REGEX` - After flashing, wait until `REGEX` appears on the console of the DUT. See **Waiting for the boot banner** below
 - `--console UART_NET` - The uart net that `--wait-boot` watches. Default: the `console_net` saved on the debug net (`lager nets set-console`)
 - `--timeout SECONDS` - How long `--wait-boot` waits for its pattern (default: 10)
@@ -234,7 +233,7 @@ With `--json`, `flash` prints one JSON object on stdout:
 
 **The image record:**
 
-The box keeps a record of the image that lager last wrote to each debug net. The record holds the SHA-256 and size of the bytes that the box programmed, and the file name and format. It also holds the time, the `--fw-version` label, the repository state of the folder that holds the image, and `verified`. A `DebugNet.flash()` in a `lager python` script updates it too. `lager debug <net> status` shows it (`last_image` in `--json`), and every run record has it as `dutState.firmware`, so a test result names the firmware it ran against.
+The box keeps a record of the image that lager last wrote to each debug net. The record holds the SHA-256 and size of the bytes that the box programmed, and the file name and format. It also holds the time, the `--fw-version` label, and `verified`. The SHA-256 is that of the exact file you flashed, so `sha256sum` on a build output finds it. No repository state is recorded: the checkout at flash time need not be the one the image was built from, as with a release build or an OTA image. A `DebugNet.flash()` in a `lager python` script updates it too. `lager debug <net> status` shows it (`last_image` in `--json`), and every run record has it as `dutState.firmware`, so a test result names the firmware it ran against.
 
 - A full erase sets the record to `erased`. An erase of a range sets it to `modified`: the image fields stay, but they no longer describe all of flash.
 - Power loss does not change the record.

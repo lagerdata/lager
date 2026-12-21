@@ -22,7 +22,6 @@ An entry::
       "address": null,             # load address of a .bin
       "flashedAt": "2026-...Z",
       "version": "1.4.2",          # client-supplied, optional
-      "git": {"describe": ..., "commit": ..., "dirty": ...} | null,
       "verified": true,            # the programmer's read-back compare
       "source": "cli",             # cli | script
       "runId": null,               # the lager python run that flashed it
@@ -38,6 +37,10 @@ What the record does and does not say:
   erase of a range sets ``modified``: the image fields stay but no longer
   describe the whole of flash.
 * Losing power does not change it: flash keeps its contents.
+* ``sha256`` is the image's identity: the hash of the exact file that was
+  flashed, so ``sha256sum`` on a build output finds it. No repository state
+  is recorded, because the checkout at flash time need not be the one the
+  image was built from.
 * It identifies; it does not attest. A box script runs as the same user as
   the debug service and could rewrite the file.
 
@@ -73,7 +76,10 @@ NOTE = 'last written by lager'
 
 MAX_TEXT = 256
 _IMAGE_FIELDS = ('sha256', 'fileName', 'format', 'bytes', 'address',
-                 'flashedAt', 'version', 'git', 'verified')
+                 'flashedAt', 'version', 'verified')
+# Fields an older entry may carry that the record no longer has. Dropped on
+# every read and write, so no reply or run record shows them.
+_RETIRED_FIELDS = ('git',)
 
 
 def store_path():
@@ -102,20 +108,11 @@ def _text(value, limit=MAX_TEXT):
     return value[:limit] or None
 
 
-def clean_git(raw):
-    """The ``git`` object a client sent, cut down to known keys, else None."""
-    if not isinstance(raw, dict):
-        return None
-    commit = _text(raw.get('commit'), 64)
-    describe = _text(raw.get('describe'))
-    dirty = raw.get('dirty')
-    if commit is None and describe is None:
-        return None
-    return {
-        'describe': describe,
-        'commit': commit,
-        'dirty': dirty if isinstance(dirty, bool) else None,
-    }
+def _current(entry):
+    """``entry`` without retired fields."""
+    if not isinstance(entry, dict):
+        return entry
+    return {k: v for k, v in entry.items() if k not in _RETIRED_FIELDS}
 
 
 def _read_raw(path):
@@ -128,7 +125,9 @@ def _read_raw(path):
         logger.warning('dut image record %s unreadable, treating as empty: %s', path, exc)
         return {}
     nets = data.get('nets') if isinstance(data, dict) else None
-    return nets if isinstance(nets, dict) else {}
+    if not isinstance(nets, dict):
+        return {}
+    return {name: _current(entry) for name, entry in nets.items()}
 
 
 @contextlib.contextmanager
@@ -180,7 +179,7 @@ def _update(net, change, path=None):
 
 
 def record_flash(net, *, sha256, size, file_name=None, fmt=None, address=None,
-                 version=None, git=None, verified=None, source=SOURCE_CLI,
+                 version=None, verified=None, source=SOURCE_CLI,
                  run_id=None, path=None):
     """Record that ``net``'s target now holds this image. Returns the entry."""
     now = _now()
@@ -196,7 +195,6 @@ def record_flash(net, *, sha256, size, file_name=None, fmt=None, address=None,
             'address': address,
             'flashedAt': now,
             'version': _text(version),
-            'git': clean_git(git),
             'verified': verified if isinstance(verified, bool) else None,
             'source': source,
             'runId': _text(run_id if run_id is not None else os.environ.get(RUN_ID_ENV), 128),

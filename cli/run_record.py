@@ -115,22 +115,6 @@ def git_context(runnable):
     return {'commit': commit, 'dirty': bool(status)}, os.path.realpath(toplevel)
 
 
-def image_git(image_path):
-    """``{describe, commit, dirty}`` for the repository holding a firmware
-    image, or None outside one. Recorded with the image as the client's own
-    description of it (``lager debug NET flash``)."""
-    git, _toplevel = git_context(image_path)
-    if not git:
-        return None
-    path = os.path.abspath(image_path)
-    cwd = path if os.path.isdir(path) else os.path.dirname(path)
-    return {
-        'describe': _git(['describe', '--always', '--dirty'], cwd),
-        'commit': git['commit'],
-        'dirty': git['dirty'],
-    }
-
-
 def _repo_path(path, toplevel):
     if not toplevel or not path:
         return None

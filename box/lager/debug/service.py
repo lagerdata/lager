@@ -585,7 +585,7 @@ def _record_flash(net, data, flashed_path, fmt, address, verified):
             name, sha256=sha, size=size,
             file_name=meta.get('fileName') or None, fmt=fmt,
             address=address if fmt == 'bin' else None,
-            version=meta.get('version'), git=meta.get('git'),
+            version=meta.get('version'),
             verified=verified, source=image_record.SOURCE_CLI,
             run_id=meta.get('runId'),
         )
