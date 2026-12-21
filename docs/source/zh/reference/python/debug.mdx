@@ -192,7 +192,7 @@ print(output)
 
 **抛出：** 当探针报告烧录失败时，两种后端都会抛出 `RuntimeError`。在 J-Link 上，这指的是没有编程任何内容的烧录，或者回读比对失败，也就是会使 `lager debug <net> flash` 失败的那些行。消息包含出错的那一行和输出。该错误是 `DebugBackendError`，它也是 `RuntimeError`。未被捕获时，只有探针出故障才会让脚本以 12（`bench_fault`）退出。目标没有响应、镜像没有编程成功和比对失败时，脚本以 1 退出，与 `lager debug <net> flash` 相同。错误的 `reason` 用一个词给出原因。
 
-**镜像记录：** 成功的 `flash()` 会更新该 Net 的目标上镜像的记录，`lager dut show --json` 显示它，每条运行记录都以 `dutState.firmware` 带上它。记录包含文件的 SHA-256、名称、格式和大小、时间、`version`、`verified`（回读比对）、`source: script` 以及本次运行的 id。之后 `dbg.last_flash` 中是同一条记录。记录写入失败不会使烧录失败。
+**镜像记录：** 成功的 `flash()` 会更新该 Net 的目标上镜像的记录，`lager debug <net> status` 显示它，每条运行记录都以 `dutState.firmware` 带上它。记录包含文件的 SHA-256、名称、格式和大小、时间、`version`、`verified`（回读比对）、`source: script` 以及本次运行的 id。之后 `dbg.last_flash` 中是同一条记录。记录写入失败不会使烧录失败。
 
 **注意：** `.bin` 内部不带地址，因此缺少 `flash_address` 时 `flash()` 会抛错，而不是默认用 `0x0`。请传入目标的 Flash 基地址：STM32 为 `0x08000000`，nRF52 为 `0x00000000`，DA1469x QSPI 为 `0x16000000`。
 

@@ -272,12 +272,6 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager drivers remove DRIVER_TYPE` · **admin** -- Remove a custom driver from a box. Options: `--box`, `--force`, `--yes`.
 - `lager drivers show DRIVER_TYPE` · **read** -- Show a custom driver's actions and settings. Options: `--box`.
 
-## dut
-
-- `lager dut add-doc` · **admin** -- Attach a schematic / datasheet / firmware reference to the active DUT. Options: `--box`, `--external-id`, `--external-url`, `--kind`, `--notes`, `--pages`, `--repo-path`, `--title`, `--url`.
-- `lager dut edit` · **admin** -- Open the DUT context in $EDITOR. Options: `--box`.
-- `lager dut show` · **read** · JSON -- Print the current DUT context as JSON. Options: `--box`.
-
 ## eload
 
 - `lager eload [NET_NAME]` · **read** -- Control electronic load settings and modes. Options: `--box`.

@@ -124,16 +124,15 @@ lager instruments --box BOX --json # only if nets do not answer: the scan can wr
 lager defaults --json              # default box and nets, and LAGER_BOX
 ```
 
-### 3. Read the DUT context
+### 3. Read the nets you will use
 
 ```bash
-lager dut show --box BOX           # what the DUT is, its MCU, peripherals, documents
 lager nets show NET --box BOX --json
 ```
 
-The DUT context and each net's `purpose`, `dut_connection` and `test_hints`
-are written by the people who built the bench. They are the best source for
-what is safe and what each net does. If they are empty, ask the human.
+Each net's `purpose`, `dut_connection` and `test_hints` are written by the
+people who built the bench. They are the best source for what is safe and
+what each net does. If they are empty, ask the human.
 
 ### 4. Plan
 

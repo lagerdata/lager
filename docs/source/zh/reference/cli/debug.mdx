@@ -233,7 +233,7 @@ lager debug [NET_NAME] flash [OPTIONS]
 
 **镜像记录：**
 
-Box 为每个调试 Net 记录 lager 最近一次写入的镜像：它所编程的字节的 SHA-256 和大小、文件名和格式、时间、`--fw-version` 标签、存放镜像的文件夹的仓库状态，以及 `verified`。`lager python` 脚本中的 `DebugNet.flash()` 也会更新它。`lager dut show --json` 显示它，每条运行记录都以 `dutState.firmware` 带上它，因此测试结果会写明它针对的是哪个固件。
+Box 为每个调试 Net 记录 lager 最近一次写入的镜像：它所编程的字节的 SHA-256 和大小、文件名和格式、时间、`--fw-version` 标签、存放镜像的文件夹的仓库状态，以及 `verified`。`lager python` 脚本中的 `DebugNet.flash()` 也会更新它。`lager debug <net> status` 显示它（`--json` 中为 `last_image`），每条运行记录都以 `dutState.firmware` 带上它，因此测试结果会写明它针对的是哪个固件。
 
 - 全片擦除把记录设为 `erased`。按范围擦除把它设为 `modified`：镜像字段保留，但不再描述整个闪存。
 - 断电不会改变记录。

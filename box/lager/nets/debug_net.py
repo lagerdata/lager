@@ -1377,7 +1377,7 @@ try:
             on OpenOCD. The message carries the failing line and the output.
 
             A successful flash is recorded as this net's current image
-            (``lager dut show --json``, and ``dutState.firmware`` in the run
+            (``lager debug NET status``, and ``dutState.firmware`` in the run
             record): the file's SHA-256, name, format and size, the time,
             ``version`` if given, and whether the read-back compare passed.
             The same facts are on :attr:`last_flash` afterwards. Recording

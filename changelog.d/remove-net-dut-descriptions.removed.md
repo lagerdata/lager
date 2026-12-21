@@ -1,2 +1,3 @@
 - `lager nets describe` is removed. Nets no longer carry descriptions set from the CLI; a later release describes a bench from files in the project's repository instead.
 - `lager bench export` is removed. `lager bench` keeps `lager bench safe`.
+- `lager dut` (`show`, `edit`, `add-doc`) and its deprecated `lager box dut` spelling are removed. The firmware record that `lager dut show` printed is in `lager debug <net> status`.

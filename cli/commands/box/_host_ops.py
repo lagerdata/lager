@@ -44,16 +44,17 @@ _UDEV_HEADER = (
 
 # --- Sudoers ownership contract ---------------------------------------------
 #
-# Lager writes exactly three files under /etc/sudoers.d/ and never reads,
-# edits, or removes any other file in that directory:
+# Lager knows exactly three files under /etc/sudoers.d/ (it writes the first
+# two) and never reads, edits, or removes any other file in that directory:
 #
 #   lagerdata-udev    cli/deployment/scripts/setup_and_deploy_box.sh
 #                     (`lager install` only)
 #   lager-box-config  boxcfg_sudoers_bootstrap_cmd() below
 #                     (`lager install` and `lager update`)
-#   lager-bench-json  the operator-pasted snippet in cli/commands/box/dut.py
-#                     (fallback for boxes predating the bench.json grants in
-#                     lagerdata-udev)
+#   lager-bench-json  no longer written. An operator could paste it from the
+#                     error text of the removed `lager dut` command, so older
+#                     boxes may still carry it; `lager uninstall` still
+#                     removes it by name
 #
 # Every write is a `tee` to one of those fixed paths, guarded by `visudo -c`.
 # There are no globs, no directory recreation, no renames; the only removal is

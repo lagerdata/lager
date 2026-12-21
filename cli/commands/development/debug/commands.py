@@ -2008,7 +2008,7 @@ def _image_meta(image, fw_version, no_git):
               help="Fail (exit 1) unless the programmer's read-back compare passed. "
                    "Without it a skipped or inconclusive compare is only a warning.")
 @click.option('--fw-version', default=None, metavar='TEXT',
-              help="A version label recorded with the image (lager dut show --json, "
+              help="A version label recorded with the image (lager debug NET status, "
                    "run records). The image's repository state is recorded too.")
 @click.option('--no-git', is_flag=True, default=False,
               help="Do not record the image's repository state (commit, describe, dirty).")
@@ -2811,6 +2811,35 @@ def memrd(ctx, start_addr, length, box, json_output, halt, no_halt, no_reset):
 # For direct debugging, users should use gdb directly with the J-Link GDB server
 # running on the box, which can be accessed via SSH port forwarding if needed
 
+def _last_image(client, net_name):
+    """The image lager last wrote to this debug net, or None.
+
+    None when nothing was recorded, when the box predates the record (its
+    debug service answers 404), or when the read fails. Reading the record
+    never fails ``status``.
+    """
+    try:
+        body = client.get_images(net_name)
+    except Exception:  # pylint: disable=broad-except
+        return None
+    image = body.get('image') if isinstance(body, dict) else None
+    return image if isinstance(image, dict) else None
+
+
+def _image_line(entry):
+    """One line describing a debug net's image record, for ``status``."""
+    state = entry.get('state')
+    if state == 'erased':
+        return f"erased {entry.get('updatedAt') or ''}".rstrip()
+    sha = (entry.get('sha256') or '')[:12]
+    name = entry.get('fileName') or '?'
+    extra = [x for x in (entry.get('version'),
+                         (entry.get('git') or {}).get('describe')) if x]
+    label = f" ({', '.join(extra)})" if extra else ''
+    mark = ' [modified by a range erase]' if state == 'modified' else ''
+    return f"{name}{label} sha256 {sha}... flashed {entry.get('flashedAt')}{mark}"
+
+
 @click.command(cls=NetSubCommand)
 @click.pass_context
 @click.option("--box", required=False, help="Lager Box name or IP")
@@ -2850,6 +2879,8 @@ def status(ctx, box, as_json):
         # Say so rather than printing a confident No.
         attached_text = 'Unknown'
 
+    image = _last_image(client, info_data.get('net_name') or net_name)
+
     if as_json:
         client.close()
         emit({
@@ -2860,6 +2891,9 @@ def status(ctx, box, as_json):
             'gdbserver_running': running,
             # None when the box cannot tell (older box, inconclusive probe).
             'target_attached': attached,
+            # The image lager last wrote to this target; None when there is
+            # no record (nothing flashed yet, or an older box).
+            'last_image': image,
         })
         return
 
@@ -2870,6 +2904,7 @@ def status(ctx, box, as_json):
     click.echo(f"  Probe: {info_data.get('probe')}")
     click.echo(f"  GDB server running: {running}")
     click.echo(f"  Target attached: {attached_text}")
+    click.echo(f"  Last written by lager: {_image_line(image) if image else 'no record'}")
     click.echo()
 
     client.close()

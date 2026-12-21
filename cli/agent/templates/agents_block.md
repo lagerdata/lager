@@ -37,8 +37,7 @@ run any `lager` command, read the full guide: the `lager` skill, or
   fault (an instrument or probe failed, not the firmware; report it).
 - With `LAGER_AGENT_ID` set, each agent session holds the box under its own
   name and waits up to 600 s for another holder instead of exiting 6.
-- Workflow: `lager boxes --json`, `lager nets --box BOX --json`,
-  `lager dut show --box BOX`, then write a script and run
-  `lager python test.py --box BOX --timeout 300`.
+- Workflow: `lager boxes --json`, `lager nets --box BOX --json`, then
+  write a script and run `lager python test.py --box BOX --timeout 300`.
 
 Every command and its safety class: `lager agent guide --topic commands`.

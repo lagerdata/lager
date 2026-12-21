@@ -238,7 +238,7 @@ a failed compare end it with exit 1, as `lager debug <net> flash` does. The erro
 `reason` gives the cause in one word.
 
 **Image record:** a successful `flash()` updates the record of the image on the
-target of this net. `lager dut show --json` shows the record, and every run record
+target of this net. `lager debug <net> status` shows the record, and every run record
 carries it as `dutState.firmware`. The record holds the SHA-256, name, format and
 size of the file, and the time. It also holds `version`, `verified` (the read-back
 compare), `source: script` and the id of this run. `dbg.last_flash` holds the same entry afterwards. A record

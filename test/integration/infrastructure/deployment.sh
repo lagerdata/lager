@@ -246,7 +246,6 @@ run_test_with_output "lager hello --box ${DUT}" "timeout 30 lager hello --box ${
 print_test_header "2. Configuration Management Tests"
 
 run_test "lager defaults --help" "lager defaults --help"
-run_test "lager dut --help" "lager dut --help"
 
 # Note: Some lager commands (like instruments, nets) may not work with custom usernames
 # They try to connect as the default SSH user regardless of box configuration

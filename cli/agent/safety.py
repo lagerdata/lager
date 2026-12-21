@@ -109,7 +109,6 @@ _READ = _paths('''
     drivers
     drivers list
     drivers show
-    dut show
     eload
     eload state
     energy
@@ -416,8 +415,6 @@ _ADMIN = _paths('''
     drivers install
     drivers reinstall-deps
     drivers remove
-    dut add-doc
-    dut edit
     hsm delete
     hsm generate
     hsm reset

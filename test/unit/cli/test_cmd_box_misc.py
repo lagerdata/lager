@@ -488,7 +488,6 @@ def test_send_to_websocket_forwards_every_client_message():
 
 @pytest.mark.parametrize("old, new, target", [
     ("config", "lager box-config", "cli.commands.box.config:box_config"),
-    ("dut", "lager dut", "cli.commands.box.dut:box_dut"),
 ])
 def test_box_alias_warns_and_reaches_the_same_command(lager, old, new, target):
     from cli.main import cli

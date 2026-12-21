@@ -1,0 +1,1 @@
+- `lager debug <net> status` shows the image lager last wrote to the target: its file name, SHA-256 and flash time. `--json` carries the record as `last_image`, `null` when there is none.

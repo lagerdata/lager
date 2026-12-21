@@ -312,7 +312,7 @@ def test_debug_status_json():
     body = _json(_debug(debug_mod.status, ['--box', 'bench-a', '--json'], _Client()))
     assert body == {'net': 'dbg', 'device': 'NRF52840_XXAA', 'arch': 'arm',
                     'probe': 'jlink', 'gdbserver_running': False,
-                    'target_attached': None}
+                    'target_attached': None, 'last_image': None}
 
 
 def test_global_json_mode_never_approves_an_erase():

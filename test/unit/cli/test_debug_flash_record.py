@@ -14,8 +14,8 @@
 * `--wait-boot REGEX` pins the console cursor BEFORE flashing or resetting,
   then waits for REGEX on `--console` or the debug net's saved `console_net`;
   no match in `--timeout` is exit 5 with the lines it saw.
-* `lager dut show --json` gives `{dut, firmware}`; without --json stdout is
-  unchanged.
+* `lager debug NET status` shows the image lager last wrote (`last_image`
+  in `--json`), and an older box without the record does not fail it.
 * `lager nets set-console` saves the console net.
 """
 
@@ -37,7 +37,6 @@ sys.path.insert(0, ROOT)
 
 debug_mod = importlib.import_module("cli.commands.development.debug.commands")
 console_mod = importlib.import_module("cli.commands.communication.console")
-dut_mod = importlib.import_module("cli.commands.box.dut")
 nets_mod = importlib.import_module("cli.commands.box.nets")
 from cli.output import note_json_flag  # noqa: E402
 
@@ -336,51 +335,67 @@ def test_reset_wait_boot_text_mode(hexfile):
 
 
 # ---------------------------------------------------------------------------
-# lager dut show
+# lager debug NET status: the image lager last wrote
 # ---------------------------------------------------------------------------
 
-CONTEXT = {"name": "widget", "mcu": "nrf5340"}
+STATUS_INFO = {"net_name": "debug1", "device": "NRF52840_XXAA", "arch": "arm",
+               "probe": "jlink", "gdbserver_running": False, "target_attached": True}
 
 
-def _show(args, firmware):
-    from cli.commands.box.dut import box_dut
-    with patch.object(dut_mod, "_resolve_box", lambda ctx, box: "1.2.3.4"), \
-         patch.object(dut_mod, "_read_bench_json", lambda ip: {"dut_context": CONTEXT}), \
-         patch.object(dut_mod, "_extract_dut_block", lambda payload: ("dut_context", CONTEXT)), \
-         patch.object(dut_mod, "_read_firmware", lambda ip: firmware):
-        return CliRunner().invoke(box_dut, ["show", *args], catch_exceptions=False)
+class StatusClient:
+    def __init__(self, images):
+        self.images = images
+        self.asked = []
+
+    def get_info(self, net, probe=False):
+        return dict(STATUS_INFO)
+
+    def get_images(self, net=None):
+        self.asked.append(net)
+        if isinstance(self.images, Exception):
+            raise self.images
+        return self.images
+
+    def close(self):
+        pass
 
 
-def test_dut_show_json_has_the_context_and_the_firmware():
-    result = _show(["--json"], {"debug1": IMAGE})
+def _status(args, client):
+    with patch.object(debug_mod, "_resolve_box_with_username",
+                      lambda ctx, box: ("1.2.3.4", "lagerdata")), \
+         patch.object(debug_mod, "_get_debug_net", lambda ctx, box, net_name=None: NET), \
+         patch.object(debug_mod, "_get_service_client", lambda box: client):
+        return CliRunner().invoke(debug_mod.status, args, obj=_Obj(), catch_exceptions=False)
+
+
+def test_status_json_carries_the_last_image():
+    client = StatusClient({"net": "debug1", "image": IMAGE})
+    result = _status(["--json"], client)
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"dut": CONTEXT, "firmware": {"debug1": IMAGE}}
+    assert json.loads(result.stdout)["last_image"] == IMAGE
+    assert client.asked == ["debug1"]
 
 
-def test_dut_show_json_on_an_old_box_has_null_firmware():
-    result = _show(["--json"], None)
-    assert json.loads(result.stdout)["firmware"] is None
+def test_status_text_names_the_last_image():
+    result = _status([], StatusClient({"net": "debug1", "image": IMAGE}))
+    assert result.exit_code == 0, result.output
+    assert "Last written by lager: fw.hex sha256 aaaaaaaaaaaa..." in result.stdout
 
 
-def test_dut_show_plain_stdout_is_unchanged():
-    result = _show([], {"debug1": IMAGE})
-    assert result.stdout == json.dumps(CONTEXT, indent=2) + "\n"
-    assert "debug1: fw.hex" in result.stderr
+def test_status_json_with_nothing_recorded():
+    result = _status(["--json"], StatusClient({"net": "debug1", "image": None}))
+    assert json.loads(result.stdout)["last_image"] is None
 
 
-def test_read_firmware_never_fails_the_command():
-    class Broken:
-        def __init__(self, *a, **kw):
-            pass
+def test_status_text_with_nothing_recorded():
+    result = _status([], StatusClient({"net": "debug1", "image": None}))
+    assert "Last written by lager: no record" in result.stdout
 
-        def get_images(self):
-            raise OSError("no route")
 
-        def close(self):
-            pass
-
-    with patch("cli.commands.development.debug.service_client.DebugServiceClient", Broken):
-        assert dut_mod._read_firmware("1.2.3.4") is None
+def test_an_older_box_without_the_record_does_not_fail_status():
+    result = _status(["--json"], StatusClient(OSError("404")))
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["last_image"] is None
 
 
 # ---------------------------------------------------------------------------

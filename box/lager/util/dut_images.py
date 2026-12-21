@@ -6,8 +6,8 @@ The image lager last wrote to each debug net's target.
 
 Every flash or erase that goes through lager -- ``lager debug NET flash``,
 ``erase``, or a box script's ``DebugNet.flash()`` / ``erase()`` -- updates
-one entry per debug net in ``/etc/lager/dut_images.json``. ``lager dut show
---json`` and every run record (``dutState.firmware``) read it, so a test
+one entry per debug net in ``/etc/lager/dut_images.json``. ``lager debug NET
+status`` and every run record (``dutState.firmware``) read it, so a test
 result names the firmware it ran against.
 
 An entry::

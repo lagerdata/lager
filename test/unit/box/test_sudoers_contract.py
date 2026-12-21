@@ -25,7 +25,6 @@ import shutil
 import unittest
 
 ops = importlib.import_module("cli.commands.box._host_ops")
-dut = importlib.import_module("cli.commands.box.dut")
 mp = importlib.import_module("cli.commands.box._mount_prep")
 uninstall = importlib.import_module("cli.commands.utility.uninstall")
 
@@ -152,11 +151,6 @@ class BannerReachesEveryWriter(unittest.TestCase):
         for line in ops.UDEV_SUDOERS_BANNER:
             self.assertIn(line, text)
 
-    def test_bench_json_manual_snippet_carries_the_banner(self):
-        text = dut._bench_sudoers_bootstrap("benchtest")
-        for line in dut._BENCH_SUDOERS_BANNER:
-            self.assertIn(line, text)
-
     def test_mount_prep_writes_the_managed_content_not_a_subset(self):
         # This snippet used to tee a strict subset (mkdir + chown alone) over
         # the same managed path, so pasting it dropped the apt-get/sysctl/cp
@@ -174,7 +168,6 @@ class BannerIsSafeToEmit(unittest.TestCase):
         self.ALL_BANNERS = [
             ops.BOXCFG_SUDOERS_BANNER,
             ops.UDEV_SUDOERS_BANNER,
-            dut._BENCH_SUDOERS_BANNER,
         ]
 
     def test_every_line_is_a_sudoers_comment(self):
