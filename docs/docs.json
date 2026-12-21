@@ -307,8 +307,7 @@
               {
                 "group": "Model Context Protocol",
                 "pages": [
-                  "source/reference/mcp/overview",
-                  "source/reference/mcp/dut-context"
+                  "source/reference/mcp/overview"
                 ]
               }
             ]
@@ -844,8 +843,7 @@
               {
                 "group": "Model Context Protocol",
                 "pages": [
-                  "source/zh/reference/mcp/overview",
-                  "source/zh/reference/mcp/dut-context"
+                  "source/zh/reference/mcp/overview"
                 ]
               }
             ]

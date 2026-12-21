@@ -180,7 +180,7 @@ __all__ = [
     "NetType",
     "InvalidNetError",
     "SetupFunctionRequiredError",
-    # Bench reads (lager.bench.dut(), lager.bench.net())
+    # Net reads (lager.bench.net(), lager.bench.nets())
     "bench",
     # Typed net protocols (lager.nets.api)
     "ADCNet",

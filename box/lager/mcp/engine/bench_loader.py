@@ -10,7 +10,8 @@ Two files are combined:
    (DUT slots, aliases, safety constraints, interface groupings, and
    ``net_overrides`` that shadow a saved net's own metadata)
 2. /etc/lager/saved_nets.json -- dynamic net list maintained by
-   ``lager nets add`` / ``lager nets add-all`` and ``lager nets describe``
+   ``lager nets add`` / ``lager nets add-all``, plus descriptions the control
+   plane syncs through ``PUT /nets/<name>/metadata``
 
 Box identity (id, version, hostname) is seeded from its own files so an
 unauthored box still reports it.

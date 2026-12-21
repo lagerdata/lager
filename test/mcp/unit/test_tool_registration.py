@@ -19,9 +19,7 @@ import pytest
 EXPECTED_TOOLS = {
     "assess_suitability",
     "box_manage",
-    "cite_schematic",
     "discover_bench",
-    "discover_dut",
     "get_test_example",
     "plan_firmware_test",
 }
@@ -31,7 +29,6 @@ EXPECTED_TOOL_MODULES = {
     "authoring",
     "box",
     "discover",
-    "dut",
 }
 
 

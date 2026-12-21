@@ -978,8 +978,8 @@ class Net:
 
     @staticmethod
     def metadata(name: str) -> "NetMetadata":
-        """What the bench says about the net called ``name``: purpose, DUT
-        connection, test hints, safety limits. Same as ``lager.bench.net(name)``.
+        """How the net called ``name`` is wired, and the safety limits the box
+        enforces on it. Same as ``lager.bench.net(name)``.
 
         A read of the box's description, not of the instrument: it works for a
         net whatever its type, and needs no ``Net.get`` first.

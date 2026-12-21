@@ -47,13 +47,9 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class DisplayTablePurposeColumn(unittest.TestCase):
-    """The Purpose column is conditional, so an undescribed bench is unchanged.
-
-    Metadata only became visible in `lager nets` once the control plane could
-    write it, and most benches have none. Always reserving a column would widen
-    every table for a field that is usually empty.
-    """
+class DisplayTableHidesDescriptions(unittest.TestCase):
+    """A box may still store a net's purpose for the control plane; the
+    nets table never shows it."""
 
     def _render(self, records):
         buf = io.StringIO()
@@ -69,34 +65,11 @@ class DisplayTablePurposeColumn(unittest.TestCase):
         rec.update(extra)
         return rec
 
-    def test_column_absent_when_no_net_has_a_purpose(self):
+    def test_no_purpose_column_without_a_purpose(self):
         self.assertNotIn("Purpose", self._render([self._net("uart1")]))
 
-    def test_column_appears_when_any_net_has_a_purpose(self):
+    def test_a_stored_purpose_is_not_shown(self):
         out = self._render([self._net("uart1", purpose="DUT console")])
-        self.assertIn("Purpose", out)
-        self.assertIn("DUT console", out)
-
-    def test_undescribed_net_shows_a_placeholder_not_a_blank(self):
-        out = self._render([
-            self._net("uart1", purpose="DUT console"),
-            self._net("uart2"),
-        ])
-        self.assertIn("Purpose", out)
-        # A blank cell would read as a rendering fault next to a filled one.
-        uart2_line = [ln for ln in out.splitlines() if "uart2" in ln][0]
-        self.assertTrue(uart2_line.rstrip().endswith("-"))
-
-    def test_long_purpose_is_ellipsised_not_wrapped(self):
-        long_purpose = "This sentence is considerably longer than the column allows and must be cut"
-        out = self._render([self._net("uart1", purpose=long_purpose)])
-        line = [ln for ln in out.splitlines() if "uart1" in ln][0]
-        self.assertIn("…", line)
-        self.assertNotIn(long_purpose, out)
-        # One net stays one row; wrapping would break the tree alignment.
-        self.assertEqual(len([ln for ln in out.splitlines() if "uart1" in ln]), 1)
-
-    def test_newlines_in_a_purpose_do_not_break_the_table(self):
-        out = self._render([self._net("uart1", purpose="first line\nsecond line")])
-        line = [ln for ln in out.splitlines() if "uart1" in ln][0]
-        self.assertIn("first line second line", line)
+        self.assertNotIn("Purpose", out)
+        self.assertNotIn("DUT console", out)
+        self.assertIn("uart1", out)

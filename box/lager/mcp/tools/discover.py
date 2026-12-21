@@ -11,6 +11,7 @@ from mcp.server.mcpserver import Context
 
 from ..server import connecting_host, mcp
 from ..server_state import get_bench_and_graph
+from ._payload import agent_net
 
 
 def _instrument_entry(inst) -> dict:
@@ -39,9 +40,9 @@ def _instrument_entry(inst) -> dict:
 def discover_bench(ctx: Context, net_name: str | None = None) -> str:
     """Discover hardware on this bench.
 
-    Without arguments, returns a summary: box ID, DUT slots, instruments,
-    nets, interfaces, and capability counts.  With a net_name, returns
-    full metadata and capabilities for that specific net.
+    Without arguments, returns a summary: box ID, instruments, nets,
+    interfaces, and capability counts.  With a net_name, returns the full
+    record and capabilities for that specific net.
 
     Args:
         net_name: Optional net to inspect (e.g. 'psu1', 'spi0').
@@ -54,36 +55,9 @@ def discover_bench(ctx: Context, net_name: str | None = None) -> str:
                 caps = graph.by_target(net_name)
                 payload: dict = {
                     "box_id": bench.box_id,
-                    **net.model_dump(exclude_none=True),
+                    **agent_net(net),
                     "capabilities": [c.model_dump() for c in caps],
                 }
-                # Which file authored each metadata field. A bench.json
-                # override wins over the saved net, so a value written with
-                # `lager nets describe` is invisible while an override
-                # shadows it; this says so instead of leaving the agent to
-                # wonder why an edit did not take.
-                sources = bench.metadata_sources.get(net_name)
-                if sources:
-                    payload["metadata_sources"] = sources
-                # Attach DUT subsystem + relevant doc refs so the agent
-                # can ask one question and learn *which schematic page*
-                # this net lives on, not just what it is electrically.
-                for dut in bench.dut_slots:
-                    sub = dut.subsystem_for_net(net_name)
-                    if sub is not None:
-                        payload["dut"] = dut.name
-                        payload["subsystem"] = {
-                            "name": sub.name,
-                            "summary": sub.summary,
-                            "doc_refs": [
-                                d.model_dump(exclude_none=True) for d in sub.doc_refs
-                            ],
-                        }
-                        if dut.schematic_refs:
-                            payload["dut_schematic_refs"] = [
-                                d.model_dump(exclude_none=True) for d in dut.schematic_refs
-                            ]
-                        break
                 return json.dumps(payload, indent=2)
         return json.dumps(
             {
@@ -112,14 +86,6 @@ def discover_bench(ctx: Context, net_name: str | None = None) -> str:
             "instrument": n.instrument,
             "roles": n.roles,
         }
-        if n.purpose:
-            entry["purpose"] = n.purpose
-        if n.tags:
-            entry["tags"] = n.tags
-        if n.dut_connection:
-            entry["dut_connection"] = n.dut_connection
-        if n.test_hints:
-            entry["test_hints"] = list(n.test_hints)
         nets_out.append(entry)
 
     summary: dict = {
@@ -159,16 +125,6 @@ def discover_bench(ctx: Context, net_name: str | None = None) -> str:
             ),
             "full_docs": "See lager://guide/docs (https://docs.lagerdata.com).",
         },
-        "dut_slots": [
-            {
-                "name": d.name,
-                "active": d.active,
-                "board_profile": d.board_profile,
-                "purpose": d.purpose,
-                "mcu": d.mcu,
-            }
-            for d in bench.dut_slots
-        ],
         "instruments": [_instrument_entry(i) for i in bench.instruments],
         "nets": nets_out,
         "interfaces": [

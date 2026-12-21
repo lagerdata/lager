@@ -19,7 +19,7 @@ def register(mcp) -> None:
         name="write_lager_test",
         title="Write a Lager hardware test",
         description=(
-            "Guide the agent to discover the bench/DUT, plan, write a Python "
+            "Guide the agent to discover the bench, plan, write a Python "
             "test, and run it on the box via the lager CLI."
         ),
     )
@@ -28,11 +28,10 @@ def register(mcp) -> None:
             f"I want to test the following on this Lager bench: {what_to_test}\n\n"
             "Work through it in this order:\n"
             "1. Call discover_bench() to see the hardware and the box address to "
-            "use for --box, and discover_dut() to learn what the DUT is.\n"
+            "use for --box.\n"
             "2. Call plan_firmware_test(firmware_description, test_goals) to get "
             "a phased plan with the exact Net API methods for each net.\n"
-            "3. Call cite_schematic(<net>) for any net you need to reason about "
-            "electrically, and read lager://guide/api-quick-reference (or "
+            "3. Read lager://guide/api-quick-reference (or "
             "get_test_example(<query>)) to confirm the API.\n"
             "4. Write a Python test file locally using `from lager import Net, "
             "NetType`. Respect any advisory_limits from discover_bench().\n"
@@ -51,13 +50,11 @@ def register(mcp) -> None:
     def explore_bench() -> str:
         return (
             "Help me understand this Lager bench before I write any tests.\n\n"
-            "1. Call discover_dut() for the DUT purpose, MCU, peripherals, and "
-            "doc references.\n"
-            "2. Call discover_bench() for the nets, instruments, interfaces, and "
+            "1. Call discover_bench() for the nets, instruments, interfaces, and "
             "capability summary.\n"
-            "3. Summarize what this bench is for and which kinds of tests it can "
-            "support. If something looks unconfigured (no nets, no DUT context), "
-            "tell me what to run to fix it."
+            "2. Summarize which kinds of tests this bench can support. If "
+            "something looks unconfigured (no nets), tell me what to run to "
+            "fix it. If you cannot tell what a net is for, ask me."
         )
 
     @mcp.prompt(

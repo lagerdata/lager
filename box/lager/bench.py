@@ -1,27 +1,23 @@
 # Copyright 2024-2026 Lager Data
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a script on the box can read about its bench: the DUT and each net.
+"""What a script on the box can read about its nets.
 
-The box keeps a description of the device under test (``lager dut edit``,
-stored in ``/etc/lager/bench.json``) and per-net metadata (``purpose``,
-``dut_connection`` and ``test_hints`` from ``lager nets describe``, plus
-``bench.json`` overrides). ``GET /bench`` serves the same data to a client.
-This module gives a ``lager python`` script typed, read-only access to it::
+``lager.bench`` gives a ``lager python`` script typed, read-only access to the
+saved nets: how each is wired, and the safety limits the box enforces on it::
 
     from lager import bench
 
-    dut = bench.dut()                 # the active DUT
-    print(dut.name, dut.mcu, dut.firmware)
-
     vdd = bench.net('VDD')            # or Net.metadata('VDD')
-    for hint in vdd.test_hints:
-        print('hint:', hint)
+    print(vdd.net_type, vdd.instrument, vdd.channel)
     limit = vdd.safety_limits.max_voltage if vdd.safety_limits else None
 
 Every value is a frozen dataclass, and lists are tuples, so a script cannot
-change the bench description by accident. Reads come from the files on disk
-and are re-read when a file changes.
+change a net by accident. Reads come from the files on disk and are re-read
+when a file changes.
+
+It describes wiring, not purpose: what a net does on the DUT is described by
+files in the project's repository.
 """
 from __future__ import annotations
 
@@ -31,13 +27,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 __all__ = [
-    "DocRef",
-    "SubSystem",
-    "DutContext",
     "SafetyLimits",
     "NetMetadata",
-    "dut",
-    "duts",
     "net",
     "nets",
 ]
@@ -46,52 +37,6 @@ __all__ = [
 #: attributes so a test can point them at other files.
 SAVED_NETS_PATH = "/etc/lager/saved_nets.json"
 BENCH_JSON_PATH = "/etc/lager/bench.json"
-
-
-@dataclass(frozen=True)
-class DocRef:
-    """A document about the DUT: a schematic, datasheet or firmware reference."""
-
-    title: str
-    kind: str = "other"
-    url: Optional[str] = None
-    repo_path: Optional[str] = None
-    external_id: Optional[str] = None
-    external_url: Optional[str] = None
-    pages: Optional[str] = None
-    notes: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class SubSystem:
-    """A part of the DUT (a power rail, a radio, ...) and the nets that reach it."""
-
-    name: str
-    summary: str = ""
-    nets: Tuple[str, ...] = ()
-    doc_refs: Tuple[DocRef, ...] = ()
-
-
-@dataclass(frozen=True)
-class DutContext:
-    """The device under test, as ``lager dut show`` describes it.
-
-    A box with no DUT description gives one with an empty ``name``.
-    """
-
-    name: str = ""
-    active: bool = True
-    board_profile: Optional[str] = None
-    firmware: Optional[str] = None
-    purpose: str = ""
-    summary: str = ""
-    mcu: Optional[str] = None
-    key_peripherals: Tuple[str, ...] = ()
-    schematic_refs: Tuple[DocRef, ...] = ()
-    datasheet_refs: Tuple[DocRef, ...] = ()
-    firmware_refs: Tuple[DocRef, ...] = ()
-    extra_docs: Tuple[DocRef, ...] = ()
-    subsystems: Tuple[SubSystem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -113,17 +58,12 @@ class SafetyLimits:
 
 @dataclass(frozen=True)
 class NetMetadata:
-    """What the bench says about one net, beyond how to drive it."""
+    """How one net is wired, and the limits the box enforces on it."""
 
     name: str
     net_type: str
     roles: Tuple[str, ...] = ()
     aliases: Tuple[str, ...] = ()
-    purpose: str = ""
-    dut_connection: str = ""
-    test_hints: Tuple[str, ...] = ()
-    notes: str = ""
-    tags: Tuple[str, ...] = ()
     instrument: str = ""
     channel: str = ""
     safety_limits: Optional[SafetyLimits] = None
@@ -134,7 +74,7 @@ class NetMetadata:
 # ------------------------------- loading --------------------------------
 
 _lock = threading.Lock()
-_cache: Dict[str, Any] = {"key": None, "duts": (), "nets": ()}
+_cache: Dict[str, Any] = {"key": None, "nets": ()}
 
 
 def _stamp(path: str) -> Tuple[str, Optional[float], Optional[int]]:
@@ -143,33 +83,6 @@ def _stamp(path: str) -> Tuple[str, Optional[float], Optional[int]]:
         return (path, st.st_mtime, st.st_size)
     except OSError:
         return (path, None, None)
-
-
-def _doc(ref: Any) -> DocRef:
-    return DocRef(title=ref.title, kind=ref.kind, url=ref.url, repo_path=ref.repo_path,
-                  external_id=ref.external_id, external_url=ref.external_url,
-                  pages=ref.pages, notes=ref.notes)
-
-
-def _dut(model: Any) -> DutContext:
-    return DutContext(
-        name=model.name,
-        active=model.active,
-        board_profile=model.board_profile,
-        firmware=model.firmware,
-        purpose=model.purpose,
-        summary=model.summary,
-        mcu=model.mcu,
-        key_peripherals=tuple(model.key_peripherals),
-        schematic_refs=tuple(_doc(r) for r in model.schematic_refs),
-        datasheet_refs=tuple(_doc(r) for r in model.datasheet_refs),
-        firmware_refs=tuple(_doc(r) for r in model.firmware_refs),
-        extra_docs=tuple(_doc(r) for r in model.extra_docs),
-        subsystems=tuple(
-            SubSystem(name=s.name, summary=s.summary, nets=tuple(s.nets),
-                      doc_refs=tuple(_doc(r) for r in s.doc_refs))
-            for s in model.subsystems),
-    )
 
 
 def _number(value: Any) -> Optional[float]:
@@ -211,11 +124,6 @@ def _net(model: Any, saved_limits: Optional[Dict[str, Any]] = None) -> NetMetada
         net_type=model.net_type,
         roles=tuple(model.roles),
         aliases=tuple(model.aliases),
-        purpose=model.purpose,
-        dut_connection=model.dut_connection,
-        test_hints=tuple(model.test_hints),
-        notes=model.notes,
-        tags=tuple(model.tags),
         instrument=model.instrument,
         channel=str(model.channel),
         safety_limits=_enforced_limits(model.name, saved_limits),
@@ -239,66 +147,36 @@ def _saved_limits(path: str) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _from_definition(definition: Any, saved_limits: Dict[str, Dict[str, Any]]
-                     ) -> Tuple[Tuple[DutContext, ...], Tuple[NetMetadata, ...]]:
-    return (tuple(_dut(d) for d in definition.dut_slots),
-            tuple(_net(n, saved_limits.get(n.name)) for n in definition.nets))
-
-
-def _load() -> Tuple[Tuple[DutContext, ...], Tuple[NetMetadata, ...]]:
-    """The DUTs and nets, re-read when either file changes."""
+def _load() -> Tuple[NetMetadata, ...]:
+    """The nets, re-read when either file changes."""
     key = (_stamp(SAVED_NETS_PATH), _stamp(BENCH_JSON_PATH))
     with _lock:
         if _cache["key"] == key:
-            return _cache["duts"], _cache["nets"]
+            return _cache["nets"]
     from .mcp.engine.bench_loader import load_from_files
     definition = load_from_files(saved_nets_path=SAVED_NETS_PATH,
                                  bench_json_path=BENCH_JSON_PATH)
-    duts_, nets_ = _from_definition(definition, _saved_limits(SAVED_NETS_PATH))
+    saved_limits = _saved_limits(SAVED_NETS_PATH)
+    nets_ = tuple(_net(n, saved_limits.get(n.name)) for n in definition.nets)
     with _lock:
-        _cache.update(key=key, duts=duts_, nets=nets_)
-    return duts_, nets_
+        _cache.update(key=key, nets=nets_)
+    return nets_
 
 
 # -------------------------------- reads ---------------------------------
 
-def duts() -> List[DutContext]:
-    """Every DUT the bench describes, in ``bench.json`` order."""
-    return list(_load()[0])
-
-
-def dut(name: Optional[str] = None) -> DutContext:
-    """The DUT called ``name``, or the active DUT when no name is given.
-
-    With no name and no DUT description on the box, returns an empty
-    ``DutContext`` (its ``name`` is ``""``). A name the bench does not
-    describe raises ``LookupError``.
-    """
-    all_duts = _load()[0]
-    if name is not None:
-        for d in all_duts:
-            if d.name == name:
-                return d
-        known = ", ".join(d.name for d in all_duts) or "none"
-        raise LookupError(f"no DUT named {name!r} on this bench (known: {known})")
-    for d in all_duts:
-        if d.active:
-            return d
-    return all_duts[0] if all_duts else DutContext()
-
-
 def nets() -> List[NetMetadata]:
-    """The metadata of every saved net."""
-    return list(_load()[1])
+    """Every saved net."""
+    return list(_load())
 
 
 def net(name: str) -> NetMetadata:
-    """The metadata of the net called ``name`` (or with ``name`` as an alias).
+    """The net called ``name`` (or with ``name`` as an alias).
 
     A name the box does not have raises ``InvalidNetError``, as ``Net.get``
     does.
     """
-    all_nets = _load()[1]
+    all_nets = _load()
     for n in all_nets:
         if n.name == name:
             return n

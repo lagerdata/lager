@@ -27,9 +27,29 @@ def box_id() -> str:
         return "unknown"
 
 
+#: Description fields a net still carries in the box's model. The control
+#: plane syncs them through GET /bench and /nets/<name>/metadata, so the box
+#: keeps them, but agents are not shown them: a bench is described by files in
+#: the project's repository instead.
+HIDDEN_NET_FIELDS = frozenset(
+    {"purpose", "notes", "tags", "dut_connection", "test_hints"})
+
+
+def agent_net(net, *, compact: bool = False) -> dict[str, Any]:
+    """A net as agents see it: its model without the description fields.
+
+    ``compact`` also drops empty values.
+    """
+    data = net.model_dump(exclude_none=True)
+    out = {k: v for k, v in data.items() if k not in HIDDEN_NET_FIELDS}
+    if compact:
+        out = {k: v for k, v in out.items() if v not in ("", [], {})}
+    return out
+
+
 def reply(payload: dict[str, Any]) -> str:
     """Serialise ``payload`` with ``box_id`` first."""
     return json.dumps({"box_id": box_id(), **payload})
 
 
-__all__ = ["box_id", "reply"]
+__all__ = ["HIDDEN_NET_FIELDS", "agent_net", "box_id", "reply"]

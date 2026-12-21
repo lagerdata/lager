@@ -10,15 +10,15 @@ Architecture:
         |  MCP (streamable-http via box IP)        ← discovery + planning only
         v
     Lager MCP Server (this process, on-box)
-        |  reads /etc/lager bench config (nets, DUT context, instruments)
+        |  reads /etc/lager bench config (nets, instruments)
         v
-    Bench / DUT metadata
+    Bench metadata
 
     The agent EXECUTES tests over a separate channel — the lager CLI:
         lager python path/to/test.py --box <box-ip>
 
-This server is read-only: it tells the agent what hardware exists and what
-the DUT is, but it never drives hardware itself. All I/O happens in the test
+This server is read-only: it tells the agent what hardware exists, but it
+never drives hardware itself. All I/O happens in the test
 script the agent writes and runs via ``lager python``.
 
 The server runs as a service on the Lager box. On a box that publishes its
@@ -49,14 +49,13 @@ this is purely a question of reachability, not of the service being up.
 Primary workflow:
     1. Agent calls discover_bench() to see available hardware (and the box id
        to pass to ``--box``)
-    2. Agent calls discover_dut() to learn what the DUT is and which docs to read
-    3. Agent calls plan_firmware_test() with firmware description + goals
-    4. Agent reads lager://guide/api-quick-reference / get_test_example() to learn the API
-    5. Agent writes a Python test file locally using ``from lager import Net, NetType``
-    6. Agent runs it via the lager CLI: lager python path/to/test.py --box <box-ip>
+    2. Agent calls plan_firmware_test() with firmware description + goals
+    3. Agent reads lager://guide/api-quick-reference / get_test_example() to learn the API
+    4. Agent writes a Python test file locally using ``from lager import Net, NetType``
+    5. Agent runs it via the lager CLI: lager python path/to/test.py --box <box-ip>
        (use the box's IP — the same address the MCP client connected on; the
        runnable may also be a folder whose entrypoint is main.py)
-    7. Agent analyzes the CLI output, iterates
+    6. Agent analyzes the CLI output, iterates
 
 Full documentation (beyond the on-box guide/reference resources) lives at
 https://docs.lagerdata.com — see the lager://guide/docs resource.
@@ -77,7 +76,7 @@ mcp = MCPServer(
     "lager",
     instructions=(
         "Lager hardware-in-the-loop test bench. "
-        "This server is READ-ONLY: use it to DISCOVER hardware and the DUT and "
+        "This server is READ-ONLY: use it to DISCOVER hardware and "
         "to PLAN tests. It does not drive hardware or run code. "
         "To EXECUTE a test, write a Python file locally using "
         "`from lager import Net, NetType`, then run it from your shell with the "
@@ -155,14 +154,12 @@ def connecting_host(ctx: Context | None) -> str | None:
 # ---------------------------------------------------------------------------
 
 from .resources import bench_identity  # noqa: E402
-from .resources import dut as dut_resource  # noqa: E402
 from .resources import netlist  # noqa: E402
 from .resources import interfaces  # noqa: E402
 from .resources import guide  # noqa: E402
 from .resources import api_reference as api_reference_resource  # noqa: E402
 
 bench_identity.register(mcp)
-dut_resource.register(mcp)
 netlist.register(mcp)
 interfaces.register(mcp)
 guide.register(mcp)
@@ -174,9 +171,6 @@ api_reference_resource.register(mcp)
 
 # Discovery — understand what's on this bench
 from .tools import discover  # noqa: E402, F401
-
-# DUT-level orientation — what is this box / DUT?
-from .tools import dut as dut_tools  # noqa: E402, F401
 
 # Test authoring guidance — API docs, examples, test planning
 from .tools import authoring  # noqa: E402, F401

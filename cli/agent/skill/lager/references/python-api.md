@@ -10,12 +10,11 @@ net = Net.get('NET_NAME', type=NetType.PowerSupply)
 ```
 
 `Net.list_saved()` returns the saved nets as dicts (`name`, `role`, and the
-metadata). A name that does not exist raises `lager.InvalidNetError`.
+wiring). A name that does not exist raises `lager.InvalidNetError`.
 
-`Net.metadata('NET_NAME')` returns what the bench says about a net (`purpose`,
-`dut_connection`, `test_hints`, and the `safety_limits` the box enforces), and
-`lager.bench.dut()` returns the DUT description (`name`, `mcu`, `firmware`,
-`subsystems`, ...), both as read-only dataclasses.
+`Net.metadata('NET_NAME')` returns how a net is wired (`net_type`,
+`instrument`, `channel`) and the `safety_limits` the box enforces, as a
+read-only dataclass.
 
 The full reference for each type is at
 `https://docs.lagerdata.com/source/reference/python/<page>`, where `<page>`
@@ -29,7 +28,7 @@ is the name in brackets below.
   command's exit code.
 - Print a short result line (`PASS ...` / `FAIL ...`). stdout comes back as
   the command's output.
-- Keep each value inside the net's `test_hints`.
+- Keep each value inside the net's `safety_limits`.
 - `from lager import record_value, output_dir`: `record_value('key', value)`
   adds a fact to the run record. Files written to `output_dir()` come back
   with `lager python --download`.

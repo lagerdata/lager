@@ -4,7 +4,7 @@
 """Bench manifest schema -- the versioned, hashable description of one box.
 
 The manifest is what a client that keeps a copy of the bench (a control
-plane, a fleet-level MCP host, ``lager bench export``) fetches and stores.
+plane or a fleet-level MCP host) fetches and stores.
 It wraps the ``BenchDefinition`` the MCP tools already read with:
 
 - ``schema_version``, so a consumer can tell which fields to expect;

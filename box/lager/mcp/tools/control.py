@@ -184,7 +184,7 @@ def net_status(net: str) -> str:
         net: Name of the net to inspect (e.g. 'debug', 'spi0', 'psu1').
 
     Returns JSON: {net, net_type, electrical_type, instrument, channel,
-    controllable, observable, roles, purpose}.
+    controllable, observable, roles}.
     """
     from ..server_state import get_bench
 
@@ -200,7 +200,6 @@ def net_status(net: str) -> str:
                 "controllable": descriptor.controllable,
                 "observable": descriptor.observable,
                 "roles": descriptor.roles,
-                "purpose": descriptor.purpose,
             })
     return _reply({"error": f"Unknown net '{net}'."})
 

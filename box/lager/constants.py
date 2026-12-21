@@ -49,7 +49,7 @@ REF_FILE_PATH = "/etc/lager/ref"
 WEBCAM_STREAMS_PATH = "/etc/lager/webcam_streams.json"
 # Box-level human-readable description, synced with the control plane.
 # Deliberately its own file rather than a key in bench.json: bench.json is
-# authored over SSH by `lager dut edit` and describes the DUT, while this is
+# describes the DUT (written by hand, or by the removed `lager dut`), while this is
 # machine-written on every control-plane edit and describes the box itself.
 BOX_METADATA_PATH = "/etc/lager/box_metadata.json"
 

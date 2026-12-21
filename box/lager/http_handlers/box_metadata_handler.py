@@ -8,7 +8,7 @@ Persists a single human-readable description of the box itself in
 so the control plane can reconcile it last-write-wins against its own copy.
 
 This is deliberately *not* part of ``bench.json``. That file is authored by a
-human over SSH (``lager dut edit``) and describes the device under test; this
+human (formerly with ``lager dut edit``) and describes the device under test; this
 one is machine-written on every control-plane edit and describes the box -- what
 it is, where it lives, who uses it. Folding the two together would mean a
 dashboard edit racing an interactive ``$EDITOR`` session over the same file.

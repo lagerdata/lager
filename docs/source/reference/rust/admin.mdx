@@ -50,10 +50,10 @@ admin.save_net(&NetRecord::new("supply1", "power-supply", "Rigol_DP832").pin(1))
 | `delete_all_nets()` | Delete every saved net | `lager nets delete-all` |
 | `set_power_up()` | Declare or clear the level a gpio pin takes at power-up | `lager nets set-power-up` |
 | `power_up_plan()`, `apply_power_up()` | Compare the declared levels with each LabJack, or write them | `lager nets apply-power-up` |
-| `net_metadata()`, `set_net_metadata()` | Read and change a net's purpose, notes, tags, DUT connection and test hints | `lager nets describe` |
+| `net_metadata()`, `set_net_metadata()` | Read and change a net's purpose, notes, tags, DUT connection and test hints, which the box keeps for a control plane | |
 | `box_metadata()`, `set_box_metadata()` | Read and replace the box description | |
 | `instruments()` | List the instruments the box sees | `lager instruments` |
-| `bench_manifest()` | Read the bench manifest | `lager bench export` |
+| `bench_manifest()` | Read the bench manifest | |
 | `drivers()`, `driver()` | List custom drivers | `lager drivers list`, `show` |
 | `install_driver()` | Install a driver from its zip bundle | `lager drivers install` |
 | `reinstall_driver_deps()` | Install a driver's Python packages again | `lager drivers reinstall-deps` |

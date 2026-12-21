@@ -41,8 +41,8 @@ class _State:
 
 _state: _State | None = None
 
-# Config files watched for changes so edits (e.g. ``lager dut edit`` or
-# ``lager nets describe``) are picked up automatically on the next request
+# Config files watched for changes so edits (to bench.json, or to a net by
+# ``lager nets`` or the control plane) are picked up automatically on the next request
 # without an agent calling ``box_manage`` or a service restart.
 _WATCHED_CONFIG_PATHS = (
     "/etc/lager/saved_nets.json",

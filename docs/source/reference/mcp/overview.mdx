@@ -4,12 +4,11 @@ description: How AI agents discover hardware and plan tests on a Lager Box via t
 ---
 
 Every Lager Box runs an **MCP (Model Context Protocol) server**. It lets an AI
-agent understand the bench, understand the device under test (DUT), and plan
-hardware-in-the-loop tests. It runs on-box and is reachable over the box's local
+agent understand the bench and plan hardware-in-the-loop tests. It runs on-box and is reachable over the box's local
 IP.
 
-By default, the MCP server is **read-only**: it describes the bench and DUT, and
-it does not drive hardware or run code. Two opt-in environment variables change
+By default, the MCP server is **read-only**: it describes the bench, and it
+does not drive hardware or run code. Two opt-in environment variables change
 that; see [Optional tool gates](#optional-tool-gates). The agent executes tests
 over a separate channel — the `lager` CLI.
 
@@ -18,9 +17,9 @@ MCP-compatible AI agent
     |  MCP (streamable-http via box IP)     ← discovery + planning (read-only)
     v
 Lager MCP Server (on-box, port 8100)
-    |  reads /etc/lager bench config (nets, DUT context, instruments)
+    |  reads /etc/lager bench config (nets, instruments)
     v
-Bench / DUT metadata
+Bench metadata
 
 AI agent  ──  lager python path/to/test.py --box <box-ip>  ──▶  Hardware
               (execution happens over the CLI, not MCP)
@@ -122,13 +121,11 @@ agent reads) and **tools** (callable functions).
 
 | Resource | What it gives the agent |
 |----------|-------------------------|
-| `lager://dut/overview.md` | **Read this first.** A narrative briefing: what the box tests, the DUT MCU/peripherals, subsystems, and which documents to fetch. |
-| `lager://dut/context` | The full DUT context as structured JSON. |
-| `lager://bench/identity` | Box ID, hostname, version, and a per-DUT summary (purpose, MCU). |
-| `lager://bench/netlist` | Every net with type, roles, instrument, and metadata. |
+| `lager://bench/identity` | Box ID, hostname, and version. |
+| `lager://bench/netlist` | Every net with type, roles, instrument, channel, and safety limits. |
 | `lager://bench/interfaces` | Protocol interfaces (SPI, I2C, UART) and their nets. |
 | `lager://guide/overview` | What Lager is and what a "net" is. |
-| `lager://guide/workflow` | The recommended orient → discover → plan → write → run loop. |
+| `lager://guide/workflow` | The recommended discover → plan → write → run loop. |
 | `lager://guide/rtt-defmt` | The core firmware-log workflow: streaming RTT and decoding `defmt`. Covers the `dbg.session()` scope, the reconnect-aware RTT reader and self-healing `reset()`/`read_memory()` (so you don't write flash/reset workarounds), and the DA1469x post-flash reconnect exception. |
 | `lager://reference/{net_type}` | The full API reference for one net type as JSON (e.g. `lager://reference/Debug`) — methods, gotchas, and a runnable example snippet. |
 | `lager://guide/api-quick-reference` | Compact `lager.Net` API cheat sheet by net type. |
@@ -138,10 +135,8 @@ agent reads) and **tools** (callable functions).
 
 | Tool | Purpose |
 |------|---------|
-| `discover_dut()` | One call for orientation: DUT purpose, MCU, peripherals, subsystems, and document references. |
-| `discover_bench(net_name?)` | Enumerate hardware — nets with their `purpose`, `tags`, `dut_connection` and `test_hints`, plus the instruments detected on the box with their channels and capabilities. With a net name, return that net's full metadata, capabilities, parent subsystem, relevant document references, and `metadata_sources` (which file authored each field). If the net is unknown, the list of available net names. |
-| `cite_schematic(net_name)` | Return just the schematic/datasheet references and page hints relevant to one net. |
-| `plan_firmware_test(firmware_description, test_goals)` | Generate a phased test plan, scoped to relevant nets, with DUT context and document references attached. |
+| `discover_bench(net_name?)` | Enumerate hardware — nets with their type, instrument and roles, plus the instruments detected on the box with their channels and capabilities. With a net name, return that net's full record and capabilities. If the net is unknown, the list of available net names. |
+| `plan_firmware_test(firmware_description, test_goals)` | Generate a phased test plan, scoped to the nets whose name, type or role matches the goals. |
 | `assess_suitability(test_type)` | Check whether the bench can run a given test type. |
 | `get_test_example(query)` | Find worked examples by net type, pattern, or keyword. Each match carries the curated snippet for its net types and a link to the full script in the lager repository; the scripts are not on the box. |
 | `box_manage(action?)` | `health` check (the default) or `reload` the bench config from disk. |
@@ -150,7 +145,7 @@ Every tool reply carries `box_id`, the gated tools below included. A client
 that talks to several boxes through one session can tell the replies apart.
 
 <Note>
-**By default the tool surface is read-only.** The seven tools above do not drive
+**By default the tool surface is read-only.** The five tools above do not drive
 hardware (set a voltage, toggle a GPIO, flash firmware) or mutate the box. All of
 that lives in the test script the agent writes and runs with `lager python`, or in
 dedicated [CLI commands](/source/reference/cli).
@@ -207,26 +202,20 @@ agent follows with the tools above.
 
 | Prompt | What it does |
 |--------|--------------|
-| `write_lager_test(what_to_test)` | Walks the agent through discovering the bench/DUT, planning, writing a test, and running it over the CLI. |
-| `explore_bench()` | Orients on what the box is, what it tests, and what it can run. |
+| `write_lager_test(what_to_test)` | Walks the agent through discovering the bench, planning, writing a test, and running it over the CLI. |
+| `explore_bench()` | Orients on what the bench has and what it can run. |
 | `assess_test_feasibility(test_description)` | Checks whether the bench has the capabilities for a described test. |
 
 ## The recommended agent workflow
 
 <Steps>
-  <Step title="Orient">
-    Read `lager://dut/overview.md` (or call `discover_dut()`) to learn what the
-    box tests, the MCU and peripherals, the subsystems, and which documents to
-    fetch.
-  </Step>
   <Step title="Discover">
     Call `discover_bench()` to enumerate nets, instruments, and capabilities.
-    Call `discover_bench(net_name)` for detail on a specific net, including its
-    subsystem and the schematic sheet it lives on.
+    Call `discover_bench(net_name)` for detail on a specific net.
   </Step>
   <Step title="Plan">
-    Call `plan_firmware_test(...)` to get a phased plan with API references and
-    document pointers per step.
+    Call `plan_firmware_test(...)` to get a phased plan with API references per
+    step.
   </Step>
   <Step title="Write & Run">
     Author a Python test file using `from lager import Net, NetType`. Identify
@@ -246,48 +235,17 @@ agent follows with the tools above.
 
 ## The bench manifest
 
-The tools above answer one question at a time. A client that keeps a copy of
-many boxes can fetch the whole description in one request instead. Such a
-client is a control plane, a fleet-level MCP host, or you:
-
-```bash
-curl http://<box-ip>:9000/bench
-```
-
-The reply is the **bench manifest**, one JSON document. It carries:
-
-- `schema_version` and `box_id`;
-- the bench: nets with their metadata, the instruments detected on the box, DUT
-  slots, interfaces, the capability graph as `capability_bindings`, and
-  `metadata_sources`;
-- `reference_keys`, the `lager://reference/{net_type}` entry for each net.
-
-It is built from the same loaded state the MCP tools read, so the two never
-disagree.
+`GET http://<box-ip>:9000/bench` returns the whole bench description as one JSON
+document, the **bench manifest**, for a control plane that keeps a copy of many
+boxes. It still carries any net descriptions and DUT context stored on the box,
+which the agent tools above no longer show.
 
 The `ETag` header is the manifest's `content_hash`. Send it back as
 `If-None-Match`. While the manifest is the same, the box answers `304` with no
-body, so a client that polls every minute costs the box nothing. `/status`
-advertises the route as `capabilities.benchManifest`; a box that predates it
-(before lager 0.50.0) omits the flag. From the CLI, [`lager bench
-export`](/source/reference/cli/bench) fetches the same document.
+body. `/status` advertises the route as `capabilities.benchManifest`.
 
-## Where context comes from
+## What the agent does not see
 
-The quality of everything above depends on the metadata you author once, at
-bench setup:
-
-- **Per-net `purpose`** — set in the Net Manager TUI (`lager nets tui`), or
-  with `lager nets describe NAME --purpose "..."`. One sentence describing what
-  each wire does on the DUT.
-- **Per-net `dut_connection` and `test_hints`** — set with `lager nets describe
-  NAME --dut-connection "J3 pin 4" --test-hint "hold nRST low while flashing"`.
-  Where the net lands on the DUT, and one-line advice for whoever writes the
-  test. A control plane that keeps these two fields per net syncs them to the
-  box.
-- **DUT context** — set with [`lager dut`](/source/reference/cli/dut):
-  the box's purpose, MCU, subsystems, and references to schematics and
-  datasheets.
-
-See [Authoring DUT Context](/source/reference/mcp/dut-context) for the full
-guide.
+A net records how it is wired: its type, instrument, channel, and safety limits.
+It does not say what the net does on the DUT, and the server has no description
+of the DUT. If the agent cannot tell what a net is for, it should ask you.

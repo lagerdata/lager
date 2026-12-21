@@ -18,8 +18,8 @@ fields it owns plus an ISO 8601 timestamp per field. Timestamps are merged into
 ``entry["metadata_timestamps"]`` so the next probe can compare the two sides and
 decide which is newer.
 
-The field names are the ones ``lager nets describe`` writes and the MCP server
-reads (``box/lager/mcp/schemas/net.py``; ``USER_METADATA_FIELDS`` in its bench
+The field names are the ones the removed ``lager nets describe`` wrote, and
+the ones the bench loader reads (``box/lager/mcp/schemas/net.py``; ``USER_METADATA_FIELDS`` in its bench
 loader is the same list, and a unit test keeps the two equal). They are
 deliberately minimal: one ``purpose`` sentence, free-form ``notes``, ``tags``
 that the planning tools match on, ``dut_connection`` for where the net lands on

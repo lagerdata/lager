@@ -5,7 +5,7 @@
 
 The MCP server on :8100 describes the bench to an agent one question at a
 time. A client that holds MANY boxes (a control plane, a fleet-level MCP
-host, ``lager bench export``) wants the whole description at once, in a
+host) wants the whole description at once, in a
 versioned shape it can store and diff. This route serves that shape --
 ``lager.mcp.schemas.manifest.BenchManifest`` -- built from the same loaded
 state the MCP tools read, so the two never disagree.

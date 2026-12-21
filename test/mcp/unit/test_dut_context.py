@@ -324,53 +324,6 @@ class TestDocumentLocators:
             for r in caplog.records
         )
 
-    def test_cite_schematic_returns_external_fields(self, monkeypatch, store_bench):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: store_bench)
-        fn = getattr(dut_tools.cite_schematic, "fn", dut_tools.cite_schematic)
-        (ref,) = json.loads(fn("flash_cs"))["schematic_refs"]
-        assert ref["external_id"] == "doc-123"
-        assert ref["external_url"] == "https://docs.example.com/d/123"
-
-    def test_cite_schematic_guidance_names_both_roots(self, monkeypatch, store_bench):
-        import lager.mcp.tools.dut as dut_tools
-        from lager.mcp.schemas.dut import LOCAL_DOCS_DIR
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: store_bench)
-        fn = getattr(dut_tools.cite_schematic, "fn", dut_tools.cite_schematic)
-        guidance = json.loads(fn("flash_cs"))["guidance"]
-        assert "project root" in guidance
-        assert f"{LOCAL_DOCS_DIR}/" in guidance
-        assert "external_url" in guidance
-
-    def test_overview_renders_document_store_refs(self, store_bench):
-        import lager.mcp.resources.dut as dut_resource
-        from lager.mcp.schemas.dut import LOCAL_DOCS_DIR
-        md = dut_resource._render_overview(store_bench)
-        assert "https://docs.example.com/d/123" in md
-        assert "`doc-123` (document store ID)" in md
-        assert f"{LOCAL_DOCS_DIR}/" in md
-
-    def test_workflow_guide_names_the_docs_dir_not_a_project_helper(self):
-        import lager.mcp.resources.guide as guide
-        from lager.mcp.schemas.dut import LOCAL_DOCS_DIR
-        captured = {}
-
-        class _MCP:
-            def resource(self, uri):
-                def deco(fn):
-                    captured[uri] = fn
-                    return fn
-                return deco
-
-        guide.register(_MCP())
-        text = captured["lager://guide/workflow"]()
-        assert f"{LOCAL_DOCS_DIR}/" in text
-        assert "external_url" in text
-        # tools/pdf_pages.py ships in the lager repository, not in the user's
-        # project and not in the installed CLI.
-        assert "the project's `tools/pdf_pages.py`" not in text
-
-
 class TestLoaderDUTContextBlock:
     def test_dut_context_shortform_promotes_to_dut_slots(self):
         bench = load_from_dicts(
@@ -486,181 +439,86 @@ def populated_bench():
     )
 
 
-class TestDUTResource:
-    def test_dut_context_resource_json(self, populated_bench, monkeypatch):
-        import lager.mcp.resources.dut as dut_resource
-        monkeypatch.setattr(dut_resource, "get_bench", lambda: populated_bench)
+class TestAgentsDoNotSeeDescriptions:
+    """The box keeps the DUT context and net descriptions for the control
+    plane (GET /bench), but no agent tool or resource shows them: a bench is
+    described by files in the project's repository instead."""
 
-        captured = {}
+    HIDDEN = ("purpose", "notes", "tags", "dut_connection", "test_hints")
 
-        class _MCP:
-            def resource(self, uri):
-                def deco(fn):
-                    captured[uri] = fn
-                    return fn
-                return deco
-
-        dut_resource.register(_MCP())
-        body = captured["lager://dut/context"]()
-        payload = json.loads(body)
-        assert payload["box_id"] == "HW-7"
-        assert payload["dut_slots"][0]["purpose"].startswith("Power-regression")
-        assert payload["dut_slots"][0]["subsystems"][0]["name"] == "Flash subsystem"
-
-    def test_dut_overview_md(self, populated_bench, monkeypatch):
-        import lager.mcp.resources.dut as dut_resource
-        monkeypatch.setattr(dut_resource, "get_bench", lambda: populated_bench)
-        captured = {}
-
-        class _MCP:
-            def resource(self, uri):
-                def deco(fn):
-                    captured[uri] = fn
-                    return fn
-                return deco
-
-        dut_resource.register(_MCP())
-        md = captured["lager://dut/overview.md"]()
-        assert "# DUT Overview" in md
-        assert "Power-regression for FeatureA" in md
-        assert "STM32H7" in md
-        assert "Flash subsystem" in md
-        assert "flash_cs" in md
-        # The orphan section should pick up uart1 which is not in any subsystem
-        assert "uart1" in md
-        # Doc refs rendered
-        assert "Main schematic" in md
-        assert "STM32H7 RM" in md
-
-    def test_dut_overview_empty_bench(self, monkeypatch):
-        import lager.mcp.resources.dut as dut_resource
-        monkeypatch.setattr(dut_resource, "get_bench", lambda: BenchDefinition())
-        md = dut_resource._render_overview(BenchDefinition())
-        assert "No DUT context has been authored" in md
-
-
-# ---------------------------------------------------------------------------
-# Tools
-# ---------------------------------------------------------------------------
-
-class TestDiscoverDUTTool:
-    def test_returns_warning_when_empty(self, monkeypatch):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: BenchDefinition())
-        body = _call_dut(dut_tools)
-        payload = json.loads(body)
-        assert payload["dut_slots"] == []
-        assert "No DUT context" in payload["warning"]
-
-    def test_populated(self, populated_bench, monkeypatch):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: populated_bench)
-        body = _call_dut(dut_tools)
-        payload = json.loads(body)
-        assert payload["box_id"] == "HW-7"
-        slot = payload["dut_slots"][0]
-        assert slot["mcu"] == "STM32H7"
-        assert slot["schematic_refs"][0]["repo_path"] == "docs/sch.pdf"
-        assert slot["subsystems"][0]["name"] == "Flash subsystem"
-
-
-class TestCiteSchematicTool:
-    def _call(self, name):
-        from lager.mcp.tools.dut import cite_schematic
-        fn = cite_schematic.fn if hasattr(cite_schematic, "fn") else cite_schematic
-        return json.loads(fn(name))
-
-    def test_missing_net(self, monkeypatch, populated_bench):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: populated_bench)
-        out = self._call("nope")
-        assert "error" in out
-
-    def test_net_in_subsystem(self, monkeypatch, populated_bench):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: populated_bench)
-        out = self._call("flash_cs")
-        assert out["subsystem"] == "Flash subsystem"
-        assert out["subsystem_doc_refs"][0]["pages"] == "3"
-        assert out["schematic_refs"][0]["title"] == "Main schematic"
-
-    def test_net_without_subsystem(self, monkeypatch, populated_bench):
-        import lager.mcp.tools.dut as dut_tools
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: populated_bench)
-        out = self._call("uart1")
-        assert out["subsystem"] is None
-        assert out["schematic_refs"][0]["title"] == "Main schematic"
-
-    def test_no_dut_authored(self, monkeypatch):
-        import lager.mcp.tools.dut as dut_tools
-        bench = load_from_dicts(
-            raw_nets=[{"name": "x", "role": "gpio"}],
-        )
-        monkeypatch.setattr(dut_tools, "get_bench", lambda: bench)
-        out = self._call("x")
-        assert "No DUT context" in out["warning"]
-
-
-class TestDiscoverBenchEnrichment:
-    def test_net_inspection_includes_subsystem(self, monkeypatch, populated_bench):
+    def _discover(self, monkeypatch, bench, *args):
         import lager.mcp.tools.discover as discover_tool
         from lager.mcp.engine.capability_graph import build_capability_graph
-
-        graph = build_capability_graph(populated_bench)
-        monkeypatch.setattr(discover_tool, "get_bench_and_graph", lambda: (populated_bench, graph))
-
+        graph = build_capability_graph(bench)
+        monkeypatch.setattr(discover_tool, "get_bench_and_graph", lambda: (bench, graph))
         fn = getattr(discover_tool.discover_bench, "fn", discover_tool.discover_bench)
-        body = fn(None, "flash_cs")
-        payload = json.loads(body)
-        assert payload["dut"] == "main"
-        assert payload["subsystem"]["name"] == "Flash subsystem"
-        assert payload["subsystem"]["doc_refs"][0]["pages"] == "3"
-        assert payload["dut_schematic_refs"][0]["title"] == "Main schematic"
+        return json.loads(fn(None, *args))
 
-    def test_summary_includes_dut_purpose(self, monkeypatch, populated_bench):
-        import lager.mcp.tools.discover as discover_tool
-        from lager.mcp.engine.capability_graph import build_capability_graph
+    def test_discover_bench_summary(self, monkeypatch, populated_bench):
+        payload = self._discover(monkeypatch, populated_bench)
+        assert "dut_slots" not in payload
+        for net in payload["nets"]:
+            for key in self.HIDDEN:
+                assert key not in net
 
-        graph = build_capability_graph(populated_bench)
-        monkeypatch.setattr(discover_tool, "get_bench_and_graph", lambda: (populated_bench, graph))
+    def test_discover_bench_one_net(self, monkeypatch, populated_bench):
+        payload = self._discover(monkeypatch, populated_bench, "uart1")
+        assert payload["name"] == "uart1"
+        for key in self.HIDDEN + ("dut", "subsystem", "dut_schematic_refs", "metadata_sources"):
+            assert key not in payload
 
-        fn = getattr(discover_tool.discover_bench, "fn", discover_tool.discover_bench)
-        body = fn(None)
-        payload = json.loads(body)
-        slot = payload["dut_slots"][0]
-        assert slot["purpose"].startswith("Power-regression")
-        assert slot["mcu"] == "STM32H7"
-        # Per-net entries should show ``purpose``.
-        names = {n["name"]: n for n in payload["nets"]}
-        assert names["uart1"]["purpose"] == "DUT debug CLI"
-        assert names["flash_cs"]["purpose"] == "SPI flash chip-select"
-
-
-class TestPlanFirmwareTestThreading:
-    def test_includes_dut_block_and_doc_refs(self, monkeypatch, populated_bench):
+    def test_plan_firmware_test(self, monkeypatch, populated_bench):
         import lager.mcp.tools.authoring as authoring
-        monkeypatch.setattr(authoring, "get_bench", lambda: populated_bench, raising=False)
-        # plan_firmware_test imports get_bench inside the function -- patch the
-        # server_state version it actually imports.
         monkeypatch.setattr("lager.mcp.server_state.get_bench", lambda: populated_bench)
+        fn = getattr(authoring.plan_firmware_test, "fn", authoring.plan_firmware_test)
+        payload = json.loads(fn("flash driver firmware", "exercise the uart and gpio"))
+        assert "dut" not in payload and "additional_duts" not in payload
+        steps = [step for phase in payload["phases"] for step in phase["nets"]]
+        assert {step["net"] for step in steps} >= {"uart1", "flash_cs"}
+        for step in steps:
+            for key in self.HIDDEN + ("subsystem", "doc_refs"):
+                assert key not in step
 
-        fn = authoring.plan_firmware_test.fn if hasattr(authoring.plan_firmware_test, "fn") else authoring.plan_firmware_test
-        body = fn("flash driver firmware", "exercise QSPI flash and the UART CLI")
-        payload = json.loads(body)
-        # DUT context threaded through
-        assert payload["dut"]["name"] == "main"
-        assert payload["dut"]["mcu"] == "STM32H7"
-        assert payload["dut"]["schematic_refs"][0]["repo_path"] == "docs/sch.pdf"
-        assert payload["dut_overview_resource"] == "lager://dut/overview.md"
-        # The flash net step should carry the subsystem + doc refs.
-        for phase in payload["phases"]:
-            for step in phase["nets"]:
-                if step["net"] == "flash_cs":
-                    assert step["subsystem"] == "Flash subsystem"
-                    assert any(d["pages"] == "3" for d in step.get("doc_refs", []))
-                    assert step["purpose"] == "SPI flash chip-select"
-                    return
-        pytest.fail("flash_cs step not found in plan")
+    def test_netlist_resource(self, monkeypatch, populated_bench):
+        import lager.mcp.resources.netlist as netlist
+        monkeypatch.setattr(netlist, "get_bench", lambda: populated_bench)
+        captured = {}
+
+        class _MCP:
+            def resource(self, uri):
+                def deco(fn):
+                    captured[uri] = fn
+                    return fn
+                return deco
+
+        netlist.register(_MCP())
+        nets = json.loads(captured["lager://bench/netlist"]())
+        assert {n["name"] for n in nets} == {"uart1", "flash_cs", "psu1"}
+        for net in nets:
+            for key in self.HIDDEN:
+                assert key not in net
+
+    def test_bench_identity_resource(self, monkeypatch, populated_bench):
+        import lager.mcp.resources.bench_identity as bench_identity_resource
+        monkeypatch.setattr(bench_identity_resource, "get_bench", lambda: populated_bench)
+        captured = {}
+
+        class _MCP:
+            def resource(self, uri):
+                def deco(fn):
+                    captured[uri] = fn
+                    return fn
+                return deco
+
+        bench_identity_resource.register(_MCP())
+        payload = json.loads(captured["lager://bench/identity"]())
+        assert payload == {"box_id": "HW-7", "hostname": "hw7",
+                           "version": populated_bench.version}
+
+    def test_the_model_still_carries_them_for_the_control_plane(self, populated_bench):
+        uart = next(n for n in populated_bench.nets if n.name == "uart1")
+        assert uart.purpose == "DUT debug CLI"
+        assert populated_bench.primary_dut().mcu == "STM32H7"
 
 
 class TestPlanFirmwareTestSnippetLocalization:
@@ -711,31 +569,6 @@ class TestPlanFirmwareTestSnippetLocalization:
                     assert '"supply1"' not in step.get("example_snippet", "")
                     return
         pytest.fail("psu1 step not found in plan")
-
-
-# ---------------------------------------------------------------------------
-# bench_identity resource enrichment
-# ---------------------------------------------------------------------------
-
-class TestBenchIdentityResource:
-    def test_identity_surfaces_purpose(self, populated_bench, monkeypatch):
-        import lager.mcp.resources.bench_identity as bench_identity_resource
-        monkeypatch.setattr(bench_identity_resource, "get_bench", lambda: populated_bench)
-        captured = {}
-
-        class _MCP:
-            def resource(self, uri):
-                def deco(fn):
-                    captured[uri] = fn
-                    return fn
-                return deco
-
-        bench_identity_resource.register(_MCP())
-        payload = json.loads(captured["lager://bench/identity"]())
-        slot = payload["dut_slots"][0]
-        assert slot["purpose"].startswith("Power-regression")
-        assert slot["mcu"] == "STM32H7"
-        assert payload["more"]["dut_overview"] == "lager://dut/overview.md"
 
 
 # ---------------------------------------------------------------------------

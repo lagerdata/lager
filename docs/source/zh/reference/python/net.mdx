@@ -20,7 +20,7 @@ from lager import InvalidNetError, SetupFunctionRequiredError
 |--------|-------------|
 | `Net.get()` | 为指定的 Net 名称和类型创建一个 Net 实例 |
 | `Net.list_saved()` | 列出 Lager Box 上配置的全部 Net |
-| `Net.metadata()` | 读取 bench 对某个 Net 的描述：用途、DUT 连接点、测试提示、限值 |
+| `Net.metadata()` | 读取某个 Net 的接线方式以及 Box 对它执行的安全限值 |
 | `Net.list_all_from_env()` | 从环境变量列出 Net（旧方式） |
 | `Net.get_local_nets()` | 获取全部本地 Net 配置 |
 | `Net.save_local_nets()` | 保存多个 Net 配置 |
@@ -314,32 +314,23 @@ print(net.type)  # NetType.PowerSupply
 
 ## Bench 元数据
 
-脚本可以读取 bench 对 DUT 和每个 Net 的描述。这些数据与 `lager dut show` 和 `lager nets show` 报告的内容相同。`lager.bench` 以只读 dataclass 的形式返回它们。
+脚本可以读取每个已保存 Net 的接线方式，以及 Box 对它执行的安全限值。`lager.bench` 以只读 dataclass 的形式返回它们。
 
 ```python
 from lager import Net, bench
 
-dut = bench.dut()               # the active DUT
-print(dut.name, dut.mcu, dut.firmware)
-
 vdd = Net.metadata('VDD')       # same as bench.net('VDD')
-print(vdd.purpose, vdd.dut_connection)
-for hint in vdd.test_hints:
-    print('hint:', hint)
+print(vdd.net_type, vdd.instrument, vdd.channel)
 if vdd.safety_limits and vdd.safety_limits.max_voltage is not None:
     assert target_v <= vdd.safety_limits.max_voltage
 ```
 
 | 函数 | 返回 |
 |----------|---------|
-| `bench.dut(name=None)` | 名为 `name` 的 DUT，或当前活动的 DUT。没有 DUT 描述时，返回 `name` 为 `""` 的 `DutContext`。名称未知时抛出 `LookupError` |
-| `bench.duts()` | bench 描述的全部 DUT |
 | `bench.net(name)` / `Net.metadata(name)` | 按名称或别名找到的 Net 的 `NetMetadata`。名称未知时抛出 `InvalidNetError` |
 | `bench.nets()` | 每个已保存 Net 的 `NetMetadata` |
 
-`DutContext` 包含 `name`、`active`、`board_profile`、`firmware`、`purpose`、`summary`、`mcu`、`key_peripherals`、`schematic_refs`、`datasheet_refs`、`firmware_refs`、`extra_docs` 和 `subsystems`。
-
-`NetMetadata` 包含 `name`、`net_type`、`roles`、`aliases`、`purpose`、`dut_connection`、`test_hints`、`notes`、`tags`、`instrument`、`channel`、`safety_limits` 和 `safe_state`。`safety_limits` 是 Lager Box 对该 Net 实际执行的限值：即已保存的限值，在 bench 策略生效时取两者中更严格的值。
+`NetMetadata` 包含 `name`、`net_type`、`roles`、`aliases`、`instrument`、`channel`、`safety_limits` 和 `safe_state`。`safety_limits` 是 Lager Box 对该 Net 实际执行的限值：即已保存的限值，在 bench 策略生效时取两者中更严格的值。
 
 ## 示例
 
