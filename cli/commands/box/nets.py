@@ -979,20 +979,6 @@ def _channel_display(rec):
     return pin
 
 
-_PURPOSE_COL_WIDTH = 44
-_PURPOSE_PLACEHOLDER = "-"
-
-
-def _truncate_purpose(purpose: str) -> str:
-    """One-line purpose for the table, ellipsised past the column width."""
-    text = " ".join(purpose.split())
-    if not text:
-        return _PURPOSE_PLACEHOLDER
-    if len(text) <= _PURPOSE_COL_WIDTH:
-        return text
-    return text[: _PURPOSE_COL_WIDTH - 1].rstrip() + "\u2026"
-
-
 def _display_table(
     records,
     state_map: dict[str, str | None] | None = None,
@@ -1028,10 +1014,6 @@ def _display_table(
     # ----- check which optional columns are needed -------------------------
     has_any_script = any(rec.get("jlink_script") for rec in records)
     has_any_openocd = any(rec.get("openocd_config") for rec in records)
-    # Purpose earns a column only on a bench that has one, so the common case
-    # stays as narrow as it was. Truncated rather than wrapped: this is a
-    # scanning aid, and `lager nets show <name>` prints the sentence in full.
-    has_any_purpose = any(rec.get("purpose") for rec in records)
 
     # ----- gather all rows for column width computation --------------------
     headers = ["Name", "Net Type", "Channel"]
@@ -1041,8 +1023,6 @@ def _display_table(
         headers.append("Script")
     if has_any_openocd:
         headers.append("OpenOCD")
-    if has_any_purpose:
-        headers.append("Purpose")
     all_rows = []
     grouped_rows: list[tuple[str, list[list[str]]]] = []
 
@@ -1075,8 +1055,6 @@ def _display_table(
                 row.append("yes" if rec.get("jlink_script") else "")
             if has_any_openocd:
                 row.append("yes" if rec.get("openocd_config") else "")
-            if has_any_purpose:
-                row.append(_truncate_purpose(rec.get("purpose") or ""))
             rows.append(row)
         all_rows.extend(rows)
         grouped_rows.append((group_label, rows))
@@ -1090,8 +1068,6 @@ def _display_table(
         min_w.append(6)
     if has_any_openocd:
         min_w.append(7)
-    if has_any_purpose:
-        min_w.append(len(_PURPOSE_PLACEHOLDER))
     col_w = [
         max(min_w[i], len(headers[i]), max(len(str(r[i])) for r in all_rows))
         for i in range(len(headers))
@@ -1215,16 +1191,32 @@ def _print_state_reasons(
         )
 
 
+# Description fields a saved net may still carry. Lager no longer sets or
+# shows them, but the box keeps them for the control plane, which syncs them
+# through GET/PUT /nets/<name>/metadata until it moves to the bench files.
+# They are left out of everything the CLI prints, and never stripped from a
+# record written back to the box.
+_DESCRIPTION_FIELDS = ("purpose", "notes", "tags", "dut_connection",
+                       "test_hints", "metadata_timestamps")
+
+
+def _without_descriptions(record):
+    """A copy of a saved net without its description fields."""
+    if not isinstance(record, dict):
+        return record
+    return {k: v for k, v in record.items() if k not in _DESCRIPTION_FIELDS}
+
+
 def _list_nets(ctx: click.Context, box: str, as_json: bool = False) -> None:
     """
-    Fetch nets over HTTP and print the table, or the full records as JSON.
+    Fetch nets over HTTP and print the table, or the records as JSON.
 
-    The JSON records are the box's own, so they carry each net's metadata
-    when set: ``purpose``, ``dut_connection``, ``test_hints``, ``tags`` and
-    ``notes`` (see ``lager nets describe``).
+    The JSON records are the box's own, less the description fields the box
+    still stores for the control plane (see ``_without_descriptions``).
     """
     records = _fetch_saved_nets(ctx, box)
     if as_json:
+        records = [_without_descriptions(r) for r in records]
         from ...output import echo_json, emit
         from ...box_storage import get_box_name_by_ip
         # `box` is the resolved IP; name the box the way `hello --json` does.
@@ -1275,7 +1267,7 @@ class _NetsGroup(NetGroupHelpMixin, click.Group):
 )
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
-              help="Print the saved nets, with their metadata, as one JSON object.")
+              help="Print the saved nets as one JSON object.")
 @click.pass_context
 def nets(ctx: click.Context, box: str | None, as_json: bool) -> None:  # noqa: D401
     """
@@ -3476,7 +3468,7 @@ def state_cmd(ctx: click.Context, box: str | None, as_json: bool) -> None:
                    code_map=code_map)
 
 
-@nets.command("show", help="Show full details of a saved net, including metadata")
+@nets.command("show", help="Show full details of a saved net")
 @click.argument("name")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default, help="Output as raw JSON")
@@ -3487,7 +3479,7 @@ def show_cmd(
     box: str | None,
     as_json: bool,
 ) -> None:
-    """Display all fields of a net, including user-provided metadata."""
+    """Display all fields of a net."""
     from ... import exit_codes
     from ...output import wants_json
     as_json = wants_json(as_json)
@@ -3506,7 +3498,7 @@ def show_cmd(
         ctx.exit(exit_codes.NOT_FOUND)
 
     if as_json:
-        click.echo(json.dumps(target, indent=2))
+        click.echo(json.dumps(_without_descriptions(target), indent=2))
         return
 
     click.secho(f"Net: {target.get('name', '')}", bold=True)
@@ -3529,16 +3521,3 @@ def show_cmd(
     if target.get("power_up"):
         click.echo(f"  Power-up:   {str(target['power_up']).upper()}")
 
-    purpose = target.get("purpose", "")
-    notes = target.get("notes", "")
-    net_tags = target.get("tags", [])
-
-    if purpose or notes or net_tags:
-        click.echo()
-        click.secho("  Metadata:", bold=True)
-        if purpose:
-            click.echo(f"    Purpose: {purpose}")
-        if notes:
-            click.echo(f"    Notes:   {notes}")
-        if net_tags:
-            click.echo(f"    Tags:    {', '.join(net_tags)}")

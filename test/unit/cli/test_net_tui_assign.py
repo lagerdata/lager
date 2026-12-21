@@ -580,27 +580,6 @@ class TestSavedNetFlowsOffloadBoxCalls:
 
         asyncio.run(main())
 
-    def test_save_details_runs_in_worker(self):
-        net = self._saved_net()
-
-        async def main():
-            app = tui.NetApp(ctx=None, dut="box", inst_list=[], nets=[net])
-            with patch("requests.request", self._fake_box().request):
-                async with app.run_test(size=(100, 40)) as pilot:
-                    await pilot.pause()
-                    screen = tui.EditDetailsDialog(net)
-                    app.push_screen(screen)
-                    await pilot.pause()
-                    screen.purpose_input.value = "Main DUT power rail"
-                    screen.on_button_pressed(
-                        Button.Pressed(screen.query_one("#save_details", Button)))
-                    await app.workers.wait_for_complete()
-                    await pilot.pause()
-                    assert not isinstance(app.screen, tui.EditDetailsDialog)
-                    assert net.purpose == "Main DUT power rail"
-
-        asyncio.run(main())
-
     def test_batch_save_runs_in_worker_and_pops_add_screen(self):
         net = tui.Net("Rigol_DP832", "1", "power-supply", "supply1",
                       "USB0::0x1AB1::INSTR", saved=False)

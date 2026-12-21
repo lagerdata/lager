@@ -401,7 +401,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets set-power-up NET... LEVEL...` · **admin** -- Declare the level gpio nets power up at. Options: `--box`.
 - `lager nets set-safe-state NET... STATE...` · **admin** -- Declare what nets are put back to after every lager python job. Options: `--box`, `--role`.
 - `lager nets set-script NAME SCRIPT_PATH` · **admin** -- Attach a J-Link/OpenOCD script to a debug net. Options: `--backend`, `--box`.
-- `lager nets show NAME` · **read** · JSON -- Show full details of a saved net, including metadata. Options: `--box`.
+- `lager nets show NAME` · **read** · JSON -- Show full details of a saved net. Options: `--box`.
 - `lager nets show-script NAME` · **read** -- Show a debug net's J-Link/OpenOCD script. Options: `--backend`, `--box`.
 - `lager nets state` · **read** · JSON -- Show live hardware state for all saved nets. Options: `--box`.
 - `lager nets tui` · **interactive** -- Launch the interactive Net-Manager TUI. Options: `--box`.

@@ -199,40 +199,6 @@ def _fetch_instruments_http(dut: str) -> list:
     return result if isinstance(result, list) else []
 
 
-def _merge_net_metadata(records: list, name: str, role: str,
-                        purpose: str, notes: str, tags: list) -> dict:
-    """Return the saved record for ``name``/``role`` with metadata merged in.
-
-    Mutates the stored record rather than rebuilding a partial one.
-    ``PUT /nets/<name>`` replaces a net wholesale, so a dialog that sent only
-    the fields it knows about silently dropped every other one --
-    ``jlink_script``, ``openocd_config``, ``safety_limits``, ``usb_identity``,
-    ``params``, ``device_path``, ``channel_key`` -- every time somebody edited a
-    net's description. ``lager nets describe`` has always round-tripped the
-    whole record for this reason; this makes the TUI match it.
-
-    Raises RuntimeError when the net is gone, which run_box_job surfaces in the
-    UI rather than writing a fresh record that resurrects a deleted net.
-    """
-    target = next(
-        (r for r in records
-         if r.get("name") == name and r.get("role") == role),
-        None,
-    )
-    if target is None:
-        # A name can be saved twice under different roles (a supply and a
-        # battery, say). Prefer the exact role; fall back to name alone so an
-        # edit still works on a record whose role the table displays differently.
-        target = next((r for r in records if r.get("name") == name), None)
-    if target is None:
-        raise RuntimeError(f"net '{name}' is no longer saved on the box")
-
-    target["purpose"] = purpose
-    target["notes"] = notes
-    target["tags"] = list(tags)
-    return target
-
-
 def _save_net_http(dut: str, record: dict, old_name: str | None = None) -> None:
     """PUT /nets/<name> — create or replace a net (rename when old_name given)."""
     _box_http(dut, "PUT", f"/nets/{_quote(str(old_name or record.get('name')), safe='')}",
@@ -507,10 +473,6 @@ class Net:
     addr: str
     saved: bool = False
     has_script: bool = False
-    # Agent-facing metadata.
-    purpose: str = ""
-    notes: str = ""
-    tags: list[str] = field(default_factory=list)
     # Custom LabJack i2c/spi pin assignment (sda_pin/scl_pin or
     # cs_pin/clk_pin/mosi_pin/miso_pin). None means default pins; the box
     # dispatchers decode the legacy channel string in that case.
@@ -689,10 +651,9 @@ class SavedNetsTree(Tree[TreeNodeData]):
     def _get_net_label(self, net: Net, highlight_button: str | None = None) -> str:
         """Generate label for a net with optional button highlighting (hover or focus)."""
         rename_btn = "[reverse][✎][/reverse]" if highlight_button == "rename" else "[✎]"
-        edit_btn = "[reverse][⋯][/reverse]" if highlight_button == "edit" else "[⋯]"
         delete_btn = "[reverse][✕][/reverse]" if highlight_button == "delete" else "[✕]"
         script_tag = " [dim](script)[/dim]" if net.has_script else ""
-        return f"[bold]{net.net}[/bold] | {net.type.upper()} | Ch: {_display_chan(net)}{script_tag}   {rename_btn} {edit_btn} {delete_btn}"
+        return f"[bold]{net.net}[/bold] | {net.type.upper()} | Ch: {_display_chan(net)}{script_tag}   {rename_btn} {delete_btn}"
 
     def _get_highlighted_button(self, net_key: str) -> str | None:
         """Get which button should be highlighted for a given net (hover takes precedence)."""
@@ -734,21 +695,17 @@ class SavedNetsTree(Tree[TreeNodeData]):
         if net.has_script:
             content += " (script)"
         content += "   "
-        # Buttons: [✎] [⋯] [✕] — each 3 chars, 1 char space between
+        # Buttons: [✎] [✕] — each 3 chars, 1 char space between
         content_end = len(content)
         offset = 4
 
         rename_start = content_end + offset + 3
         rename_end = rename_start + 3
-        edit_start = rename_end + 1
-        edit_end = edit_start + 3
-        delete_start = edit_end + 1
+        delete_start = rename_end + 1
         delete_end = delete_start + 3
 
         if x >= delete_start and x < delete_end:
             return "delete"
-        elif x >= edit_start and x < edit_end:
-            return "edit"
         elif x >= rename_start and x < rename_end:
             return "rename"
         return None
@@ -804,20 +761,16 @@ class SavedNetsTree(Tree[TreeNodeData]):
             return
 
         if event.key == "right":
-            # Move focus: None -> rename -> edit -> delete
+            # Move focus: None -> rename -> delete
             if self._focus_button is None:
                 self._focus_button = "rename"
             elif self._focus_button == "rename":
-                self._focus_button = "edit"
-            elif self._focus_button == "edit":
                 self._focus_button = "delete"
             self._update_focus_display()
             event.stop()
         elif event.key == "left":
-            # Move focus: delete -> edit -> rename -> None
+            # Move focus: delete -> rename -> None
             if self._focus_button == "delete":
-                self._focus_button = "edit"
-            elif self._focus_button == "edit":
                 self._focus_button = "rename"
             elif self._focus_button == "rename":
                 self._focus_button = None
@@ -828,9 +781,6 @@ class SavedNetsTree(Tree[TreeNodeData]):
         elif event.key == "enter":
             if self._focus_button == "delete":
                 self.app.push_screen(ConfirmDelete(data.net))
-                event.stop()
-            elif self._focus_button == "edit":
-                self.app.push_screen(EditDetailsDialog(data.net))
                 event.stop()
             elif self._focus_button == "rename":
                 self.app.push_screen(RenameDialog(data.net))
@@ -902,8 +852,6 @@ class SavedNetsTree(Tree[TreeNodeData]):
             button = self._get_button_at_position(data.net, event.x)
             if button == "delete":
                 self.app.push_screen(ConfirmDelete(data.net))
-            elif button == "edit":
-                self.app.push_screen(EditDetailsDialog(data.net))
             elif button == "rename":
                 self.app.push_screen(RenameDialog(data.net))
 
@@ -1316,7 +1264,6 @@ class NetActionDialog(Screen):
             with Horizontal(classes="dialog-buttons"):
                 yield Button("Cancel", id="cancel")
                 yield Button("Rename", id="rename", variant="primary")
-                yield Button("Edit Details", id="edit_details", variant="primary")
                 yield Button("Delete", id="delete", variant="error")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -1331,110 +1278,10 @@ class NetActionDialog(Screen):
             app.push_screen(RenameDialog(self.net))
             return
 
-        if event.button.id == "edit_details":
-            app.pop_screen()
-            app.push_screen(EditDetailsDialog(self.net))
-            return
-
         if event.button.id == "delete":
             app.pop_screen()
             app.push_screen(ConfirmDelete(self.net))
             return
-
-
-class EditDetailsDialog(Screen):
-    """Dialog for editing net metadata.
-
-    Three fields:
-
-    - **Purpose** -- one sentence describing what this wire does on the
-      DUT.  This is the single most important field for an AI agent.
-    - **Notes** -- optional markdown for gotchas, jumper positions,
-      scope probe points, etc.
-    - **Tags** -- optional comma-separated keywords the planning tools
-      match on.
-    """
-
-    def __init__(self, net: Net) -> None:
-        super().__init__()
-        self.net = net
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            yield Static("Edit Net Details", classes="dialog-title")
-            yield Static(
-                f"Net: {self.net.net}  ({self.net.type.upper()})",
-                classes="dialog-content",
-            )
-            yield Label("Purpose (one sentence — what this wire does on the DUT):")
-            self.purpose_input = Input(
-                placeholder="e.g., DUT debug CLI over UART; primary command/response channel",
-                id="purpose_input",
-                value=self.net.purpose,
-            )
-            yield self.purpose_input
-
-            yield Label("Notes (optional — gotchas, jumper positions, scope probe points):")
-            self.notes_input = Input(
-                placeholder="e.g., Requires JP3 closed; idle level is high.",
-                id="notes_input",
-                value=self.net.notes,
-            )
-            yield self.notes_input
-
-            yield Label("Tags (comma-separated, optional):")
-            self.tags_input = Input(
-                placeholder="e.g., flash, storage, boot-critical",
-                id="tags_input",
-                value=", ".join(self.net.tags),
-            )
-            yield self.tags_input
-
-            with Horizontal(classes="dialog-buttons"):
-                yield Button("Cancel", id="cancel")
-                yield Button("Save", id="save_details", variant="success")
-
-    def on_mount(self) -> None:
-        self.purpose_input.focus()
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        app: NetApp = self.app  # type: ignore[attr-defined]
-
-        if event.button.id == "cancel":
-            app.pop_screen()
-            return
-
-        purpose = self.purpose_input.value.strip()
-        notes = self.notes_input.value.strip()
-        tags_raw = self.tags_input.value.strip()
-        tags = [t.strip() for t in tags_raw.split(",") if t.strip()] if tags_raw else []
-
-        self.net.purpose = purpose
-        self.net.notes = notes
-        self.net.tags = tags
-
-        name, role = self.net.net, self.net.type
-
-        _set_dialog_busy(self, True)
-
-        def work() -> dict:
-            records = _fetch_saved_nets_http(app.dut)
-            target = _merge_net_metadata(records, name, role, purpose, notes, tags)
-            _save_net_http(app.dut, target)
-            return {"saved": app._fetch_saved_records()}
-
-        def done(out: object) -> None:
-            _set_dialog_busy(self, False)
-            if isinstance(out, Exception):
-                app.show_error(f"Failed to save details: {str(out)}")
-            else:
-                app.show_success(f"Updated details for net '{self.net.net}'")
-                if out.get("saved") is not None:
-                    app._apply_saved_records(out["saved"])
-            app._refresh_table()
-            app.pop_screen()
-
-        app.run_box_job(work, done)
 
 
 class ConfirmDelete(Screen):
@@ -3396,9 +3243,6 @@ class NetApp(App):
                 addr=rec.get("address", "NA"),
                 saved=True,
                 has_script=bool(rec.get("jlink_script") or rec.get("openocd_config")),
-                purpose=rec.get("purpose", ""),
-                notes=rec.get("notes", ""),
-                tags=rec.get("tags", []),
                 interface=_record_interface(rec),
             ) for rec in saved_from_disk
         ]
@@ -3656,9 +3500,6 @@ def launch_tui(ctx: click.Context, dut: str) -> None:
             addr=rec.get("address", "NA"),
             saved=True,
             has_script=bool(rec.get("jlink_script") or rec.get("openocd_config")),
-            purpose=rec.get("purpose", ""),
-            notes=rec.get("notes", ""),
-            tags=rec.get("tags", []),
             interface=_record_interface(rec),
         ))
 

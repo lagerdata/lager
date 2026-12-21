@@ -285,11 +285,3 @@ def test_add_batch_accepts_and_validates_power_up(box, tmp_path):
     result = _invoke("add-batch", str(bad))
     assert result.exit_code != 0
     assert "power_up must be 'low' or 'high'" in result.output
-
-
-def test_a_tui_metadata_edit_keeps_the_level():
-    from cli.commands.box.net_tui import _merge_net_metadata
-    records = [{"name": "PUMP", "role": "gpio", "instrument": "LabJack_T7",
-                "pin": "FIO3", "power_up": "low"}]
-    merged = _merge_net_metadata(records, "PUMP", "gpio", "pump", "", [])
-    assert merged["power_up"] == "low"

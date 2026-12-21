@@ -63,8 +63,7 @@ an extra step.
 
 USB power is the exception: ask even when the human asked for it. The hub
 can power the box's own instruments, as well as the DUT. Before `usb NET
-disable` or `usb NET cycle`, say what the nets show on that port (`purpose`,
-`dut_connection`), or that they do not say, and ask.
+disable` or `usb NET cycle`, say which nets use that port, and ask.
 
 Only some commands take `--yes`. `lager agent guide --topic commands` lists
 the options of each command. `lager python` has no `--yes`.
@@ -93,8 +92,7 @@ serial console), say so and stop. Do not probe with a bare command such as
 handshake to serial ports to find a robot arm. Run it only when `lager nets`
 does not answer the question.
 
-Respect the limits in the net metadata (`test_hints`, `purpose`). If a hint
-says "never above 3.6 V", do not ask for 5 V.
+Respect each net's `safety_limits`. If a limit says 3.6 V, do not ask for 5 V.
 
 ## Workflow
 
@@ -119,7 +117,7 @@ human.
 ### 2. Discover the bench
 
 ```bash
-lager nets --box BOX --json        # every net, with purpose, dut_connection, test_hints
+lager nets --box BOX --json        # every net: type, instrument, channel, limits
 lager instruments --box BOX --json # only if nets do not answer: the scan can write to serial ports
 lager defaults --json              # default box and nets, and LAGER_BOX
 ```
@@ -130,9 +128,8 @@ lager defaults --json              # default box and nets, and LAGER_BOX
 lager nets show NET --box BOX --json
 ```
 
-Each net's `purpose`, `dut_connection` and `test_hints` are written by the
-people who built the bench. They are the best source for what is safe and
-what each net does. If they are empty, ask the human.
+A net's record says how it is wired, not what it does on the DUT. If you
+cannot tell what a net is for, or what is safe to do with it, ask the human.
 
 ### 4. Plan
 

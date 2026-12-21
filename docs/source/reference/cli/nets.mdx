@@ -16,7 +16,7 @@ lager nets [OPTIONS] [COMMAND]
 | Option | Description |
 |--------|-------------|
 | `--box TEXT` | Lager Box name or IP address |
-| `--json` | Print one JSON object, `{"box": ..., "ip": ..., "nets": [...]}`, with the saved nets. Each net includes its metadata: `purpose`, `dut_connection`, `test_hints`, `tags`, and `notes` |
+| `--json` | Print one JSON object, `{"box": ..., "ip": ..., "nets": [...]}`, with the saved nets |
 | `--help` | Show help message and exit |
 
 ## Commands
@@ -37,7 +37,7 @@ lager nets [OPTIONS] [COMMAND]
 | `add-batch` | Create multiple nets from a JSON file |
 | `add-custom` | Add a net that uses a [custom driver](/source/reference/cli/drivers) installed on the box |
 | `assign` | Assign a USB-serial cable to an RS-232 instrument the box can't auto-detect |
-| `show` | Show full details of a saved net, including metadata |
+| `show` | Show full details of a saved net |
 | `state` | Show the live hardware state of every saved net |
 | `tui` | Launch interactive Net Manager TUI |
 | `set-script` | Attach a J-Link script *or* OpenOCD `.cfg`/`.tcl` to a debug net (backend auto-detected) |
@@ -65,9 +65,8 @@ The output groups the nets by instrument. Each group starts with the instrument 
 | `Channel` | Specific channel on the instrument |
 | `Script` | `yes` when a J-Link script is attached |
 | `OpenOCD` | `yes` when an OpenOCD config is attached |
-| `Purpose` | The `purpose` text set with `describe`, cut to fit the column |
 
-The `Script`, `OpenOCD` and `Purpose` columns appear only when at least one net has a value for them. Run `lager nets show NAME` to see the full purpose text.
+The `Script` and `OpenOCD` columns appear only when at least one net has a value for them.
 
 **Example Output:**
 
@@ -842,7 +841,7 @@ lager nets tui --box my-lager-box
 - Assign custom serial devices (RS-232 instruments) to their USB cables with **Assign Device** — the
   interactive twin of [`assign`](#assign), including the optional
   create-the-net step (`--as-net`)
-- Select a saved net to **Rename**, **Edit Details** or **Delete** it. **Edit Details** sets Purpose, Notes and Tags. It changes only those three fields and keeps the rest of the net record.
+- Select a saved net to **Rename** or **Delete** it.
 - Delete every saved net with **Delete All Nets**
 - Keyboard navigation (`q` or `Ctrl+C` quits)
 
@@ -944,8 +943,7 @@ lager nets show-script debug1 --box my-lager-box > script.txt
 
 ### `show`
 
-Display all fields of a saved net, including user-provided metadata (`purpose`,
-`notes`, `tags`) set with `describe`.
+Display all fields of a saved net.
 
 ```bash
 lager nets show NAME [OPTIONS]

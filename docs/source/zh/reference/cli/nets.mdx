@@ -16,7 +16,7 @@ lager nets [OPTIONS] [COMMAND]
 | 选项 | 说明 |
 |--------|-------------|
 | `--box TEXT` | Lager Box 名称或 IP 地址 |
-| `--json` | 输出一个 JSON 对象 `{"box": ..., "ip": ..., "nets": [...]}`，其中包含已保存的 Net。每个 Net 都包含其元数据：`purpose`、`dut_connection`、`test_hints`、`tags` 和 `notes` |
+| `--json` | 输出一个 JSON 对象 `{"box": ..., "ip": ..., "nets": [...]}`，其中包含已保存的 Net |
 | `--help` | 显示帮助信息并退出 |
 
 ## 命令
@@ -37,7 +37,7 @@ lager nets [OPTIONS] [COMMAND]
 | `add-batch` | 从 JSON 文件创建多个 Net |
 | `add-custom` | 添加一个使用 Box 上已安装的[自定义驱动](/source/zh/reference/cli/drivers)的 Net |
 | `assign` | 把 USB 串口线缆分配给 Box 无法自动识别的 RS-232 仪器 |
-| `show` | 显示某个已保存 Net 的完整信息，包括元数据 |
+| `show` | 显示某个已保存 Net 的完整信息 |
 | `state` | 显示每个已保存 Net 的实时硬件状态 |
 | `tui` | 启动交互式的 Net 管理器 TUI |
 | `set-script` | 为调试 Net 附加 J-Link 脚本*或* OpenOCD `.cfg`/`.tcl`（后端自动识别） |
@@ -65,9 +65,8 @@ lager nets --box my-lager-box
 | `Channel` | 仪器上的具体通道 |
 | `Script` | 附加了 J-Link 脚本时为 `yes` |
 | `OpenOCD` | 附加了 OpenOCD 配置时为 `yes` |
-| `Purpose` | 用 `describe` 设置的 `purpose` 文本，截断以适应列宽 |
 
-只有当至少有一个 Net 具有相应值时，`Script`、`OpenOCD` 和 `Purpose` 列才会出现。运行 `lager nets show NAME` 可以看到完整的 purpose 文本。
+只有当至少有一个 Net 具有相应值时，`Script` 和 `OpenOCD` 列才会出现。
 
 **输出示例：**
 
@@ -818,7 +817,7 @@ lager nets tui --box my-lager-box
 - 用行上的铅笔按钮重命名新建的 Net
 - 用 **Assign Device** 把自定义串行设备（RS-232 仪器）分配给它们的 USB 线缆 ——
   这是 [`assign`](#assign) 的交互式版本，包含可选的创建 Net 步骤（`--as-net`）
-- 选中一个已保存的 Net，对它执行 **Rename**、**Edit Details** 或 **Delete**。**Edit Details** 设置 Purpose、Notes 和 Tags，它只改动这三个字段，Net 记录的其余部分保持不变。
+- 选中一个已保存的 Net，对它执行 **Rename** 或 **Delete**。
 - 用 **Delete All Nets** 删除全部已保存的 Net
 - 键盘导航（按 `q` 或 `Ctrl+C` 退出）
 
@@ -921,7 +920,7 @@ lager nets show-script debug1 --box my-lager-box > script.txt
 
 ### `show`
 
-显示某个已保存 Net 的全部字段，包括用 `describe` 设置的用户元数据（`purpose`、`notes`、`tags`）。
+显示某个已保存 Net 的全部字段。
 
 ```bash
 lager nets show NAME [OPTIONS]

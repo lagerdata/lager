@@ -237,11 +237,6 @@ class TestEditsKeepInterface:
         return [{"name": "MUX_SEL1", "role": "gpio", "instrument": "FTDI_FT4232H",
                  "address": FT4232H_ADDR, "pin": "1", "params": {"interface": "C"}}]
 
-    def test_metadata_edit(self):
-        target = tui._merge_net_metadata(self._records(), "MUX_SEL1", "gpio",
-                                         "selects a mux input", "", [])
-        assert target["params"] == {"interface": "C"}
-
     def test_resave_of_loaded_net_keeps_interface(self):
         app = tui.NetApp(ctx=None, dut="box", inst_list=[], nets=[])
         app._apply_saved_records(self._records())

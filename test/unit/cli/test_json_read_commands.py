@@ -172,16 +172,17 @@ def test_instruments_json(lager, fake_box, monkeypatch):
 # nets
 # ---------------------------------------------------------------------------
 
-def test_nets_json_carries_the_metadata(lager, fake_box):
+def test_nets_json_leaves_out_stored_descriptions(lager, fake_box):
+    # The box still stores these for the control plane; the CLI never shows them.
     fake_box.net('VDD', 'power-supply', instrument='rigol_dp800',
                  purpose='Main 3.3 V rail', dut_connection='J1 pin 2',
-                 test_hints=['Never above 3.6 V'])
+                 test_hints=['Never above 3.6 V'], tags=['power'], notes='n')
     fake_box.net('dbg', 'debug', instrument='jlink')
     body = _json(lager('nets', '--box', 'bench-a', '--json'))
     vdd = next(n for n in body['nets'] if n['name'] == 'VDD')
-    assert vdd['purpose'] == 'Main 3.3 V rail'
-    assert vdd['dut_connection'] == 'J1 pin 2'
-    assert vdd['test_hints'] == ['Never above 3.6 V']
+    for key in ('purpose', 'dut_connection', 'test_hints', 'tags', 'notes'):
+        assert key not in vdd
+    assert vdd['role'] == 'power-supply'
     assert {n['name'] for n in body['nets']} == {'VDD', 'dbg'}
     # Named the way `hello --json` names it, with the IP alongside.
     assert body['box'] == 'bench-a'
