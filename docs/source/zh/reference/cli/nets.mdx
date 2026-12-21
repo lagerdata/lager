@@ -39,7 +39,6 @@ lager nets [OPTIONS] [COMMAND]
 | `assign` | 把 USB 串口线缆分配给 Box 无法自动识别的 RS-232 仪器 |
 | `show` | 显示某个已保存 Net 的完整信息，包括元数据 |
 | `state` | 显示每个已保存 Net 的实时硬件状态 |
-| `describe` | 为已保存的 Net 设置元数据（用途、备注、标签），用于智能体辅助测试 |
 | `tui` | 启动交互式的 Net 管理器 TUI |
 | `set-script` | 为调试 Net 附加 J-Link 脚本*或* OpenOCD `.cfg`/`.tcl`（后端自动识别） |
 | `remove-script` | 移除调试 Net 上附加的调试脚本（J-Link 或 OpenOCD） |
@@ -1075,52 +1074,6 @@ Net 还可能带有一个代码。当同一组中所有 Net 的代码相同时�
 - `done` 行总是最后一行，Box 只发送一次。它的 `entries` 是被共用预算截断的 Net，每个的 `reason` 都是 `deadline`。该列表通常为空。
 - 每个已保存的 Net 只出现在一行中。各行按仪器响应的顺序到达。
 - 如果流在没有 `done` 行的情况下结束，说明连接在 Box 完成之前中断了。
-
-### `describe`
-
-为已保存的 Net 设置元数据，让 AI 智能体（以及人）理解该 Net 在被测设备上的作用。自 **lager 0.24.0** 引入；这些字段通过
-[MCP 服务器](/source/zh/reference/mcp/overview)用于智能体辅助测试。
-`--purpose`、`--notes`、`--tag`、`--dut-connection` 或 `--test-hint`（或任一 `--clear-*` 标志）中至少要提供一个。
-0.46.0 及以上版本的 Lager Box 会通过 HTTP 提供这些字段，因此已接入的控制平面可以同步它们；`dut_connection` 和 `test_hints` 需要 0.50.0 及以上版本的 Box。
-
-```bash
-lager nets describe NAME [OPTIONS]
-```
-
-**参数：**
-- `NAME` - Net 名称
-
-**选项：**
-- `-p`, `--purpose TEXT` - 一句话：该 Net 在被测设备上做什么
-- `-n`, `--notes TEXT` - 可选备注（注意事项、跳线位置、示波器探测点）
-- `-t`, `--tag TEXT` - 用于分类/匹配的标签（可重复）
-- `--clear-tags` - 在添加新标签之前移除全部已有标签
-- `--dut-connection TEXT` - 该 Net 落在被测设备的哪个位置：连接器、引脚或测试点（例如 `"J3 pin 4"`）
-- `--test-hint TEXT` - 给编写测试的人的一行提示（可重复）
-- `--clear-test-hints` - 在添加新提示之前移除全部已有测试提示
-- `--box TEXT` - Lager Box 名称或 IP
-
-**示例：**
-
-```bash
-# Describe a net's purpose and add tags
-lager nets describe battery1 \
-  --purpose "Main battery rail powering the MCU" \
-  --tag power --tag critical \
-  --box my-lager-box
-
-# Say where the net lands on the DUT and leave a hint for the test author
-lager nets describe battery1 \
-  --dut-connection "J1 pin 2 (VBAT)" \
-  --test-hint "ramp from 3.0 V; the DUT browns out below 2.8 V" \
-  --box my-lager-box
-
-# Replace the existing tags
-lager nets describe battery1 --clear-tags --tag power --box my-lager-box
-
-# View what was set
-lager nets show battery1 --box my-lager-box
-```
 
 ## Net 类型参考
 

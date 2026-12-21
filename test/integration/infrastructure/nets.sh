@@ -6,7 +6,7 @@
 # Saved-net lifecycle suite for `lager nets`
 # ============================================================================
 # Exercises the saved-net registry end to end against a real box: add,
-# add-batch, show, describe, rename and delete, plus the rejections each one
+# add-batch, show, rename and delete, plus the rejections each one
 # is supposed to make. Every check asserts an exit status AND a result read
 # back from the box -- a command that only prints something does not pass.
 #
@@ -141,7 +141,7 @@ check "1.2 listing shows at least one saved net" "" [ "$BASELINE_COUNT" -ge 1 ]
 # commands that no longer existed while still reporting green.
 HELP=$(lager nets --help 2>&1)
 MISSING=""
-for sub in add add-batch delete rename show describe state; do
+for sub in add add-batch delete rename show state; do
   printf '%s\n' "$HELP" | grep -qE "^  ${sub} " || MISSING="$MISSING $sub"
 done
 check "1.3 nets --help lists every subcommand this suite drives" "missing:$MISSING" equals "$MISSING" ""
@@ -207,20 +207,6 @@ check "3.10 a Unicode net name is saved" "$OUT" succeeded "$RC" "$OUT" "Saved ne
 check "3.11 the Unicode net reads back by name" "" net_exists "$NET_U"
 
 # ============================================================
-# SECTION 4: DESCRIBE
-# ============================================================
-start_section "Describe"
-
-OUT=$(lager nets describe "$NET_A" -p "bench lifecycle scratch" -t ci -t scratch --dut-connection "J9 pin 1" --box "$BOX" 2>&1); RC=$?
-check "4.1 describe sets metadata" "$OUT" is_zero "$RC"
-V=$(net_field "$NET_A" purpose); check "4.2 purpose reads back" "$V" equals "$V" "bench lifecycle scratch"
-V=$(net_field "$NET_A" tags);    check "4.3 tags read back in order" "$V" equals "$V" "ci,scratch"
-
-OUT=$(lager nets describe "$NET_A" --clear-tags -t only --box "$BOX" 2>&1)
-V=$(net_field "$NET_A" tags);    check "4.4 --clear-tags replaces the tag list" "$V / $OUT" equals "$V" "only"
-V=$(net_field "$NET_A" pin);     check "4.5 describe leaves the channel untouched" "$V" equals "$V" "/dev/ci-nets-$$-a"
-
-# ============================================================
 # SECTION 5: RENAME
 # ============================================================
 start_section "Rename"
@@ -230,7 +216,6 @@ OUT=$(lager nets rename "$NET_A" "$NET_R" --box "$BOX" 2>&1); RC=$?
 check "5.1 rename exits 0" "$OUT" is_zero "$RC"
 check "5.2 the old name is gone" "" absent "$NET_A"
 V=$(net_field "$NET_R" pin);     check "5.3 the renamed net keeps its channel" "$V" equals "$V" "/dev/ci-nets-$$-a"
-V=$(net_field "$NET_R" purpose); check "5.4 the renamed net keeps its metadata" "$V" equals "$V" "bench lifecycle scratch"
 N=$(count_nets);                 check "5.5 rename did not change the net count" "$N" [ "$N" -eq $((BASELINE_COUNT + 2)) ]
 
 OUT=$(lager nets rename "$NET_R" "$NET_U" --box "$BOX" 2>&1); RC=$?

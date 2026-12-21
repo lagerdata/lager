@@ -39,7 +39,6 @@ lager nets [OPTIONS] [COMMAND]
 | `assign` | Assign a USB-serial cable to an RS-232 instrument the box can't auto-detect |
 | `show` | Show full details of a saved net, including metadata |
 | `state` | Show the live hardware state of every saved net |
-| `describe` | Set metadata on a saved net (purpose, notes, tags) for agent-assisted testing |
 | `tui` | Launch interactive Net Manager TUI |
 | `set-script` | Attach a J-Link script *or* OpenOCD `.cfg`/`.tcl` to a debug net (backend auto-detected) |
 | `remove-script` | Remove the debug script (J-Link or OpenOCD) attached to a debug net |
@@ -1098,55 +1097,6 @@ The command reads `GET /nets/state` on port 9000 of the box. The answer is one J
 - The `done` line is always the last line, and the box sends it one time. Its `entries` are the nets that the shared budget cut off, each with `reason` set to `deadline`. The list is often empty.
 - Each saved net is in exactly one line. The lines come in the order that the instruments answer.
 - If the stream ends without a `done` line, the connection stopped before the box finished.
-
-### `describe`
-
-Set metadata on a saved net so AI agents (and humans) understand what the net does
-on the DUT. Introduced in **lager 0.24.0**; the fields feed agent-assisted testing
-via the [MCP server](/source/reference/mcp/overview). At least one of `--purpose`,
-`--notes`, `--tag`, `--dut-connection` or `--test-hint` (or one of the `--clear-*`
-flags) must be provided. A Lager Box on 0.46.0 or later serves these fields over
-HTTP, so a connected control plane can sync them. `dut_connection` and
-`test_hints` need a box on 0.50.0 or later.
-
-```bash
-lager nets describe NAME [OPTIONS]
-```
-
-**Arguments:**
-- `NAME` - Name of the net
-
-**Options:**
-- `-p`, `--purpose TEXT` - One sentence: what this net does on the DUT
-- `-n`, `--notes TEXT` - Optional notes (gotchas, jumper positions, scope probe points)
-- `-t`, `--tag TEXT` - Tag for categorisation/matching (repeatable)
-- `--clear-tags` - Remove all existing tags before adding new ones
-- `--dut-connection TEXT` - Where the net lands on the DUT: connector, pin or test point (e.g. `"J3 pin 4"`)
-- `--test-hint TEXT` - One-line advice for a test author (repeatable)
-- `--clear-test-hints` - Remove all existing test hints before adding new ones
-- `--box TEXT` - Lager Box name or IP
-
-**Example:**
-
-```bash
-# Describe a net's purpose and add tags
-lager nets describe battery1 \
-  --purpose "Main battery rail powering the MCU" \
-  --tag power --tag critical \
-  --box my-lager-box
-
-# Say where the net lands on the DUT and leave a hint for the test author
-lager nets describe battery1 \
-  --dut-connection "J1 pin 2 (VBAT)" \
-  --test-hint "ramp from 3.0 V; the DUT browns out below 2.8 V" \
-  --box my-lager-box
-
-# Replace the existing tags
-lager nets describe battery1 --clear-tags --tag power --box my-lager-box
-
-# View what was set
-lager nets show battery1 --box my-lager-box
-```
 
 ## Net Types Reference
 

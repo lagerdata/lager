@@ -81,7 +81,6 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## bench
 
-- `lager bench export` · **read** -- Fetch the box's bench manifest (nets, instruments, DUT context, capabilities) as JSON. Options: `--box`, `--compact`, `--out`.
 - `lager bench safe` · **actuate** · JSON -- Put every net that declares a safe state into it now. Options: `--box`, `--yes`.
 
 ## binaries
@@ -128,7 +127,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager box-config cargo list` · **read** · JSON -- List configured cargo crates. Options: `--box`.
 - `lager box-config cargo remove PACKAGES...` · **admin** -- Remove one or more cargo crates from the box config. Options: `--box`.
 - `lager box-config copy` · **admin** -- Copy a box's config to another box. Options: `--from`, `--to`, `--yes`.
-- `lager box-config diff` · **read** · JSON -- Show pending changes vs. the last applied config. Options: `--box`.
+- `lager box-config diff` · **read** · JSON -- Show pending changes vs. Options: `--box`.
 - `lager box-config edit` · **admin** -- Open the box's config in $EDITOR for live editing. Options: `--box`.
 - `lager box-config env list` · **read** · JSON -- List configured env vars. Options: `--box`.
 - `lager box-config env set ENTRIES...` · **admin** -- Set one or more env KEY=VALUE pairs. Options: `--box`.
@@ -398,10 +397,9 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets add-batch JSON_FILE` · **admin** -- Add multiple nets from a JSON file. Options: `--box`.
 - `lager nets add-custom NAME TYPE` · **admin** -- Add a net driven by a custom driver installed on the box. Options: `--box`, `--param`.
 - `lager nets apply-power-up` · **actuate** · JSON -- Apply each device's power-up levels from its gpio nets. Options: `--allow-undeclared`, `--box`, `--check`, `--dry-run`, `--yes`.
-- `lager nets assign [DEVICE]` · **admin** -- Assign a USB-serial cable to a known instrument (e.g. a Rigol DP711). Options: `--as-net`, `--baud`, `--box`, `--list`, `--port`, `--remove`, `--serial`.
+- `lager nets assign [DEVICE]` · **admin** -- Assign a USB-serial cable to a known instrument (e.g. Options: `--as-net`, `--baud`, `--box`, `--list`, `--port`, `--remove`, `--serial`.
 - `lager nets delete NAME NET_TYPE` · **admin** -- Delete one saved net by name and type. Options: `--box`, `--yes`.
 - `lager nets delete-all` · **admin** -- Dangerous – delete every saved net. Options: `--box`, `--yes`.
-- `lager nets describe NAME` · **admin** -- Set metadata on a saved net. Options: `--box`, `--clear-tags`, `--clear-test-hints`, `--dut-connection`, `--notes`, `--purpose`, `--tag`, `--test-hint`.
 - `lager nets remove-script NAME` · **admin** -- Remove a debug net's J-Link/OpenOCD script. Options: `--backend`, `--box`.
 - `lager nets rename NAME NEW_NAME` · **admin** -- Rename a saved net. Options: `--box`.
 - `lager nets set-capture NAME` · **admin** -- Pair a scope with the HDMI capture card its live view is taken from. Options: `--box`, `--clear`, `--device`, `--port`, `--screen`.

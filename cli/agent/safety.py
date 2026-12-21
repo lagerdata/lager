@@ -60,7 +60,6 @@ _READ = _paths('''
     battery model-export
     battery models
     battery state
-    bench export
     binaries
     binaries list
     ble info
@@ -434,7 +433,6 @@ _ADMIN = _paths('''
     nets assign
     nets delete
     nets delete-all
-    nets describe
     nets remove-script
     nets rename
     nets set-capture
