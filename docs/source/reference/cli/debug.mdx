@@ -233,7 +233,7 @@ With `--json`, `flash` prints one JSON object on stdout:
 
 **The image record:**
 
-The box keeps a record of the image that lager last wrote to each debug net. The record holds the SHA-256 and size of the bytes that the box programmed, and the file name and format. It also holds the time, the `--fw-version` label, and `verified`. The SHA-256 is that of the exact file you flashed, so `sha256sum` on a build output finds it. No repository state is recorded: the checkout at flash time need not be the one the image was built from, as with a release build or an OTA image. A `DebugNet.flash()` in a `lager python` script updates it too. `lager debug <net> status` shows it (`last_image` in `--json`), and every run record has it as `dutState.firmware`, so a test result names the firmware it ran against.
+The box keeps a record of the image that lager last wrote to each debug net. The record holds the SHA-256 and size of the bytes that the box programmed, and the file name and format. It also holds the time, the `--fw-version` label, and `verified`. The SHA-256 is that of the exact file you flashed, so `sha256sum` on a build output finds it. No repository state goes in the record. The image can come from another checkout than the one at flash time, as with a release build or an OTA image. A `DebugNet.flash()` in a `lager python` script updates it too. `lager debug <net> status` shows it (`last_image` in `--json`), and every run record has it as `dutState.firmware`, so a test result names the firmware it ran against.
 
 - A full erase sets the record to `erased`. An erase of a range sets it to `modified`: the image fields stay, but they no longer describe all of flash.
 - Power loss does not change the record.

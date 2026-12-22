@@ -28,7 +28,7 @@ Each box's [ID net](/source/reference/cli/id) holds one bench UID and one DUT UI
 Rules:
 - A UID is 12 hex characters, made by `lager id new`.
 - A UID appears once in the whole file. A UID listed twice is reported with both line numbers.
-- A UID stands for one bench or DUT type at one revision. A new revision of a bench or a board gets a new UID; the old entry stays, so the boxes still wired to the old revision keep working.
+- A UID stands for one bench or DUT type at one revision. A new revision of a bench or a board gets a new UID. The old entry stays, so the boxes still wired to the old revision keep working.
 - The folder is read as it was at `rev`. Renaming or moving it later does not break older entries.
 
 ## Which version of lager.yaml is read

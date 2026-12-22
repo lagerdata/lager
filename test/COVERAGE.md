@@ -1176,6 +1176,13 @@ delete on a scratch object ID, and refuses a wrong password. `LAGER_HSM_ALLOW_RE
 runs under. `test_nets_lifecycle.py` takes a `ci_scratch_*` uart net on
 `/dev/null` through add, rename and delete, and checks every other net is unchanged.
 
+`test_id_net.py` reads the box's ID net through `Net.get(name, type=NetType.Id)`. It checks
+that both UIDs are 12 hex characters or unset, and that the properties agree with `read()`.
+Repeated reads agree and take under 3 s, and a script cannot write the UIDs. The UIDs match
+`LAGER_TEST_EXPECT_BENCH`/`_DUT` when given. `lager.bench` carries no description fields,
+and the run has a run id. It works on any ID net source and changes nothing.
+`infrastructure/bench_id.sh` runs it.
+
 ### Bash Integration Tests (`test/integration/` -- 42 files)
 
 Run from the host against a real box. `static-checks` runs `bash -n` and `shellcheck` over all of
@@ -1184,7 +1191,7 @@ them; only the eighteen listed under "What CI does NOT run" execute.
 | Directory | Files | Contents |
 |---|---:|---|
 | `communication/` | 16 | `i2c*.sh` (4 backends), `spi*.sh` (6), `uart.sh`, `wifi.sh`, `debug.sh`, `jlink_script.sh`, `radios.sh` |
-| `infrastructure/` | 8 | `generic.sh`, `boxes_config.sh`, `box_config.sh`, `nets.sh`, `deployment.sh`, `devenv.sh`, `python.sh`, `box_ops.sh` |
+| `infrastructure/` | 8 | `generic.sh`, `boxes_config.sh`, `box_config.sh`, `nets.sh`, `deployment.sh`, `devenv.sh`, `python.sh`, `box_ops.sh`, `bench_id.sh` (bench files export/diff/apply without changing the box's nets; the ID net on the virtual source, and on an EEPROM and a USB stick when `LAGER_TEST_EEPROM`/`LAGER_TEST_USB` describe them; run records naming the UIDs; `lager.yaml` in a throwaway git repo through `lager id`, `check` and `export`; the box's own ID net saved and put back) |
 | `power/` | 6 | `supply.sh`, `battery.sh`, `solar.sh`, `eload.sh`, `keysight_supply.sh`, `multichannel_supply.sh` |
 | `io/` | 5 | `labjack.sh`, `usb202.sh`, `gpio_aardvark.sh`, `gpio_aardvark_loopback.sh`, `gpio_ft232h.sh` |
 | `usb/` | 3 | `usb.sh`, `ykush.sh`, `acroname.sh` |

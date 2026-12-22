@@ -3400,7 +3400,7 @@ def _identify_uart_adapters(ctx: click.Context, box: str, switched: list) -> Non
             try:
                 _usb_port(ctx, box, port, action)
             except (SystemExit, Exception):
-                click.echo(f"Could not put hub port '{port}' back ({action}); "
+                click.echo(f"Failed to put hub port '{port}' back ({action}); "
                            f"run `lager usb {port} {action}`.", err=True)
 
 

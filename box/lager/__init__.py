@@ -70,7 +70,7 @@ from .run_assertions import output_dir, record_value
 # Net Abstraction (test points/signals)
 # =============================================================================
 from .nets.net import Net, NetType, InvalidNetError, SetupFunctionRequiredError
-# Typed, read-only reads of the bench: the DUT and each net's metadata.
+# Typed, read-only reads of the bench: each net's wiring and safety limits.
 from . import bench
 # The typed surface of each net type (what Net.get returns), for type hints.
 from .nets.api import (

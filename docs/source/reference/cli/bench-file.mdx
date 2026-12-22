@@ -3,7 +3,7 @@ title: The Bench File
 description: Reference for bench.yaml, the net list that lager nets apply, diff and export read and write
 ---
 
-A bench file lists the nets of one test bench: which instrument each net is on, which channel or pins it uses, and the settings that go with it. It lives in your repository next to the bench's README and schematics, so the same file sets up every Box built to that design.
+A bench file lists the nets of one test bench. For each net, it gives the instrument, the channel or pins, and the settings that go with it. It lives in your repository next to the bench's README and schematics. The same file sets up every Box built to that design.
 
 Three commands use it:
 
@@ -79,7 +79,7 @@ Any other key is refused, so a misspelled key is caught instead of being ignored
 
 ### How a net finds its instrument
 
-A bench file names instruments, not addresses. `apply` looks each one up in the Box's instrument scan by name, so the same file works on every Box that has the same instruments, whatever their serial numbers.
+A bench file names instruments, not addresses. `apply` looks each one up by name in the Box's instrument scan. So the same file works on every Box that has the same instruments, whatever their serial numbers.
 
 - If the instrument is not connected, `apply` stops and says so.
 - If the Box has two of the same model, `apply` stops and asks for `address` on that net. `export` writes `address` only in this case.
@@ -97,13 +97,13 @@ A bench file names instruments, not addresses. `apply` looks each one up in the 
 
 ### UART nets
 
-A UART port's device path (such as `/dev/ttyUSB0`) differs from Box to Box, so a bench file does not name it. Leave `channel` out to use the adapter's first port, or give the port's number on the adapter (`0` for the first, `1` for the second, and so on).
+A UART port's device path (such as `/dev/ttyUSB0`) differs from Box to Box, so a bench file does not name it. Leave `channel` out to use the adapter's first port. Or give the port's number on the adapter: `0` for the first, `1` for the second, and so on.
 
 `diff` and `apply` compare a UART net by its adapter and port number, not by its path. A net whose path changed after a reboot or a replug still matches, because the Box finds the port again from the adapter's USB identity. `export` leaves out a UART net when its saved record cannot tell which port it uses.
 
 ### Identical UART adapters
 
-Two adapters of the same model, such as two FT232R cables, often cannot be told apart from the Box: clones may share a USB serial number or have none. Only the wiring says which adapter goes to which device.
+The Box often cannot tell two adapters of the same model apart, such as two FT232R cables. Clones can share a USB serial number or have none. Only the wiring says which adapter goes to which device.
 
 When each adapter is powered from its own USB hub port, give each `uart` net a `usb` key naming that port's `usb` net:
 
@@ -121,9 +121,9 @@ nets:
 2. It turns all of those ports off, then turns them on one at a time. The adapter that appears when a port comes on belongs to that port's net, and the net is saved right then.
 3. It puts every port back the way it was, even if something fails.
 
-The Box records which physical USB socket each adapter is plugged into, so it finds the right adapter from then on, as long as the cables stay where they are. Applying the file again switches nothing when the nets already match, and `diff` never switches ports.
+The Box records the physical USB socket of each adapter. It finds the right adapter from then on, while the cables stay where they are. Applying the file again switches nothing when the nets already match. `diff` never switches ports.
 
-Lager switches ports only when the Box has more than one adapter of the model, or the file links more than one net of that model to hub ports. With a single adapter, `usb` is just recorded. Without `usb`, two adapters of one model need `address` on each net, which ties the file to one Box.
+Lager switches ports only when the Box has more than one adapter of the model. It also switches them when the file links two or more nets of that model to hub ports. With a single adapter, `usb` is just recorded. Without `usb`, two adapters of one model need `address` on each net. That ties the file to one Box.
 
 ### YAML and `off`
 
@@ -135,7 +135,7 @@ YAML reads a bare `off` as false. Lager takes `safe_state: off` and `safe_state:
 
 - Nets in the file that the Box lacks are created.
 - If every net on the Box already matches the file, nothing changes.
-- If a net on the Box differs from the file, or the Box has a net the file does not list, `apply` changes nothing and lists the differences. `--force` replaces those nets and deletes the extra ones.
+- A net on the Box can differ from the file, or the Box can have a net the file does not list. Then `apply` changes nothing and lists the differences. `--force` replaces those nets and deletes the extra ones.
 
 `apply`, `diff` and `export` leave two kinds of nets alone, because they belong to one Box:
 

@@ -51,7 +51,7 @@ Nets:     4 defined, 4 match the box
 From:     ID net 'id' (virtual)
 ```
 
-Outside a repository it shows the UIDs only. A UID that has not been set shows as `(not set)`, and as `null` in JSON.
+Outside a repository it shows the UIDs only. A UID that is not set shows as `(not set)`, and as `null` in JSON.
 
 | Situation | What `lager id` says |
 |-----------|----------------------|
@@ -92,7 +92,7 @@ lager id set [--bench UID] [--dut UID] [OPTIONS]
 - `--box TEXT` - Lager Box name or IP
 - `--json` - Print as JSON
 
-A UID you do not give is left as it is. On an EEPROM that holds something other than a Lager ID, `set` writes nothing unless you give `--force`, so a chip used for something else is not overwritten by mistake. With `--force`, a UID you do not give is cleared. Run `lager id set --dut UID` after you swap the board on a bench: Lager cannot tell that a board was swapped.
+A UID you do not give is left as it is. On an EEPROM that holds something other than a Lager ID, `set` writes nothing unless you give `--force`. This keeps a chip used for something else safe from a mistake. With `--force`, a UID you do not give is cleared. Run `lager id set --dut UID` after you swap the board on a bench: Lager cannot tell that a board was swapped.
 
 Under a [bench policy](/source/reference/cli/policy), writing UIDs needs the `flash` permission on the ID net, the same permission a firmware flash needs. Without it, the command is refused with exit code 11.
 
@@ -124,7 +124,7 @@ lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-l
 
 ### EEPROM ID nets
 
-An EEPROM fixed to the bench or the DUT keeps the IDs with the hardware: move the fixture to another box and the IDs go with it.
+An EEPROM fixed to the bench or the DUT keeps the IDs with the hardware. Move the fixture to another box, and the IDs go with it.
 
 Lager uses 24C02-compatible EEPROMs: 256 bytes, I2C address `0x50` to `0x57`, made by several vendors. It reads and writes only the first 20 bytes of the chip, and leaves the rest alone. A blank chip, a chip holding something else, and a damaged record are each reported as such; Lager never reads them as UIDs.
 
