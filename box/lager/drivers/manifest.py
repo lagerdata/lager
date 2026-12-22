@@ -73,7 +73,7 @@ PARAM_TYPES = SCALAR_TYPES + ('net',)
 RESERVED_TYPES = frozenset({
     # Built-in net roles (NetType.from_role, ROLE_ACTIONS, CLI NET_ROLES)
     'actuate', 'adc', 'analog', 'arm', 'audio', 'battery', 'ble-sniffer', 'dac', 'debug', 'dmm', 'eload',
-    'energy-analyzer', 'gpi', 'gpio', 'gpo', 'hsm', 'i2c', 'logic', 'mikrotik',
+    'energy-analyzer', 'gpi', 'gpio', 'gpo', 'hsm', 'i2c', 'id', 'logic', 'mikrotik',
     'power-supply', 'power-supply-2q', 'rotation', 'router', 'scope',
     'scope-channel', 'solar', 'spi', 'thermocouple', 'uart', 'usb',
     'watt-meter', 'waveform', 'webcam', 'wifi',

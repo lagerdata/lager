@@ -88,6 +88,7 @@ PLAIN = [
     (NetType.DMM, "DMMNet", ["lager.measurement.dmm.dmm_net.DMMNet"]),
     (NetType.BleSniffer, "BleSnifferNet", ["lager.protocols.ble_sniffer.ble_sniffer_net.BleSnifferNet"]),
     (NetType.Hsm, "HsmNet", ["lager.security.hsm.yubihsm2.YubiHsm2"]),
+    (NetType.Id, "IdNet", ["lager.nets.id_net.IdNet"]),
     (NetType.Rotation, "RotationNet", ["lager.rotation.Rotation"]),
     (NetType.Wifi, "WifiNet", ["lager.protocols.wifi.Wifi"]),
     (NetType.Router, "RouterNet", ["lager.protocols.mikrotik.router.MikroTikRouter"]),

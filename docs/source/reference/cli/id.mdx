@@ -1,0 +1,113 @@
+---
+title: ID
+description: Record and read which bench and which DUT a Lager Box is connected to
+---
+
+Each Lager Box can have one ID net. It holds two UIDs: one for the test bench and one for the device under test (DUT). A UID only names the bench or the DUT. What it stands for, such as the bench's net list or the DUT's design files, is in your project's repository.
+
+A UID is 12 hex characters, such as `3f9a1c0b77e2`. `lager id new` makes them.
+
+## Syntax
+
+```bash
+lager id [OPTIONS]
+lager id COMMAND [OPTIONS]
+```
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `lager id` | Show the bench UID and DUT UID the box's ID net holds |
+| `lager id new` | Make new UIDs. Nothing is sent to a box |
+| `lager id set` | Store a bench UID, a DUT UID or both |
+| `lager id add` | Add the box's ID net |
+
+---
+
+## Show the UIDs
+
+```bash
+lager id --box my-lager-box
+```
+
+**Options:**
+- `--box TEXT` - Lager Box name or IP
+- `--json` - Print as JSON
+
+```
+Bench: 3f9a1c0b77e2
+DUT:   77aa01c3d2e4
+From:  ID net 'id' (virtual)
+```
+
+A UID that has not been set shows as `(not set)`, and as `null` in JSON.
+
+If the box has no ID net, the command says so and shows how to add one.
+
+## `new`
+
+Make new random UIDs.
+
+```bash
+lager id new [OPTIONS]
+```
+
+**Options:**
+- `--count INTEGER` - How many UIDs to make (1 to 100, default 1)
+- `--json` - Print as JSON
+
+Give one UID to each bench type and each DUT type, record them in your project, then store them on each box with `lager id set`.
+
+## `set`
+
+Store a bench UID, a DUT UID or both on the box's ID net.
+
+```bash
+lager id set [--bench UID] [--dut UID] [OPTIONS]
+```
+
+**Options:**
+- `--bench UID` - The bench UID, or `none` to clear it
+- `--dut UID` - The DUT UID, or `none` to clear it
+- `--box TEXT` - Lager Box name or IP
+- `--json` - Print as JSON
+
+A UID you do not give is left as it is. Run `lager id set --dut UID` after you swap the board on a bench: Lager cannot tell that a board was swapped.
+
+Under a [bench policy](/source/reference/cli/policy), writing UIDs needs the `flash` permission on the ID net, the same permission a firmware flash needs. Without it, the command is refused with exit code 11.
+
+## `add`
+
+Add the box's ID net. A box has one ID net; the command refuses to add a second.
+
+```bash
+lager id add --source virtual [OPTIONS]
+```
+
+**Options:**
+- `--source virtual` - Where the UIDs are kept. A virtual ID net keeps them on the box, and needs nothing plugged in
+- `--name TEXT` - The ID net's name (default `id`)
+- `--bench UID` - The bench UID
+- `--dut UID` - The DUT UID
+- `--box TEXT` - Lager Box name or IP
+
+```bash
+lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+The ID net appears in `lager nets` with the type `id`. Delete it with `lager nets delete NAME id`.
+
+[`lager nets apply`](/source/reference/cli/nets#apply), `diff` and `export` leave the ID net alone, so `apply --force` never removes it.
+
+## In a script
+
+A script reads the UIDs with `Net.get`. It cannot change them.
+
+```python
+from lager import Net, NetType
+
+ident = Net.get("id", type=NetType.Id)
+uids = ident.read()          # {'bench': '3f9a1c0b77e2', 'dut': '77aa01c3d2e4'}
+print(ident.bench_uid, ident.dut_uid)
+```

@@ -826,3 +826,18 @@ def test_export_warns_about_twin_adapters_with_no_hub_port(boxes):
     result, out = _invoke("export", "--box", "a")
     assert result.exit_code == 0
     assert "Add 'usb' naming the hub port" in out
+
+
+def test_the_id_net_is_left_alone_by_apply_force_and_export(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    box.saved_nets.append({"name": "id", "role": "id", "instrument": "Virtual_ID",
+                           "params": {"source": "virtual", "bench_uid": "3f9a1c0b77e2"}})
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
+                          "--force", "--yes")
+    assert result.exit_code == 0, out
+    assert "id" in _by_name(box)
+    for n in box.saved_nets:
+        n.pop("jlink_script", None)
+    result, out = _invoke("export", "--box", "a")
+    assert all(n["name"] != "id" for n in yaml.safe_load(result.output)["nets"])

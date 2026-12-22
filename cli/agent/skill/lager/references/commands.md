@@ -328,6 +328,13 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager i2c [NET_NAME] transfer NUM_BYTES` · **actuate** -- Write then read in a single I2C transaction (repeated start). Options: `--address`, `--box`, `--data`, `--data-file`, `--format`, `--frequency`.
 - `lager i2c [NET_NAME] write [DATA]` · **actuate** -- Write bytes to an I2C device. Options: `--address`, `--box`, `--data-file`, `--frequency`.
 
+## id
+
+- `lager id` · **read** · JSON -- Which bench and DUT a box is connected to. Options: `--box`.
+- `lager id add` · **admin** -- Add the box's ID net. Options: `--bench`, `--box`, `--dut`, `--name`, `--source`.
+- `lager id new` · **read** · JSON -- Make new random UIDs. Options: `--count`.
+- `lager id set` · **actuate** (writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net) · JSON -- Store a bench UID, a DUT UID or both on the box's ID net. Options: `--bench`, `--box`, `--dut`.
+
 ## install
 
 - `lager install` · **admin** -- Install lager box code onto a new box. Options: `--box`, `--corporate-vpn`, `--firewall-allow`, `--fork`, `--ip`, `--no-pull`, `--pull`, `--skip-firewall`, `--skip-jlink`, `--skip-picoscope`, `--skip-verify`, `--timeout`, `--user`, `--verbose`, `--version`, `--with-usb202`, `--without-usb202`, `--yes`.

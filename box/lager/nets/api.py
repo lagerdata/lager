@@ -49,6 +49,7 @@ __all__ = [
     "AudioNet",
     "WebcamNet",
     "HsmNet",
+    "IdNet",
     "RotationNet",
     "WifiNet",
     "RouterNet",
@@ -1070,6 +1071,38 @@ class RouterNet(Protocol):
                           baseline_pass: Optional[str] = None,
                           wireless_interfaces: Any = None) -> Any:
         """Restore the router to a known baseline."""
+        ...
+
+
+class IdNet(Protocol):
+    """The Box's ID net: ``Net.get(name, type=NetType.Id)``. Reads only.
+
+    It holds two UIDs, one for the bench and one for the DUT; what they
+    mean is in the project's repository. Change them with ``lager id set``.
+    """
+
+    @property
+    def name(self) -> str:
+        """The net's name."""
+        ...
+
+    @property
+    def source(self) -> str:
+        """Where the UIDs are kept: ``virtual``, ``eeprom`` or ``usb``."""
+        ...
+
+    def read(self) -> Dict[str, Optional[str]]:
+        """``{'bench': uid or None, 'dut': uid or None}``; raises when unreadable."""
+        ...
+
+    @property
+    def bench_uid(self) -> Optional[str]:
+        """The bench UID, or None when it is not set."""
+        ...
+
+    @property
+    def dut_uid(self) -> Optional[str]:
+        """The DUT UID, or None when it is not set."""
         ...
 
 

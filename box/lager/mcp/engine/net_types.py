@@ -236,6 +236,14 @@ NET_TYPES: dict[str, NetTypeInfo] = {
         capabilities=((_R.OBSERVE, 0.7),),
         phase=PHASE_PERIPHERALS, reference="Router",
     ),
+    "id": NetTypeInfo(
+        # The Box's identity: which bench and DUT it is wired to. Read once,
+        # before anything else; nothing on the bench is driven through it.
+        net_type="Id", electrical_type="other",
+        capabilities=((_R.OBSERVE, 0.5),),
+        directionality="input", controllable=False,
+        phase=PHASE_SETUP_POWER, reference="Id",
+    ),
     "hsm": NetTypeInfo(
         net_type="Hsm", electrical_type="other",
         capabilities=((_R.OBSERVE, 0.5),),

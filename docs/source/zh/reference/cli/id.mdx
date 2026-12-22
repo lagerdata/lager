@@ -1,0 +1,113 @@
+---
+title: ID
+description: 记录并读取 Lager Box 所连接的测试台和 DUT
+---
+
+每台 Lager Box 可以有一个 ID Net。它保存两个 UID：一个代表测试台，一个代表被测设备（DUT）。UID 只是测试台或 DUT 的名字。它代表的内容，例如测试台的 Net 列表或 DUT 的设计文件，都在你项目的代码仓库中。
+
+UID 由 12 个十六进制字符组成，例如 `3f9a1c0b77e2`。`lager id new` 用来生成 UID。
+
+## 语法
+
+```bash
+lager id [OPTIONS]
+lager id COMMAND [OPTIONS]
+```
+
+## 命令
+
+| 命令 | 说明 |
+|---------|-------------|
+| `lager id` | 显示 Box 的 ID Net 中保存的测试台 UID 和 DUT UID |
+| `lager id new` | 生成新的 UID。不会发送到任何 Box |
+| `lager id set` | 保存测试台 UID、DUT UID 或两者 |
+| `lager id add` | 添加 Box 的 ID Net |
+
+---
+
+## 显示 UID
+
+```bash
+lager id --box my-lager-box
+```
+
+**选项：**
+- `--box TEXT` - Lager Box 名称或 IP
+- `--json` - 以 JSON 格式输出
+
+```
+Bench: 3f9a1c0b77e2
+DUT:   77aa01c3d2e4
+From:  ID net 'id' (virtual)
+```
+
+尚未设置的 UID 显示为 `(not set)`，在 JSON 中为 `null`。
+
+如果 Box 没有 ID Net，命令会说明这一点，并给出添加方法。
+
+## `new`
+
+生成新的随机 UID。
+
+```bash
+lager id new [OPTIONS]
+```
+
+**选项：**
+- `--count INTEGER` - 要生成的 UID 数量（1 到 100，默认 1）
+- `--json` - 以 JSON 格式输出
+
+为每种测试台和每种 DUT 各分配一个 UID，在你的项目中记录下来，然后用 `lager id set` 保存到每台 Box 上。
+
+## `set`
+
+在 Box 的 ID Net 上保存测试台 UID、DUT UID 或两者。
+
+```bash
+lager id set [--bench UID] [--dut UID] [OPTIONS]
+```
+
+**选项：**
+- `--bench UID` - 测试台 UID，或用 `none` 清除
+- `--dut UID` - DUT UID，或用 `none` 清除
+- `--box TEXT` - Lager Box 名称或 IP
+- `--json` - 以 JSON 格式输出
+
+未给出的 UID 保持不变。在测试台上更换电路板后，请运行 `lager id set --dut UID`：Lager 无法得知电路板已被更换。
+
+在[测试台策略](/source/zh/reference/cli/policy)下，写入 UID 需要 ID Net 上的 `flash` 权限，与烧录固件所需的权限相同。没有该权限时，命令会被拒绝，退出码为 11。
+
+## `add`
+
+添加 Box 的 ID Net。一台 Box 只有一个 ID Net；命令会拒绝添加第二个。
+
+```bash
+lager id add --source virtual [OPTIONS]
+```
+
+**选项：**
+- `--source virtual` - UID 的保存位置。虚拟 ID Net 把 UID 保存在 Box 上，不需要插入任何设备
+- `--name TEXT` - ID Net 的名称（默认 `id`）
+- `--bench UID` - 测试台 UID
+- `--dut UID` - DUT UID
+- `--box TEXT` - Lager Box 名称或 IP
+
+```bash
+lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+ID Net 在 `lager nets` 中显示，类型为 `id`。用 `lager nets delete NAME id` 删除它。
+
+[`lager nets apply`](/source/zh/reference/cli/nets#apply)、`diff` 和 `export` 不处理 ID Net，因此 `apply --force` 不会删除它。
+
+## 在脚本中
+
+脚本用 `Net.get` 读取 UID，但不能修改它们。
+
+```python
+from lager import Net, NetType
+
+ident = Net.get("id", type=NetType.Id)
+uids = ident.read()          # {'bench': '3f9a1c0b77e2', 'dut': '77aa01c3d2e4'}
+print(ident.bench_uid, ident.dut_uid)
+```

@@ -95,6 +95,8 @@ def unmanaged_reason(record: dict) -> Optional[str]:
     instrument = str(record.get("instrument") or "")
     if record.get("role") == "router":
         return "router nets are set up with `lager router add-net`"
+    if record.get("role") == "id":
+        return "the ID net belongs to this Box; it is set up with `lager id add`"
     if instrument.startswith("custom:"):
         return "custom-driver nets are set up with `lager nets add-custom`"
     return None

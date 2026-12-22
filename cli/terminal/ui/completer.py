@@ -133,6 +133,11 @@ LAGER_COMMANDS = {
         "flags": ["--box", "--timeout", "--verbose", "--json"],
         "description": "List available instruments",
     },
+    "id": {
+        "subcommands": ["new", "set", "add"],
+        "flags": ["--box", "--json", "--bench", "--dut", "--source", "--name", "--count"],
+        "description": "Bench and DUT UIDs of a box",
+    },
     "nets": {
         "subcommands": ["list", "create", "delete", "info", "show"],
         "flags": ["--box", "--timeout", "--verbose", "--json", "--type"],

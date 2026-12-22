@@ -39,6 +39,7 @@ class NetType(Enum):
     # Appended, not inserted, so no existing member's value moves.
     Solar = auto()
     Audio = auto()
+    Id = auto()
 
     @classmethod
     def from_role(cls, role):
@@ -78,6 +79,7 @@ class NetType(Enum):
             'ble-sniffer': cls.BleSniffer,
             'solar': cls.Solar,
             'audio': cls.Audio,
+            'id': cls.Id,
         }
         return mapping[role]
 
@@ -113,5 +115,6 @@ class NetType(Enum):
             self.BleSniffer: None,
             self.Solar: None,
             self.Audio: None,
+            self.Id: None,
         }
         return mapping[self]

@@ -75,6 +75,7 @@ OVERRIDES = {
     'hsm sign': ['hsm', 'hsm1', 'sign', '--id', '5', '--mechanism', 'ecdsa-sha256',
                  '--data-hex', '00', '--password-stdin'],
     'i2c read': ['i2c', 'i2c1', 'read', '2', '--address', '0x48'],
+    'id set': ['id', 'set', '--dut', '0123456789ab'],
     'i2c transfer': ['i2c', 'i2c1', 'transfer', '2', '--address', '0x48', '--data', '0a'],
     'i2c write': ['i2c', 'i2c1', 'write', '0a', '--address', '0x48'],
     'lease': ['lease', '--pool', 'bench', '--', 'true'],
@@ -286,6 +287,9 @@ class FakeBox:
             return self._resp({'net': 'uart1', 'lines': [], 'next_cursor': 0,
                                'truncated': False, 'reason': 'timeout',
                                'state': 'running', 'first_cursor': 0})
+        if url.endswith(':9000/id'):
+            return self._resp({'success': True, 'net': 'id', 'source': 'virtual',
+                               'bench': '3f9a1c0b77e2', 'dut': '77aa01c3d2e4'})
         if url.endswith('/instruments/list'):
             return self._resp([])
         if url.endswith('/uart/nets/list'):

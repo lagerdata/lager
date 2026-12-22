@@ -585,6 +585,10 @@ register_battery_socketio(socketio)
 # Register USB HTTP handler (fast-path /usb/command; no WebSocket namespace)
 register_usb_routes(app)
 
+# The ID net: GET /id and PUT /id read and write this Box's bench and DUT UIDs.
+from lager.http_handlers.id_handler import register_id_routes
+register_id_routes(app)
+
 # Register generic /net/command handler (if available)
 if _has_net_command:
     register_net_command_routes(app)

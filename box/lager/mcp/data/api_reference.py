@@ -608,6 +608,28 @@ API_REFERENCE: dict[str, dict] = {
             '    router.remove_firewall_rules()\n'
         ),
     },
+    "Id": {
+        "net_type_enum": "NetType.Id",
+        "get_pattern": 'ident = Net.get("id", type=NetType.Id)',
+        "methods": [
+            {"name": "read", "sig": "read() -> dict", "desc": "{'bench': uid or None, 'dut': uid or None}"},
+            {"name": "bench_uid", "sig": "bench_uid -> str | None", "desc": "The bench UID (property)"},
+            {"name": "dut_uid", "sig": "dut_uid -> str | None", "desc": "The DUT UID (property)"},
+            {"name": "source", "sig": "source -> str", "desc": "Where the UIDs are kept: virtual, eeprom or usb (property)"},
+        ],
+        "gotchas": [
+            "Read only. The UIDs are changed with `lager id set`, which needs the bench policy's flash permission on the ID net.",
+            "A UID says which bench or DUT this is; what it means is in the project's lager.yaml registry, not on the Box.",
+            "read() raises when the store cannot be read (a blank or corrupted EEPROM, a missing USB stick); it never returns a guess.",
+        ],
+        "example_snippet": (
+            'from lager import Net, NetType\n'
+            '\n'
+            'ident = Net.get("id", type=NetType.Id)\n'
+            'uids = ident.read()\n'
+            'print(f"bench {uids[\'bench\']}, DUT {uids[\'dut\']}")\n'
+        ),
+    },
     "Hsm": {
         "net_type_enum": "NetType.Hsm",
         "get_pattern": 'hsm = Net.get("hsm1", type=NetType.Hsm)',
@@ -888,6 +910,7 @@ _DRIVER_CLASSES: dict[str, str] = {
     "Usb":            "lager.automation.usb_hub.usb_net_wrapper.USBNetWrapper",
     "Router":         "lager.protocols.mikrotik.router.MikroTikRouter",
     "Hsm":            "lager.security.hsm.hsm_net.HsmBase",
+    "Id":             "lager.nets.id_net.IdNet",
     "Solar":          "lager.power.solar.solar_net_wrapper.SolarNetWrapper",
     "Arm":            "lager.automation.arm.rotrics.Dexarm",
     "Webcam":         "lager.automation.webcam.webcam_net_wrapper.WebcamNetWrapper",

@@ -77,6 +77,7 @@ from .commands.security.hsm import hsm
 # Box commands (from commands.box package)
 from .commands.box import hello, boxes, instruments, nets, ssh, box
 from .commands.box.config import box_config
+from .commands.box.id import id_
 from .commands.box.bench import box_bench
 from .commands.box.ssh_setup import ssh_setup, authorize
 from .commands.box.diagnose import diagnose
@@ -202,7 +203,7 @@ class SectionedGroup(CommandFirstUsageMixin, click.Group):
         ("Communication", ["uart", "console", "usb", "spi", "i2c", "ble", "ble-sniffer",
                             "blufi", "router"]),
         ("Security", ["hsm"]),
-        ("Box setup & management", ["hello", "boxes", "box-config", "dut", "policy",
+        ("Box setup & management", ["hello", "boxes", "box-config", "dut", "id", "policy",
                                     "nets", "instruments", "drivers", "custom",
                                     "ssh", "ssh-setup", "defaults", "webcam"]),
         ("Install & maintenance", ["update", "install", "uninstall",
@@ -343,6 +344,7 @@ cli.add_command(supply)
 cli.add_command(battery)
 cli.add_command(eload)
 cli.add_command(nets)
+cli.add_command(id_)
 cli.add_command(drivers)
 cli.add_command(custom)
 cli.add_command(solar)

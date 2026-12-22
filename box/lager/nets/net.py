@@ -748,6 +748,12 @@ class Net:
                 if role == NetType.Wifi:
                     return Wifi(name, _norm_pin(item), _get_location(item))
 
+                if role == NetType.Id:
+                    # Built from the record alone: the net says where its UIDs
+                    # are kept, and needs no instrument of its own.
+                    from .id_net import IdNet
+                    return IdNet(name, item)
+
                 if role == NetType.Router:
                     address = item.get('address', '')
                     location = _get_location(item)
@@ -918,6 +924,11 @@ class Net:
     @classmethod
     def get(cls, name: str, type: Literal[NetType.Audio], *,
             setup_function: Any = ..., teardown_function: Any = ...) -> api.AudioNet: ...
+
+    @overload
+    @classmethod
+    def get(cls, name: str, type: Literal[NetType.Id], *,
+            setup_function: Any = ..., teardown_function: Any = ...) -> api.IdNet: ...
 
     @overload
     @classmethod

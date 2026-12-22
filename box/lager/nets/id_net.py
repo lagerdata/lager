@@ -1,0 +1,225 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""The ID net: which bench and which DUT this Box is connected to.
+
+An ID net holds two UIDs, one for the bench and one for the DUT. What they
+mean lives in the project's repository; the Box only stores and reads them.
+A UID is 12 lowercase hex characters (6 random bytes), made by
+``lager id new``.
+
+The net's record says where the two UIDs are kept (``params.source``):
+
+* ``virtual``: on the net record itself (``params.bench_uid`` and
+  ``params.dut_uid``).
+* ``eeprom``: in a 24C02-class I2C EEPROM the net reaches through its own
+  adapter and pins (not yet supported here).
+* ``usb``: in a file on a USB stick (not yet supported here).
+
+Writes go through ``PUT /id`` on the Box, which checks the bench policy's
+``flash`` permission on the ID net first. The object a script gets from
+``Net.get(name, NetType.Id)`` only reads.
+"""
+from __future__ import annotations
+
+import re
+from typing import Dict, List, Optional
+
+ROLE = 'id'
+UID_HEX_CHARS = 12
+SOURCES = ('virtual', 'eeprom', 'usb')
+
+#: The instrument name saved on an ID net record, per source. It is what
+#: `lager nets` shows as the net's instrument.
+INSTRUMENT_FOR_SOURCE = {
+    'virtual': 'Virtual_ID',
+    'eeprom': 'EEPROM_24C02',
+    'usb': 'USB_Stick_ID',
+}
+
+_UID_RE = re.compile(r'^[0-9a-f]{%d}$' % UID_HEX_CHARS)
+
+
+class IdError(Exception):
+    """An ID that cannot be read or written, and why.
+
+    ``code`` is one of ``invalid`` (a malformed UID or record), ``blank``
+    (nothing stored yet), ``corrupt`` (stored data fails its checks),
+    ``unreadable`` (the store could not be reached) and ``unsupported`` (a
+    source this Box cannot use yet).
+    """
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def normalize_uid(value) -> Optional[str]:
+    """A UID in canonical form, or None for "not set". Raises IdError."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise IdError('invalid', 'a UID must be text')
+    text = value.strip().lower()
+    if not _UID_RE.match(text):
+        raise IdError('invalid', "'%s' is not a UID: a UID is %d hex characters, "
+                      "as `lager id new` makes" % (value, UID_HEX_CHARS))
+    return text
+
+
+def source_of(record: dict) -> str:
+    params = record.get('params') if isinstance(record.get('params'), dict) else {}
+    return str(params.get('source') or '')
+
+
+def id_records(saved_nets: List[dict]) -> List[dict]:
+    return [r for r in saved_nets if isinstance(r, dict) and r.get('role') == ROLE]
+
+
+def read(record: dict) -> Dict[str, Optional[str]]:
+    """``{'bench': uid|None, 'dut': uid|None}`` from the net's store. Raises IdError."""
+    source = source_of(record)
+    if source == 'virtual':
+        params = record.get('params') or {}
+        return {'bench': normalize_uid(params.get('bench_uid')),
+                'dut': normalize_uid(params.get('dut_uid'))}
+    if source in SOURCES:
+        raise IdError('unsupported', "this Box cannot read a '%s' ID net yet; "
+                      "update the Box" % source)
+    raise IdError('invalid', "ID net '%s' has no known source (params.source is %r)"
+                  % (record.get('name'), source or None))
+
+
+def write(record: dict, bench=..., dut=...) -> dict:
+    """Store new UIDs; ``...`` leaves that UID as it is, None clears it.
+
+    Returns the record to save (the virtual source keeps its UIDs on the
+    record, so the caller saves it). Raises IdError.
+    """
+    source = source_of(record)
+    if source != 'virtual':
+        if source in SOURCES:
+            raise IdError('unsupported', "this Box cannot write a '%s' ID net yet; "
+                          "update the Box" % source)
+        raise IdError('invalid', "ID net '%s' has no known source" % record.get('name'))
+    params = dict(record.get('params') or {})
+    if bench is not ...:
+        uid = normalize_uid(bench)
+        if uid is None:
+            params.pop('bench_uid', None)
+        else:
+            params['bench_uid'] = uid
+    if dut is not ...:
+        uid = normalize_uid(dut)
+        if uid is None:
+            params.pop('dut_uid', None)
+        else:
+            params['dut_uid'] = uid
+    out = dict(record)
+    out['params'] = params
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# The EEPROM record                                                           #
+#                                                                             #
+# The first RECORD_BYTES bytes of a 24C02-class EEPROM (256 bytes, 8-byte     #
+# pages). The rest of the chip is never read or written.                      #
+#                                                                             #
+#   0-3   marker b"LGID"                                                      #
+#   4     format version (1)                                                  #
+#   5     flags: bit 0 = bench UID set, bit 1 = DUT UID set                   #
+#   6-11  bench UID (6 bytes; zeros when not set)                             #
+#   12-17 DUT UID (6 bytes; zeros when not set)                               #
+#   18-19 CRC-16/CCITT-FALSE of bytes 0-17, big-endian                        #
+# --------------------------------------------------------------------------- #
+
+MARKER = b'LGID'
+FORMAT_VERSION = 1
+RECORD_BYTES = 20
+EEPROM_BYTES = 256
+EEPROM_PAGE_BYTES = 8
+_UID_BYTES = UID_HEX_CHARS // 2
+_BENCH_SET, _DUT_SET = 0x01, 0x02
+
+
+def crc16(data: bytes) -> int:
+    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF): b'123456789' -> 0x29B1."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else (crc << 1)
+            crc &= 0xFFFF
+    return crc
+
+
+def encode_record(bench: Optional[str], dut: Optional[str]) -> bytes:
+    """The RECORD_BYTES bytes that hold *bench* and *dut* (either may be None)."""
+    bench, dut = normalize_uid(bench), normalize_uid(dut)
+    flags = (_BENCH_SET if bench else 0) | (_DUT_SET if dut else 0)
+    body = (MARKER + bytes([FORMAT_VERSION, flags])
+            + (bytes.fromhex(bench) if bench else bytes(_UID_BYTES))
+            + (bytes.fromhex(dut) if dut else bytes(_UID_BYTES)))
+    return body + crc16(body).to_bytes(2, 'big')
+
+
+def decode_record(data: bytes) -> Dict[str, Optional[str]]:
+    """Both UIDs from the start of an EEPROM. Raises IdError, never guesses.
+
+    ``blank``: an erased chip (all 0xFF or all 0x00). ``foreign``: no Lager
+    marker, so the chip holds something else. ``unsupported``: written by a
+    newer Lager. ``corrupt``: the marker is there but the checksum fails.
+    """
+    data = bytes(data[:RECORD_BYTES])
+    if len(data) < RECORD_BYTES:
+        raise IdError('unreadable', 'read %d bytes from the EEPROM, expected %d'
+                      % (len(data), RECORD_BYTES))
+    if data in (b'\xff' * RECORD_BYTES, bytes(RECORD_BYTES)):
+        raise IdError('blank', 'the EEPROM is blank: no ID has been written to it')
+    if data[:4] != MARKER:
+        raise IdError('foreign', 'the EEPROM does not hold a Lager ID (no LGID '
+                      'marker); it may be used for something else')
+    if data[4] != FORMAT_VERSION:
+        raise IdError('unsupported', 'the EEPROM holds a Lager ID in format %d, '
+                      'which this Box cannot read; update the Box' % data[4])
+    if crc16(data[:18]) != int.from_bytes(data[18:20], 'big'):
+        raise IdError('corrupt', 'the Lager ID on the EEPROM fails its checksum')
+    flags = data[5]
+    return {'bench': data[6:12].hex() if flags & _BENCH_SET else None,
+            'dut': data[12:18].hex() if flags & _DUT_SET else None}
+
+
+class IdNet:
+    """What ``Net.get(name, NetType.Id)`` returns: the ID net, read-only.
+
+    ``read()`` returns ``{'bench': uid or None, 'dut': uid or None}`` and
+    raises :class:`IdError` when the store cannot be read. To change the
+    UIDs, use ``lager id set``.
+    """
+
+    def __init__(self, name: str, record: dict):
+        self.name = name
+        self._record = dict(record)
+
+    @property
+    def source(self) -> str:
+        """Where the UIDs are kept: ``virtual``, ``eeprom`` or ``usb``."""
+        return source_of(self._record)
+
+    def read(self) -> Dict[str, Optional[str]]:
+        """Both UIDs: ``{'bench': uid or None, 'dut': uid or None}``."""
+        return read(self._record)
+
+    @property
+    def bench_uid(self) -> Optional[str]:
+        """The bench UID, or None when it is not set."""
+        return self.read()['bench']
+
+    @property
+    def dut_uid(self) -> Optional[str]:
+        """The DUT UID, or None when it is not set."""
+        return self.read()['dut']
+
+    def __repr__(self) -> str:
+        return '<IdNet %s source=%s>' % (self.name, self.source or '?')

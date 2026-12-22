@@ -1067,7 +1067,8 @@ def _probe_group_entries(recs, deadline, sink):
 # A debug net's state is whether a GDB server is running; a webcam's is
 # whether a stream is; a router is on the network, not the USB bus; and the
 # USB-hub dispatcher answers hub-absent / hub-serial-mismatch on its own.
-_PRESENCE_EXEMPT_ROLES = frozenset({"usb", "debug", "webcam", "audio", "router", "mikrotik"})
+_PRESENCE_EXEMPT_ROLES = frozenset({"usb", "debug", "webcam", "audio", "router", "mikrotik",
+                                    "id"})
 
 # USB hubs are probed in this process, under the hub dispatcher's own per-hub
 # budget and fail-fast hub lock. So they are left out of the cooldown -- there
