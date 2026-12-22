@@ -112,7 +112,7 @@ def level(net_config: dict, duration=1.0, band=None) -> dict:
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     result = measure(samples, band)
     result.update({
         "duration_s": round(len(samples) / capture.RATE, 3),
@@ -127,7 +127,7 @@ def noise_floor(net_config: dict, duration=1.0, band=None) -> dict:
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     return {
         "level_dbfs": _r(detection_level(samples, band)),
         "band_hz": list(band) if band else None,
@@ -143,7 +143,7 @@ def detect(net_config: dict, duration=1.0, band=None, threshold_dbfs=None,
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     measured = detection_level(samples, band)
     return {
         "present": bool(measured > threshold),
@@ -164,7 +164,8 @@ def _wait(net_config: dict, timeout, band, threshold: float, want_sound: bool,
     started = time.monotonic()
     elapsed = 0.0
     last = None
-    stream = capture.windows(card["card"], card["id"], seconds, window_s)
+    stream = capture.windows(card["card"], card["id"], seconds, window_s,
+                             capture.settle_s(card))
     try:
         for window in stream:
             measured = detection_level(window, band)
@@ -215,7 +216,7 @@ def record(net_config: dict, duration=3.0, path: Optional[str] = None) -> dict:
     """
     seconds = _duration(duration, MAX_RECORD_S)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     if path:
         capture.write_wav(path, samples)
     return {

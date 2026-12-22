@@ -20,7 +20,8 @@ class FakeSound:
         self.usb.mkdir()
         self.sound.mkdir()
 
-    def add_usb_card(self, number, card_id, vid, pid, serial=None, port="1-2", product="BRIO"):
+    def add_usb_card(self, number, card_id, vid, pid, serial=None, port="1-2", product="BRIO",
+                     interface="1.2", capture=True):
         dev = self.usb / port
         dev.mkdir(exist_ok=True)
         (dev / "idVendor").write_text(vid + "\n")
@@ -28,10 +29,13 @@ class FakeSound:
         (dev / "product").write_text(product + "\n")
         if serial:
             (dev / "serial").write_text(serial + "\n")
-        card = dev / (port + ":1.2") / "sound" / ("card%d" % number)
+        card = dev / (port + ":" + interface) / "sound" / ("card%d" % number)
         card.mkdir(parents=True)
         (card / "id").write_text(card_id + "\n")
         (self.sound / ("card%d" % number)).symlink_to(card)
+        node = card / ("pcmC%dD0%s" % (number, "c" if capture else "p"))
+        node.mkdir()
+        (self.sound / node.name).symlink_to(node)
 
     def add_onboard_card(self, number):
         # No idVendor anywhere above it: not a USB card.
@@ -112,3 +116,17 @@ def test_the_saved_id_is_refused_when_it_is_not_on_the_box(fake):
     fake.add_usb_card(2, "BRIO", "046d", "085e")
     with pytest.raises(audio_id.AudioDeviceNotFound, match="GONE"):
         audio_id.resolve_audio_card("", "hw:CARD=GONE", fake.sound)
+
+
+def test_only_a_card_with_a_capture_device_can_record(fake):
+    fake.add_usb_card(1, "Umik1", "2752", "0007", port="1-2")
+    fake.add_usb_card(2, "Speaker", "dead", "beef", port="1-3", capture=False)
+    assert [audio_id.can_record(c, fake.sound)
+            for c in audio_id.usb_audio_cards(fake.sound)] == [True, False]
+
+
+def test_a_port_with_two_cards_uses_the_one_the_net_saved(fake):
+    fake.add_usb_card(1, "Audio", "1234", "5678", port="1-2")
+    fake.add_usb_card(2, "Audio_1", "1234", "5678", port="1-2", interface="1.4")
+    card = audio_id.resolve_audio_card("usb-port:1-2", "hw:CARD=Audio_1", fake.sound)
+    assert card["card"] == 2

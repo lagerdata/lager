@@ -13,7 +13,7 @@
     "reference/cli/adc.mdx": "53d732fdde87d10c1a7f7fc265f83c07c9a666d9041a8242182e1a2e1f647374",
     "reference/cli/agent.mdx": "a5c663ce94286c9f56aaf1c46f6ba060b9bce8790b26885b4adf4aa3e2afeb36",
     "reference/cli/arm.mdx": "d5a2b2290c0d89cd7134e55e89317f5efac5cc7eb08b61092bda31998666a27d",
-    "reference/cli/audio.mdx": "7a30cf23fff0aca61163b228bc248799f9d4253836b031c3a0ea4ecfb9864e2f",
+    "reference/cli/audio.mdx": "ec8b1d0acd74766e30b63f0e461c1e88fa3f81553fda0bae6561010f4e61d099",
     "reference/cli/battery.mdx": "472a7ed82e6b3cd6a9959478ec9d1d4b3e2d1dae7c86be80950cf6a1cc2283fd",
     "reference/cli/bench.mdx": "0e774f9169619cf482315cb1e9ef584c79d6fca58a2524a014fdf356b6dfa0dd",
     "reference/cli/binaries.mdx": "0e36b7bada2d78a13f20c09de02493b24d928e2bae9f904672f057e848954850",
@@ -42,14 +42,14 @@
     "reference/cli/i2c.mdx": "6bee825890b57ab0c142f53602896a6053b189ff00863f2d372f568409d84b84",
     "reference/cli/install-wheel.mdx": "f40ffdd94d84399ab17cbe0e209803e6856b03b3eeba5340e540d67f71c43570",
     "reference/cli/install.mdx": "45b319cecbedd018839ddcdc40092def62dc62205a13f1319527e7642d3574d0",
-    "reference/cli/instruments.mdx": "92048be8e74c452f27225e231f7aeeeb97d561719974b1673f8ec782d757aa71",
+    "reference/cli/instruments.mdx": "0f245b5896e4615cfd8f496499e27e6356a50db02df3fc1978eaed73acaff393",
     "reference/cli/lager-file.mdx": "28b644fa8183ecf41580b1ca4b7df5122342ee0c696475cf88b3852a74ace104",
     "reference/cli/lease.mdx": "bf09bdd5ca1b835158e7c0cc9b8034922af81252f011845cf2d157d3399ce8b9",
     "reference/cli/locking.mdx": "d32dacdc4eee8283b049ca282ab403b978456367f0cc1f3ee0a2fa59a34a7e8e",
     "reference/cli/logic.mdx": "87c797c2b756c5a8c6e9a9185cae61ba269db5a2c0313594f58e12e81f060d67",
     "reference/cli/login.mdx": "a44e4c674d6d4d5c8c3c8836c73236062ee01be5068c16ddae1cfa680789b4a6",
     "reference/cli/logs.mdx": "632c7c4821a1ea3d1f3b113ce7855e3ba702892286a114bb34948ee958da9bf1",
-    "reference/cli/nets.mdx": "6ed505d2a659cb9e8985e42897daa93f175085a1b378252beef018ac452615e4",
+    "reference/cli/nets.mdx": "0960270e4ff25fc639aeb308e9db6128b431da76b7af0fe07596056e29a154dd",
     "reference/cli/overview.mdx": "60c766219f53f96bc933406958ae179d14d49e96ae02f661e0b0126908c8f04a",
     "reference/cli/policy.mdx": "c4e245bdbaef1b73077054662da3569ce8c8a5179aa6c17f18709e437704e6cc",
     "reference/cli/python.mdx": "b594d72dc93571dfc5c5c6aecbb8d187f8188e311d492bd704d2e4676bdddc25",
@@ -109,7 +109,7 @@
     "reference/rust/admin.mdx": "952b7184fddff2d13559e28806cf314916b480c16e5e56998703e970336a795d",
     "reference/rust/arm.mdx": "45d45073dec3297e54f877897cf67d67f32494c0dadab080e685607db2191381",
     "reference/rust/async.mdx": "dfbe416f7b7e5ede65d7dfa623357ddf49eb18843eacb1507dace4690ca93f26",
-    "reference/rust/audio.mdx": "873fca27b54db6a2aa4f3b4927bb03ee327e1fe4818fb0354572b65a4ea8fba0",
+    "reference/rust/audio.mdx": "fe904b7548f2dfee5eadadf4fb512ef64db4bac6a1465ca4ebc2002e592630df",
     "reference/rust/auth.mdx": "3bf7fa6780f97d3dd20f82a801d6599a148e5158ec9c123751bf0a3137b915f5",
     "reference/rust/battery.mdx": "d813d1cef0c636b34979846b9e94488943bbbf61865a2bce7497e63985b30fed",
     "reference/rust/ble-sniffer.mdx": "79b0c888213b980874f7e3c2b612957ca40afbc6c59f9cae7f214bd4dcd91f6b",
@@ -141,6 +141,6 @@
     "reference/rust/watt.mdx": "e16f8048a2fcfa6d65d6b58eb45d31b86c2aa5e0c2692f15ac28e4083b6b2afe",
     "reference/rust/webcam.mdx": "8e15d91d23e354b12638906915bd88d63ad0e58eff38d36a27c1413a87eb2969",
     "reference/rust/wifi.mdx": "6f39fab94744eca7517ce7d3e1fb2395ca03d163c60cd4236064a06979c90616",
-    "supported-instruments/supported-instruments.mdx": "7e853c79b1d33a5ced265171f0c05d353a959b549587d28eedca68868cdbe93d"
+    "supported-instruments/supported-instruments.mdx": "42af5080917f409524fe7b37ffffebf924901a013f2820daf2c30e77ee917973"
   }
 }

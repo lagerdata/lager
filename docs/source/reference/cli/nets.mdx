@@ -1168,7 +1168,7 @@ lager nets show battery1 --box my-lager-box
 | `uart` | Serial port | FTDI, Prolific USB, SiLabs CP210x, ESP32 JTAG serial |
 | `usb` | USB port control | Acroname hub, YKUSH, YKUSH3, Plugable hub |
 | `webcam` | Video capture | Any USB UVC camera. A camera with a unique serial is addressed by it; one with no serial, or a serial it shares, is addressed by its USB port as `usb-port:1-1.4`, and its net follows the port |
-| `audio` | Microphone | Logitech BRIO HD, BRIO and BRIO 4K Stream Edition. The channel is the sound card, `hw:CARD=<id>`, and the address is the camera's, so one BRIO backs a `webcam` net and an `audio` net |
+| `audio` | Microphone | Any USB audio class microphone or audio interface, and the microphone in a USB camera. The channel is the sound card, `hw:CARD=<id>`. A camera's microphone has the camera's address, so one camera backs a `webcam` net and an `audio` net |
 | `arm` | Robot arm | Rotrics Dexarm |
 | `watt-meter` | Power measurement | Yocto Watt, Joulescope JS220, Nordic PPK2 |
 | `energy-analyzer` | Energy and charge integration | Joulescope JS220, Nordic PPK2 |

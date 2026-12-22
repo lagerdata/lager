@@ -5,7 +5,7 @@ description: Listen through a microphone net and check that a device makes noise
 
 Listen through a microphone net and check that a device makes, or stops making, noise. Use it to test that a vibration motor runs on cue, that a buzzer sounds, or that a relay clicks.
 
-The microphone on a Logitech BRIO works as an audio net. The same BRIO can back a [webcam](/source/reference/cli/webcam) net and an audio net at the same time.
+Any USB audio class microphone or audio interface works as an audio net. The microphone in a USB camera does too, and the same camera can back a [webcam](/source/reference/cli/webcam) net and an audio net at the same time.
 
 ## Syntax
 
@@ -80,28 +80,34 @@ lager audio brio-mic detect --band 150-300 --baseline-dbfs "$FLOOR" --box my-lag
 
 ## Adding an audio net
 
-The BRIO shows an `audio` channel in `lager instruments` when the box sees its microphone:
+`lager instruments` shows an `audio` channel for each microphone that the box sees. A camera's microphone is a channel of the camera. Any other microphone is listed as `USB_Microphone`, with its product name under it:
 
 ```bash
 lager nets add brio-mic audio hw:CARD=BRIO USB0::0x046D::0x085E::<serial>::INSTR --box my-lager-box
+lager nets add bench-mic audio hw:CARD=Device usb-port:1-1.4 --box my-lager-box
 ```
 
 Use the address and channel that `lager instruments` prints. The box finds the sound card again from the address on every use, so the card number can change between reboots.
 
+A microphone with a unique serial number is addressed by it. One with no serial number, or a serial number it shares, is addressed by its USB port. Its net then follows the port, so keep it in the same port.
+
 ## Supported Hardware
 
-| Device | Microphone |
-|--------|------------|
-| Logitech BRIO HD | Yes |
-| Logitech BRIO | Yes |
-| Logitech BRIO 4K Stream Edition | Yes |
+| Device | Listed as |
+|--------|-----------|
+| USB microphone | `USB_Microphone` |
+| USB audio interface with an input, for example for a contact microphone | `USB_Microphone` |
+| Microphone in a USB camera | The camera, for example `Logitech_BRIO_HD` or `IPEVO_V4K_PRO` |
 
-Other cameras are webcam nets only.
+The device must have the USB audio class. The box records one mono channel at 48 kHz, and ALSA converts from the format of the device. It averages the two channels of a stereo device, so a sensor on one input of a two-input interface reads 6 dB low. The frequency range is that of the microphone: the IPEVO V4K PRO, for example, hears nothing above approximately 8 kHz.
+
+The sound of an HDMI capture card is not an audio net. A USB speaker or headphone adapter with no input is not listed.
 
 ## Notes
 
 - On a Linux box, one capture holds the sound card at a time. A second `lager audio` call at the same moment fails with a "busy" error.
-- Run `lager update` once after upgrading so the box gets the `alsa-utils` package and the rule that lets the box open the BRIO's sound card.
+- Run `lager update` once after upgrading so the box gets the `alsa-utils` package and the rule that lets the box open USB microphones.
 - On a [Mac box](/source/getting-started/setting-up-a-mac-box), macOS records the audio. Run `lager install` again after an upgrade. macOS asks if the Lager host agent can use the microphone: click **Allow**.
 - The levels of a Mac box and a Linux box do not match, because each sets its own microphone gain. Measure the noise floor and the thresholds on the box that runs the test.
-- A Mac box cannot tell two BRIO microphones apart. Connect only one.
+- Some microphones adjust their own gain. The level of a constant sound then changes during a capture, and a threshold does not hold. If the sound card has an `Auto Gain Control` switch, `amixer -c <card> contents` on the box shows it.
+- A Mac box cannot tell two microphones with the same name apart. Connect only one.

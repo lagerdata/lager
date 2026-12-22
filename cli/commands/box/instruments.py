@@ -122,10 +122,11 @@ def instruments(ctx, box: str | None, as_json: bool) -> None:
         else:
             channels_str = "—"
 
-        # Every camera the box has no name for is listed as UVC_Camera, so
-        # its product string is what tells them apart.
+        # Every camera the box has no name for is listed as UVC_Camera, and
+        # every microphone without a camera as USB_Microphone, so the product
+        # string is what tells them apart.
         name = dev.get("name", "—")
-        if name == "UVC_Camera" and dev.get("product"):
+        if name in ("UVC_Camera", "USB_Microphone") and dev.get("product"):
             name = f"{name}\n{dev['product']}"
 
         table.add_row(

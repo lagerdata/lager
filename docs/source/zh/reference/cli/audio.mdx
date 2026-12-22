@@ -5,7 +5,7 @@ description: 通过麦克风 Net 监听，检查设备是否发出声音
 
 通过麦克风 Net 监听，检查设备是否发出声音，或是否停止发声。可用于测试振动马达是否按时运转、蜂鸣器是否鸣响，或继电器是否发出咔嗒声。
 
-Logitech BRIO 上的麦克风可以作为音频 Net 使用。同一个 BRIO 可以同时支持一个 [webcam](/source/reference/cli/webcam) Net 和一个音频 Net。
+任何 USB 音频类麦克风或音频接口都可以作为音频 Net 使用。USB 摄像头里的麦克风也可以，而且同一个摄像头可以同时支持一个 [webcam](/source/reference/cli/webcam) Net 和一个音频 Net。
 
 ## 语法
 
@@ -80,28 +80,34 @@ lager audio brio-mic detect --band 150-300 --baseline-dbfs "$FLOOR" --box my-lag
 
 ## 添加音频 Net
 
-当 Box 检测到 BRIO 的麦克风时，`lager instruments` 会为它显示一个 `audio` 通道：
+`lager instruments` 会为 Box 检测到的每个麦克风显示一个 `audio` 通道。摄像头的麦克风是该摄像头的一个通道。其他麦克风列为 `USB_Microphone`，并在下方显示其产品名称：
 
 ```bash
 lager nets add brio-mic audio hw:CARD=BRIO USB0::0x046D::0x085E::<serial>::INSTR --box my-lager-box
+lager nets add bench-mic audio hw:CARD=Device usb-port:1-1.4 --box my-lager-box
 ```
 
 请使用 `lager instruments` 打印的地址和通道。Box 每次使用时都会根据地址重新找到声卡，因此重启后声卡编号变化也不受影响。
 
+具有唯一序列号的麦克风以序列号寻址。没有序列号或与其他麦克风共用序列号的麦克风以其 USB 端口寻址，其 Net 跟随该端口，因此请始终将它插在同一个端口上。
+
 ## 支持的硬件
 
-| 设备 | 麦克风 |
-|--------|------------|
-| Logitech BRIO HD | 有 |
-| Logitech BRIO | 有 |
-| Logitech BRIO 4K Stream Edition | 有 |
+| 设备 | 列为 |
+|--------|-----------|
+| USB 麦克风 | `USB_Microphone` |
+| 带输入的 USB 音频接口，例如用于连接接触式麦克风 | `USB_Microphone` |
+| USB 摄像头里的麦克风 | 该摄像头，例如 `Logitech_BRIO_HD` 或 `IPEVO_V4K_PRO` |
 
-其他摄像头只能作为 webcam Net 使用。
+设备必须属于 USB 音频类。Box 以 48 kHz 录制一个单声道通道，由 ALSA 从设备自身的格式转换。对于立体声设备，ALSA 取两个通道的平均值，因此接在双输入接口其中一个输入上的传感器，读数会低 6 dB。频率范围取决于麦克风本身：例如 IPEVO V4K PRO 听不到约 8 kHz 以上的声音。
+
+HDMI 采集卡的声音不能作为音频 Net 使用。没有输入的 USB 扬声器或耳机适配器不会列出。
 
 ## 注意事项
 
 - 在 Linux Box 上，同一时刻只有一次采集占用声卡。同时发起第二个 `lager audio` 调用会因“busy”错误而失败。
-- 升级后请运行一次 `lager update`，让 Box 获得 `alsa-utils` 软件包，以及允许 Box 打开 BRIO 声卡的规则。
+- 升级后请运行一次 `lager update`，让 Box 获得 `alsa-utils` 软件包，以及允许 Box 打开 USB 麦克风的规则。
 - 在 [Mac Box](/source/getting-started/setting-up-a-mac-box) 上，由 macOS 录制音频。升级后请再次运行 `lager install`。macOS 会询问是否允许 Lager 主机代理使用麦克风：请点击 **Allow**。
 - Mac Box 与 Linux Box 的电平读数并不一致，因为两者各自设置麦克风增益。请在运行测试的那台 Box 上测量底噪和阈值。
-- Mac Box 无法区分两个 BRIO 麦克风。请只连接一个。
+- 有些麦克风会自动调整增益。此时，恒定声音的电平会在采集过程中变化，阈值也就不再可靠。如果声卡带有 `Auto Gain Control` 开关，在 Box 上运行 `amixer -c <card> contents` 可以看到它。
+- Mac Box 无法区分两个同名的麦克风。请只连接一个。

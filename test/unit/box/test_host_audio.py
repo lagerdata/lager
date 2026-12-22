@@ -30,7 +30,7 @@ ADDRESS = "USB0::0x046D::0x085E::0A1B2C3D::INSTR"
 NET = {"name": "brio-mic", "role": "audio", "address": ADDRESS, "pin": "hw:CARD=BRIO"}
 SUPPORTED = {
     "Logitech_BRIO_HD": {"vid": "046d", "pid": "085e", "net_type": ["webcam", "audio"]},
-    "Logitech_C920": {"vid": "046d", "pid": "082d", "net_type": ["webcam"]},
+    "Logitech_C920": {"vid": "046d", "pid": "082d", "net_type": ["webcam", "audio"]},
 }
 
 
@@ -49,7 +49,7 @@ def mics(*names):
 def test_a_linux_boxs_address_finds_the_microphone(address):
     found = darwin_audio.resolve(address, usb_devices=lambda: [BRIO],
                                  inputs=mics("MacBook Pro Microphone", "Logitech BRIO"))
-    assert found == {"card": 1, "id": "Logitech BRIO"}
+    assert found == {"card": 1, "id": "Logitech BRIO", "vid": "046d", "pid": "085e"}
 
 
 @pytest.mark.parametrize("address, usb, inputs, message", [
@@ -71,10 +71,17 @@ def test_instruments_lists_the_microphone_as_a_linux_box_does():
     assert entry["channels"] == {"audio": ["hw:CARD=BRIO"]}
 
 
-def test_no_entry_without_a_microphone_or_for_a_model_without_audio():
+def test_no_entry_for_a_usb_device_without_a_microphone():
     assert darwin_audio.instruments(SUPPORTED, [BRIO], inputs=mics()) == []
-    c920 = dict(BRIO, pid="082d", product="HD Pro Webcam C920")
-    assert darwin_audio.instruments(SUPPORTED, [c920], inputs=mics("HD Pro Webcam C920")) == []
+
+
+def test_a_microphone_without_a_camera_is_listed():
+    umik = dict(BRIO, vid="2752", pid="0007", serial=None, product="Umik-1  Gain: 18dB")
+    (entry,) = darwin_audio.instruments(
+        SUPPORTED, [umik], inputs=mics("Umik-1 Gain: 18dB"))
+    assert entry["name"] == "USB_Microphone"
+    assert entry["address"] == "usb-port:1-2"
+    assert entry["channels"] == {"audio": ["hw:CARD=U18dB"]}
 
 
 def test_a_listing_survives_microphones_that_cannot_be_listed():

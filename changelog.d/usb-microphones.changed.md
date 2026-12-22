@@ -1,0 +1,1 @@
+- The box's udev rules give the `lager` group access to the recording and control nodes of every USB audio class device, where they named three Logitech BRIO models before. `lager update` deploys the rule.

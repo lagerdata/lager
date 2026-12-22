@@ -22,7 +22,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -195,26 +195,26 @@ SUPPORTED_USB: Dict[str, Dict] = {
     # camera — ``_by_camera`` below detects any USB video class camera, so an
     # entry here is only needed to give a model its own name; the rest are
     # listed as ``GENERIC_WEBCAM_NAME``.
-    # The BRIO's microphone is a USB audio interface on the same device, so these
-    # also take an ``audio`` net. ``_by_camera`` advertises it only while the
-    # box has a sound card for the device.
+    # A camera's microphone is a USB audio interface on the same device, so every
+    # camera may take an ``audio`` net. ``_by_camera`` advertises it only while
+    # the box has a sound card for the device that can record.
     "Logitech_BRIO_HD":  {"vid": "046d", "pid": "085e", "net_type": ["webcam", "audio"]},
     "Logitech_BRIO":     {"vid": "046d", "pid": "0856", "net_type": ["webcam", "audio"]},
     "Logitech_BRIO_4K_Stream": {"vid": "046d", "pid": "086b", "net_type": ["webcam", "audio"]},
-    "Logitech_4K_Pro":   {"vid": "046d", "pid": "087f", "net_type": ["webcam"]},
-    "Logitech_C930e":    {"vid": "046d", "pid": "0843", "net_type": ["webcam"]},
-    "Logitech_C925e":    {"vid": "046d", "pid": "085b", "net_type": ["webcam"]},
-    "Logitech_C922_Pro": {"vid": "046d", "pid": "085c", "net_type": ["webcam"]},
-    "Logitech_C920":     {"vid": "046d", "pid": "082d", "net_type": ["webcam"]},
-    "Logitech_C615":     {"vid": "046d", "pid": "082c", "net_type": ["webcam"]},
-    "Logitech_C270":     {"vid": "046d", "pid": "0825", "net_type": ["webcam"]},
-    "Logitech_StreamCam": {"vid": "046d", "pid": "0893", "net_type": ["webcam"]},
+    "Logitech_4K_Pro":   {"vid": "046d", "pid": "087f", "net_type": ["webcam", "audio"]},
+    "Logitech_C930e":    {"vid": "046d", "pid": "0843", "net_type": ["webcam", "audio"]},
+    "Logitech_C925e":    {"vid": "046d", "pid": "085b", "net_type": ["webcam", "audio"]},
+    "Logitech_C922_Pro": {"vid": "046d", "pid": "085c", "net_type": ["webcam", "audio"]},
+    "Logitech_C920":     {"vid": "046d", "pid": "082d", "net_type": ["webcam", "audio"]},
+    "Logitech_C615":     {"vid": "046d", "pid": "082c", "net_type": ["webcam", "audio"]},
+    "Logitech_C270":     {"vid": "046d", "pid": "0825", "net_type": ["webcam", "audio"]},
+    "Logitech_StreamCam": {"vid": "046d", "pid": "0893", "net_type": ["webcam", "audio"]},
     # ELP global-shutter camera (AR0234 sensor), USB 2.0 UVC. Its serial is a
     # fixed firmware string, 01.00.00, so two on one box are addressed by port.
-    "ELP_Global_Shutter_AR0234": {"vid": "32e4", "pid": "0234", "net_type": ["webcam"]},
-    # IPEVO V4K PRO document camera, USB 2.0 UVC with a microphone. It reports no
-    # serial, so it is addressed by port.
-    "IPEVO_V4K_PRO":     {"vid": "1778", "pid": "d00e", "net_type": ["webcam"]},
+    "ELP_Global_Shutter_AR0234": {"vid": "32e4", "pid": "0234", "net_type": ["webcam", "audio"]},
+    # IPEVO V4K PRO document camera, USB 2.0 UVC with a microphone whose
+    # response ends near 8 kHz. It reports no serial, so it is addressed by port.
+    "IPEVO_V4K_PRO":     {"vid": "1778", "pid": "d00e", "net_type": ["webcam", "audio"]},
     # watt-meter
     "Yocto_Watt":        {"vid": "24e0", "pid": "002a", "net_type": ["watt-meter"]},
     "Joulescope_JS220":  {"vid": "16d0", "pid": "10ba", "net_type": ["watt-meter", "energy-analyzer"]},
@@ -1148,14 +1148,14 @@ def _by_camera(v4l_root: Path = Path("/sys/class/video4linux"),
     or a serial it shares with another camera here, is addressed by its USB
     port, since nothing else tells it apart.
 
-    A camera whose model SUPPORTED_USB gives ``audio`` (the BRIO) and whose USB
-    device has a sound card is also listed with an ``audio`` channel, the
-    ``hw:CARD=<id>`` its microphone net saves.
+    A camera whose USB device has a sound card that can record is also listed
+    with an ``audio`` channel, the ``hw:CARD=<id>`` its microphone net saves.
     """
     sound_cards = {}
     if _audio_id is not None:
         sound_cards = {card["port_path"]: card
-                       for card in _audio_id.usb_audio_cards(sound_root)}
+                       for card in _audio_id.usb_audio_cards(sound_root)
+                       if _audio_id.can_record(card, sound_root)}
     cameras = [
         device for device in _video_id.usb_video_devices(v4l_root)
         if (device["vid"], device["pid"]) not in CAPTURE_CARDS
@@ -1174,7 +1174,7 @@ def _by_camera(v4l_root: Path = Path("/sys/class/video4linux"),
         net_type = ["webcam"]
         channels = {"webcam": [camera["node"]]}
         card = sound_cards.get(camera["port_path"])
-        if card and "audio" in SUPPORTED_USB.get(name, {}).get("net_type", []):
+        if card:
             net_type.append("audio")
             channels["audio"] = [_audio_id.alsa_channel(card)]
         results.append({
@@ -1187,6 +1187,53 @@ def _by_camera(v4l_root: Path = Path("/sys/class/video4linux"),
             "address": address,
             "net_type": net_type,
             "channels": channels,
+        })
+    return results
+
+
+# ---------------------------------------------------------------------------
+#  Microphones that are not part of a camera
+# ---------------------------------------------------------------------------
+
+def _by_microphone(listed_ports: AbstractSet[str] = frozenset(),
+                   sound_root: Path = Path("/sys/class/sound")) -> List[dict]:
+    """Detect USB microphones and audio interfaces, one entry per USB device.
+
+    Any USB sound card that can record is listed, under one name for all
+    models. *listed_ports* are the USB ports of devices the scan already lists
+    with their sound cards accounted for: cameras, whose microphone is a
+    channel of the camera, and HDMI capture cards, whose sound is the HDMI
+    source's.
+
+    Addressing follows ``_by_camera``: the serial when the device has one of
+    its own, else the USB port.
+    """
+    if _audio_id is None:
+        return []
+    devices: Dict[str, List[dict]] = {}
+    for card in _audio_id.usb_audio_cards(sound_root):
+        if card["port_path"] not in listed_ports and _audio_id.can_record(card, sound_root):
+            devices.setdefault(card["port_path"], []).append(card)
+    identities = Counter(
+        (cards[0]["vid"], cards[0]["pid"], cards[0]["serial"]) for cards in devices.values())
+    results: List[dict] = []
+    for port_path, cards in devices.items():
+        vid, pid, serial = cards[0]["vid"], cards[0]["pid"], cards[0]["serial"]
+        # A colon separates the fields of a VISA address.
+        if serial and ":" not in serial and identities[(vid, pid, serial)] == 1:
+            address = f"USB0::0x{vid.upper()}::0x{pid.upper()}::{serial}::INSTR"
+        else:
+            address = f"{_video_id.PORT_ADDRESS_PREFIX}{port_path}"
+        results.append({
+            "name": _audio_id.GENERIC_MICROPHONE_NAME,
+            "vid": vid,
+            "pid": pid,
+            "serial": serial,
+            "product": cards[0]["product"],
+            "port_path": port_path,
+            "address": address,
+            "net_type": ["audio"],
+            "channels": {"audio": [_audio_id.alsa_channel(card) for card in cards]},
         })
     return results
 
@@ -1724,10 +1771,11 @@ def list_instruments() -> List[dict]:
     for dex in _by_handshake(exclude=uart_ports,
                              known_arm_serials=_saved_arm_serials()):
         merge_or_append(dex, instruments)
-    # Appended, not merged: identical cameras and cards differ only by their
-    # port.
-    instruments.extend(_by_camera())
-    instruments.extend(_by_capture_card())
+    # Appended, not merged: identical cameras, cards and microphones differ only
+    # by their port.
+    video = _by_camera() + _by_capture_card()
+    instruments.extend(video)
+    instruments.extend(_by_microphone({d["port_path"] for d in video}))
     instruments = _apply_custom_devices(instruments, custom)
     instruments.sort(key=lambda d: (d["name"], d.get("address", "")))
     return instruments
