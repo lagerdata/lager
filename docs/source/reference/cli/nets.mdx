@@ -482,7 +482,7 @@ lager nets apply BENCH_FILE [OPTIONS]
 **Options:**
 - `--box TEXT` - Lager Box name or IP
 - `--force` - Replace nets that differ from the file and delete nets the file does not list
-- `--yes` - With `--force`, do not ask first
+- `--yes` - Do not ask before replacing nets (`--force`) or switching USB hub ports
 
 The command checks the whole file against the box's instruments first. Each net's instrument is found by name in the instrument scan, so one file fits every box with the same instruments. If any net has a problem, the command lists them all, saves nothing, and exits with code 1.
 
@@ -492,6 +492,8 @@ Then:
 - If a net on the box differs from the file, or the box has a net the file does not list, nothing changes. The command lists the differences and exits with code 1. With `--force`, it replaces and deletes those nets instead, after asking.
 
 `--force` is refused while someone else has the box locked.
+
+When the box has two or more UART adapters of the same model, `apply` can tell them apart by switching the USB hub ports that power them, after asking. See [Identical UART adapters](/source/reference/cli/bench-file#identical-uart-adapters).
 
 Router and custom-driver nets are left alone.
 

@@ -486,7 +486,7 @@ lager nets apply BENCH_FILE [OPTIONS]
 **选项：**
 - `--box TEXT` - Lager Box 名称或 IP
 - `--force` - 替换与文件不同的 Net，并删除文件未列出的 Net
-- `--yes` - 与 `--force` 一起使用时，不先询问
+- `--yes` - 替换 Net（`--force`）或切换 USB 集线器端口前不先询问
 
 命令先用 Box 的仪器检查整个文件。每个 Net 的仪器按名称在仪器扫描结果中查找，因此一个文件适用于所有拥有相同仪器的 Box。只要有任何 Net 存在问题，命令就会全部列出、不保存任何内容，并以代码 1 退出。
 
@@ -496,6 +496,8 @@ lager nets apply BENCH_FILE [OPTIONS]
 - 如果 Box 上某个 Net 与文件不同，或 Box 上有文件未列出的 Net，则不做任何改变。命令列出差异并以代码 1 退出。使用 `--force` 时，命令会在询问后替换并删除这些 Net。
 
 当 Box 被其他人锁定时，`--force` 会被拒绝。
+
+当 Box 上有两个或更多同型号的 UART 适配器时，`apply` 会在询问后，通过切换为它们供电的 USB 集线器端口来区分它们。见[相同的 UART 适配器](/source/zh/reference/cli/bench-file#相同的-uart-适配器)。
 
 路由器 Net 和自定义驱动 Net 不受影响。
 

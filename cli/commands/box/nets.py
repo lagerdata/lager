@@ -3223,7 +3223,8 @@ def diff_cmd(ctx: click.Context, bench_file: str, box: str | None, as_json: bool
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--force", is_flag=True,
               help="Replace nets that differ and delete nets the file does not list")
-@click.option("--yes", is_flag=True, help="With --force, do not ask first")
+@click.option("--yes", is_flag=True,
+              help="Do not ask before replacing nets (--force) or switching USB hub ports")
 @click.pass_context
 def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
               yes: bool) -> None:
@@ -3236,6 +3237,10 @@ def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
     not in it, apply changes nothing and lists the differences, unless
     --force is given: then those nets are replaced or deleted. --force is
     refused while someone else has the box locked.
+
+    When the box has two or more uart adapters of one model, nets that name
+    the hub port powering their adapter ('usb') are told apart by switching
+    those ports, after asking; every port is put back as it was.
 
     Router and custom-driver nets are left alone.
     """
@@ -3261,22 +3266,39 @@ def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
             fixes=["Run with --force to replace and delete them."],
             details=_diff_payload(diff))
 
+    from ...output import confirm
     if conflicts:
         click.echo(f"Changes to {resolved_box}:")
         _print_diff(diff, verb_missing="will be created")
-        if not yes and not click.confirm("Replace and delete these nets?"):
-            click.secho("Aborted.", fg="yellow")
-            ctx.exit(1)
+        confirm("Replace and delete these nets?", yes=yes, declined_message="Aborted.")
+
+    # uart nets on identical adapters, told apart by switching hub ports.
+    switched = ([(want, have) for want, have, _f in diff.changed if want.get("_pending")]
+                + [(rec, None) for rec in diff.missing if rec.get("_pending")])
+    if switched:
+        hub_ports = sorted({want["usb_net"] for want, _ in switched})
+        click.echo(
+            f"{len(switched)} uart net(s) are on adapters this Box cannot tell apart. "
+            f"Lager will turn off USB hub port(s) {', '.join(hub_ports)} and turn "
+            f"them on one at a time to see which adapter is which, then put each "
+            f"port back as it was. Anything else powered from those ports loses "
+            f"power meanwhile.")
+        confirm("Switch these hub ports?", yes=yes, declined_message="Aborted.")
 
     # Deletes first, so a net that changes type does not stand beside its old self.
     for rec in diff.extra:
         _box_request(ctx, resolved_box, "DELETE",
                      f"/nets/{_quote(str(rec.get('name')), safe='')}",
                      params={"role": rec.get("role")})
+    # The hub-port nets the switching uses are ordinary nets, saved here first.
     for want, have, _fields in diff.changed:
-        _save_net_http(ctx, resolved_box, bf.merge_for_replace(want, have))
+        if not want.get("_pending"):
+            _save_net_http(ctx, resolved_box, bf.merge_for_replace(want, have))
     for rec in diff.missing:
-        _save_net_http(ctx, resolved_box, rec)
+        if not rec.get("_pending"):
+            _save_net_http(ctx, resolved_box, rec)
+    if switched:
+        _identify_uart_adapters(ctx, resolved_box, switched)
     _forget_cached_debug_nets(resolved_box)
 
     parts = [f"{len(diff.missing)} created"]
@@ -3284,6 +3306,102 @@ def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
         parts += [f"{len(diff.changed)} replaced", f"{len(diff.extra)} deleted"]
     click.secho(f"Applied {bench_file} to {resolved_box}: {', '.join(parts)}.",
                 fg="green")
+
+
+# How long to wait for adapters to drop off USB after their hub ports are
+# turned off, and for one to appear after its port is turned on.
+_SWITCH_SETTLE_S = 3.0
+_SWITCH_APPEAR_TIMEOUT_S = 20.0
+_SWITCH_POLL_S = 1.0
+
+
+def _usb_port(ctx: click.Context, box: str, net: str, action: str) -> str:
+    """Run one `lager usb` action on a hub-port net; returns the port state."""
+    result = _box_request(ctx, box, "POST", "/usb/command",
+                          json_body={"netname": net, "action": action})
+    return str((result or {}).get("state") or "")
+
+
+def _adapter_ttys(scan: list, model: str) -> set:
+    from . import bench_file as bf
+    return {tty for d in scan if canonical_instrument(d.get("name")) == model
+            for tty in bf._uart_ports(d)}
+
+
+def _identify_uart_adapters(ctx: click.Context, box: str, switched: list) -> None:
+    """Find which adapter each uart net is on by switching hub ports, and save it.
+
+    All the hub ports named are turned off; then, one net at a time, its port
+    is turned on and the adapter whose ports appear is that net's. The net is
+    saved while its adapter is the one that just appeared, so the Box records
+    that adapter's USB identity (including the physical socket), which is how
+    it finds it from then on. Every port is put back as it was, whatever
+    happens.
+    """
+    import time
+    from . import bench_file as bf
+    from ...errors import die
+
+    hub_ports = sorted({want["usb_net"] for want, _ in switched})
+    before = {port: _usb_port(ctx, box, port, "state") for port in hub_ports}
+    try:
+        for port in hub_ports:
+            _usb_port(ctx, box, port, "disable")
+        time.sleep(_SWITCH_SETTLE_S)
+        scan = _fetch_instruments(ctx, box)
+        known = {m: _adapter_ttys(scan, m) for m in {w["_model"] for w, _ in switched}}
+
+        for want, have in switched:
+            model = want["_model"]
+            _usb_port(ctx, box, want["usb_net"], "enable")
+            deadline = time.monotonic() + _SWITCH_APPEAR_TIMEOUT_S
+            appeared: list = []
+            while True:
+                scan = _fetch_instruments(ctx, box)
+                appeared = [d for d in scan
+                            if canonical_instrument(d.get("name")) == model
+                            and bf._uart_ports(d)
+                            and not set(bf._uart_ports(d)) & known[model]]
+                if appeared or time.monotonic() >= deadline:
+                    break
+                time.sleep(_SWITCH_POLL_S)
+            if not appeared:
+                die(f"No {want['instrument']} appeared when hub port "
+                    f"'{want['usb_net']}' was turned on, so '{want['name']}' was not "
+                    f"saved.",
+                    fixes=[f"Check that the adapter for '{want['name']}' is plugged "
+                           f"into the port '{want['usb_net']}' switches."])
+            if len(appeared) > 1:
+                die(f"More than one {want['instrument']} appeared when hub port "
+                    f"'{want['usb_net']}' was turned on, so '{want['name']}' was not "
+                    f"saved.",
+                    fixes=["Give each adapter its own hub port."])
+            device = appeared[0]
+            ports = bf._uart_ports(device)
+            if want["_port"] >= len(ports):
+                die(f"'{want['name']}': the {device.get('name')} on hub port "
+                    f"'{want['usb_net']}' has {len(ports)} uart port(s); there is no "
+                    f"port {want['_port']}.")
+            record = bf.finish_pending(want, device)
+            if have is not None:
+                record = bf.merge_for_replace(record, have)
+            _save_net_http(ctx, box, record)
+            known[model] |= set(ports)
+            click.echo(f"'{want['name']}' is the {device.get('name')} on hub port "
+                       f"'{want['usb_net']}' ({ports[want['_port']]}).")
+    finally:
+        for port, state in before.items():
+            if state not in ("enabled", "disabled"):
+                shown = state or "no answer"
+                click.echo(f"Hub port '{port}' was in an unknown state ({shown}) "
+                           f"before; it is left as it is now.", err=True)
+                continue
+            action = "enable" if state == "enabled" else "disable"
+            try:
+                _usb_port(ctx, box, port, action)
+            except (SystemExit, Exception):
+                click.echo(f"Could not put hub port '{port}' back ({action}); "
+                           f"run `lager usb {port} {action}`.", err=True)
 
 
 @nets.command("export", help="Write the nets on the box as a bench file")
@@ -3313,6 +3431,8 @@ def export_cmd(ctx: click.Context, output: str | None, summary: str | None,
     from ...output import echo_json, warn, wants_json
     for name, why in result.skipped:
         warn(f"Left out '{name}': {why}.")
+    for message in result.warnings:
+        warn(message)
     if result.scripts and not output:
         die("Some debug nets have scripts, which are written as files.",
             fixes=["Give --output FILE."])

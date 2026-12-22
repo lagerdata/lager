@@ -73,6 +73,7 @@ nets:
 | `power_up` | No | `low` or `high`: the level a gpio net powers up at, as for [`set-power-up`](/source/reference/cli/nets#set-power-up) |
 | `script` | No | A debug net's J-Link script (`.JLinkScript`) or OpenOCD config (`.cfg`, `.tcl`), as a path inside the bench folder |
 | `console` | No | On a debug net, the name of the `uart` net in this file that carries the DUT's console, as for [`set-console`](/source/reference/cli/nets#set-console) |
+| `usb` | No | On a `uart` net, the name of the `usb` net in this file (a hub port) that powers its adapter. Needed when the Box has two or more adapters of the same model; see [Identical UART adapters](#identical-uart-adapters) |
 
 Any other key is refused, so a misspelled key is caught instead of being ignored.
 
@@ -99,6 +100,30 @@ A bench file names instruments, not addresses. `apply` looks each one up in the 
 A UART port's device path (such as `/dev/ttyUSB0`) differs from Box to Box, so a bench file does not name it. Leave `channel` out to use the adapter's first port, or give the port's number on the adapter (`0` for the first, `1` for the second, and so on).
 
 `diff` and `apply` compare a UART net by its adapter and port number, not by its path. A net whose path changed after a reboot or a replug still matches, because the Box finds the port again from the adapter's USB identity. `export` leaves out a UART net when its saved record cannot tell which port it uses.
+
+### Identical UART adapters
+
+Two adapters of the same model, such as two FT232R cables, often cannot be told apart from the Box: clones may share a USB serial number or have none. Only the wiring says which adapter goes to which device.
+
+When each adapter is powered from its own USB hub port, give each `uart` net a `usb` key naming that port's `usb` net:
+
+```yaml
+nets:
+  - {name: hub_port_1, type: usb, instrument: Acroname_8Port, channel: 1}
+  - {name: hub_port_2, type: usb, instrument: Acroname_8Port, channel: 2}
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R, usb: hub_port_1}
+  - {name: modem_uart, type: uart, instrument: FTDI_FT232R, usb: hub_port_2}
+```
+
+`apply` then works out which adapter is which:
+
+1. It lists the hub ports it will switch and asks first. `--yes` skips the question.
+2. It turns all of those ports off, then turns them on one at a time. The adapter that appears when a port comes on belongs to that port's net, and the net is saved right then.
+3. It puts every port back the way it was, even if something fails.
+
+The Box records which physical USB socket each adapter is plugged into, so it finds the right adapter from then on, as long as the cables stay where they are. Applying the file again switches nothing when the nets already match, and `diff` never switches ports.
+
+Lager switches ports only when the Box has more than one adapter of the model, or the file links more than one net of that model to hub ports. With a single adapter, `usb` is just recorded. Without `usb`, two adapters of one model need `address` on each net, which ties the file to one Box.
 
 ### YAML and `off`
 

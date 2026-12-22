@@ -73,6 +73,7 @@ nets:
 | `power_up` | 否 | `low` 或 `high`：gpio Net 上电时的电平，与 [`set-power-up`](/source/zh/reference/cli/nets#set-power-up) 相同 |
 | `script` | 否 | debug Net 的 J-Link 脚本（`.JLinkScript`）或 OpenOCD 配置（`.cfg`、`.tcl`），写成测试台文件夹内的路径 |
 | `console` | 否 | 在 debug Net 上，填写本文件中承载 DUT 控制台的 `uart` Net 名称，与 [`set-console`](/source/zh/reference/cli/nets#set-console) 相同 |
+| `usb` | 否 | 在 `uart` Net 上，填写本文件中为其适配器供电的 `usb` Net（一个集线器端口）名称。当 Box 上有两个或更多同型号适配器时需要它，见[相同的 UART 适配器](#相同的-uart-适配器) |
 
 其他键都会被拒绝，因此拼错的键会被发现，而不会被忽略。
 
@@ -99,6 +100,30 @@ nets:
 UART 端口的设备路径（例如 `/dev/ttyUSB0`）在每台 Box 上都不同，所以测试台文件不写它。省略 `channel` 表示使用适配器的第一个端口，或者填写端口在适配器上的编号（`0` 为第一个，`1` 为第二个，依此类推）。
 
 `diff` 和 `apply` 按适配器和端口编号比较 UART Net，而不是按路径。重启或重新插拔后路径改变的 Net 仍然一致，因为 Box 会根据适配器的 USB 标识重新找到该端口。如果某个 UART Net 的保存记录无法说明它使用哪个端口，`export` 会略过它。
+
+### 相同的 UART 适配器
+
+两个同型号的适配器（例如两根 FT232R 线缆）往往无法被 Box 区分：仿制品可能共用同一个 USB 序列号，或者根本没有序列号。只有接线才能说明哪个适配器连到哪个设备。
+
+当每个适配器由各自的 USB 集线器端口供电时，在每个 `uart` Net 上添加 `usb` 键，填写该端口的 `usb` Net 名称：
+
+```yaml
+nets:
+  - {name: hub_port_1, type: usb, instrument: Acroname_8Port, channel: 1}
+  - {name: hub_port_2, type: usb, instrument: Acroname_8Port, channel: 2}
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R, usb: hub_port_1}
+  - {name: modem_uart, type: uart, instrument: FTDI_FT232R, usb: hub_port_2}
+```
+
+`apply` 随后会确定哪个适配器是哪个：
+
+1. 列出将要切换的集线器端口，并先询问。`--yes` 跳过询问。
+2. 关闭所有这些端口，然后逐个打开。端口打开时出现的适配器属于该端口对应的 Net，该 Net 当即保存。
+3. 把每个端口恢复到原来的状态，即使中途出错也会恢复。
+
+Box 会记录每个适配器插在哪个物理 USB 插口上，因此只要线缆不动，之后它就能找到正确的适配器。当 Net 已经一致时，再次应用文件不会切换任何端口，`diff` 也从不切换端口。
+
+只有当 Box 上有不止一个该型号的适配器，或文件中有不止一个该型号的 Net 关联到集线器端口时，Lager 才会切换端口。只有一个适配器时，`usb` 只会被记录下来。没有 `usb` 时，同型号的两个适配器需要在每个 Net 上填写 `address`，这会让文件只适用于一台 Box。
 
 ### YAML 与 `off`
 

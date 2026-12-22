@@ -45,7 +45,7 @@ _nets = import_module(".nets", __package__)
 # ``type`` (saved nets and add-batch files use it).
 ENTRY_KEYS = ("name", "type", "role", "instrument", "channel", "address", "params",
               "attaches_to", "safety_limits", "safe_state", "power_up", "script",
-              "console")
+              "console", "usb")
 TOP_KEYS = ("summary", "nets")
 
 # ``params`` keys that pick pins or an FTDI interface: they decide what the
@@ -77,7 +77,7 @@ SAFETY_LIMIT_KEYS = ("max_voltage", "max_current", "allow_destructive")
 # control plane stores, the Box's own mappings) is left alone.
 MANAGED_KEYS = ("role", "instrument", "address", "pin", "channel", "device_path",
                 "params", "attaches_to", "safety_limits", "safe_state", "power_up",
-                "jlink_script", "openocd_config", "console_net")
+                "jlink_script", "openocd_config", "console_net", "usb_net")
 # Keys that describe one Box's hardware (a USB port, a capture card, a uart's
 # USB identity). Kept on a re-written record only while its address is unchanged.
 PER_BOX_KEYS = ("usb_identity", "capture", "unique_id", "serial", "port", "location")
@@ -234,6 +234,20 @@ def _as_port(value, ports: list) -> Optional[int]:
     return number if 0 <= number < len(ports) else None
 
 
+def device_for(record: dict, scan: list[dict]) -> Optional[dict]:
+    """The scanned instrument a saved net is on, or None.
+
+    Clone adapters that share a USB serial share an address too, so for a
+    uart net the one whose ports include the net's path is preferred.
+    """
+    same = [d for d in scan if d.get("address") == record.get("address")]
+    path = record.get("device_path") or record.get("pin")
+    for d in same:
+        if path and path in _uart_ports(d):
+            return d
+    return same[0] if same else None
+
+
 def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
     """Which port of its adapter a saved uart net uses, or None if unknown.
 
@@ -248,7 +262,15 @@ def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
        the Box itself reads ``channel`` as the interface. (`add-all` stores
        ``channel: "0"`` for every port, so it is not trusted otherwise.)
     """
+    identity = record.get("usb_identity")
     if device is None:
+        # The adapter is not in the scan, e.g. its hub port is off. Its USB
+        # identity still says which interface the net uses.
+        if isinstance(identity, dict) and identity.get("interface") is not None:
+            try:
+                return int(str(identity["interface"]))
+            except ValueError:
+                return None
         return None
     ports = _uart_ports(device)
     if not ports:
@@ -256,7 +278,6 @@ def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
     path = record.get("device_path") or record.get("pin")
     if path in ports:
         return ports.index(path)
-    identity = record.get("usb_identity")
     if isinstance(identity, dict) and identity.get("interface") is not None:
         port = _as_port(identity["interface"], ports)
         if port is not None:
@@ -287,6 +308,14 @@ def resolve(bench: BenchFile, scan: list[dict],
     by_address = {d.get("address"): d for d in scan}
     file_names = {e["name"] for e in bench.entries}
     uart_names = {e["name"] for e in bench.entries if e["type"] == "uart"}
+    usb_names = {e["name"] for e in bench.entries if e["type"] == "usb"}
+    # uart nets that name their hub port, by adapter model: two or more of
+    # one model are told apart by switching their ports (see Pending).
+    linked_by_model: dict[str, int] = {}
+    for e in bench.entries:
+        if e["type"] == "uart" and e.get("usb") and not e.get("address"):
+            model = _nets.canonical_instrument(e.get("instrument"))
+            linked_by_model[model] = linked_by_model.get(model, 0) + 1
 
     for entry in bench.entries:
         label = entry["_label"]
@@ -295,8 +324,16 @@ def resolve(bench: BenchFile, scan: list[dict],
 
         # The instrument this net is on.
         device = None
+        pending = False
         address = entry.get("address")
         wanted = entry.get("instrument")
+        usb = entry.get("usb")
+        if usb is not None:
+            if role != "uart":
+                problems.append(f"{label}: only uart nets take 'usb'.")
+            elif usb not in usb_names:
+                problems.append(f"{label}: usb '{usb}' must name a usb net in this "
+                                f"file (the hub port that powers the adapter).")
         if address:
             device = by_address.get(address)
             if device is None:
@@ -308,15 +345,32 @@ def resolve(bench: BenchFile, scan: list[dict],
         else:
             matches = [d for d in scan if _nets.canonical_instrument(d.get("name"))
                        == _nets.canonical_instrument(wanted)]
-            if not matches:
+            model = _nets.canonical_instrument(wanted)
+            if role == "uart" and usb and (len(matches) != 1
+                                           or linked_by_model.get(model, 0) > 1):
+                # Which adapter is which is found by switching hub ports when
+                # the net is applied; an adapter whose port is off is not in
+                # the scan, so the scan alone cannot say.
+                pending = True
+            elif not matches:
                 problems.append(f"{label}: no {wanted} is connected to this Box. "
                                 f"`lager instruments` lists what is.")
-            elif len({d.get("address") for d in matches}) > 1:
+            elif len(matches) > 1:
+                # Counted by device, not address: clones that share a serial
+                # share an address too.
                 listed = ", ".join(sorted(str(d.get("address")) for d in matches))
+                hint = (" For uart adapters, add 'usb' naming the hub port that "
+                        "powers each one." if role == "uart" else "")
                 problems.append(f"{label}: this Box has more than one {wanted} "
-                                f"({listed}). Add 'address' to pick one.")
+                                f"({listed}). Add 'address' to pick one.{hint}")
             else:
                 device = matches[0]
+        if pending:
+            out.problems.extend(problems)
+            record, more = _pending_uart(entry, label, wanted, usb)
+            out.problems.extend(more)
+            out.records.append(record)
+            continue
         if device is None:
             out.problems.extend(problems)
             continue
@@ -378,62 +432,119 @@ def resolve(bench: BenchFile, scan: list[dict],
             record["instrument"] = instrument
         if config_params:
             record["params"] = {**(record.get("params") or {}), **config_params}
+        if usb:
+            record["usb_net"] = usb
 
-        if "attaches_to" in entry:
-            signals = entry["attaches_to"]
-            if isinstance(signals, str):
-                signals = [signals]
-            if not isinstance(signals, list) or not all(isinstance(s, str) for s in signals):
-                problems.append(f"{label}: 'attaches_to' must be a list of signal names.")
-            elif signals:
-                record["attaches_to"] = list(signals)
-
-        if entry.get("safety_limits") is not None:
-            limits, err = _check_safety_limits(entry["safety_limits"])
-            if err:
-                problems.append(f"{label}: {err}")
-            elif limits:
-                record["safety_limits"] = limits
-
-        if entry.get("safe_state") is not None:
-            # YAML reads a bare `off` as false.
-            raw_state = entry["safe_state"]
-            state = "off" if raw_state is False else str(raw_state).strip().lower()
-            allowed = SAFE_STATE_ALLOWED.get(role, ())
-            if state not in allowed:
-                problems.append(f"{label}: safe_state '{state}' is not "
-                                f"allowed for {role}"
-                                + (f"; use {' or '.join(allowed)}." if allowed
-                                   else "; this type cannot have one."))
-            else:
-                record["safe_state"] = state
-
-        if entry.get("script") is not None:
-            if role != "debug":
-                problems.append(f"{label}: only debug nets take a script.")
-            else:
-                field_name, encoded, err = _load_script(
-                    bench.base_dir, entry["script"], read_file)
-                if err:
-                    problems.append(f"{label}: {err}")
-                else:
-                    record[field_name] = encoded
-
-        if entry.get("console") is not None:
-            console = entry["console"]
-            if role != "debug":
-                problems.append(f"{label}: only debug nets take a console.")
-            elif console not in uart_names:
-                hint = (" It is in the file but is not a uart net."
-                        if console in file_names else "")
-                problems.append(f"{label}: console '{console}' must name a uart net "
-                                f"in this file.{hint}")
-            else:
-                record["console_net"] = console
-
+        problems.extend(_finish_record(entry, label, role, record, bench, read_file,
+                                       file_names, uart_names))
         out.problems.extend(problems)
         out.records.append(record)
     return out
+
+
+def _pending_uart(entry: dict, label: str, wanted: str, usb: str) -> tuple[dict, list]:
+    """A uart net whose adapter is found by switching its hub port on apply.
+
+    The record has no address or pin yet; ``_pending`` marks it, ``_port`` is
+    the port number on the adapter and ``_model`` the adapter model. Keys that
+    start with ``_`` are never saved.
+    """
+    problems: list[str] = []
+    channel = entry.get("channel")
+    index = 0 if channel is None else channel
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        problems.append(f"{label}: a uart channel is the port number on the adapter "
+                        f"(0 for the first), not '{channel}'.")
+        index = 0
+    params = entry.get("params")
+    record: dict = {"name": entry["name"], "role": "uart", "instrument": wanted,
+                    "usb_net": usb, "_pending": True, "_port": index,
+                    "_model": _nets.canonical_instrument(wanted)}
+    if params is not None:
+        if not isinstance(params, dict):
+            problems.append(f"{label}: 'params' must be a mapping.")
+        else:
+            allowed = CONFIG_PARAM_KEYS["uart"]
+            unknown = sorted(set(params) - set(allowed))
+            if unknown:
+                problems.append(f"{label}: unknown params key(s) {', '.join(unknown)}. "
+                                f"Accepted for uart: {', '.join(allowed)}.")
+            elif params:
+                record["params"] = dict(params)
+    if entry.get("power_up") is not None:
+        problems.append(f"{label}: power_up is for gpio nets.")
+    problems.extend(_finish_record(entry, label, "uart", record, None, None, set(), set()))
+    return record, problems
+
+
+def finish_pending(record: dict, device: dict) -> dict:
+    """The record to save once switching found *device* as this net's adapter."""
+    ports = _uart_ports(device)
+    path = ports[record["_port"]]
+    out = {k: v for k, v in record.items() if not k.startswith("_")}
+    out.update({"instrument": device.get("name") or record["instrument"],
+                "address": device.get("address"), "pin": path, "device_path": path})
+    return out
+
+
+def _finish_record(entry, label, role, record, bench, read_file, file_names,
+                   uart_names) -> list[str]:
+    """The keys every net may carry after its wiring: signals, limits, safe
+    state, a debug script and console. Returns the problems found."""
+    problems: list[str] = []
+    if "attaches_to" in entry:
+        signals = entry["attaches_to"]
+        if isinstance(signals, str):
+            signals = [signals]
+        if not isinstance(signals, list) or not all(isinstance(s, str) for s in signals):
+            problems.append(f"{label}: 'attaches_to' must be a list of signal names.")
+        elif signals:
+            record["attaches_to"] = list(signals)
+
+    if entry.get("safety_limits") is not None:
+        limits, err = _check_safety_limits(entry["safety_limits"])
+        if err:
+            problems.append(f"{label}: {err}")
+        elif limits:
+            record["safety_limits"] = limits
+
+    if entry.get("safe_state") is not None:
+        # YAML reads a bare `off` as false.
+        raw_state = entry["safe_state"]
+        state = "off" if raw_state is False else str(raw_state).strip().lower()
+        allowed = SAFE_STATE_ALLOWED.get(role, ())
+        if state not in allowed:
+            problems.append(f"{label}: safe_state '{state}' is not "
+                            f"allowed for {role}"
+                            + (f"; use {' or '.join(allowed)}." if allowed
+                               else "; this type cannot have one."))
+        else:
+            record["safe_state"] = state
+
+    if entry.get("script") is not None:
+        if role != "debug":
+            problems.append(f"{label}: only debug nets take a script.")
+        else:
+            field_name, encoded, err = _load_script(
+                bench.base_dir, entry["script"], read_file)
+            if err:
+                problems.append(f"{label}: {err}")
+            else:
+                record[field_name] = encoded
+
+    if entry.get("console") is not None:
+        console = entry["console"]
+        if role != "debug":
+            problems.append(f"{label}: only debug nets take a console.")
+        elif console not in uart_names:
+            hint = (" It is in the file but is not a uart net."
+                    if console in file_names else "")
+            problems.append(f"{label}: console '{console}' must name a uart net "
+                            f"in this file.{hint}")
+        else:
+            record["console_net"] = console
+
+    return problems
 
 
 def _read_bytes(path: str) -> bytes:
@@ -479,13 +590,16 @@ class Diff:
         return not (self.missing or self.extra or self.changed)
 
 
-def _managed(record: dict, by_address: dict) -> dict:
+def _managed(record: dict, scan: list[dict]) -> dict:
     out = {}
     uart = _nets._canonical_role(str(record.get("role") or "")) == "uart"
     if uart:
         # Compared by port number on the adapter (see uart_port), not by the
         # tty path, which differs between Boxes and can change on one.
-        port = uart_port(record, by_address.get(record.get("address")))
+        if record.get("_pending"):
+            port = record["_port"]
+        else:
+            port = uart_port(record, device_for(record, scan))
         out["uart port"] = "unknown" if port is None else port
     for key in MANAGED_KEYS:
         if uart and key in ("pin", "channel", "device_path"):
@@ -509,7 +623,6 @@ def compare(wanted: list[dict], saved: list[dict], scan: list[dict]) -> Diff:
     ``changed`` holds ``(file record, Box record, {field: (Box value, file
     value)})``.
     """
-    by_address = {d.get("address"): d for d in scan}
     diff = Diff()
     box: dict[tuple, dict] = {}
     for rec in saved:
@@ -524,7 +637,13 @@ def compare(wanted: list[dict], saved: list[dict], scan: list[dict]) -> Diff:
         if have is None:
             diff.missing.append(rec)
             continue
-        a, b = _managed(rec, by_address), _managed(have, by_address)
+        a, b = _managed(rec, scan), _managed(have, scan)
+        if rec.get("_pending"):
+            # Which adapter it is was settled by switching its hub port when
+            # the net was saved; the Box finds it again from its USB identity.
+            # The file cannot name the adapter, so only its model is compared.
+            a.pop("address", None)
+            b.pop("address", None)
         fields = {k: (b.get(k), a.get(k))
                   for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
         if fields:
@@ -577,15 +696,18 @@ class Exported:
     doc: dict
     scripts: dict[str, bytes]          # path relative to the bench file -> bytes
     skipped: list[tuple[str, str]]     # (net name, reason)
+    warnings: list[str] = field(default_factory=list)
 
 
 def export(saved: list[dict], scan: list[dict], summary: Optional[str] = None) -> Exported:
     """Write the Box's nets as a bench file that applies back with no change."""
-    same_model: dict[str, set] = {}
+    # Counted by device, not address: clones that share a serial share an
+    # address too.
+    same_model: dict[str, int] = {}
     for d in scan:
-        same_model.setdefault(_nets.canonical_instrument(d.get("name")), set()).add(
-            d.get("address"))
-    by_address = {d.get("address"): d for d in scan}
+        model = _nets.canonical_instrument(d.get("name"))
+        same_model[model] = same_model.get(model, 0) + 1
+    warnings: list[str] = []
 
     nets_out: list[dict] = []
     scripts: dict[str, bytes] = {}
@@ -600,13 +722,21 @@ def export(saved: list[dict], scan: list[dict], summary: Optional[str] = None) -
         instrument = rec.get("instrument")
         entry: dict = {"name": name, "type": role, "instrument": instrument}
         address = rec.get("address")
-        device = by_address.get(address)
-        if device is None:
+        device = device_for(rec, scan)
+        hub_linked = role == "uart" and bool(rec.get("usb_net"))
+        if device is None and not hub_linked:
             skipped.append((name, f"its instrument ({instrument} at {address}) is "
                                   f"not connected, so where it plugs in cannot be checked"))
             continue
-        if len(same_model.get(_nets.canonical_instrument(instrument), ())) > 1:
+        if not hub_linked and same_model.get(_nets.canonical_instrument(instrument), 0) > 1:
             entry["address"] = address
+            if role == "uart":
+                warnings.append(
+                    f"'{name}': this Box has more than one {instrument}, so the file "
+                    f"names its address, which only fits this Box. Add 'usb' naming "
+                    f"the hub port that powers it, and remove 'address'.")
+        if hub_linked:
+            entry["usb"] = rec["usb_net"]
 
         params = dict(rec.get("params") or {})
         pins = {k: params.pop(k) for k in list(params)
@@ -646,7 +776,7 @@ def export(saved: list[dict], scan: list[dict], summary: Optional[str] = None) -
     if summary:
         doc["summary"] = summary
     doc["nets"] = nets_out
-    return Exported(doc=doc, scripts=scripts, skipped=skipped)
+    return Exported(doc=doc, scripts=scripts, skipped=skipped, warnings=warnings)
 
 
 def _plain(value):

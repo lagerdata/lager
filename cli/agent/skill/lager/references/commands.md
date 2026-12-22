@@ -390,7 +390,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager nets add-all` · **admin** -- Add all possible nets that can be created on the box. Options: `--box`, `--yes`.
 - `lager nets add-batch JSON_FILE` · **admin** -- Add multiple nets from a JSON file. Options: `--box`.
 - `lager nets add-custom NAME TYPE` · **admin** -- Add a net driven by a custom driver installed on the box. Options: `--box`, `--param`.
-- `lager nets apply BENCH_FILE` · **admin** -- Create the nets in a bench file on the box. Options: `--box`, `--force`, `--yes`.
+- `lager nets apply BENCH_FILE` · **admin** (when the bench file links uart nets to USB hub ports and the box has two or more adapters of one model, it turns those hub ports off and on to tell the adapters apart, which cuts power to anything else on them; it asks first unless `--yes`) -- Create the nets in a bench file on the box. Options: `--box`, `--force`, `--yes`.
 - `lager nets apply-power-up` · **actuate** · JSON -- Apply each device's power-up levels from its gpio nets. Options: `--allow-undeclared`, `--box`, `--check`, `--dry-run`, `--yes`.
 - `lager nets assign [DEVICE]` · **admin** -- Assign a USB-serial cable to a known instrument (e.g. a Rigol DP711). Options: `--as-net`, `--baud`, `--box`, `--list`, `--port`, `--remove`, `--serial`.
 - `lager nets delete NAME NET_TYPE` · **admin** -- Delete one saved net by name and type. Options: `--box`, `--yes`.

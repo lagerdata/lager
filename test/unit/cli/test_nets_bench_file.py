@@ -224,7 +224,7 @@ def test_force_asks_first(boxes, bench_dir):
     _by_name(box)["vdd"]["pin"] = "2"
     result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
                           "--force", input="n\n")
-    assert result.exit_code == 1
+    assert result.exit_code == 7  # exit_codes.DECLINED
     assert _by_name(box)["vdd"]["pin"] == "2"
 
 
@@ -606,3 +606,223 @@ def test_force_rewrites_a_uart_net_with_the_current_path(boxes, tmp_path):
     net = box.saved_nets[0]
     assert net["pin"] == "/dev/ttyUSB6"
     assert "usb_identity" not in net  # the Box takes the new one from the path
+
+
+# --------------------------------------------------------------------------- #
+# Identical uart adapters, told apart by switching their hub ports            #
+# --------------------------------------------------------------------------- #
+
+from test.unit.cli.nets_http_fake import FakeResponse  # noqa: E402
+
+HUB = _device("Acroname_8Port", "USB0::0x24FF::0x0013::HUB1::INSTR",
+              {"usb": [str(n) for n in range(8)]})
+# Clones: same VID:PID and no serial, so the same address.
+CLONE_ADDR = "USB0::0x1A86::0x7523::::INSTR"
+
+
+def _clone(tty):
+    return _device("FTDI_FT232R", CLONE_ADDR, {"uart": [tty]}, serial=None,
+                   tty_paths=[tty])
+
+
+class HubBox(FakeBoxHTTP):
+    """A Box whose two clone adapters are powered from hub ports 1 and 2."""
+
+    def __init__(self, on=(True, True), wired=None):
+        super().__init__([HUB])
+        self.port_on = {"1": on[0], "2": on[1]}
+        # hub channel -> the adapter it powers (None: nothing plugged in)
+        self.wired = wired or {"1": _clone("/dev/ttyUSB7"), "2": _clone("/dev/ttyUSB3")}
+        self.switches = []
+
+    @property
+    def instruments(self):
+        return [HUB] + [dev for ch, dev in self.wired.items()
+                        if dev is not None and self.port_on[ch]]
+
+    @instruments.setter
+    def instruments(self, value):
+        pass
+
+    def _route(self, method, path, body, params):
+        if method == "POST" and path == "/usb/command":
+            net = next((n for n in self.saved_nets if n["name"] == body["netname"]
+                        and n["role"] == "usb"), None)
+            if net is None:
+                return FakeResponse(404, {"success": False, "error": "USB net not found"})
+            ch = str(net["pin"])
+            if body["action"] in ("enable", "disable"):
+                self.port_on[ch] = body["action"] == "enable"
+                self.switches.append((body["netname"], body["action"]))
+            return FakeResponse(200, {"success": True, "state":
+                                      "enabled" if self.port_on[ch] else "disabled"})
+        return super()._route(method, path, body, params)
+
+
+HUB_YAML = """\
+nets:
+  - {name: hub_port_1, type: usb, instrument: Acroname_8Port, channel: 1}
+  - {name: hub_port_2, type: usb, instrument: Acroname_8Port, channel: 2}
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R, usb: hub_port_1,
+     params: {baudrate: 115200}}
+  - {name: modem_uart, type: uart, instrument: FTDI_FT232R, usb: hub_port_2}
+"""
+
+
+@pytest.fixture
+def no_waiting():
+    with patch.object(nets_mod, "_SWITCH_SETTLE_S", 0), \
+            patch.object(nets_mod, "_SWITCH_APPEAR_TIMEOUT_S", 0), \
+            patch.object(nets_mod, "_SWITCH_POLL_S", 0):
+        yield
+
+
+def _hub_apply(boxes, tmp_path, box, *extra, text=HUB_YAML, input=None):
+    boxes.by_name["a"] = box
+    (tmp_path / "bench.yaml").write_text(text)
+    return _invoke("apply", str(tmp_path / "bench.yaml"), "--box", "a", *extra,
+                   input=input)
+
+
+def test_identical_adapters_are_told_apart_by_their_hub_ports(boxes, tmp_path, no_waiting):
+    box = HubBox()
+    result, out = _hub_apply(boxes, tmp_path, box, "--yes")
+    assert result.exit_code == 0, out
+    nets = _by_name(box)
+    assert nets["dut_console"]["pin"] == "/dev/ttyUSB7"
+    assert nets["modem_uart"]["pin"] == "/dev/ttyUSB3"
+    assert nets["dut_console"]["usb_net"] == "hub_port_1"
+    assert nets["dut_console"]["params"] == {"baudrate": 115200}
+    assert not any(k.startswith("_") for n in box.saved_nets for k in n)
+    # Both ports off, then on one at a time; they were on, so they stay on.
+    assert box.switches[:2] == [("hub_port_1", "disable"), ("hub_port_2", "disable")]
+    assert box.switches[2:4] == [("hub_port_1", "enable"), ("hub_port_2", "enable")]
+    assert box.port_on == {"1": True, "2": True}
+
+
+def test_each_net_is_saved_while_its_adapter_is_the_only_new_one(boxes, tmp_path,
+                                                                  no_waiting):
+    box = HubBox()
+    seen = []
+    put = box._route
+
+    def record_ports(method, path, body, params):
+        if method == "PUT" and body.get("role") == "uart":
+            seen.append((body["name"], dict(box.port_on)))
+        return put(method, path, body, params)
+
+    box._route = record_ports
+    _hub_apply(boxes, tmp_path, box, "--yes")
+    assert seen == [("dut_console", {"1": True, "2": False}),
+                    ("modem_uart", {"1": True, "2": True})]
+
+
+def test_ports_that_were_off_are_turned_off_again(boxes, tmp_path, no_waiting):
+    box = HubBox(on=(False, True))
+    result, out = _hub_apply(boxes, tmp_path, box, "--yes")
+    assert result.exit_code == 0, out
+    assert box.port_on == {"1": False, "2": True}
+    assert _by_name(box)["dut_console"]["pin"] == "/dev/ttyUSB7"
+
+
+def test_switching_asks_first(boxes, tmp_path, no_waiting):
+    box = HubBox()
+    result, out = _hub_apply(boxes, tmp_path, box, input="n\n")
+    assert result.exit_code != 0
+    assert "hub_port_1, hub_port_2" in out
+    assert box.switches == []
+    assert not any(n["role"] == "uart" for n in box.saved_nets)
+
+
+def test_an_adapter_that_does_not_appear_stops_apply_and_restores_ports(
+        boxes, tmp_path, no_waiting):
+    box = HubBox(wired={"1": _clone("/dev/ttyUSB7"), "2": None})
+    result, out = _hub_apply(boxes, tmp_path, box, "--yes")
+    assert result.exit_code != 0
+    assert "No FTDI_FT232R appeared when hub port 'hub_port_2' was turned on" in out
+    assert "modem_uart" not in _by_name(box)
+    assert box.port_on == {"1": True, "2": True}
+
+
+def test_applying_again_switches_nothing(boxes, tmp_path, no_waiting):
+    box = HubBox()
+    _hub_apply(boxes, tmp_path, box, "--yes")
+    box.switches.clear()
+    result, out = _hub_apply(boxes, tmp_path, box)
+    assert result.exit_code == 0, out
+    assert "already match" in out
+    assert box.switches == []
+
+
+def test_applying_again_with_the_ports_off_switches_nothing(boxes, tmp_path, no_waiting):
+    box = HubBox()
+    _hub_apply(boxes, tmp_path, box, "--yes")
+    for net in box.saved_nets:  # what the Box records when a uart net is saved
+        if net["role"] == "uart":
+            net["usb_identity"] = {"vid": "1a86", "pid": "7523", "serial": None,
+                                   "interface": 0}
+    box.port_on = {"1": False, "2": False}
+    box.switches.clear()
+    result, out = _hub_apply(boxes, tmp_path, box)
+    assert result.exit_code == 0, out
+    assert box.switches == []
+
+
+def test_one_adapter_with_a_hub_port_is_not_switched(boxes, tmp_path, no_waiting):
+    box = HubBox(wired={"1": _clone("/dev/ttyUSB7"), "2": None})
+    text = """\
+nets:
+  - {name: hub_port_1, type: usb, instrument: Acroname_8Port, channel: 1}
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R, usb: hub_port_1}
+"""
+    result, out = _hub_apply(boxes, tmp_path, box, text=text)
+    assert result.exit_code == 0, out
+    assert box.switches == []
+    assert _by_name(box)["dut_console"]["usb_net"] == "hub_port_1"
+
+
+def test_identical_adapters_without_hub_ports_are_refused(boxes, tmp_path):
+    box = HubBox()
+    text = """\
+nets:
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R}
+"""
+    result, out = _hub_apply(boxes, tmp_path, box, text=text)
+    assert result.exit_code != 0
+    assert "more than one FTDI_FT232R" in out
+    assert "add 'usb' naming the hub port" in out
+
+
+def test_usb_must_name_a_usb_net_in_the_file(boxes, tmp_path):
+    box = HubBox()
+    text = """\
+nets:
+  - {name: dut_console, type: uart, instrument: FTDI_FT232R, usb: nowhere}
+  - {name: g, type: gpio, instrument: Acroname_8Port, channel: 1, usb: nowhere}
+"""
+    result, out = _hub_apply(boxes, tmp_path, box, text=text)
+    assert result.exit_code != 0
+    assert "usb 'nowhere' must name a usb net in this file" in out
+    assert "only uart nets take 'usb'" in out
+
+
+def test_export_writes_the_hub_port_and_no_address(boxes, tmp_path, no_waiting):
+    box = HubBox()
+    _hub_apply(boxes, tmp_path, box, "--yes")
+    result, out = _invoke("export", "--box", "a")
+    assert result.exit_code == 0, out
+    nets = {n["name"]: n for n in yaml.safe_load(result.output)["nets"]}
+    assert nets["dut_console"]["usb"] == "hub_port_1"
+    assert "address" not in nets["dut_console"]
+    assert "address" not in nets["modem_uart"]
+
+
+def test_export_warns_about_twin_adapters_with_no_hub_port(boxes):
+    box = boxes.add("a", [])
+    box.instruments = [_clone("/dev/ttyUSB7"), _clone("/dev/ttyUSB3")]
+    box.saved_nets.append({"name": "dut_console", "role": "uart",
+                           "instrument": "FTDI_FT232R", "address": CLONE_ADDR,
+                           "pin": "/dev/ttyUSB3"})
+    result, out = _invoke("export", "--box", "a")
+    assert result.exit_code == 0
+    assert "Add 'usb' naming the hub port" in out
