@@ -331,9 +331,9 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## id
 
 - `lager id` · **read** · JSON -- Which bench and DUT a box is connected to. Options: `--box`.
-- `lager id add` · **admin** -- Add the box's ID net. Options: `--bench`, `--box`, `--dut`, `--name`, `--source`.
+- `lager id add` · **admin** -- Add the box's ID net. Options: `--adapter`, `--adapter-address`, `--bench`, `--box`, `--chip-address`, `--dut`, `--interface`, `--name`, `--scl`, `--sda`, `--source`.
 - `lager id new` · **read** · JSON -- Make new random UIDs. Options: `--count`.
-- `lager id set` · **actuate** (writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net) · JSON -- Store a bench UID, a DUT UID or both on the box's ID net. Options: `--bench`, `--box`, `--dut`.
+- `lager id set` · **actuate** (writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net) · JSON -- Store a bench UID, a DUT UID or both on the box's ID net. Options: `--bench`, `--box`, `--dut`, `--force`.
 
 ## install
 

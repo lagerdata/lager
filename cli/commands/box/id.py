@@ -22,7 +22,17 @@ from ...output import json_flag_default
 
 UID_BYTES = 6  # 12 hex characters; the Box checks the same length
 _UID_HEX = UID_BYTES * 2
-SOURCES = ("virtual",)  # eeprom and usb come later
+SOURCES = ("virtual", "eeprom")  # usb comes later
+# Adapters an EEPROM ID may use, and the wiring each must state. A copy of
+# box/lager/nets/id_net.py EEPROM_ADAPTERS (test_id_cli.py keeps them equal).
+EEPROM_ADAPTERS = {
+    "LabJack_T7": ("sda_pin", "scl_pin"),
+    "LabJack_U3": ("sda_pin", "scl_pin"),
+    "FTDI_FT232H": (),
+    "FTDI_FT2232H": ("interface",),
+    "FTDI_FT4232H": ("interface",),
+    "Aardvark": (),
+}
 _TIMEOUT_S = 30
 
 
@@ -85,6 +95,10 @@ def _request(ctx: click.Context, box: str, method: str, path: str, body=None) ->
     if code == "no_id_net":
         message = "This box has no ID net."
         fixes = [f"Add one: lager id add --source virtual --box {box}"]
+    elif code == "blank":
+        fixes = ["Write the UIDs: lager id set --bench UID --dut UID"]
+    elif code in ("foreign", "corrupt", "unsupported") and "--force" not in message:
+        fixes = ["Write new UIDs over it: lager id set --bench UID --dut UID --force"]
     elif code == "several_id_nets":
         fixes = ["Delete all but one with `lager nets delete NAME id`."]
     die(message, fixes=fixes, details={"code": code} if code else None)
@@ -142,17 +156,23 @@ def new_cmd(count: int, as_json: bool) -> None:
               help="The bench UID, or 'none' to clear it")
 @click.option("--dut", "dut", default=None, metavar="UID",
               help="The DUT UID, or 'none' to clear it")
+@click.option("--force", is_flag=True,
+              help="Overwrite an EEPROM that holds something other than a Lager ID")
 @click.option("--box", help="Lager Box name or IP")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Print as JSON")
 @click.pass_context
-def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, box: str | None,
-            as_json: bool) -> None:
+def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, force: bool,
+            box: str | None, as_json: bool) -> None:
     """
     Store a bench UID, a DUT UID or both on the box's ID net.
 
     Run it after a board swap to record the new DUT. Under a bench policy it
     needs the 'flash' permission on the ID net.
+
+    On an EEPROM, a UID you do not give is kept. An EEPROM that holds
+    something other than a Lager ID is left alone unless --force is given;
+    then a UID you do not give is cleared.
     """
     from ...output import emit
     if bench is None and dut is None:
@@ -162,6 +182,8 @@ def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, box: str | N
         body["bench"] = _check_uid(bench, "--bench")
     if dut is not None:
         body["dut"] = _check_uid(dut, "--dut")
+    if force:
+        body["force"] = True
     resolved = resolve_box_locked(ctx, box or ctx.parent.params.get("box"), "id set")
     data = _request(ctx, resolved, "PUT", "/id", body)
     emit(_result(data), lambda d: _show(d), local_json=as_json)
@@ -169,18 +191,37 @@ def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, box: str | N
 
 @id_.command("add")
 @click.option("--source", type=click.Choice(SOURCES), required=True,
-              help="Where the UIDs are kept. virtual: on the net itself")
+              help="Where the UIDs are kept: virtual (on the net) or eeprom")
 @click.option("--name", default="id", show_default=True, help="The ID net's name")
 @click.option("--bench", "bench", default=None, metavar="UID", help="The bench UID")
 @click.option("--dut", "dut", default=None, metavar="UID", help="The DUT UID")
+@click.option("--adapter", default=None,
+              help="eeprom: the I2C adapter the EEPROM is wired to, as `lager "
+                   "instruments` names it (LabJack_T7, LabJack_U3, FTDI_FT232H, "
+                   "FTDI_FT2232H, FTDI_FT4232H, Aardvark)")
+@click.option("--adapter-address", default=None,
+              help="eeprom: the adapter's address, when the box has two of that model")
+@click.option("--sda", default=None, help="eeprom on a LabJack: the SDA pin (e.g. FIO5)")
+@click.option("--scl", default=None, help="eeprom on a LabJack: the SCL pin (e.g. FIO4)")
+@click.option("--interface", default=None, metavar="[A|B|C|D]",
+              help="eeprom on an FT2232H or FT4232H: the FTDI channel")
+@click.option("--chip-address", default=None,
+              help="eeprom: the chip's I2C address, 0x50-0x57")
 @click.option("--box", help="Lager Box name or IP")
 @click.pass_context
 def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
-            dut: str | None, box: str | None) -> None:
+            dut: str | None, adapter: str | None, adapter_address: str | None,
+            sda: str | None, scl: str | None, interface: str | None,
+            chip_address: str | None, box: str | None) -> None:
     """
     Add the box's ID net. A box has one.
 
     A virtual ID net keeps its UIDs on the box; it needs nothing plugged in.
+
+    An eeprom ID net keeps them in a 24C02-class EEPROM. Its wiring is always
+    stated, never guessed: the adapter, the chip address, and the SDA and SCL
+    pins on a LabJack or the channel on an FT2232H or FT4232H. The EEPROM
+    needs no i2c net, so a new box is set up in one step.
     """
     from ...errors import die
     from .nets import _fetch_saved_nets, _save_net_http
@@ -199,10 +240,95 @@ def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
     taken = [n for n in _fetch_saved_nets(ctx, resolved) if n.get("name") == name]
     if taken:
         die(f"A net named '{name}' already exists.", fixes=["Pick another --name."])
-    _save_net_http(ctx, resolved, {
-        "name": name, "role": "id", "instrument": "Virtual_ID",
-        "params": {"source": source}})
+    if source == "eeprom":
+        record = _eeprom_record(ctx, resolved, name, adapter, adapter_address, sda, scl,
+                                interface, chip_address)
+    else:
+        given = [opt for opt, value in (("--adapter", adapter),
+                                        ("--adapter-address", adapter_address),
+                                        ("--sda", sda), ("--scl", scl),
+                                        ("--interface", interface),
+                                        ("--chip-address", chip_address)) if value]
+        if given:
+            raise click.UsageError(f"{', '.join(given)} only apply to --source eeprom.")
+        record = {"name": name, "role": "id", "instrument": "Virtual_ID",
+                  "params": {"source": source}}
+    _save_net_http(ctx, resolved, record)
     # The UIDs go through PUT /id, which checks the policy's flash permission.
     if body:
         _request(ctx, resolved, "PUT", "/id", body)
     click.secho(f"Added ID net '{name}' ({source}) on {resolved}.", fg="green")
+
+
+def _eeprom_record(ctx, box, name, adapter, adapter_address, sda, scl, interface,
+                   chip_address) -> dict:
+    """The record of an eeprom ID net, checked against this box's instruments."""
+    from ...errors import LagerError, die
+    from .nets import (_fetch_instruments, _normalize_ftdi_interface,
+                       _parse_labjack_pin, canonical_instrument)
+
+    if not adapter:
+        raise click.UsageError("--source eeprom needs --adapter (" +
+                               ", ".join(EEPROM_ADAPTERS) + ").")
+    wanted = canonical_instrument(adapter).lower()
+    model = next((m for m in EEPROM_ADAPTERS
+                  if canonical_instrument(m).lower() == wanted), None)
+    if model is None:
+        raise click.UsageError(f"--adapter {adapter} cannot reach an ID EEPROM. Use one "
+                               f"of: {', '.join(EEPROM_ADAPTERS)}.")
+    needs = EEPROM_ADAPTERS[model]
+    missing = [opt for key, opt, value in (("sda_pin", "--sda", sda),
+                                           ("scl_pin", "--scl", scl),
+                                           ("interface", "--interface", interface))
+               if key in needs and not value]
+    if not chip_address:
+        missing.append("--chip-address")
+    if missing:
+        raise click.UsageError(f"An EEPROM ID on {model} must state {', '.join(missing)}: "
+                               f"Lager never guesses how the EEPROM is wired.")
+    extra = [opt for key, opt, value in (("sda_pin", "--sda", sda),
+                                         ("scl_pin", "--scl", scl),
+                                         ("interface", "--interface", interface))
+             if value and key not in needs]
+    if extra:
+        raise click.UsageError(f"{', '.join(extra)} do not apply to {model}.")
+    try:
+        chip = int(str(chip_address), 0)
+    except ValueError:
+        chip = -1
+    if not 0x50 <= chip <= 0x57:
+        raise click.BadParameter(f"'{chip_address}' is not a 24C02 address: use "
+                                 f"0x50-0x57.", param_hint="--chip-address")
+
+    params: dict = {"source": "eeprom", "adapter": model, "chip_address": chip}
+    try:
+        if sda:
+            params["sda_pin"] = _parse_labjack_pin(sda, "SDA", model)
+            params["scl_pin"] = _parse_labjack_pin(scl, "SCL", model)
+            if params["sda_pin"] == params["scl_pin"]:
+                raise click.UsageError("--sda and --scl must be different pins.")
+        if interface:
+            params["interface"] = _normalize_ftdi_interface(interface)
+            if params["interface"] not in ("A", "B"):
+                # C and D on an FT4232H have no MPSSE engine, so no I2C.
+                raise click.UsageError(f"--interface {interface}: I2C runs on channel A "
+                                       f"or B of an {model}.")
+    except LagerError as exc:
+        raise click.UsageError(exc.problem)
+
+    scan = [d for d in _fetch_instruments(ctx, box)
+            if canonical_instrument(d.get("name")).lower() == model.lower()]
+    if adapter_address:
+        scan = [d for d in scan if d.get("address") == adapter_address]
+        if not scan:
+            die(f"No {model} at {adapter_address} is connected to this box.",
+                fixes=["`lager instruments` lists what is."])
+    elif not scan:
+        die(f"No {model} is connected to this box.",
+            fixes=["`lager instruments` lists what is."])
+    elif len(scan) > 1:
+        listed = ", ".join(sorted(str(d.get("address")) for d in scan))
+        die(f"This box has more than one {model} ({listed}).",
+            fixes=["Give --adapter-address to pick the one the EEPROM is wired to."])
+    return {"name": name, "role": "id", "instrument": "EEPROM_24C02",
+            "address": scan[0].get("address"), "params": params}

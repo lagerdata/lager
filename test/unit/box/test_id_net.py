@@ -88,7 +88,7 @@ def test_a_stored_uid_that_is_malformed_is_not_read_as_one():
     assert err.value.code == 'invalid'
 
 
-@pytest.mark.parametrize('source', ['eeprom', 'usb'])
+@pytest.mark.parametrize('source', ['usb'])
 def test_sources_this_box_cannot_use_yet_say_so(source):
     rec = _virtual()
     rec['params']['source'] = source
@@ -150,7 +150,7 @@ def test_get_with_two_id_nets_names_them(box):
 def test_get_reports_a_store_it_cannot_read(box):
     client, store = box
     rec = _virtual()
-    rec['params']['source'] = 'eeprom'
+    rec['params']['source'] = 'usb'
     store['nets'] = [rec]
     resp = client.get('/id')
     assert resp.status_code == 501

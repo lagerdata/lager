@@ -70,10 +70,11 @@ lager id set [--bench UID] [--dut UID] [OPTIONS]
 **Options:**
 - `--bench UID` - The bench UID, or `none` to clear it
 - `--dut UID` - The DUT UID, or `none` to clear it
+- `--force` - Overwrite an EEPROM that holds something other than a Lager ID
 - `--box TEXT` - Lager Box name or IP
 - `--json` - Print as JSON
 
-A UID you do not give is left as it is. Run `lager id set --dut UID` after you swap the board on a bench: Lager cannot tell that a board was swapped.
+A UID you do not give is left as it is. On an EEPROM that holds something other than a Lager ID, `set` writes nothing unless you give `--force`, so a chip used for something else is not overwritten by mistake. With `--force`, a UID you do not give is cleared. Run `lager id set --dut UID` after you swap the board on a bench: Lager cannot tell that a board was swapped.
 
 Under a [bench policy](/source/reference/cli/policy), writing UIDs needs the `flash` permission on the ID net, the same permission a firmware flash needs. Without it, the command is refused with exit code 11.
 
@@ -82,19 +83,56 @@ Under a [bench policy](/source/reference/cli/policy), writing UIDs needs the `fl
 Add the box's ID net. A box has one ID net; the command refuses to add a second.
 
 ```bash
-lager id add --source virtual [OPTIONS]
+lager id add --source virtual|eeprom [OPTIONS]
 ```
 
 **Options:**
-- `--source virtual` - Where the UIDs are kept. A virtual ID net keeps them on the box, and needs nothing plugged in
+- `--source [virtual|eeprom]` - Where the UIDs are kept. `virtual`: on the box, with nothing plugged in. `eeprom`: in an I2C EEPROM on the bench
 - `--name TEXT` - The ID net's name (default `id`)
 - `--bench UID` - The bench UID
 - `--dut UID` - The DUT UID
+- `--adapter TEXT` - eeprom: the I2C adapter the EEPROM is wired to
+- `--adapter-address TEXT` - eeprom: the adapter's address, when the box has two of that model
+- `--sda TEXT`, `--scl TEXT` - eeprom on a LabJack: the pins the EEPROM's SDA and SCL are wired to
+- `--interface [A|B]` - eeprom on an FT2232H or FT4232H: the FTDI channel
+- `--chip-address TEXT` - eeprom: the chip's I2C address, `0x50` to `0x57`
 - `--box TEXT` - Lager Box name or IP
 
 ```bash
 lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
 ```
+
+### EEPROM ID nets
+
+An EEPROM fixed to the bench or the DUT keeps the IDs with the hardware: move the fixture to another box and the IDs go with it.
+
+Lager uses 24C02-compatible EEPROMs: 256 bytes, I2C address `0x50` to `0x57`, made by several vendors. It reads and writes only the first 20 bytes of the chip, and leaves the rest alone. A blank chip, a chip holding something else, and a damaged record are each reported as such; Lager never reads them as UIDs.
+
+An EEPROM ID net states exactly how its EEPROM is wired. Lager never assumes default pins:
+
+| Adapter | What you give |
+|---------|---------------|
+| `LabJack_T7` | `--sda` and `--scl`: the pins the EEPROM is wired to, such as `FIO5` and `FIO4` |
+| `LabJack_U3` | `--sda` and `--scl`. FIO0 to FIO3 are analog inputs on a U3 and cannot be used |
+| `FTDI_FT232H` | Nothing more: SCL is AD0, and SDA is AD1 and AD2 tied together |
+| `FTDI_FT2232H`, `FTDI_FT4232H` | `--interface A` or `B`: the channel, with the same pins |
+| `Aardvark` | Nothing more |
+
+Every adapter also needs `--chip-address`. The ID net carries its own wiring, so it needs no `i2c` net, and a new box is set up in one step:
+
+```bash
+lager id add --source eeprom --adapter LabJack_T7 --sda FIO5 --scl FIO4 \
+    --chip-address 0x50 --box my-lager-box
+lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+The EEPROM shares its adapter with any `i2c` nets on it. Lager makes each wait for the other.
+
+Wiring notes:
+- Power the EEPROM from the adapter, so the IDs can be read while the board is off.
+- Fit pull-up resistors on SDA and SCL. LabJack and FTDI adapters have none.
+- Keep the EEPROM off the board's own I2C bus.
+- If the chip has a write-protect pin, fit a jumper on it so the IDs can be rewritten only on purpose.
 
 The ID net appears in `lager nets` with the type `id`. Delete it with `lager nets delete NAME id`.
 

@@ -218,3 +218,107 @@ def test_add_refuses_a_taken_name(fake):
     result, out = _invoke("add", "--source", "virtual", "--box", "b")
     assert result.exit_code != 0
     assert "A net named 'id' already exists" in out
+
+
+# --- lager id add --source eeprom ---------------------------------------------
+
+T7 = {"name": "LabJack_T7", "address": "USB0::0x0CD5::0x0007::470012345::INSTR",
+      "channels": {"i2c": ["FIO4-FIO5"]}}
+FT = {"name": "FTDI_FT4232H", "address": "USB0::0x0403::0x6011::FT1::INSTR",
+      "channels": {"i2c": ["I2C"]}}
+
+
+def test_add_an_eeprom_id_net_on_a_labjack(fake):
+    fake.instruments = [T7]
+    result, out = _invoke("add", "--source", "eeprom", "--adapter", "labjack_t7",
+                          "--sda", "FIO5", "--scl", "FIO4", "--chip-address", "0x51",
+                          "--box", "b")
+    assert result.exit_code == 0, out
+    assert fake.saved_nets[0] == {
+        "name": "id", "role": "id", "instrument": "EEPROM_24C02",
+        "address": T7["address"],
+        "params": {"source": "eeprom", "adapter": "LabJack_T7", "chip_address": 0x51,
+                   "sda_pin": 5, "scl_pin": 4}}
+
+
+def test_add_an_eeprom_id_net_on_an_ftdi_channel(fake):
+    fake.instruments = [FT]
+    result, out = _invoke("add", "--source", "eeprom", "--adapter", "FTDI_FT4232H",
+                          "--interface", "b", "--chip-address", "0x68", "--box", "b")
+    assert result.exit_code == 2, out  # an RTC's address, not a 24C02's
+    result, out = _invoke("add", "--source", "eeprom", "--adapter", "FTDI_FT4232H",
+                          "--interface", "b", "--chip-address", "0x50", "--box", "b")
+    assert result.exit_code == 0, out
+    assert fake.saved_nets[0]["params"]["interface"] == "B"
+
+
+@pytest.mark.parametrize("args, says", [
+    (["--adapter", "LabJack_T7", "--chip-address", "0x50"], "--sda, --scl"),
+    (["--adapter", "LabJack_T7", "--sda", "FIO5", "--scl", "FIO4"], "--chip-address"),
+    (["--adapter", "FTDI_FT4232H", "--chip-address", "0x50"], "--interface"),
+    (["--adapter", "FTDI_FT4232H", "--interface", "C", "--chip-address", "0x50"],
+     "channel A or B"),
+    (["--adapter", "Aardvark", "--sda", "FIO5", "--chip-address", "0x50"],
+     "do not apply to Aardvark"),
+    (["--adapter", "Rigol_DP832", "--chip-address", "0x50"], "cannot reach an ID EEPROM"),
+    (["--chip-address", "0x50"], "needs --adapter"),
+    (["--adapter", "LabJack_U3", "--sda", "FIO1", "--scl", "FIO4",
+      "--chip-address", "0x50"], "Invalid LabJack pin"),
+])
+def test_eeprom_wiring_is_stated_never_guessed(fake, args, says):
+    fake.instruments = [T7, FT]
+    result, out = _invoke("add", "--source", "eeprom", *args, "--box", "b")
+    assert result.exit_code == 2, out
+    assert says in out
+    assert fake.saved_nets == []
+
+
+def test_eeprom_options_are_refused_for_a_virtual_id_net(fake):
+    result, out = _invoke("add", "--source", "virtual", "--adapter", "LabJack_T7",
+                          "--box", "b")
+    assert result.exit_code == 2
+    assert "only apply to --source eeprom" in out
+
+
+def test_an_adapter_that_is_not_connected_or_ambiguous(fake):
+    args = ["add", "--source", "eeprom", "--adapter", "LabJack_T7", "--sda", "FIO5",
+            "--scl", "FIO4", "--chip-address", "0x50", "--box", "b"]
+    result, out = _invoke(*args)
+    assert result.exit_code != 0 and "No LabJack_T7 is connected" in out
+    fake.instruments = [T7, dict(T7, address="USB0::0x0CD5::0x0007::470099999::INSTR")]
+    result, out = _invoke(*args)
+    assert result.exit_code != 0 and "--adapter-address" in out
+    result, out = _invoke(*args, "--adapter-address", T7["address"])
+    assert result.exit_code == 0, out
+
+
+def test_set_force_is_sent(fake):
+    fake.saved_nets.append(_virtual())
+    _invoke("set", "--dut", DUT, "--force", "--box", "b")
+    assert [c for c in fake.calls if c[0] == "PUT"][-1][2] == {"dut": DUT, "force": True}
+
+
+def test_a_blank_eeprom_says_how_to_write_one(fake):
+    fake.saved_nets.append(_virtual())
+    orig = fake._route
+
+    def blank(method, path, body, params):
+        if path == "/id" and method == "GET":
+            return FakeResponse(409, {"success": False, "code": "blank",
+                                      "error": "the EEPROM is blank: no ID has been "
+                                               "written to it"})
+        return orig(method, path, body, params)
+    fake._route = blank
+    result, out = _invoke("--box", "b")
+    assert result.exit_code != 0
+    assert "the EEPROM is blank" in out and "lager id set --bench UID --dut UID" in out
+
+
+def test_the_eeprom_adapter_table_matches_the_box():
+    import ast
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[3] / "box/lager/nets/id_net.py"
+    tree = ast.parse(path.read_text())
+    node = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == "EEPROM_ADAPTERS" for t in n.targets))
+    assert ast.literal_eval(node) == id_mod.EEPROM_ADAPTERS

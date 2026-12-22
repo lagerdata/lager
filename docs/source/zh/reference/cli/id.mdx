@@ -70,10 +70,11 @@ lager id set [--bench UID] [--dut UID] [OPTIONS]
 **选项：**
 - `--bench UID` - 测试台 UID，或用 `none` 清除
 - `--dut UID` - DUT UID，或用 `none` 清除
+- `--force` - 覆盖保存着非 Lager ID 内容的 EEPROM
 - `--box TEXT` - Lager Box 名称或 IP
 - `--json` - 以 JSON 格式输出
 
-未给出的 UID 保持不变。在测试台上更换电路板后，请运行 `lager id set --dut UID`：Lager 无法得知电路板已被更换。
+未给出的 UID 保持不变。如果 EEPROM 保存着非 Lager ID 的内容，除非给出 `--force`，否则 `set` 不会写入任何内容，以免误覆盖另作他用的芯片。使用 `--force` 时，未给出的 UID 会被清除。在测试台上更换电路板后，请运行 `lager id set --dut UID`：Lager 无法得知电路板已被更换。
 
 在[测试台策略](/source/zh/reference/cli/policy)下，写入 UID 需要 ID Net 上的 `flash` 权限，与烧录固件所需的权限相同。没有该权限时，命令会被拒绝，退出码为 11。
 
@@ -82,19 +83,56 @@ lager id set [--bench UID] [--dut UID] [OPTIONS]
 添加 Box 的 ID Net。一台 Box 只有一个 ID Net；命令会拒绝添加第二个。
 
 ```bash
-lager id add --source virtual [OPTIONS]
+lager id add --source virtual|eeprom [OPTIONS]
 ```
 
 **选项：**
-- `--source virtual` - UID 的保存位置。虚拟 ID Net 把 UID 保存在 Box 上，不需要插入任何设备
+- `--source [virtual|eeprom]` - UID 的保存位置。`virtual`：保存在 Box 上，不需要插入任何设备。`eeprom`：保存在测试台上的 I2C EEPROM 中
 - `--name TEXT` - ID Net 的名称（默认 `id`）
 - `--bench UID` - 测试台 UID
 - `--dut UID` - DUT UID
+- `--adapter TEXT` - eeprom：EEPROM 所连接的 I2C 适配器
+- `--adapter-address TEXT` - eeprom：当 Box 上有两台同型号适配器时，填写适配器的地址
+- `--sda TEXT`、`--scl TEXT` - LabJack 上的 eeprom：EEPROM 的 SDA 和 SCL 所接的引脚
+- `--interface [A|B]` - FT2232H 或 FT4232H 上的 eeprom：FTDI 通道
+- `--chip-address TEXT` - eeprom：芯片的 I2C 地址，`0x50` 到 `0x57`
 - `--box TEXT` - Lager Box 名称或 IP
 
 ```bash
 lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
 ```
+
+### EEPROM ID Net
+
+固定在测试台或 DUT 上的 EEPROM 让 ID 随硬件一起走：把测试夹具移到另一台 Box 上，ID 也随之移动。
+
+Lager 使用兼容 24C02 的 EEPROM：256 字节，I2C 地址 `0x50` 到 `0x57`，多家厂商都有生产。Lager 只读写芯片的前 20 个字节，其余部分保持不变。空白芯片、保存着其他内容的芯片以及损坏的记录都会被如实报告；Lager 从不把它们读作 UID。
+
+EEPROM ID Net 必须明确说明 EEPROM 的接线。Lager 从不假定默认引脚：
+
+| 适配器 | 需要提供的内容 |
+|---------|---------------|
+| `LabJack_T7` | `--sda` 和 `--scl`：EEPROM 所接的引脚，例如 `FIO5` 和 `FIO4` |
+| `LabJack_U3` | `--sda` 和 `--scl`。U3 的 FIO0 到 FIO3 是模拟输入，不能使用 |
+| `FTDI_FT232H` | 无需其他内容：SCL 为 AD0，SDA 为 AD1 与 AD2 相连 |
+| `FTDI_FT2232H`、`FTDI_FT4232H` | `--interface A` 或 `B`：通道，引脚相同 |
+| `Aardvark` | 无需其他内容 |
+
+每种适配器都需要 `--chip-address`。ID Net 自带接线信息，因此不需要 `i2c` Net，新的 Box 一步即可完成设置：
+
+```bash
+lager id add --source eeprom --adapter LabJack_T7 --sda FIO5 --scl FIO4 \
+    --chip-address 0x50 --box my-lager-box
+lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+EEPROM 与该适配器上的任何 `i2c` Net 共用适配器。Lager 会让它们互相等待。
+
+接线说明：
+- 由适配器为 EEPROM 供电，这样电路板断电时也能读取 ID。
+- 在 SDA 和 SCL 上加上拉电阻。LabJack 和 FTDI 适配器都没有内置上拉。
+- 不要把 EEPROM 接在电路板自己的 I2C 总线上。
+- 如果芯片有写保护引脚，请在其上加跳线，使 ID 只能被有意改写。
 
 ID Net 在 `lager nets` 中显示，类型为 `id`。用 `lager nets delete NAME id` 删除它。
 

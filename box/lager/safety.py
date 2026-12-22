@@ -830,11 +830,18 @@ _VALUE_STYLE = frozenset({
 })
 
 
+# Driver calls that need the policy's ``flash`` action rather than ``set``:
+# rewriting an ID net's UIDs is as consequential as flashing firmware.
+_FLASH_FUNCTIONS = frozenset({"write_id_record"})
+
+
 def invoke_action(function_name: str, args: Any = None, kwargs: Any = None) -> Optional[str]:
     """The bench-policy action a driver call performs, or None for a read."""
     name = (function_name or "").lower()
     if not name or name.startswith("_"):
         return None
+    if name in _FLASH_FUNCTIONS:
+        return "flash"
     if name in _PROTECTION_OFF:
         return "set"
     if name in _VALUE_STYLE:

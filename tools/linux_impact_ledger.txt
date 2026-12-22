@@ -117,3 +117,4 @@ box/lager/mcp/engine/net_types.py | Adds the `id` row (read only, setup phase) s
 box/lager/nets/api.py | Adds the IdNet protocol for type checkers; no runtime effect | low | test/unit/box/test_net_protocols.py
 box/lager/nets/constants.py | Appends NetType.Id and the `id` role after Audio, so no existing member's value moves; device_type maps it to None | low | test/unit/box/test_net_get_scope_solar_waveform.py, test/unit/box/test_id_net.py
 cli/terminal/ui/completer.py | Tab completion for `lager id` in `lager terminal`; no Box effect | low | not applicable
+box/lager/safety.py | invoke_action maps the new write_id_record call (the EEPROM ID adapter, id_eeprom_hs.py) to the policy's flash action instead of set. No other function's action changes | low | test/unit/box/test_id_eeprom.py; not run against a Linux Box

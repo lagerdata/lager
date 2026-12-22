@@ -11,8 +11,12 @@ uid|null}``; a key left out keeps its UID and null clears it. Writing needs
 the bench policy's ``flash`` permission on the ID net, the permission a
 firmware flash needs: rewriting a bench's identity is as consequential.
 
+``"force": true`` overwrites a store holding something other than a valid
+Lager ID.
+
 Errors carry ``code``: ``no_id_net`` (404), ``several_id_nets`` (409),
-``invalid`` (400), ``blank``/``corrupt`` (409, the store holds no valid ID),
+``invalid`` (400), ``blank``/``corrupt``/``foreign`` (409, the store holds
+no valid ID),
 ``unreadable`` (502) and ``unsupported`` (501).
 """
 from __future__ import annotations
@@ -21,6 +25,7 @@ import logging
 
 from flask import Flask, jsonify, request
 
+from lager import policy
 from lager.nets import id_net
 from lager.nets.net import Net
 
@@ -28,8 +33,8 @@ from .policy_gate import refusal
 
 logger = logging.getLogger(__name__)
 
-_STATUS = {'invalid': 400, 'blank': 409, 'corrupt': 409, 'unreadable': 502,
-           'unsupported': 501}
+_STATUS = {'invalid': 400, 'blank': 409, 'corrupt': 409, 'foreign': 409,
+           'unreadable': 502, 'unsupported': 501}
 
 
 def _error(code: str, message: str, status: int, **extra):
@@ -76,7 +81,7 @@ def register_id_routes(app: Flask) -> None:
         if not isinstance(payload, dict) or not ({'bench', 'dut'} & set(payload)):
             return _error('invalid', 'body must be {"bench": uid|null, "dut": uid|null}',
                           400)
-        unknown = sorted(set(payload) - {'bench', 'dut'})
+        unknown = sorted(set(payload) - {'bench', 'dut', 'force'})
         if unknown:
             return _error('invalid', 'unknown key(s): %s' % ', '.join(unknown), 400)
 
@@ -89,8 +94,11 @@ def register_id_routes(app: Flask) -> None:
             return refused
         try:
             updated = id_net.write(record, bench=payload.get('bench', ...),
-                                   dut=payload.get('dut', ...))
+                                   dut=payload.get('dut', ...),
+                                   force=payload.get('force') is True)
             uids = id_net.read(updated)
+        except policy.PolicyDenied as refused:
+            return jsonify({'success': False, **refused.as_dict()}), 403
         except id_net.IdError as exc:
             return _error(exc.code, exc.message, _STATUS.get(exc.code, 500),
                           net=record.get('name'), source=id_net.source_of(record))

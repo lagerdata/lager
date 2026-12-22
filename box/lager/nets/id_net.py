@@ -12,7 +12,8 @@ The net's record says where the two UIDs are kept (``params.source``):
 * ``virtual``: on the net record itself (``params.bench_uid`` and
   ``params.dut_uid``).
 * ``eeprom``: in a 24C02-class I2C EEPROM the net reaches through its own
-  adapter and pins (not yet supported here).
+  adapter and pins (``params.adapter``, ``sda_pin``/``scl_pin`` or
+  ``interface``, ``chip_address``; the adapter's address on the record).
 * ``usb``: in a file on a USB stick (not yet supported here).
 
 Writes go through ``PUT /id`` on the Box, which checks the bench policy's
@@ -83,6 +84,8 @@ def read(record: dict) -> Dict[str, Optional[str]]:
         params = record.get('params') or {}
         return {'bench': normalize_uid(params.get('bench_uid')),
                 'dut': normalize_uid(params.get('dut_uid'))}
+    if source == 'eeprom':
+        return decode_record(bytes(_eeprom_call(record, 'read_id_record')))
     if source in SOURCES:
         raise IdError('unsupported', "this Box cannot read a '%s' ID net yet; "
                       "update the Box" % source)
@@ -90,34 +93,127 @@ def read(record: dict) -> Dict[str, Optional[str]]:
                   % (record.get('name'), source or None))
 
 
-def write(record: dict, bench=..., dut=...) -> dict:
+def write(record: dict, bench=..., dut=..., force: bool = False) -> dict:
     """Store new UIDs; ``...`` leaves that UID as it is, None clears it.
 
-    Returns the record to save (the virtual source keeps its UIDs on the
-    record, so the caller saves it). Raises IdError.
+    Returns the record to save: the virtual source keeps its UIDs on the
+    record, so the caller saves it; other sources return *record* itself.
+    A store that holds something other than a valid Lager ID (``foreign``,
+    ``corrupt``, ``unsupported``) is overwritten only with *force*, and then
+    a UID left out is cleared rather than kept. Raises IdError.
     """
     source = source_of(record)
-    if source != 'virtual':
-        if source in SOURCES:
-            raise IdError('unsupported', "this Box cannot write a '%s' ID net yet; "
-                          "update the Box" % source)
-        raise IdError('invalid', "ID net '%s' has no known source" % record.get('name'))
-    params = dict(record.get('params') or {})
-    if bench is not ...:
-        uid = normalize_uid(bench)
-        if uid is None:
-            params.pop('bench_uid', None)
-        else:
-            params['bench_uid'] = uid
-    if dut is not ...:
-        uid = normalize_uid(dut)
-        if uid is None:
-            params.pop('dut_uid', None)
-        else:
-            params['dut_uid'] = uid
-    out = dict(record)
-    out['params'] = params
-    return out
+    if source == 'virtual':
+        params = dict(record.get('params') or {})
+        for value, key in ((bench, 'bench_uid'), (dut, 'dut_uid')):
+            if value is ...:
+                continue
+            uid = normalize_uid(value)
+            if uid is None:
+                params.pop(key, None)
+            else:
+                params[key] = uid
+        out = dict(record)
+        out['params'] = params
+        return out
+    if source == 'eeprom':
+        bench = bench if bench is ... else normalize_uid(bench)
+        dut = dut if dut is ... else normalize_uid(dut)
+        try:
+            current = read(record)
+        except IdError as exc:
+            if exc.code == 'blank':
+                current = {'bench': None, 'dut': None}
+            elif exc.code in ('foreign', 'corrupt', 'unsupported') and force:
+                current = {'bench': None, 'dut': None}
+            elif exc.code in ('foreign', 'corrupt', 'unsupported'):
+                raise IdError(exc.code, exc.message + '. Nothing was written; use '
+                              '--force to overwrite it')
+            else:
+                raise
+        new = {'bench': current['bench'] if bench is ... else bench,
+               'dut': current['dut'] if dut is ... else dut}
+        _eeprom_call(record, 'write_id_record',
+                     list(encode_record(new['bench'], new['dut'])))
+        return record
+    if source in SOURCES:
+        raise IdError('unsupported', "this Box cannot write a '%s' ID net yet; "
+                      "update the Box" % source)
+    raise IdError('invalid', "ID net '%s' has no known source" % record.get('name'))
+
+
+# --------------------------------------------------------------------------- #
+# The EEPROM source                                                           #
+# --------------------------------------------------------------------------- #
+
+#: Adapters an EEPROM ID net may use, and the wiring each must state.
+EEPROM_ADAPTERS = {
+    'LabJack_T7': ('sda_pin', 'scl_pin'),
+    'LabJack_U3': ('sda_pin', 'scl_pin'),
+    'FTDI_FT232H': (),
+    'FTDI_FT2232H': ('interface',),
+    'FTDI_FT4232H': ('interface',),
+    'Aardvark': (),
+}
+CHIP_ADDRESSES = range(0x50, 0x58)  # 24C02 A2-A0 select one of eight
+
+
+def eeprom_driver_record(record: dict) -> dict:
+    """The i2c record the I2C dispatcher builds the EEPROM's driver from."""
+    params = record.get('params') or {}
+    adapter = params.get('adapter')
+    if adapter not in EEPROM_ADAPTERS:
+        raise IdError('invalid', "ID net '%s': adapter %r is not one an EEPROM ID can "
+                      "use (%s)" % (record.get('name'), adapter,
+                                    ', '.join(EEPROM_ADAPTERS)))
+    missing = [k for k in EEPROM_ADAPTERS[adapter] if params.get(k) in (None, '')]
+    if params.get('chip_address') is None:
+        missing.append('chip_address')
+    if missing:
+        raise IdError('invalid', "ID net '%s' does not state its %s"
+                      % (record.get('name'), ', '.join(missing)))
+    if int(params['chip_address']) not in CHIP_ADDRESSES:
+        raise IdError('invalid', "ID net '%s': chip address 0x%02x is not a 24C02 "
+                      "address (0x50-0x57)" % (record.get('name'),
+                                               int(params['chip_address'])))
+    i2c_params = {k: params[k] for k in ('sda_pin', 'scl_pin', 'interface')
+                  if params.get(k) not in (None, '')}
+    return {'name': record.get('name'), 'role': 'i2c', 'instrument': adapter,
+            'address': record.get('address') or '', 'pin': '', 'params': i2c_params}
+
+
+def _eeprom_call(record: dict, function: str, *args):
+    """Run *function* of ``id_eeprom_hs`` in hardware_service. Raises IdError."""
+    from .device import ConnectionFailed, Device, DeviceError
+    from .device_identity import physical_device_id
+    driver_rec = eeprom_driver_record(record)
+    net_info = {
+        'name': record.get('name'),
+        'instrument': driver_rec['instrument'],
+        # The adapter's own lock key, so the EEPROM waits for the adapter's
+        # i2c nets and they wait for it.
+        'device_id': physical_device_id('i2c', driver_rec['instrument'], driver_rec),
+        'eeprom': driver_rec,
+        'chip_address': int(record['params']['chip_address']),
+    }
+    try:
+        return Device('id_eeprom_hs', net_info).invoke(function, *args)
+    except (DeviceError, ConnectionFailed) as exc:
+        where = _describe_wiring(record)
+        raise IdError('unreadable', 'could not reach the ID EEPROM (%s): %s'
+                      % (where, exc))
+
+
+def _describe_wiring(record: dict) -> str:
+    params = record.get('params') or {}
+    parts = [str(params.get('adapter'))]
+    if params.get('sda_pin') is not None:
+        parts.append('SDA DIO%s SCL DIO%s' % (params.get('sda_pin'), params.get('scl_pin')))
+    if params.get('interface'):
+        parts.append('interface %s' % params['interface'])
+    if params.get('chip_address') is not None:
+        parts.append('chip 0x%02x' % int(params['chip_address']))
+    return ', '.join(parts)
 
 
 # --------------------------------------------------------------------------- #
