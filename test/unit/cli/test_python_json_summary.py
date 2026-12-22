@@ -184,6 +184,21 @@ def test_firmware_at_end_appears_only_when_the_run_changed_it(tmp_path, monkeypa
     assert summary['firmware_at_end'] == later
 
 
+def test_the_bench_and_dut_uids_are_in_the_summary(tmp_path, monkeypatch, capsys):
+    session = FakeSession(frames(exit_code=0), extra={
+        'identity': {'net': 'id', 'benchUid': '3f9a1c0b77e2', 'dutUid': None}})
+    run(tmp_path, monkeypatch, session)
+    summary = json.loads(capsys.readouterr().out)
+    assert summary['bench_uid'] == '3f9a1c0b77e2' and summary['dut_uid'] is None
+
+
+def test_a_box_without_ids_leaves_them_out(tmp_path, monkeypatch, capsys):
+    session = FakeSession(frames(exit_code=0))
+    run(tmp_path, monkeypatch, session)
+    summary = json.loads(capsys.readouterr().out)
+    assert 'bench_uid' not in summary and 'dut_uid' not in summary
+
+
 def test_text_mode_is_unchanged(tmp_path, monkeypatch, capsys):
     session = FakeSession(frames((1, b'hello\n'), exit_code=0))
     assert run(tmp_path, monkeypatch, session, json_mode=False) == 0

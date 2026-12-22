@@ -151,6 +151,7 @@ lager python tests/ --pytest --json --box my-lager-box 2>script.log
 | `results_summary`, `results` | The per-test results of the run record. Null when the script reported none |
 | `firmware` | What lager last wrote to each debug net when the run started (`dutState.firmware`). `firmware_at_end` is added when a flash during the run changed it |
 | `safe_state` | What the box restored when the run ended (`safeState`) |
+| `bench_uid`, `dut_uid` | The bench and DUT UIDs on the box's [ID net](/source/reference/cli/id) when the run started (`identity`). Left out when the box predates ID nets or could not read its ID net |
 | `record` | The path of the saved record with `--download`, else null |
 | `record_available` | False when the box did not send the record. The fields from the record are then null |
 

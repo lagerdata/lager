@@ -77,15 +77,18 @@ def id_records(saved_nets: List[dict]) -> List[dict]:
     return [r for r in saved_nets if isinstance(r, dict) and r.get('role') == ROLE]
 
 
-def read(record: dict) -> Dict[str, Optional[str]]:
-    """``{'bench': uid|None, 'dut': uid|None}`` from the net's store. Raises IdError."""
+def read(record: dict, timeout: Optional[float] = None) -> Dict[str, Optional[str]]:
+    """``{'bench': uid|None, 'dut': uid|None}`` from the net's store. Raises IdError.
+
+    *timeout* bounds a call to the hardware (seconds; default: the usual).
+    """
     source = source_of(record)
     if source == 'virtual':
         params = record.get('params') or {}
         return {'bench': normalize_uid(params.get('bench_uid')),
                 'dut': normalize_uid(params.get('dut_uid'))}
     if source == 'eeprom':
-        return decode_record(bytes(_eeprom_call(record, 'read_id_record')))
+        return decode_record(bytes(_eeprom_call(record, 'read_id_record', timeout=timeout)))
     if source in SOURCES:
         raise IdError('unsupported', "this Box cannot read a '%s' ID net yet; "
                       "update the Box" % source)
@@ -182,7 +185,7 @@ def eeprom_driver_record(record: dict) -> dict:
             'address': record.get('address') or '', 'pin': '', 'params': i2c_params}
 
 
-def _eeprom_call(record: dict, function: str, *args):
+def _eeprom_call(record: dict, function: str, *args, timeout: Optional[float] = None):
     """Run *function* of ``id_eeprom_hs`` in hardware_service. Raises IdError."""
     from .device import ConnectionFailed, Device, DeviceError
     from .device_identity import physical_device_id
@@ -197,7 +200,7 @@ def _eeprom_call(record: dict, function: str, *args):
         'chip_address': int(record['params']['chip_address']),
     }
     try:
-        return Device('id_eeprom_hs', net_info).invoke(function, *args)
+        return Device('id_eeprom_hs', net_info, timeout=timeout).invoke(function, *args)
     except (DeviceError, ConnectionFailed) as exc:
         where = _describe_wiring(record)
         raise IdError('unreadable', 'could not reach the ID EEPROM (%s): %s'

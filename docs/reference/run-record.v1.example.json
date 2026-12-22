@@ -142,5 +142,10 @@
   "scriptAsserted": {
     "dut.firmware": "2.14.0",
     "dut.serial": "7Q2-00419"
+  },
+  "identity": {
+    "net": "id",
+    "benchUid": "3f9a1c0b77e2",
+    "dutUid": "77aa01c3d2e4"
   }
 }

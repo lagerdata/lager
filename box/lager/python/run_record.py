@@ -633,6 +633,43 @@ def read_dut_state():
         return None
 
 
+#: Seconds a run waits to read its ID net before recording ``identity`` as null.
+IDENTITY_READ_TIMEOUT_S = 3.0
+
+
+def read_identity():
+    """``identity`` for a new record: the bench and DUT UIDs on the Box's ID
+    net (``lager.nets.id_net``).
+
+    ``net`` is None when the Box has no ID net, and a blank EEPROM reads as
+    UIDs that are not set. Returns None when the Box has an ID net it cannot
+    read (several ID nets, a damaged or unreachable store), so a record
+    never names a bench or DUT it did not read. Never raises.
+    """
+    try:
+        from lager.nets import id_net
+        from lager.nets.net import Net
+        found = id_net.id_records(Net.get_local_nets())
+        if not found:
+            return {'net': None, 'benchUid': None, 'dutUid': None}
+        if len(found) > 1:
+            logger.warning('run record: %d ID nets; the identity is left out', len(found))
+            return None
+        record = found[0]
+        try:
+            # Bounded: a run never waits long on its ID before it starts.
+            uids = id_net.read(record, timeout=IDENTITY_READ_TIMEOUT_S)
+        except id_net.IdError as exc:
+            if exc.code != 'blank':
+                logger.warning('run record: could not read the ID net: %s', exc.message)
+                return None
+            uids = {'bench': None, 'dut': None}
+        return {'net': record.get('name'), 'benchUid': uids['bench'], 'dutUid': uids['dut']}
+    except Exception:  # pylint: disable=broad-except
+        logger.warning('run record: could not read the ID net', exc_info=True)
+        return None
+
+
 def _add_firmware_at_end(dut_state):
     """Add ``firmwareAtEnd`` when the images changed during the run: a script
     that flashed or erased a target ran partly against each image."""
@@ -1078,6 +1115,7 @@ class RunRecorder:
                 'clientAsserted': client.get('asserted'),
                 'scriptAsserted': None,
                 'dutState': read_dut_state(),
+                'identity': read_identity(),
             }
             recorder = cls(root, mode, run_id, record, int(timeout_seconds or 0),
                            client.get('downloads', []))

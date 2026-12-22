@@ -382,6 +382,10 @@ def summary(record, *, run_id, box, exit_code, saved=None):
     }
     if dut.get('firmwareAtEnd') is not None:
         out['firmware_at_end'] = dut['firmwareAtEnd']
+    identity = (record or {}).get('identity')
+    if isinstance(identity, dict):
+        out['bench_uid'] = identity.get('benchUid')
+        out['dut_uid'] = identity.get('dutUid')
     return out
 
 

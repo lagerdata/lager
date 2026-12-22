@@ -68,7 +68,7 @@ def chip(monkeypatch):
     monkeypatch.setattr(id_eeprom_hs.time, 'sleep', lambda s: None)
     monkeypatch.setattr(Net, 'get_local_nets', classmethod(lambda cls: []))
 
-    def call(record, function, *args):
+    def call(record, function, *args, timeout=None):
         adapter = id_eeprom_hs.create_device({
             'eeprom': id_net.eeprom_driver_record(record),
             'chip_address': record['params']['chip_address']})
@@ -214,7 +214,7 @@ def test_the_call_takes_the_adapters_i2c_lock(monkeypatch):
     seen = {}
 
     class Record:
-        def __init__(self, name, net_info):
+        def __init__(self, name, net_info, timeout=None):
             seen['name'], seen['info'] = name, net_info
 
         def invoke(self, function, *args):

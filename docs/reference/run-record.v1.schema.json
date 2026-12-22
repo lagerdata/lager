@@ -718,6 +718,54 @@
         }
       ]
     },
+    "identity": {
+      "description": "Optional (v1.2). Absent in records from older boxes; null when the box has an ID net it could not read. The bench and DUT UIDs on the box's ID net when the run started; net is null when the box has no ID net. See run-record.md.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "net",
+            "benchUid",
+            "dutUid"
+          ],
+          "properties": {
+            "net": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            },
+            "benchUid": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{12}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dutUid": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{12}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "results": {
       "description": "Optional (v1.1). Present only when the run reported results through lager.testing: one entry per pytest test, or one entry named after the script for measurements a plain script made. See run-record.md.",
       "type": "array",

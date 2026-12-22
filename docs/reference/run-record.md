@@ -129,6 +129,7 @@ All hashes are SHA-256, lowercase hex.
 | `dutState` | §6.11. Optional: absent in records from older boxes. |
 | `results` | §6.12. Optional (v1.1): absent unless the run reported results through `lager.testing`. |
 | `resultsSummary` | §6.12. Present exactly when `results` is. |
+| `identity` | §6.13. Optional (v1.2): absent in records from older boxes. |
 
 ### 6.1 `box`
 
@@ -385,6 +386,27 @@ At most 2000 entries. `resultsSummary` counts them:
 | `pytestExitStatus` | pytest's own exit status, or null for a plain script. `lager python --pytest` maps it to the process exit: 0 when it is 0, 12 when any test has `errorKind` `bench`, else 1. pytest's 2-5 would collide with lager's exit codes. |
 | `reason` | Null, or why pytest ended other than by running its tests: `interrupted`, `pytest internal error`, `pytest usage error` or `no tests collected`. |
 
+### 6.13 `identity`
+
+Optional, added in v1.2 as a minor change (§9). Absent in records from a box
+that predates it. Observer: the box, when the run started. It says which bench
+and which DUT the box was connected to, as its ID net (`lager id`) recorded
+them. What a UID stands for is in the project's repository, not in the record.
+
+| Field | Meaning |
+| --- | --- |
+| `net` | The ID net's name. Null when the box has no ID net; both UIDs are then null too. |
+| `benchUid` | The bench UID: 12 lowercase hex characters. Null when it is not set. |
+| `dutUid` | The DUT UID, in the same form. Null when it is not set. |
+
+The whole block is null when the box has an ID net it could not read: a
+damaged EEPROM record, an EEPROM or USB stick that did not answer, or more than
+one ID net. A record never names a bench or a DUT the box did not read. A blank
+EEPROM is read as UIDs that are not set.
+
+A UID records what the ID net held, not a check of the hardware: a board
+swapped without `lager id set --dut` keeps the old DUT UID.
+
 ## 7. Privacy
 
 - Environment variable values never appear in a record, whether passed with
@@ -500,6 +522,7 @@ only reads it.
 
 `schema` names the version. Adding an optional field is a minor change and
 keeps `v1`. This document calls the revisions within v1 by minor number:
-v1.1 added `results`, `resultsSummary` and `code.runner` (§6.12, §6.3). Removing a field, changing a type, or changing how a value or hash
+v1.1 added `results`, `resultsSummary` and `code.runner` (§6.12, §6.3).
+v1.2 added `identity` (§6.13). Removing a field, changing a type, or changing how a value or hash
 is computed requires `v2`. A consumer MUST reject a `schema` value it does not
 know.

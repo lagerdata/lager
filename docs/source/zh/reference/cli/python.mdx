@@ -139,6 +139,7 @@ lager python tests/ --pytest --json --box my-lager-box 2>script.log
 | `results_summary`、`results` | 运行记录中的每个测试的结果。脚本没有报告任何结果时为 null |
 | `firmware` | 运行开始时 lager 最后写入每个调试 net 的内容（`dutState.firmware`）。运行期间的烧录改变了它时，会加上 `firmware_at_end` |
 | `safe_state` | 运行结束时 Box 恢复的内容（`safeState`） |
+| `bench_uid`、`dut_uid` | 运行开始时 Box 的 [ID Net](/source/zh/reference/cli/id) 上的测试台 UID 和 DUT UID（`identity`）。Box 早于 ID Net 或无法读取其 ID Net 时不包含这两项 |
 | `record` | 使用 `--download` 时为已保存记录的路径，否则为 null |
 | `record_available` | Box 没有发送记录时为 false。这时来自记录的字段为 null |
 
