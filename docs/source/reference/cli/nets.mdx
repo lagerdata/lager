@@ -35,6 +35,9 @@ lager nets [OPTIONS] [COMMAND]
 | `add` | Add a new net |
 | `add-all` | Auto-create all available nets from connected instruments |
 | `add-batch` | Create multiple nets from a JSON file |
+| `apply` | Create the nets in a [bench file](/source/reference/cli/bench-file) on the box |
+| `diff` | Compare a bench file with the nets on the box |
+| `export` | Write the nets on the box as a bench file |
 | `add-custom` | Add a net that uses a [custom driver](/source/reference/cli/drivers) installed on the box |
 | `assign` | Assign a USB-serial cable to an RS-232 instrument the box can't auto-detect |
 | `show` | Show full details of a saved net |
@@ -463,6 +466,96 @@ A record with no `instrument` whose address is not in the scan also skips the ro
 
 ```bash
 lager nets add-batch nets.json --box my-lager-box
+```
+
+### `apply`
+
+Create the nets in a [bench file](/source/reference/cli/bench-file) on the box.
+
+```bash
+lager nets apply BENCH_FILE [OPTIONS]
+```
+
+**Arguments:**
+- `BENCH_FILE` - Path to a bench file (YAML), or an `add-batch` JSON file
+
+**Options:**
+- `--box TEXT` - Lager Box name or IP
+- `--force` - Replace nets that differ from the file and delete nets the file does not list
+- `--yes` - With `--force`, do not ask first
+
+The command checks the whole file against the box's instruments first. Each net's instrument is found by name in the instrument scan, so one file fits every box with the same instruments. If any net has a problem, the command lists them all, saves nothing, and exits with code 1.
+
+Then:
+- Nets that the box lacks are created.
+- If the box already matches the file, nothing changes.
+- If a net on the box differs from the file, or the box has a net the file does not list, nothing changes. The command lists the differences and exits with code 1. With `--force`, it replaces and deletes those nets instead, after asking.
+
+`--force` is refused while someone else has the box locked.
+
+Router and custom-driver nets are left alone.
+
+**Example:**
+
+```bash
+# Set up a new box
+lager nets apply benches/motor-bench/bench.yaml --box my-lager-box
+
+# Make a box match the file, replacing what differs
+lager nets apply benches/motor-bench/bench.yaml --box my-lager-box --force
+```
+
+### `diff`
+
+Show how the nets on the box differ from a bench file. Nothing is changed.
+
+```bash
+lager nets diff BENCH_FILE [OPTIONS]
+```
+
+**Arguments:**
+- `BENCH_FILE` - Path to a bench file
+
+**Options:**
+- `--box TEXT` - Lager Box name or IP
+- `--json` - Print the comparison as JSON
+
+Exits with code 0 when the box matches the file and 1 when it does not. Each line starts with a mark:
+
+| Mark | Meaning |
+|------|---------|
+| `+` | In the file, not on the box |
+| `-` | On the box, not in the file |
+| `~` | On both, with the fields that differ |
+| `.` | Left alone (router and custom-driver nets) |
+
+```
+my-lager-box differs from bench.yaml:
+  ~ vdd (power-supply):
+      safety_limits: Box {'max_voltage': 5.0}, file {'max_voltage': 3.6, 'max_current': 0.5}
+```
+
+### `export`
+
+Write the nets on the box as a bench file.
+
+```bash
+lager nets export [OPTIONS]
+```
+
+**Options:**
+- `-o, --output FILE` - File to write. Debug scripts go in a `scripts/` folder beside it. Without it, the file is printed
+- `--summary TEXT` - One-line summary to put in the file
+- `--box TEXT` - Lager Box name or IP
+
+Applying the exported file to the same box changes nothing. Applying it to another box with the same instruments creates the same nets there.
+
+The file names instruments, not addresses, unless the box has two of the same model. The command needs `--output` when a debug net has a script. It leaves out router and custom-driver nets, and nets whose instrument is not connected, and names each one it leaves out.
+
+**Example:**
+
+```bash
+lager nets export -o benches/motor-bench/bench.yaml --summary "Motor controller bench" --box my-lager-box
 ```
 
 ### `add-custom`

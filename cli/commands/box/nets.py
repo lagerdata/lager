@@ -2897,7 +2897,8 @@ def add_custom_cmd(ctx: click.Context, name: str, driver_type: str,
 
 
 def _check_net_record(label: str, net_data: dict, instrument: str,
-                      find_device, scan) -> tuple[dict, list[str]]:
+                      find_device, scan, *, like_add: bool = False
+                      ) -> tuple[dict, list[str]]:
     """Check one net record the way `nets add` would, and build the record to save.
 
     Shared by `add-batch` and `apply`. *net_data* carries ``name``, ``role``,
@@ -2906,6 +2907,11 @@ def _check_net_record(label: str, net_data: dict, instrument: str,
     None; *scan()* returns the whole scan seen so far. Returns the record and
     the problems found, each prefixed with *label*. Nothing is raised: callers
     collect every problem before saving anything.
+
+    *like_add* treats the channel as `nets add` does, where add-batch has
+    always differed: a debug net's channel is the target chip, not one the
+    scan lists, so it is not checked; and a type the instrument declares
+    channel-less is saved with no channel.
     """
     problems: list[str] = []
     normalized_net = {
@@ -2980,7 +2986,11 @@ def _check_net_record(label: str, net_data: dict, instrument: str,
     # What it does catch is the case this exists for: a hand-written
     # record naming a pin the instrument cannot drive, which used to be
     # saved without complaint and fail at first use.
-    if batch_role != "uart" and pin_label is None:
+    if like_add and batch_role != "debug" and pin_label is None and scanned is not None:
+        if (scanned.get("channels") or {}).get(batch_role) == []:
+            normalized_net["pin"] = CHANNEL_LESS
+    if batch_role != "uart" and pin_label is None and not (
+            like_add and batch_role == "debug"):
         dev = scanned
         role_chans = (dev.get("channels") or {}).get(batch_role) if dev else None
         if isinstance(role_chans, list) and role_chans:
@@ -3120,6 +3130,216 @@ def create_batch_cmd(ctx: click.Context, json_file, box: str | None) -> None:
 
     # Use batch save for better performance
     _save_nets_batch(ctx, resolved_box, normalized_nets)
+
+
+# --------------------------------------------------------------------------- #
+# Bench files: apply / diff / export.                                         #
+#                                                                             #
+# The logic lives in bench_file.py, which never talks to the box; these       #
+# commands fetch the instrument scan and the saved nets and hand them in.     #
+# --------------------------------------------------------------------------- #
+
+def _load_and_resolve(ctx: click.Context, resolved_box: str, bench_path: str):
+    """Load *bench_path* and resolve it against this Box. Exits on any problem."""
+    from . import bench_file as bf
+    from ...errors import die
+    try:
+        bench = bf.load(bench_path)
+    except LagerError as exc:
+        die(exc.problem)
+    scan = _fetch_instruments(ctx, resolved_box)
+    resolved = bf.resolve(bench, scan)
+    if resolved.problems:
+        die(f"{bench_path} does not fit {resolved_box}; nothing was changed:\n  "
+            + "\n  ".join(resolved.problems),
+            details={"problems": resolved.problems})
+    return bench, resolved.records
+
+
+def _diff_payload(diff) -> dict:
+    return {
+        "matches": diff.matches,
+        "missing": [r["name"] for r in diff.missing],
+        "extra": [r.get("name") for r in diff.extra],
+        "changed": [{"name": want["name"], "fields": {
+            key: {"file": want.get(key), "box": have.get(key)} for key in fields}}
+            for want, have, fields in diff.changed],
+        "same": [r["name"] for r in diff.same],
+        "ignored": [{"name": r.get("name"), "reason": why} for r, why in diff.ignored],
+    }
+
+
+def _print_diff(diff, *, verb_missing: str = "not on the Box") -> None:
+    from . import bench_file as bf
+    for rec in diff.missing:
+        click.secho(f"  + {rec['name']} ({rec['role']}): {verb_missing}", fg="green")
+    for rec in diff.extra:
+        click.secho(f"  - {rec.get('name')} ({rec.get('role')}): on the Box, not in "
+                    f"the file", fg="red")
+    for want, have, fields in diff.changed:
+        click.secho(f"  ~ {want['name']} ({want['role']}):", fg="yellow")
+        for key in fields:
+            click.echo(f"      {key}: Box {bf.describe_value(key, have.get(key))}, "
+                       f"file {bf.describe_value(key, want.get(key))}")
+    for rec, why in diff.ignored:
+        click.echo(f"  . {rec.get('name')} ({rec.get('role')}): left alone; {why}")
+
+
+@nets.command("diff", help="Compare a bench file with the nets on the box")
+@click.argument("bench_file", type=click.Path(dir_okay=False))
+@click.option("--box", help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help="Print the comparison as JSON")
+@click.pass_context
+def diff_cmd(ctx: click.Context, bench_file: str, box: str | None, as_json: bool) -> None:
+    """
+    Show how the nets on the box differ from BENCH_FILE, changing nothing.
+
+    Each net in the file is found on this box by its instrument's name, so
+    the same file fits any box with the same instruments. Exits 0 when they
+    match and 1 when they differ.
+    """
+    from . import bench_file as bf
+    resolved_box = _resolve_box(ctx, box, read_only=True)
+    _bench, wanted = _load_and_resolve(ctx, resolved_box, bench_file)
+    diff = bf.compare(wanted, _fetch_saved_nets(ctx, resolved_box))
+    if as_json:
+        from ...output import echo_json
+        echo_json(_diff_payload(diff))
+    elif diff.matches:
+        click.secho(f"The nets on {resolved_box} match {bench_file} "
+                    f"({len(diff.same)} nets).", fg="green")
+        _print_diff(diff)
+    else:
+        click.echo(f"{resolved_box} differs from {bench_file}:")
+        _print_diff(diff)
+    if not diff.matches:
+        ctx.exit(1)
+
+
+@nets.command("apply", help="Create the nets in a bench file on the box")
+@click.argument("bench_file", type=click.Path(dir_okay=False))
+@click.option("--box", help="Lager Box name or IP")
+@click.option("--force", is_flag=True,
+              help="Replace nets that differ and delete nets the file does not list")
+@click.option("--yes", is_flag=True, help="With --force, do not ask first")
+@click.pass_context
+def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
+              yes: bool) -> None:
+    """
+    Make the nets on the box match BENCH_FILE.
+
+    The whole file is checked against this box's instruments first; nothing
+    is saved while any net has a problem. Nets the file lists that the box
+    lacks are created. If any net on the box differs from the file, or is
+    not in it, apply changes nothing and lists the differences, unless
+    --force is given: then those nets are replaced or deleted. --force is
+    refused while someone else has the box locked.
+
+    Router and custom-driver nets are left alone.
+    """
+    from . import bench_file as bf
+    resolved_box = _resolve_box(ctx, box)
+    _bench, wanted = _load_and_resolve(ctx, resolved_box, bench_file)
+    saved = _fetch_saved_nets(ctx, resolved_box)
+    diff = bf.compare(wanted, saved)
+
+    if diff.matches:
+        click.secho(f"The nets on {resolved_box} already match {bench_file}.", fg="green")
+        return
+
+    conflicts = bool(diff.extra or diff.changed)
+    if conflicts and not force:
+        from ...errors import die
+        from ...output import wants_json
+        if not wants_json():
+            click.echo(f"{resolved_box} already has nets that differ from {bench_file}:",
+                       err=True)
+            _print_diff(diff, verb_missing="would be created")
+        die(f"{resolved_box} has nets that differ from {bench_file}; nothing was changed.",
+            fixes=["Run with --force to replace and delete them."],
+            details=_diff_payload(diff))
+
+    if conflicts:
+        click.echo(f"Changes to {resolved_box}:")
+        _print_diff(diff, verb_missing="will be created")
+        if not yes and not click.confirm("Replace and delete these nets?"):
+            click.secho("Aborted.", fg="yellow")
+            ctx.exit(1)
+
+    # Deletes first, so a net that changes type does not stand beside its old self.
+    for rec in diff.extra:
+        _box_request(ctx, resolved_box, "DELETE",
+                     f"/nets/{_quote(str(rec.get('name')), safe='')}",
+                     params={"role": rec.get("role")})
+    for want, have, _fields in diff.changed:
+        _save_net_http(ctx, resolved_box, bf.merge_for_replace(want, have))
+    for rec in diff.missing:
+        _save_net_http(ctx, resolved_box, rec)
+    _forget_cached_debug_nets(resolved_box)
+
+    parts = [f"{len(diff.missing)} created"]
+    if conflicts:
+        parts += [f"{len(diff.changed)} replaced", f"{len(diff.extra)} deleted"]
+    click.secho(f"Applied {bench_file} to {resolved_box}: {', '.join(parts)}.",
+                fg="green")
+
+
+@nets.command("export", help="Write the nets on the box as a bench file")
+@click.option("-o", "--output", "output", type=click.Path(dir_okay=False),
+              help="File to write; debug scripts go in a scripts/ folder beside it. "
+                   "Default: print to the terminal")
+@click.option("--summary", default=None, help="One-line summary to put in the file")
+@click.option("--box", help="Lager Box name or IP")
+@click.pass_context
+def export_cmd(ctx: click.Context, output: str | None, summary: str | None,
+               box: str | None) -> None:
+    """
+    Write the box's nets as a bench file. Applying it to the same box changes
+    nothing; applying it to another box with the same instruments creates the
+    same nets there.
+
+    Instrument addresses are left out unless the box has two of the same
+    model, so the file is not tied to this box.
+    """
+    from . import bench_file as bf
+    resolved_box = _resolve_box(ctx, box, read_only=True)
+    saved = _fetch_saved_nets(ctx, resolved_box)
+    scan = _fetch_instruments(ctx, resolved_box)
+    result = bf.export(saved, scan, summary=summary)
+
+    from ...errors import die
+    from ...output import echo_json, warn, wants_json
+    for name, why in result.skipped:
+        warn(f"Left out '{name}': {why}.")
+    if result.scripts and not output:
+        die("Some debug nets have scripts, which are written as files.",
+            fixes=["Give --output FILE."])
+    if not output:
+        if wants_json():
+            echo_json(result.doc)  # JSON is YAML too: apply reads it
+        else:
+            click.echo(bf.dump(result.doc), nl=False)
+        return
+    text = bf.dump(result.doc)
+    if output:
+        base = os.path.dirname(os.path.abspath(output))
+        for rel, data in result.scripts.items():
+            path = os.path.join(base, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(data)
+        with open(output, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        from ...output import emit
+        summary_data = {"output": output, "nets": len(result.doc["nets"]),
+                        "scripts": sorted(result.scripts),
+                        "skipped": [n for n, _ in result.skipped]}
+        emit(summary_data, lambda d: click.secho(
+            f"Wrote {d['nets']} nets to {output}"
+            + (f" and {len(d['scripts'])} script(s) to "
+               f"{os.path.join(os.path.dirname(output) or '.', 'scripts')}"
+               if d["scripts"] else "") + ".", fg="green"))
 
 
 # --------------------------------------------------------------------------- #

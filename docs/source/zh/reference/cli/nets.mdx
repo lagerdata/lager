@@ -35,6 +35,9 @@ lager nets [OPTIONS] [COMMAND]
 | `add` | 添加一个新的 Net |
 | `add-all` | 根据已连接的仪器自动创建全部可用的 Net |
 | `add-batch` | 从 JSON 文件创建多个 Net |
+| `apply` | 在 Box 上创建[测试台文件](/source/zh/reference/cli/bench-file)中的 Net |
+| `diff` | 比较测试台文件与 Box 上的 Net |
+| `export` | 把 Box 上的 Net 写成测试台文件 |
 | `add-custom` | 添加一个使用 Box 上已安装的[自定义驱动](/source/zh/reference/cli/drivers)的 Net |
 | `assign` | 把 USB 串口线缆分配给 Box 无法自动识别的 RS-232 仪器 |
 | `show` | 显示某个已保存 Net 的完整信息 |
@@ -467,6 +470,96 @@ No nets were saved.
 
 ```bash
 lager nets add-batch nets.json --box my-lager-box
+```
+
+### `apply`
+
+在 Box 上创建[测试台文件](/source/zh/reference/cli/bench-file)中的 Net。
+
+```bash
+lager nets apply BENCH_FILE [OPTIONS]
+```
+
+**参数：**
+- `BENCH_FILE` - 测试台文件（YAML）的路径，或 `add-batch` 的 JSON 文件
+
+**选项：**
+- `--box TEXT` - Lager Box 名称或 IP
+- `--force` - 替换与文件不同的 Net，并删除文件未列出的 Net
+- `--yes` - 与 `--force` 一起使用时，不先询问
+
+命令先用 Box 的仪器检查整个文件。每个 Net 的仪器按名称在仪器扫描结果中查找，因此一个文件适用于所有拥有相同仪器的 Box。只要有任何 Net 存在问题，命令就会全部列出、不保存任何内容，并以代码 1 退出。
+
+然后：
+- Box 上没有的 Net 会被创建。
+- 如果 Box 已与文件一致，则不做任何改变。
+- 如果 Box 上某个 Net 与文件不同，或 Box 上有文件未列出的 Net，则不做任何改变。命令列出差异并以代码 1 退出。使用 `--force` 时，命令会在询问后替换并删除这些 Net。
+
+当 Box 被其他人锁定时，`--force` 会被拒绝。
+
+路由器 Net 和自定义驱动 Net 不受影响。
+
+**示例：**
+
+```bash
+# 设置一台新的 Box
+lager nets apply benches/motor-bench/bench.yaml --box my-lager-box
+
+# 让 Box 与文件一致，替换不同之处
+lager nets apply benches/motor-bench/bench.yaml --box my-lager-box --force
+```
+
+### `diff`
+
+显示 Box 上的 Net 与测试台文件的差异。不做任何修改。
+
+```bash
+lager nets diff BENCH_FILE [OPTIONS]
+```
+
+**参数：**
+- `BENCH_FILE` - 测试台文件的路径
+
+**选项：**
+- `--box TEXT` - Lager Box 名称或 IP
+- `--json` - 以 JSON 格式输出比较结果
+
+Box 与文件一致时以代码 0 退出，不一致时以代码 1 退出。每行以一个标记开头：
+
+| 标记 | 含义 |
+|------|---------|
+| `+` | 文件中有，Box 上没有 |
+| `-` | Box 上有，文件中没有 |
+| `~` | 两边都有，并列出不同的字段 |
+| `.` | 不处理（路由器 Net 和自定义驱动 Net） |
+
+```
+my-lager-box differs from bench.yaml:
+  ~ vdd (power-supply):
+      safety_limits: Box {'max_voltage': 5.0}, file {'max_voltage': 3.6, 'max_current': 0.5}
+```
+
+### `export`
+
+把 Box 上的 Net 写成测试台文件。
+
+```bash
+lager nets export [OPTIONS]
+```
+
+**选项：**
+- `-o, --output FILE` - 要写入的文件。调试脚本写入它旁边的 `scripts/` 文件夹。省略时直接打印文件内容
+- `--summary TEXT` - 写入文件的一行摘要
+- `--box TEXT` - Lager Box 名称或 IP
+
+把导出的文件应用到同一台 Box 不会改变任何内容。应用到拥有相同仪器的另一台 Box 时，会在那里创建相同的 Net。
+
+文件写的是仪器名称而不是地址，除非 Box 上有两台同型号仪器。当某个 debug Net 带有脚本时，命令需要 `--output`。命令会略过路由器 Net、自定义驱动 Net 以及仪器未连接的 Net，并逐一说明略过了哪些。
+
+**示例：**
+
+```bash
+lager nets export -o benches/motor-bench/bench.yaml --summary "Motor controller bench" --box my-lager-box
 ```
 
 ### `add-custom`

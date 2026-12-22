@@ -1,0 +1,511 @@
+# Copyright 2024-2026 Lager Data
+# SPDX-License-Identifier: Apache-2.0
+"""`lager nets apply / diff / export` and the bench file they read and write."""
+
+from __future__ import annotations
+
+import ast
+import base64
+import importlib
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
+from unittest.mock import patch
+
+nets_mod = importlib.import_module("cli.commands.box.nets")
+bf = importlib.import_module("cli.commands.box.bench_file")
+from test.unit.cli.nets_http_fake import FakeBoxHTTP  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def _device(name, address, channels, **extra):
+    return {"name": name, "vid": "0000", "pid": "0000", "serial": "S",
+            "address": address, "net_type": list(channels), "channels": channels,
+            **extra}
+
+
+def _bench(serial: str) -> list[dict]:
+    """One bench's instruments; *serial* stands for the units on one Box."""
+    return [
+        _device("Rigol_DP832", f"USB0::0x1AB1::0x0E11::DP{serial}::INSTR",
+                {"power-supply": ["1", "2", "3"]}),
+        _device("LabJack_T7", f"USB0::0x0CD5::0x0007::47{serial}::INSTR",
+                {"gpio": ["FIO4", "FIO5"], "i2c": ["FIO4-FIO5"]}),
+        # A real J-Link reports DEVICE_TYPE; the channel is the target chip.
+        _device("J-Link", f"USB0::0x1366::0x0101::JL{serial}::INSTR",
+                {"debug": ["DEVICE_TYPE"]}),
+        _device("Rigol_MSO5204", f"USB0::0x1AB1::0x0515::MS{serial}::INSTR",
+                {"scope": []}),
+        _device("FTDI_FT232R", f"USB0::0x0403::0x6001::FT{serial}::INSTR",
+                {"uart": [f"/dev/ttyUSB-{serial}"]}, tty_paths=[f"/dev/ttyUSB-{serial}"]),
+    ]
+
+
+BENCH_YAML = """\
+summary: Motor controller bench
+nets:
+  - name: vdd
+    type: power-supply
+    instrument: Rigol_DP832
+    channel: 1
+    attaches_to: [VDD_3V3]
+    safety_limits: {max_voltage: 3.6, max_current: 0.5}
+    safe_state: off
+  - name: reset
+    type: gpio
+    instrument: LabJack_T7
+    channel: FIO4
+    power_up: high
+  - name: sensor_bus
+    type: i2c
+    instrument: LabJack_T7
+    params: {sda_pin: EIO0, scl_pin: EIO1, frequency_hz: 400000}
+  - name: console
+    type: uart
+    instrument: FTDI_FT232R
+    params: {baudrate: 115200}
+  - name: swd
+    type: debug
+    instrument: J-Link
+    channel: STM32F407VG
+    script: scripts/swd.JLinkScript
+    console: console
+  - name: scope
+    type: scope
+    instrument: Rigol_MSO5204
+"""
+
+
+class Boxes:
+    """Several fake Boxes; requests go to the one named by the URL's host."""
+
+    def __init__(self):
+        self.by_name: dict[str, FakeBoxHTTP] = {}
+
+    def add(self, name, instruments):
+        self.by_name[name] = FakeBoxHTTP(instruments)
+        return self.by_name[name]
+
+    def request(self, method, url, **kwargs):
+        host = url.split("://", 1)[1].split(":", 1)[0]
+        return self.by_name[host].request(method, url, **kwargs)
+
+
+@pytest.fixture
+def boxes():
+    b = Boxes()
+    with patch("requests.request", b.request), \
+            patch.object(nets_mod, "_resolve_box", lambda ctx, name, **kw: name), \
+            patch.object(nets_mod, "_forget_cached_debug_nets", lambda box: None):
+        yield b
+
+
+@pytest.fixture
+def bench_dir(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "swd.JLinkScript").write_bytes(
+        b'void ResetTarget(void) { JLINK_ExecCommand("x"); }\n')
+    (tmp_path / "bench.yaml").write_text(BENCH_YAML)
+    return tmp_path
+
+
+def _invoke(*args, input=None):
+    result = CliRunner().invoke(nets_mod.nets, list(args), catch_exceptions=False,
+                                input=input)
+    try:
+        stderr = result.stderr
+    except ValueError:
+        stderr = ""
+    return result, result.output + (stderr if stderr not in result.output else "")
+
+
+def _by_name(box):
+    return {n["name"]: n for n in box.saved_nets}
+
+
+# --------------------------------------------------------------------------- #
+# apply                                                                       #
+# --------------------------------------------------------------------------- #
+
+def test_apply_creates_every_net_on_an_empty_box(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    nets = _by_name(box)
+    assert set(nets) == {"vdd", "reset", "sensor_bus", "console", "swd", "scope"}
+    assert nets["swd"]["pin"] == "STM32F407VG"
+    assert nets["scope"]["pin"] == ""
+    assert nets["vdd"]["address"] == "USB0::0x1AB1::0x0E11::DP1::INSTR"
+    assert nets["vdd"]["pin"] == "1"
+    assert nets["vdd"]["safety_limits"] == {"max_voltage": 3.6, "max_current": 0.5}
+    assert nets["vdd"]["safe_state"] == "off"
+    assert nets["vdd"]["attaches_to"] == ["VDD_3V3"]
+    assert nets["reset"]["power_up"] == "high"
+    assert nets["sensor_bus"]["params"] == {"sda_pin": 8, "scl_pin": 9,
+                                            "frequency_hz": 400000}
+    assert nets["sensor_bus"]["pin"] == "SDA:EIO0 SCL:EIO1"
+    assert nets["console"]["pin"] == "/dev/ttyUSB-1"
+    assert nets["console"]["params"] == {"baudrate": 115200}
+    assert base64.b64decode(nets["swd"]["jlink_script"]).startswith(b"void ResetTarget")
+    assert nets["swd"]["console_net"] == "console"
+
+
+def test_one_file_fits_two_boxes_with_different_units(boxes, bench_dir):
+    a, b = boxes.add("a", _bench("1")), boxes.add("b", _bench("2"))
+    for name in ("a", "b"):
+        result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", name)
+        assert result.exit_code == 0, out
+    assert _by_name(a)["vdd"]["address"].endswith("DP1::INSTR")
+    assert _by_name(b)["vdd"]["address"].endswith("DP2::INSTR")
+    assert _by_name(b)["console"]["pin"] == "/dev/ttyUSB-2"
+
+
+def test_apply_again_changes_nothing(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    puts = len([c for c in box.calls if c[0] == "PUT"])
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    assert "already match" in out
+    assert len([c for c in box.calls if c[0] == "PUT"]) == puts
+
+
+def test_apply_adds_what_is_missing_when_the_rest_matches(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    box.saved_nets = [n for n in box.saved_nets if n["name"] != "reset"]
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    assert "reset" in _by_name(box)
+
+
+def test_apply_refuses_a_box_whose_nets_differ(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    _by_name(box)["vdd"]["pin"] = "2"
+    box.saved_nets.append({"name": "stray", "role": "gpio", "instrument": "LabJack_T7",
+                           "address": "USB0::0x0CD5::0x0007::471::INSTR", "pin": "FIO5"})
+    before = json.dumps(box.saved_nets, sort_keys=True)
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 1
+    assert "~ vdd" in out and "pin: Box 2, file 1" in out
+    assert "- stray" in out
+    assert "nothing was changed" in out
+    assert json.dumps(box.saved_nets, sort_keys=True) == before
+
+
+def test_force_replaces_and_deletes_and_keeps_what_the_file_does_not_manage(
+        boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    vdd = _by_name(box)["vdd"]
+    vdd["pin"] = "2"
+    vdd["purpose"] = "kept for the control plane"
+    box.saved_nets.append({"name": "stray", "role": "gpio", "instrument": "LabJack_T7",
+                           "address": "USB0::0x0CD5::0x0007::471::INSTR", "pin": "FIO5"})
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
+                          "--force", "--yes")
+    assert result.exit_code == 0, out
+    nets = _by_name(box)
+    assert "stray" not in nets
+    assert nets["vdd"]["pin"] == "1"
+    assert nets["vdd"]["purpose"] == "kept for the control plane"
+    # A re-created power supply net keeps its limits.
+    assert nets["vdd"]["safety_limits"] == {"max_voltage": 3.6, "max_current": 0.5}
+
+
+def test_force_asks_first(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    _by_name(box)["vdd"]["pin"] = "2"
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
+                          "--force", input="n\n")
+    assert result.exit_code == 1
+    assert _by_name(box)["vdd"]["pin"] == "2"
+
+
+def test_force_goes_through_the_lock_check(bench_dir):
+    seen = []
+
+    def resolve(ctx, name, **kw):
+        seen.append(kw)
+        ctx.exit(6)
+
+    with patch.object(nets_mod, "_resolve_box", resolve):
+        result, _ = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
+                            "--force", "--yes")
+    assert result.exit_code == 6
+    assert seen == [{}]  # not read_only: a lock held by someone else refuses it
+
+
+def test_router_and_custom_nets_are_left_alone(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    box.saved_nets += [
+        {"name": "wan", "role": "router", "instrument": "MikroTik", "address": "10.0.0.1"},
+        {"name": "fan", "role": "fan", "instrument": "custom:fan", "params": {}},
+    ]
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    result, out = _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a",
+                          "--force", "--yes")
+    assert {"wan", "fan"} <= set(_by_name(box))
+
+
+# --------------------------------------------------------------------------- #
+# Problems are all reported, and nothing is saved                             #
+# --------------------------------------------------------------------------- #
+
+def _apply_text(boxes, tmp_path, text, instruments=None):
+    box = boxes.add("a", instruments if instruments is not None else _bench("1"))
+    path = tmp_path / "bench.yaml"
+    path.write_text(text)
+    result, out = _invoke("apply", str(path), "--box", "a")
+    return box, result, out
+
+
+def test_missing_instrument(boxes, tmp_path):
+    box, result, out = _apply_text(boxes, tmp_path, (
+        "nets:\n  - {name: v, type: power-supply, instrument: Keithley_2281S, channel: 1}\n"))
+    assert result.exit_code == 1
+    assert "no Keithley_2281S is connected" in out
+    assert box.saved_nets == []
+
+
+def test_two_of_the_same_model_need_an_address(boxes, tmp_path):
+    two = _bench("1") + [_bench("2")[0]]
+    box, result, out = _apply_text(boxes, tmp_path, (
+        "nets:\n  - {name: v, type: power-supply, instrument: Rigol_DP832, channel: 1}\n"),
+        two)
+    assert result.exit_code == 1
+    assert "more than one Rigol_DP832" in out and "Add 'address'" in out
+
+    path = tmp_path / "bench.yaml"
+    path.write_text("nets:\n  - {name: v, type: power-supply, instrument: Rigol_DP832, "
+                    "channel: 1, address: 'USB0::0x1AB1::0x0E11::DP2::INSTR'}\n")
+    result, out = _invoke("apply", str(path), "--box", "a")
+    assert result.exit_code == 0, out
+    assert box.saved_nets[0]["address"].endswith("DP2::INSTR")
+
+
+def test_every_problem_is_listed_at_once(boxes, tmp_path):
+    box, result, out = _apply_text(boxes, tmp_path, """\
+nets:
+  - {name: v, type: power-supply, instrument: Rigol_DP832, channel: 9}
+  - {name: w, type: power-supply, instrument: Rigol_DP832, channel: 2,
+     safety_limits: {max_power: 3}}
+  - {name: g, type: gpio, instrument: LabJack_T7, channel: FIO4, safe_state: off}
+  - {name: d, type: debug, instrument: J-Link, channel: X, console: nowhere}
+""")
+    assert result.exit_code == 1
+    assert "channel '9' is not valid" in out
+    assert "unknown key 'max_power'" in out
+    assert "safe_state 'off' is not allowed for gpio" in out
+    assert "console 'nowhere' must name a uart net" in out
+    assert box.saved_nets == []
+
+
+def test_duplicate_names_are_refused(boxes, tmp_path):
+    box, result, out = _apply_text(boxes, tmp_path, """\
+nets:
+  - {name: v, type: power-supply, instrument: Rigol_DP832, channel: 1}
+  - {name: v, type: power-supply, instrument: Rigol_DP832, channel: 2}
+""")
+    assert result.exit_code == 1
+    assert "Net names must be unique" in out
+
+
+def test_unknown_keys_are_refused(boxes, tmp_path):
+    _box, result, out = _apply_text(boxes, tmp_path, (
+        "nets:\n  - {name: v, type: power-supply, instrument: Rigol_DP832, channel: 1, "
+        "purpose: main rail}\n"))
+    assert result.exit_code == 1
+    assert "unknown key(s) purpose" in out
+
+
+def test_role_is_accepted_for_type(boxes, tmp_path):
+    box, result, out = _apply_text(boxes, tmp_path, (
+        "nets:\n  - {name: v, role: supply, instrument: Rigol_DP832, channel: 1}\n"))
+    assert result.exit_code == 0, out
+    assert box.saved_nets[0]["role"] == "power-supply"
+
+
+def test_a_script_must_stay_in_the_bench_folder(boxes, tmp_path):
+    _box, result, out = _apply_text(boxes, tmp_path, (
+        "nets:\n  - {name: d, type: debug, instrument: J-Link, channel: X, "
+        "script: ../elsewhere.JLinkScript}\n"))
+    assert result.exit_code == 1
+    assert "inside the bench folder" in out
+
+
+def test_add_batch_json_is_accepted(boxes, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    path = tmp_path / "nets.json"
+    path.write_text(json.dumps([
+        {"name": "v", "role": "power-supply", "channel": "1",
+         "address": "USB0::0x1AB1::0x0E11::DP1::INSTR"},
+        {"name": "g", "role": "gpio", "channel": "FIO4", "instrument": "LabJack_T7",
+         "address": "USB0::0x0CD5::0x0007::471::INSTR", "power_up": "low"},
+    ]))
+    result, out = _invoke("apply", str(path), "--box", "a")
+    assert result.exit_code == 0, out
+    nets = _by_name(box)
+    assert nets["v"]["instrument"] == "Rigol_DP832"
+    assert nets["g"]["power_up"] == "low"
+
+
+# --------------------------------------------------------------------------- #
+# diff                                                                        #
+# --------------------------------------------------------------------------- #
+
+def test_diff_reports_and_changes_nothing(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    result, out = _invoke("diff", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 1
+    assert "+ vdd" in out
+    assert box.saved_nets == []
+
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    result, out = _invoke("diff", str(bench_dir / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    assert "match" in out
+
+
+def test_diff_json(boxes, bench_dir):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    _by_name(box)["vdd"]["safety_limits"] = {"max_voltage": 5.0}
+    result, out = _invoke("diff", str(bench_dir / "bench.yaml"), "--box", "a", "--json")
+    assert result.exit_code == 1
+    body = json.loads(result.output)
+    assert body["matches"] is False
+    assert body["changed"] == [{"name": "vdd", "fields": {"safety_limits": {
+        "file": {"max_voltage": 3.6, "max_current": 0.5},
+        "box": {"max_voltage": 5.0}}}}]
+
+
+# --------------------------------------------------------------------------- #
+# export                                                                      #
+# --------------------------------------------------------------------------- #
+
+def test_export_then_apply_changes_nothing(boxes, bench_dir, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    out_path = tmp_path / "exported" / "bench.yaml"
+    out_path.parent.mkdir()
+    result, out = _invoke("export", "-o", str(out_path), "--box", "a")
+    assert result.exit_code == 0, out
+    assert (out_path.parent / "scripts" / "swd.JLinkScript").read_bytes() == \
+        (bench_dir / "scripts" / "swd.JLinkScript").read_bytes()
+
+    puts = len([c for c in box.calls if c[0] in ("PUT", "DELETE")])
+    result, out = _invoke("apply", str(out_path), "--box", "a")
+    assert result.exit_code == 0, out
+    assert "already match" in out
+    assert len([c for c in box.calls if c[0] in ("PUT", "DELETE")]) == puts
+
+    # ...and it builds the same nets on another Box with the same instruments.
+    other = boxes.add("b", _bench("2"))
+    result, out = _invoke("apply", str(out_path), "--box", "b")
+    assert result.exit_code == 0, out
+    result, out = _invoke("diff", str(bench_dir / "bench.yaml"), "--box", "b")
+    assert result.exit_code == 0, out
+    assert len(other.saved_nets) == 6
+
+
+def test_export_is_readable(boxes, bench_dir):
+    boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    (bench_dir / "scripts" / "swd.JLinkScript").unlink()
+    box = boxes.by_name["a"]
+    for n in box.saved_nets:
+        n.pop("jlink_script", None)
+    result, _out = _invoke("export", "--summary", "Motor bench", "--box", "a")
+    assert result.exit_code == 0
+    doc = yaml.safe_load(result.output)
+    assert doc["summary"] == "Motor bench"
+    nets = {n["name"]: n for n in doc["nets"]}
+    # No addresses: the file is not tied to this Box's units.
+    assert all("address" not in n for n in nets.values())
+    assert nets["vdd"] == {"name": "vdd", "type": "power-supply",
+                           "instrument": "Rigol_DP832", "channel": 1,
+                           "attaches_to": ["VDD_3V3"],
+                           "safety_limits": {"max_voltage": 3.6, "max_current": 0.5},
+                           "safe_state": "off"}
+    assert nets["sensor_bus"]["params"] == {"sda_pin": "EIO0", "scl_pin": "EIO1",
+                                            "frequency_hz": 400000}
+    assert "channel" not in nets["sensor_bus"]
+    assert "channel" not in nets["console"]
+    assert nets["swd"]["console"] == "console"
+
+
+def test_export_with_scripts_needs_an_output_file(boxes, bench_dir):
+    boxes.add("a", _bench("1"))
+    _invoke("apply", str(bench_dir / "bench.yaml"), "--box", "a")
+    result, out = _invoke("export", "--box", "a")
+    assert result.exit_code == 1
+    assert "--output" in out
+
+
+def test_export_names_the_unit_when_a_box_has_two(boxes, bench_dir):
+    box = boxes.add("a", _bench("1") + [_bench("2")[0]])
+    box.saved_nets.append({"name": "v", "role": "power-supply",
+                           "instrument": "Rigol_DP832", "pin": "1",
+                           "address": "USB0::0x1AB1::0x0E11::DP2::INSTR"})
+    result, _ = _invoke("export", "--box", "a")
+    doc = yaml.safe_load(result.output)
+    assert doc["nets"][0]["address"] == "USB0::0x1AB1::0x0E11::DP2::INSTR"
+
+
+def test_export_leaves_out_router_and_custom_nets(boxes):
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets += [
+        {"name": "wan", "role": "router", "instrument": "MikroTik", "address": "10.0.0.1",
+         "location": {"password": "secret"}},
+        {"name": "fan", "role": "fan", "instrument": "custom:fan", "params": {}},
+    ]
+    result, out = _invoke("export", "--box", "a")
+    assert result.exit_code == 0
+    assert "secret" not in result.output
+    assert yaml.safe_load(result.output)["nets"] == []
+    assert "Left out 'wan'" in out and "Left out 'fan'" in out
+
+
+def test_export_leaves_out_descriptions(boxes):
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({"name": "v", "role": "power-supply",
+                           "instrument": "Rigol_DP832", "pin": "1",
+                           "address": "USB0::0x1AB1::0x0E11::DP1::INSTR",
+                           "purpose": "main rail", "notes": "x"})
+    result, _ = _invoke("export", "--box", "a")
+    assert "main rail" not in result.output
+
+
+# --------------------------------------------------------------------------- #
+# The CLI's copies of the Box's rules                                         #
+# --------------------------------------------------------------------------- #
+
+def _box_constant(path: str, name: str):
+    tree = ast.parse((REPO / path).read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return node.value
+    raise AssertionError(f"{name} not found in {path}")
+
+
+def test_safe_state_table_matches_the_box():
+    node = _box_constant("box/lager/safe_state.py", "ALLOWED")
+    assert ast.literal_eval(node) == bf.SAFE_STATE_ALLOWED
+
+
+def test_safety_limit_keys_match_the_box():
+    path = "box/lager/http_handlers/nets_handler.py"
+    ceilings = ast.literal_eval(_box_constant(path, "_SAFETY_CEILING_KEYS"))
+    assert ceilings + ("allow_destructive",) == bf.SAFETY_LIMIT_KEYS
+    assert "_SAFETY_CEILING_KEYS + ('allow_destructive',)" in \
+        (REPO / path).read_text()

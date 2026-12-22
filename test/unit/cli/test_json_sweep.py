@@ -286,6 +286,8 @@ class FakeBox:
             return self._resp({'net': 'uart1', 'lines': [], 'next_cursor': 0,
                                'truncated': False, 'reason': 'timeout',
                                'state': 'running', 'first_cursor': 0})
+        if url.endswith('/instruments/list'):
+            return self._resp([])
         if url.endswith('/uart/nets/list'):
             return self._resp({'nets': [n for n in self.nets if n['role'] == 'uart']})
         if url.endswith('/nets/list'):

@@ -1,0 +1,122 @@
+---
+title: The Bench File
+description: Reference for bench.yaml, the net list that lager nets apply, diff and export read and write
+---
+
+A bench file lists the nets of one test bench: which instrument each net is on, which channel or pins it uses, and the settings that go with it. It lives in your repository next to the bench's README and schematics, so the same file sets up every Box built to that design.
+
+Three commands use it:
+
+| Command | What it does |
+|---------|-------------|
+| [`lager nets apply FILE`](/source/reference/cli/nets#apply) | Creates the nets in the file on a Box |
+| [`lager nets diff FILE`](/source/reference/cli/nets#diff) | Shows how a Box's nets differ from the file, and changes nothing |
+| [`lager nets export`](/source/reference/cli/nets#export) | Writes a Box's nets as a bench file |
+
+## Example
+
+```yaml
+summary: Motor controller bench with a DP832 supply, LabJack T7, J-Link and USB-serial console
+nets:
+  - name: vdd
+    type: power-supply
+    instrument: Rigol_DP832
+    channel: 1
+    attaches_to: [VDD_3V3]
+    safety_limits: {max_voltage: 3.6, max_current: 0.5}
+    safe_state: off
+
+  - name: reset
+    type: gpio
+    instrument: LabJack_T7
+    channel: FIO4
+    power_up: high
+
+  - name: sensor_bus
+    type: i2c
+    instrument: LabJack_T7
+    params: {sda_pin: EIO0, scl_pin: EIO1, frequency_hz: 400000}
+
+  - name: console
+    type: uart
+    instrument: FTDI_FT232R
+    params: {baudrate: 115200}
+
+  - name: swd
+    type: debug
+    instrument: J-Link
+    channel: STM32F407VG
+    script: scripts/swd.JLinkScript
+    console: console
+```
+
+## Top-level keys
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `summary` | No | One line saying what the bench is |
+| `nets` | Yes | The list of nets |
+
+## Net keys
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `name` | Yes | The net name. Must be unique in the file |
+| `type` | Yes | The net type, as in the Net Type column of `lager nets`: `power-supply`, `gpio`, `i2c`, `debug` and so on. The older word `role` is accepted instead |
+| `instrument` | Yes | The instrument name, as `lager instruments` shows it. Capitalization is not significant |
+| `channel` | Depends on the type | The channel on the instrument, as for [`lager nets add`](/source/reference/cli/nets#add). Leave it out when `params` gives the pins. For `uart`, see [UART nets](#uart-nets) |
+| `address` | No | Picks one unit when the Box has two of the same instrument. Leave it out otherwise |
+| `params` | No | Pins and settings; see [params](#params) |
+| `attaches_to` | No | Signal names on the bench or DUT schematic that the net connects to. Lager stores it with the net for people and agents to read; it does not use it to create the net |
+| `safety_limits` | No | `max_voltage`, `max_current` (numbers above zero) and `allow_destructive` (true or false). The Box refuses a setting above a limit |
+| `safe_state` | No | The state the net goes back to after every `lager python` job, as for [`set-safe-state`](/source/reference/cli/nets#set-safe-state): `off` for supplies, batteries, solar simulators and loads, `zero` for a DAC, `low` or `high` for a gpio |
+| `power_up` | No | `low` or `high`: the level a gpio net powers up at, as for [`set-power-up`](/source/reference/cli/nets#set-power-up) |
+| `script` | No | A debug net's J-Link script (`.JLinkScript`) or OpenOCD config (`.cfg`, `.tcl`), as a path inside the bench folder |
+| `console` | No | On a debug net, the name of the `uart` net in this file that carries the DUT's console, as for [`set-console`](/source/reference/cli/nets#set-console) |
+
+Any other key is refused, so a misspelled key is caught instead of being ignored.
+
+### How a net finds its instrument
+
+A bench file names instruments, not addresses. `apply` looks each one up in the Box's instrument scan by name, so the same file works on every Box that has the same instruments, whatever their serial numbers.
+
+- If the instrument is not connected, `apply` stops and says so.
+- If the Box has two of the same model, `apply` stops and asks for `address` on that net. `export` writes `address` only in this case.
+
+### params
+
+| Keys | Types | Meaning |
+|------|-------|---------|
+| `sda_pin`, `scl_pin` | `i2c` | LabJack pins (`FIO4`, `EIO0`, ...) in place of the defaults |
+| `cs_pin`, `clk_pin`, `mosi_pin`, `miso_pin` | `spi` | LabJack pins in place of the defaults |
+| `interface` | Any type on an FTDI chip | The FTDI channel, `A` to `D` |
+| `frequency_hz`, `pull_ups` | `i2c` | Bus settings, as `lager i2c NET config` stores them |
+| `mode`, `bit_order`, `frequency_hz`, `word_size`, `cs_active`, `cs_mode` | `spi` | Bus settings, as `lager spi NET config` stores them |
+| `baudrate`, `bytesize`, `parity`, `stopbits`, `xonxoff`, `rtscts`, `dsrdtr` | `uart` | Port settings |
+
+### UART nets
+
+A UART port's device path (such as `/dev/ttyUSB0`) differs from Box to Box, so a bench file does not name it. Leave `channel` out to use the adapter's first port, or give the port's number on the adapter (`0` for the first, `1` for the second, and so on).
+
+### YAML and `off`
+
+YAML reads a bare `off` as false. Lager takes `safe_state: off` and `safe_state: false` to mean the same thing, so either works.
+
+## What apply changes
+
+`apply` checks the whole file against the Box first and saves nothing while any net has a problem. Then:
+
+- Nets in the file that the Box lacks are created.
+- If every net on the Box already matches the file, nothing changes.
+- If a net on the Box differs from the file, or the Box has a net the file does not list, `apply` changes nothing and lists the differences. `--force` replaces those nets and deletes the extra ones.
+
+`apply`, `diff` and `export` leave two kinds of nets alone, because they belong to one Box:
+
+- Router nets, which hold a login for that Box's network. Set these up with `lager router add-net`.
+- Custom-driver nets, which need a driver installed on that Box. Set these up with `lager nets add-custom`.
+
+When `--force` replaces a net, fields the bench file has no key for, such as descriptions stored by a control plane, are kept.
+
+## add-batch files
+
+`apply` also reads an [`add-batch`](/source/reference/cli/nets#add-batch) JSON file, a plain list of records with `role` and `address`. Run `lager nets export -o bench.yaml` after applying one to get the same nets as a bench file.

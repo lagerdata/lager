@@ -1,0 +1,122 @@
+---
+title: 测试台文件
+description: bench.yaml 参考：lager nets apply、diff 和 export 读写的 Net 列表
+---
+
+测试台文件列出一个测试台的所有 Net：每个 Net 在哪台仪器上、使用哪个通道或引脚，以及相关设置。它与测试台的 README 和原理图一起放在你的代码仓库中，因此按同一设计搭建的每台 Box 都可以用同一个文件完成设置。
+
+有三个命令使用它：
+
+| 命令 | 作用 |
+|---------|-------------|
+| [`lager nets apply FILE`](/source/zh/reference/cli/nets#apply) | 在 Box 上创建文件中的 Net |
+| [`lager nets diff FILE`](/source/zh/reference/cli/nets#diff) | 显示 Box 上的 Net 与文件的差异，不做任何修改 |
+| [`lager nets export`](/source/zh/reference/cli/nets#export) | 把 Box 上的 Net 写成测试台文件 |
+
+## 示例
+
+```yaml
+summary: Motor controller bench with a DP832 supply, LabJack T7, J-Link and USB-serial console
+nets:
+  - name: vdd
+    type: power-supply
+    instrument: Rigol_DP832
+    channel: 1
+    attaches_to: [VDD_3V3]
+    safety_limits: {max_voltage: 3.6, max_current: 0.5}
+    safe_state: off
+
+  - name: reset
+    type: gpio
+    instrument: LabJack_T7
+    channel: FIO4
+    power_up: high
+
+  - name: sensor_bus
+    type: i2c
+    instrument: LabJack_T7
+    params: {sda_pin: EIO0, scl_pin: EIO1, frequency_hz: 400000}
+
+  - name: console
+    type: uart
+    instrument: FTDI_FT232R
+    params: {baudrate: 115200}
+
+  - name: swd
+    type: debug
+    instrument: J-Link
+    channel: STM32F407VG
+    script: scripts/swd.JLinkScript
+    console: console
+```
+
+## 顶层键
+
+| 键 | 必需 | 说明 |
+|-----|----------|-------------|
+| `summary` | 否 | 用一行说明这是什么测试台 |
+| `nets` | 是 | Net 列表 |
+
+## Net 的键
+
+| 键 | 必需 | 说明 |
+|-----|----------|-------------|
+| `name` | 是 | Net 名称。在文件中必须唯一 |
+| `type` | 是 | Net 类型，与 `lager nets` 的 Net Type 列相同：`power-supply`、`gpio`、`i2c`、`debug` 等。也接受旧的写法 `role` |
+| `instrument` | 是 | 仪器名称，与 `lager instruments` 显示的一致。不区分大小写 |
+| `channel` | 取决于类型 | 仪器上的通道，与 [`lager nets add`](/source/zh/reference/cli/nets#add) 相同。由 `params` 指定引脚时省略。`uart` 见 [UART Net](#uart-net) |
+| `address` | 否 | 当 Box 上有两台同型号仪器时，用它选择其中一台。其他情况下省略 |
+| `params` | 否 | 引脚和设置，见 [params](#params) |
+| `attaches_to` | 否 | 该 Net 连接到的测试台或 DUT 原理图上的信号名。Lager 将其与 Net 一起保存，供人和代理阅读；创建 Net 时不使用它 |
+| `safety_limits` | 否 | `max_voltage`、`max_current`（大于零的数）和 `allow_destructive`（true 或 false）。Box 会拒绝超过限值的设置 |
+| `safe_state` | 否 | 每次 `lager python` 作业结束后 Net 恢复到的状态，与 [`set-safe-state`](/source/zh/reference/cli/nets#set-safe-state) 相同：电源、电池、太阳能模拟器和负载为 `off`，DAC 为 `zero`，gpio 为 `low` 或 `high` |
+| `power_up` | 否 | `low` 或 `high`：gpio Net 上电时的电平，与 [`set-power-up`](/source/zh/reference/cli/nets#set-power-up) 相同 |
+| `script` | 否 | debug Net 的 J-Link 脚本（`.JLinkScript`）或 OpenOCD 配置（`.cfg`、`.tcl`），写成测试台文件夹内的路径 |
+| `console` | 否 | 在 debug Net 上，填写本文件中承载 DUT 控制台的 `uart` Net 名称，与 [`set-console`](/source/zh/reference/cli/nets#set-console) 相同 |
+
+其他键都会被拒绝，因此拼错的键会被发现，而不会被忽略。
+
+### Net 如何找到它的仪器
+
+测试台文件写的是仪器名称，而不是地址。`apply` 按名称在 Box 的仪器扫描结果中查找每台仪器，因此同一个文件适用于所有拥有相同仪器的 Box，无论这些仪器的序列号是什么。
+
+- 如果仪器没有连接，`apply` 会停止并说明原因。
+- 如果 Box 上有两台同型号仪器，`apply` 会停止，并要求在该 Net 上填写 `address`。`export` 只在这种情况下写出 `address`。
+
+### params
+
+| 键 | 类型 | 含义 |
+|------|-------|---------|
+| `sda_pin`、`scl_pin` | `i2c` | 代替默认值的 LabJack 引脚（`FIO4`、`EIO0` 等） |
+| `cs_pin`、`clk_pin`、`mosi_pin`、`miso_pin` | `spi` | 代替默认值的 LabJack 引脚 |
+| `interface` | FTDI 芯片上的任何类型 | FTDI 通道，`A` 到 `D` |
+| `frequency_hz`、`pull_ups` | `i2c` | 总线设置，与 `lager i2c NET config` 保存的相同 |
+| `mode`、`bit_order`、`frequency_hz`、`word_size`、`cs_active`、`cs_mode` | `spi` | 总线设置，与 `lager spi NET config` 保存的相同 |
+| `baudrate`、`bytesize`、`parity`、`stopbits`、`xonxoff`、`rtscts`、`dsrdtr` | `uart` | 串口设置 |
+
+### UART Net
+
+UART 端口的设备路径（例如 `/dev/ttyUSB0`）在每台 Box 上都不同，所以测试台文件不写它。省略 `channel` 表示使用适配器的第一个端口，或者填写端口在适配器上的编号（`0` 为第一个，`1` 为第二个，依此类推）。
+
+### YAML 与 `off`
+
+YAML 会把单独的 `off` 读作 false。Lager 把 `safe_state: off` 和 `safe_state: false` 视为相同，所以两种写法都可以。
+
+## apply 会改变什么
+
+`apply` 先用 Box 检查整个文件，只要有任何 Net 存在问题，就不保存任何内容。然后：
+
+- 文件中有而 Box 上没有的 Net 会被创建。
+- 如果 Box 上的每个 Net 都已与文件一致，则不做任何改变。
+- 如果 Box 上某个 Net 与文件不同，或 Box 上有文件未列出的 Net，`apply` 不做任何改变，并列出差异。使用 `--force` 时，会替换这些 Net 并删除多余的 Net。
+
+`apply`、`diff` 和 `export` 不处理两类 Net，因为它们属于某一台 Box：
+
+- 路由器 Net，保存了该 Box 所在网络的登录信息。请用 `lager router add-net` 设置。
+- 自定义驱动 Net，需要该 Box 上安装的驱动。请用 `lager nets add-custom` 设置。
+
+`--force` 替换 Net 时，测试台文件中没有对应键的字段（例如控制平台保存的描述）会被保留。
+
+## add-batch 文件
+
+`apply` 也能读取 [`add-batch`](/source/zh/reference/cli/nets#add-batch) 的 JSON 文件，即一个包含 `role` 和 `address` 的记录列表。应用之后运行 `lager nets export -o bench.yaml`，即可得到相同 Net 的测试台文件。

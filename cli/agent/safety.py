@@ -134,6 +134,8 @@ _READ = _paths('''
     logs docker
     logs size
     nets
+    nets diff
+    nets export
     nets show
     nets show-script
     nets state
@@ -427,6 +429,7 @@ _ADMIN = _paths('''
     nets add-all
     nets add-batch
     nets add-custom
+    nets apply
     nets assign
     nets delete
     nets delete-all
@@ -478,6 +481,8 @@ NOTES = {
     'uart': 'reads; `--send` writes to the device (actuate). A read holds the port for itself while it runs: another `uart` on that net, or a script that opens it, fails until it ends, and `--force` takes it over from the other session. Keep reads bounded. With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
     'debug memrd': 'not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`',
     'instruments': 'the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question',
+    'nets diff': 'runs the same USB scan as `instruments`, which can send a handshake to serial ports',
+    'nets export': 'runs the same USB scan as `instruments`, which can send a handshake to serial ports; `--output` writes a file and a scripts/ folder on this machine',
     'scope start': '`--single` leaves the trigger in single mode after the capture',
     'gpi': 'on a LabJack, sets the pin to an input, which stops a level `gpo` drives on it',
     'scope stream capture': 'needs a running stream: `scope stream start` is actuate, ask first. `--output` is a path on the box',
