@@ -2896,6 +2896,110 @@ def add_custom_cmd(ctx: click.Context, name: str, driver_type: str,
     click.echo(f"See its actions with: lager custom {name} --box <BOX>")
 
 
+def _check_net_record(label: str, net_data: dict, instrument: str,
+                      find_device, scan) -> tuple[dict, list[str]]:
+    """Check one net record the way `nets add` would, and build the record to save.
+
+    Shared by `add-batch` and `apply`. *net_data* carries ``name``, ``role``,
+    ``channel`` and ``address``, and may carry ``params`` and ``power_up``.
+    *find_device(address)* returns the scanned instrument at that address or
+    None; *scan()* returns the whole scan seen so far. Returns the record and
+    the problems found, each prefixed with *label*. Nothing is raised: callers
+    collect every problem before saving anything.
+    """
+    problems: list[str] = []
+    normalized_net = {
+        "name": net_data["name"],
+        # Legacy role tokens are normalized like nets-add ("supply" ->
+        # "power-supply"); the saved string must be canonical.
+        "role": _canonical_role(net_data["role"]),
+        "address": net_data["address"],
+        "pin": net_data["channel"],
+        "instrument": instrument
+    }
+    batch_role = normalized_net["role"]
+    uart_device_path = (batch_role == "uart"
+                        and str(net_data["channel"]).startswith("/dev/"))
+    if uart_device_path:
+        normalized_net["device_path"] = net_data["channel"]
+
+    acbus_problem = _ftdi_gpio_acbus_problem(batch_role, instrument,
+                                             net_data["channel"])
+    if acbus_problem:
+        problems.append(f"{label}: {acbus_problem}")
+    try:
+        pin_label, params = _batch_record_params(net_data, batch_role, instrument)
+    except LagerError as exc:
+        problems.append(f"{label}: {exc.problem}")
+        pin_label = params = None
+    if pin_label:
+        normalized_net["pin"] = pin_label
+    if params:
+        normalized_net["params"] = params
+    if net_data.get("power_up") is not None:
+        level = str(net_data["power_up"]).strip().lower()
+        if level not in ("low", "high"):
+            problems.append(f"{label}: power_up must be 'low' or 'high'.")
+        else:
+            problem = _power_up_problem(normalized_net)
+            if problem:
+                problems.append(f"{label}: power_up: {problem}")
+            else:
+                normalized_net["power_up"] = level
+
+    # The role check `nets add` makes. An instrument the scan could not
+    # name ("Unknown", absent hardware) and a uart device path skip it,
+    # as they do there.
+    if instrument != "Unknown" and not uart_device_path:
+        allowed = INSTRUMENT_NET_MAP.get(canonical_instrument(instrument), [])
+        if batch_role not in allowed:
+            supported = (f" Supported: {', '.join(allowed)}." if allowed
+                         else " No net types are defined for it.")
+            problems.append(
+                f"{label}: instrument '{instrument}' does not support net "
+                f"type '{batch_role}'.{supported}"
+            )
+
+    # The ambiguity check `nets add` makes, when the scan saw the device.
+    scanned = None if uart_device_path else find_device(net_data["address"])
+    if scanned is not None and net_data["address"] in ambiguous_addresses(scan()):
+        problems.append(
+            f"{label}: {describe_ambiguity(instrument, net_data['address'])}")
+
+    # Reject a channel the present hardware does not offer, the way
+    # `nets add` does. Deliberately narrow:
+    #
+    #   * only when the device is actually in the scan. This command is
+    #     built to provision a box whose instruments are absent or named
+    #     by bare IP, and _get_instrument_from_address already falls back
+    #     to "Unknown" for those. Rejecting what we cannot see would break
+    #     that, fleet-wide, for hardware unrelated to the U3.
+    #   * never for uart, whose channels are per-device tty paths rather
+    #     than the static list (see uart_channel_paths).
+    #
+    # What it does catch is the case this exists for: a hand-written
+    # record naming a pin the instrument cannot drive, which used to be
+    # saved without complaint and fail at first use.
+    if batch_role != "uart" and pin_label is None:
+        dev = scanned
+        role_chans = (dev.get("channels") or {}).get(batch_role) if dev else None
+        if isinstance(role_chans, list) and role_chans:
+            if str(net_data["channel"]) not in [str(ch) for ch in role_chans]:
+                detail = (
+                    f"{label}: channel "
+                    f"'{net_data['channel']}' is not valid for role "
+                    f"'{batch_role}' on {instrument}. Valid: "
+                    f"{', '.join(str(ch) for ch in role_chans)}"
+                )
+                hint = _channel_rejection_hint(
+                    instrument, batch_role, net_data["channel"])
+                if hint:
+                    detail = f"{detail}\n    {hint}"
+                problems.append(detail)
+
+    return normalized_net, problems
+
+
 @nets.command("add-batch", help="Add multiple nets from a JSON file")
 @click.argument("json_file", type=click.File("r"))
 @click.option("--box", help="Lager Box name or IP")
@@ -3001,94 +3105,10 @@ def create_batch_cmd(ctx: click.Context, json_file, box: str | None) -> None:
         if not instrument:
             instrument = _get_instrument_from_address(net_data["address"], "Unknown")
 
-        normalized_net = {
-            "name": net_data["name"],
-            # Legacy role tokens are normalized like nets-add ("supply" ->
-            # "power-supply"); the saved string must be canonical.
-            "role": _canonical_role(net_data["role"]),
-            "address": net_data["address"],
-            "pin": net_data["channel"],
-            "instrument": instrument
-        }
-        batch_role = normalized_net["role"]
-        uart_device_path = (batch_role == "uart"
-                            and str(net_data["channel"]).startswith("/dev/"))
-        if uart_device_path:
-            normalized_net["device_path"] = net_data["channel"]
-
-        acbus_problem = _ftdi_gpio_acbus_problem(batch_role, instrument,
-                                                 net_data["channel"])
-        if acbus_problem:
-            channel_errors.append(f"{label}: {acbus_problem}")
-        try:
-            pin_label, params = _batch_record_params(net_data, batch_role, instrument)
-        except LagerError as exc:
-            channel_errors.append(f"{label}: {exc.problem}")
-            pin_label = params = None
-        if pin_label:
-            normalized_net["pin"] = pin_label
-        if params:
-            normalized_net["params"] = params
-        if net_data.get("power_up") is not None:
-            level = str(net_data["power_up"]).strip().lower()
-            if level not in ("low", "high"):
-                channel_errors.append(f"{label}: power_up must be 'low' or 'high'.")
-            else:
-                problem = _power_up_problem(normalized_net)
-                if problem:
-                    channel_errors.append(f"{label}: power_up: {problem}")
-                else:
-                    normalized_net["power_up"] = level
-
-        # The role check `nets add` makes. An instrument the scan could not
-        # name ("Unknown", absent hardware) and a uart device path skip it,
-        # as they do there.
-        if instrument != "Unknown" and not uart_device_path:
-            allowed = INSTRUMENT_NET_MAP.get(canonical_instrument(instrument), [])
-            if batch_role not in allowed:
-                supported = (f" Supported: {', '.join(allowed)}." if allowed
-                             else " No net types are defined for it.")
-                channel_errors.append(
-                    f"{label}: instrument '{instrument}' does not support net "
-                    f"type '{batch_role}'.{supported}"
-                )
-
-        # The ambiguity check `nets add` makes, when the scan saw the device.
-        scanned = None if uart_device_path else _get_scanned_device(net_data["address"])
-        if scanned is not None and net_data["address"] in ambiguous_addresses(_instrument_cache or []):
-            channel_errors.append(
-                f"{label}: {describe_ambiguity(instrument, net_data['address'])}")
-
-        # Reject a channel the present hardware does not offer, the way
-        # `nets add` does. Deliberately narrow:
-        #
-        #   * only when the device is actually in the scan. This command is
-        #     built to provision a box whose instruments are absent or named
-        #     by bare IP, and _get_instrument_from_address already falls back
-        #     to "Unknown" for those. Rejecting what we cannot see would break
-        #     that, fleet-wide, for hardware unrelated to the U3.
-        #   * never for uart, whose channels are per-device tty paths rather
-        #     than the static list (see uart_channel_paths).
-        #
-        # What it does catch is the case this exists for: a hand-written
-        # record naming a pin the instrument cannot drive, which used to be
-        # saved without complaint and fail at first use.
-        if batch_role != "uart" and pin_label is None:
-            dev = scanned
-            role_chans = (dev.get("channels") or {}).get(batch_role) if dev else None
-            if isinstance(role_chans, list) and role_chans:
-                if str(net_data["channel"]) not in [str(ch) for ch in role_chans]:
-                    detail = (
-                        f"Net {i+1} ('{net_data['name']}'): channel "
-                        f"'{net_data['channel']}' is not valid for role "
-                        f"'{batch_role}' on {instrument}. Valid: "
-                        f"{', '.join(str(ch) for ch in role_chans)}"
-                    )
-                    hint = _channel_rejection_hint(
-                        instrument, batch_role, net_data["channel"])
-                    if hint:
-                        detail = f"{detail}\n    {hint}"
-                    channel_errors.append(detail)
+        normalized_net, problems = _check_net_record(
+            label, net_data, instrument, _get_scanned_device,
+            lambda: _instrument_cache or [])
+        channel_errors.extend(problems)
 
         normalized_nets.append(normalized_net)
 
