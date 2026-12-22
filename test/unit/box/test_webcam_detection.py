@@ -264,6 +264,7 @@ class ListInstrumentsTests(unittest.TestCase):
                 patch.object(box_scanner, "_saved_net_ttys", return_value=set()), \
                 patch.object(box_scanner, "_saved_arm_serials", return_value=set()), \
                 patch.object(box_scanner, "_by_camera", lambda: by_camera(v4l_root=v4l)), \
+                patch.object(box_scanner, "_by_microphone", return_value=[]), \
                 patch.object(box_scanner, "_by_capture_card", lambda: by_card(v4l_root=v4l)):
             return box_scanner.list_instruments()
 
@@ -412,8 +413,9 @@ class ByCaptureCardTests(unittest.TestCase):
 
 
 class AudioChannelTests(unittest.TestCase):
-    """A BRIO's microphone is advertised as an ``audio`` channel of the same
-    instrument, and only when the box has a sound card for that USB device."""
+    """A camera's microphone is advertised as an ``audio`` channel of the same
+    instrument, and only when the box has a sound card for that USB device
+    that can record. Any other USB microphone is an instrument of its own."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -422,11 +424,28 @@ class AudioChannelTests(unittest.TestCase):
         self.sound = Path(self._tmp.name) / "class_sound"
         self.sound.mkdir()
 
-    def _add_sound_card(self, busport, number, card_id):
-        card = self.sysfs.usb / busport / f"{busport}:1.2" / "sound" / f"card{number}"
+    def _add_sound_card(self, busport, number, card_id, interface="1.2", capture=True):
+        card = (self.sysfs.usb / busport / f"{busport}:{interface}" / "sound"
+                / f"card{number}")
         card.mkdir(parents=True)
         (card / "id").write_text(f"{card_id}\n")
         (self.sound / f"card{number}").symlink_to(card)
+        node = card / f"pcmC{number}D0{'c' if capture else 'p'}"
+        node.mkdir()
+        (self.sound / node.name).symlink_to(node)
+
+    def _add_microphone(self, busport, number, card_id, vid, pid, serial=None,
+                        product=None, **card):
+        dev = self.sysfs.usb / busport
+        dev.mkdir()
+        for name, value in (("idVendor", vid), ("idProduct", pid),
+                            ("serial", serial), ("product", product)):
+            if value is not None:
+                (dev / name).write_text(f"{value}\n")
+        self._add_sound_card(busport, number, card_id, **card)
+
+    def _mics(self, listed_ports=frozenset()):
+        return box_scanner._by_microphone(listed_ports, sound_root=self.sound)
 
     def _run(self):
         return box_scanner._by_camera(v4l_root=self.sysfs.v4l, sound_root=self.sound)
@@ -446,11 +465,78 @@ class AudioChannelTests(unittest.TestCase):
         self.assertEqual(cam["net_type"], ["webcam"])
         self.assertEqual(cam["channels"], {"webcam": ["/dev/video0"]})
 
-    def test_a_camera_whose_model_has_no_audio_role_never_offers_it(self):
+    def test_a_camera_whose_sound_card_only_plays_stays_webcam_only(self):
         self.sysfs.add_camera("1-1", "046d", "082d", serial="C920SER", nodes=2)
-        self._add_sound_card("1-1", 1, "C920")
+        self._add_sound_card("1-1", 1, "C920", capture=False)
         (cam,) = self._run()
         self.assertEqual(cam["net_type"], ["webcam"])
+
+    def test_a_camera_the_catalog_does_not_name_offers_its_microphone(self):
+        self.sysfs.add_camera("1-1", "dead", "beef", serial="S1", nodes=2)
+        self._add_sound_card("1-1", 1, "Cam")
+        (cam,) = self._run()
+        self.assertEqual(cam["name"], box_scanner.GENERIC_WEBCAM_NAME)
+        self.assertEqual(cam["channels"]["audio"], ["hw:CARD=Cam"])
+
+    def test_document_camera_microphone_is_addressed_by_port(self):
+        self.sysfs.add_camera("1-7", "1778", "d00e", nodes=2)
+        self._add_sound_card("1-7", 1, "I120")
+        (cam,) = self._run()
+        self.assertEqual(cam["name"], "IPEVO_V4K_PRO")
+        self.assertEqual(cam["channels"]["audio"], ["hw:CARD=I120"])
+        self.assertEqual(cam["address"], "usb-port:1-7")
+
+    def test_a_microphone_without_a_camera_is_listed(self):
+        self._add_microphone("1-2", 1, "U1", "2752", "0007", serial="00002",
+                             product="Umik-1")
+        self.assertEqual(self._mics(), [{
+            "name": "USB_Microphone", "vid": "2752", "pid": "0007",
+            "serial": "00002", "product": "Umik-1", "port_path": "1-2",
+            "address": "USB0::0x2752::0x0007::00002::INSTR",
+            "net_type": ["audio"], "channels": {"audio": ["hw:CARD=U1"]},
+        }])
+
+    def test_microphones_nothing_else_tells_apart_are_addressed_by_port(self):
+        self._add_microphone("1-1", 1, "Device", "dead", "beef")
+        self._add_microphone("1-2", 2, "Same", "dead", "cafe", serial="1")
+        self._add_microphone("1-3", 3, "Same_1", "dead", "cafe", serial="1")
+        self._add_microphone("1-4", 4, "Colon", "dead", "f00d", serial="A:B")
+        self.assertEqual([m["address"] for m in self._mics()],
+                         ["usb-port:1-1", "usb-port:1-2", "usb-port:1-3", "usb-port:1-4"])
+
+    def test_a_usb_speaker_is_not_a_microphone(self):
+        self._add_microphone("1-1", 1, "Speaker", "dead", "beef", capture=False)
+        self.assertEqual(self._mics(), [])
+
+    def test_a_device_with_two_cards_is_one_instrument(self):
+        self._add_microphone("1-1", 1, "Audio", "dead", "beef")
+        self._add_sound_card("1-1", 2, "Audio_1", interface="1.4")
+        (mic,) = self._mics()
+        self.assertEqual(mic["channels"], {"audio": ["hw:CARD=Audio", "hw:CARD=Audio_1"]})
+
+    def test_the_scan_lists_no_camera_or_capture_card_twice(self):
+        self.sysfs.add_camera("1-1", "046d", "085e", serial="BRIOSER", nodes=4)
+        self._add_sound_card("1-1", 1, "BRIO")
+        self.sysfs.add_camera("1-2", "534d", "2109", nodes=2)
+        self._add_sound_card("1-2", 2, "MS2109")
+        self._add_microphone("1-3", 3, "U1", "2752", "0007")
+        cameras = box_scanner._by_camera(v4l_root=self.sysfs.v4l, sound_root=self.sound)
+        cards = box_scanner._by_capture_card(v4l_root=self.sysfs.v4l)
+        by_microphone = box_scanner._by_microphone
+        with patch.object(box_scanner, "scan_usb", return_value=[]), \
+                patch.object(box_scanner, "custom_instruments", return_value=[]), \
+                patch.object(box_scanner, "_by_handshake", return_value=[]), \
+                patch.object(box_scanner, "_saved_net_ttys", return_value=set()), \
+                patch.object(box_scanner, "_saved_arm_serials", return_value=set()), \
+                patch.object(box_scanner, "_by_camera", return_value=cameras), \
+                patch.object(box_scanner, "_by_capture_card", return_value=cards), \
+                patch.object(box_scanner, "_by_microphone",
+                             lambda ports: by_microphone(ports, sound_root=self.sound)):
+            listed = box_scanner.list_instruments()
+        self.assertEqual([(d["name"], d["net_type"]) for d in listed],
+                         [("HDMI_Capture_MS2109", ["capture"]),
+                          ("Logitech_BRIO_HD", ["webcam", "audio"]),
+                          ("USB_Microphone", ["audio"])])
 
     def test_the_card_is_matched_by_usb_port_not_by_order(self):
         self.sysfs.add_camera("1-2", "046d", "085e", serial="AAA", nodes=4)

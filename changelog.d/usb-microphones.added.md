@@ -1,0 +1,2 @@
+- `lager instruments` lists any USB audio class microphone or audio interface as `USB_Microphone`, and `lager nets add` makes an `audio` net on it. A Mac box lists them too.
+- The microphone of any USB camera can back an `audio` net, not only a Logitech BRIO's. The IPEVO V4K PRO's is one of them, and a capture from it discards the first 0.75 seconds, in which its level is not yet stable.

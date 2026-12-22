@@ -28,6 +28,8 @@ import logging
 import re
 import threading
 
+from lager.automation.audio.audio_id import GENERIC_MICROPHONE_NAME
+
 from .darwin_scan import sysfs_name
 
 logger = logging.getLogger(__name__)
@@ -102,12 +104,21 @@ def card_id(product) -> str:
     A Mac has no card IDs. Using the same string keeps an audio net's saved
     channel, and ``lager nets add``, the same on both.
     """
-    words = re.findall(r"[A-Za-z0-9]+", product or "")
-    return words[-1][:15] if words else "USB"
+    words = [w for w in (product or "").split() if w[0].isalnum()]
+    word = re.sub(r"[^A-Za-z0-9_]", "", words[-1]) if words else ""
+    if word[:1].isdigit():
+        # Linux then puts the name's first letter in front, or a D: a miniDSP
+        # "Umik-1  Gain: 18dB" is U18dB.
+        first = product.strip()[0]
+        word = (first if first.isalpha() else "D") + word
+    return word[:15] or "USB"
 
 
 def resolve(address, usb_devices=None, inputs=None):
-    """``{"card": <PortAudio index>, "id": <name>}`` for an audio net's address."""
+    """The microphone an audio net's address names.
+
+    ``{"card": <PortAudio index>, "id": <name>, "vid": ..., "pid": ...}``
+    """
     usb = (usb_devices or _usb_devices)()
     address = address or ""
     visa = _VISA.fullmatch(address)
@@ -135,29 +146,30 @@ def resolve(address, usb_devices=None, inputs=None):
         raise MicrophoneError(
             "%d microphones are called %s; a Mac Box cannot tell them apart, so "
             "unplug all but one" % (len(microphones), product))
-    return {"card": microphones[0]["index"], "id": microphones[0]["name"]}
+    return {"card": microphones[0]["index"], "id": microphones[0]["name"],
+            "vid": matches[0]["vid"], "pid": matches[0]["pid"]}
 
 
 def instruments(supported, usb_devices, inputs=None):
-    """``lager instruments`` entries for the microphones of supported models.
+    """``lager instruments`` entries for the USB devices that have a microphone.
 
-    ``supported`` is the scanner's ``SUPPORTED_USB``. The scanner lists these
-    models as cameras from ``/sys/class/video4linux``, which a Mac has none of.
+    ``supported`` is the scanner's ``SUPPORTED_USB``, which names the cameras
+    it knows. Any other device is listed as a Linux Box lists a microphone
+    without a camera; a Mac does not tell the two apart.
     """
     models = {(meta["vid"].lower(), meta["pid"].lower()): name
               for name, meta in supported.items() if "audio" in meta["net_type"]}
-    present = [d for d in usb_devices if (d["vid"], d["pid"]) in models]
-    if not present:
+    if not usb_devices:
         return []
     try:
         microphones = (inputs or _inputs)()
     except Exception as exc:  # noqa: BLE001 - the rest of the listing still stands
         logger.warning("Could not list microphones: %s", exc)
         return []
+    present = [d for d in usb_devices
+               if any(_same_name(m["name"], d.get("product")) for m in microphones)]
     found = []
     for device in present:
-        if not any(_same_name(m["name"], device.get("product")) for m in microphones):
-            continue
         vid, pid, serial = device["vid"], device["pid"], device.get("serial")
         port = _port_path(device)
         alike = [d for d in present
@@ -167,7 +179,7 @@ def instruments(supported, usb_devices, inputs=None):
         else:
             address = _PORT_PREFIX + str(port)
         found.append({
-            "name": models[(vid, pid)],
+            "name": models.get((vid, pid), GENERIC_MICROPHONE_NAME),
             "vid": vid,
             "pid": pid,
             "serial": serial,

@@ -98,6 +98,22 @@ def test_the_start_up_transient_is_not_part_of_the_capture(hear):
     assert not samples.any()
 
 
+def test_a_microphone_that_settles_slowly_has_more_discarded(hear, monkeypatch):
+    calls = hear(None)
+    ipevo = dict(CARD, id="I120", vid="1778", pid="d00e")
+    monkeypatch.setattr(service, "resolve_audio_card", lambda address, saved: ipevo)
+    pcm = np.concatenate([tone(500, 0.9, 0.5), silence(2.0)]).tobytes()
+
+    def spawn(argv):
+        calls.append(argv)
+        return FakeProc(pcm)
+
+    monkeypatch.setattr(capture, "_spawn", spawn)
+    result = service.level(NET, duration=1.0)
+    assert result["peak_dbfs"] < -90
+    assert calls[0][calls[0].index("-d") + 1] == "2"
+
+
 def test_a_fractional_duration_rounds_the_arecord_time_up_and_trims_the_samples(hear):
     calls = hear(silence(1.0))
     samples = capture.capture(3, "BRIO", 0.5)
@@ -122,7 +138,7 @@ def test_closing_the_stream_early_kills_arecord(monkeypatch):
 
 @pytest.mark.parametrize("stderr, expected", [
     (b"audio open error: Device or resource busy", "busy"),
-    (b"audio open error: No such file or directory", "gone"),
+    (b"audio open error: No such file or directory", "udev rule"),
     (b"audio open error: Permission denied", "udev rule"),
     (b"arecord: set_params:1352: Sample format non available", "48 kHz mono"),
 ])

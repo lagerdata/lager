@@ -109,7 +109,14 @@ def test_a_camera_the_box_has_no_name_for_can_be_added():
     SUPPORTED_USB, so the check below cannot see it."""
     source = SCANNER.read_text()
     assert 'GENERIC_WEBCAM_NAME = "UVC_Camera"' in source
-    assert INSTRUMENT_NET_MAP['UVC_Camera'] == ['webcam']
+    assert INSTRUMENT_NET_MAP['UVC_Camera'] == ['webcam', 'audio']
+
+
+def test_a_microphone_without_a_camera_can_be_added():
+    """Every such microphone is listed under one name, also not in SUPPORTED_USB."""
+    audio_id = SCANNER.parents[1] / 'automation' / 'audio' / 'audio_id.py'
+    assert 'GENERIC_MICROPHONE_NAME = "USB_Microphone"' in audio_id.read_text()
+    assert INSTRUMENT_NET_MAP['USB_Microphone'] == ['audio']
 
 
 def test_every_detected_instrument_can_be_added():

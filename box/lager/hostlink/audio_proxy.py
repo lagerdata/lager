@@ -48,7 +48,10 @@ def _call(method, **kwargs):
 def card(net_config: dict) -> dict:
     """The microphone of a saved audio net, as the agent sees it now."""
     name = net_config.get("name")
-    return {"card": name, "id": _call("probe", net_name=name)["id"]}
+    found = _call("probe", net_name=name)
+    # An agent from before these were added sends no vendor and product ID.
+    return {"card": name, "id": found["id"],
+            "vid": found.get("vid"), "pid": found.get("pid")}
 
 
 class _Samples:
