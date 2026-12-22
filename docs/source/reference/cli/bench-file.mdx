@@ -98,6 +98,8 @@ A bench file names instruments, not addresses. `apply` looks each one up in the 
 
 A UART port's device path (such as `/dev/ttyUSB0`) differs from Box to Box, so a bench file does not name it. Leave `channel` out to use the adapter's first port, or give the port's number on the adapter (`0` for the first, `1` for the second, and so on).
 
+`diff` and `apply` compare a UART net by its adapter and port number, not by its path. A net whose path changed after a reboot or a replug still matches, because the Box finds the port again from the adapter's USB identity. `export` leaves out a UART net when its saved record cannot tell which port it uses.
+
 ### YAML and `off`
 
 YAML reads a bare `off` as false. Lager takes `safe_state: off` and `safe_state: false` to mean the same thing, so either works.

@@ -217,8 +217,54 @@ def _check_safety_limits(value) -> tuple[Optional[dict], Optional[str]]:
 
 
 def _uart_ports(device: dict) -> list:
+    """The adapter's uart ports, as the Box lists them: sorted by USB
+    interface, so port 0 is channel A."""
     return list(_nets.uart_channel_paths(
         device, (device.get("channels") or {}).get("uart") or []))
+
+
+def _as_port(value, ports: list) -> Optional[int]:
+    """An interface or channel number as a port number on this adapter."""
+    try:
+        number = int(str(value))
+    except (TypeError, ValueError):
+        return None
+    if len(ports) == 1:
+        return 0  # one port: whatever number the chip gives its interface
+    return number if 0 <= number < len(ports) else None
+
+
+def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
+    """Which port of its adapter a saved uart net uses, or None if unknown.
+
+    The port's tty path belongs to one Box and can change on that Box after a
+    reboot or replug, while the net keeps working: the Box finds the port
+    again from the net's USB identity. So a uart net is compared, and
+    exported, by adapter and port number, never by path. In order:
+
+    1. the saved path, when the adapter reports it right now;
+    2. the USB identity the Box stored with the net;
+    3. ``channel``, only for a net saved by the adapter's USB serial, where
+       the Box itself reads ``channel`` as the interface. (`add-all` stores
+       ``channel: "0"`` for every port, so it is not trusted otherwise.)
+    """
+    if device is None:
+        return None
+    ports = _uart_ports(device)
+    if not ports:
+        return None
+    path = record.get("device_path") or record.get("pin")
+    if path in ports:
+        return ports.index(path)
+    identity = record.get("usb_identity")
+    if isinstance(identity, dict) and identity.get("interface") is not None:
+        port = _as_port(identity["interface"], ports)
+        if port is not None:
+            return port
+    pin = str(record.get("pin") or "")
+    if pin and not pin.startswith("/dev/") and pin == str(device.get("serial") or ""):
+        return _as_port(record.get("channel") or 0, ports)
+    return None
 
 
 @dataclass
@@ -424,7 +470,7 @@ def _load_script(base_dir: str, rel: str, read_file) -> tuple[str, str, Optional
 class Diff:
     missing: list[dict] = field(default_factory=list)   # in the file, not on the Box
     extra: list[dict] = field(default_factory=list)     # on the Box, not in the file
-    changed: list[tuple[dict, dict, list[str]]] = field(default_factory=list)
+    changed: list[tuple[dict, dict, dict]] = field(default_factory=list)
     same: list[dict] = field(default_factory=list)
     ignored: list[tuple[dict, str]] = field(default_factory=list)
 
@@ -433,14 +479,16 @@ class Diff:
         return not (self.missing or self.extra or self.changed)
 
 
-def _managed(record: dict) -> dict:
+def _managed(record: dict, by_address: dict) -> dict:
     out = {}
     uart = _nets._canonical_role(str(record.get("role") or "")) == "uart"
+    if uart:
+        # Compared by port number on the adapter (see uart_port), not by the
+        # tty path, which differs between Boxes and can change on one.
+        port = uart_port(record, by_address.get(record.get("address")))
+        out["uart port"] = "unknown" if port is None else port
     for key in MANAGED_KEYS:
-        # A uart net's port is its pin (the tty path). `nets add` also stores
-        # it as device_path and `add-all` stores the port number as channel;
-        # neither says anything the pin does not.
-        if uart and key in ("channel", "device_path"):
+        if uart and key in ("pin", "channel", "device_path"):
             continue
         value = record.get(key)
         if value in (None, "", [], {}):
@@ -455,8 +503,13 @@ def _managed(record: dict) -> dict:
     return out
 
 
-def compare(wanted: list[dict], saved: list[dict]) -> Diff:
-    """Compare resolved file records with the Box's saved nets, by name and type."""
+def compare(wanted: list[dict], saved: list[dict], scan: list[dict]) -> Diff:
+    """Compare resolved file records with the Box's saved nets, by name and type.
+
+    ``changed`` holds ``(file record, Box record, {field: (Box value, file
+    value)})``.
+    """
+    by_address = {d.get("address"): d for d in scan}
     diff = Diff()
     box: dict[tuple, dict] = {}
     for rec in saved:
@@ -471,8 +524,9 @@ def compare(wanted: list[dict], saved: list[dict]) -> Diff:
         if have is None:
             diff.missing.append(rec)
             continue
-        a, b = _managed(rec), _managed(have)
-        fields = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+        a, b = _managed(rec, by_address), _managed(have, by_address)
+        fields = {k: (b.get(k), a.get(k))
+                  for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
         if fields:
             diff.changed.append((rec, have, fields))
         else:
@@ -500,6 +554,10 @@ def merge_for_replace(wanted: dict, have: dict) -> dict:
     out = dict(wanted)
     same_hw = (have.get("address") == wanted.get("address")
                and str(have.get("pin")) == str(wanted.get("pin")))
+    if _nets._canonical_role(str(wanted.get("role") or "")) == "uart":
+        # The file's path is the port's path now; the Box takes the new USB
+        # identity from it when the net is saved.
+        same_hw = False
     for key, value in have.items():
         if key in MANAGED_KEYS or key in out or key in ("mappings", "scope_points",
                                                          "live_path"):
@@ -554,15 +612,13 @@ def export(saved: list[dict], scan: list[dict], summary: Optional[str] = None) -
         pins = {k: params.pop(k) for k in list(params)
                 if k in _nets._BATCH_PIN_PARAMS}
         if role == "uart":
-            ports = _uart_ports(device)
-            path = rec.get("device_path") or rec.get("pin")
-            if path in ports:
-                if ports.index(path) != 0:
-                    entry["channel"] = ports.index(path)
-            else:
-                skipped.append((name, f"its uart port {path} is not one the "
-                                      f"adapter reports now"))
+            port = uart_port(rec, device)
+            if port is None:
+                skipped.append((name, "which port of its adapter it uses cannot be "
+                                      "told from its saved record"))
                 continue
+            if port != 0:
+                entry["channel"] = port
         elif pins:
             pass  # the pins below replace the channel
         elif rec.get("pin") not in (None, ""):

@@ -3153,7 +3153,7 @@ def _load_and_resolve(ctx: click.Context, resolved_box: str, bench_path: str):
         die(f"{bench_path} does not fit {resolved_box}; nothing was changed:\n  "
             + "\n  ".join(resolved.problems),
             details={"problems": resolved.problems})
-    return bench, resolved.records
+    return bench, resolved.records, scan
 
 
 def _diff_payload(diff) -> dict:
@@ -3162,8 +3162,9 @@ def _diff_payload(diff) -> dict:
         "missing": [r["name"] for r in diff.missing],
         "extra": [r.get("name") for r in diff.extra],
         "changed": [{"name": want["name"], "fields": {
-            key: {"file": want.get(key), "box": have.get(key)} for key in fields}}
-            for want, have, fields in diff.changed],
+            key: {"file": file_value, "box": box_value}
+            for key, (box_value, file_value) in fields.items()}}
+            for want, _have, fields in diff.changed],
         "same": [r["name"] for r in diff.same],
         "ignored": [{"name": r.get("name"), "reason": why} for r, why in diff.ignored],
     }
@@ -3176,11 +3177,11 @@ def _print_diff(diff, *, verb_missing: str = "not on the Box") -> None:
     for rec in diff.extra:
         click.secho(f"  - {rec.get('name')} ({rec.get('role')}): on the Box, not in "
                     f"the file", fg="red")
-    for want, have, fields in diff.changed:
+    for want, _have, fields in diff.changed:
         click.secho(f"  ~ {want['name']} ({want['role']}):", fg="yellow")
-        for key in fields:
-            click.echo(f"      {key}: Box {bf.describe_value(key, have.get(key))}, "
-                       f"file {bf.describe_value(key, want.get(key))}")
+        for key, (box_value, file_value) in fields.items():
+            click.echo(f"      {key}: Box {bf.describe_value(key, box_value)}, "
+                       f"file {bf.describe_value(key, file_value)}")
     for rec, why in diff.ignored:
         click.echo(f"  . {rec.get('name')} ({rec.get('role')}): left alone; {why}")
 
@@ -3201,8 +3202,8 @@ def diff_cmd(ctx: click.Context, bench_file: str, box: str | None, as_json: bool
     """
     from . import bench_file as bf
     resolved_box = _resolve_box(ctx, box, read_only=True)
-    _bench, wanted = _load_and_resolve(ctx, resolved_box, bench_file)
-    diff = bf.compare(wanted, _fetch_saved_nets(ctx, resolved_box))
+    _bench, wanted, scan = _load_and_resolve(ctx, resolved_box, bench_file)
+    diff = bf.compare(wanted, _fetch_saved_nets(ctx, resolved_box), scan)
     if as_json:
         from ...output import echo_json
         echo_json(_diff_payload(diff))
@@ -3240,9 +3241,9 @@ def apply_cmd(ctx: click.Context, bench_file: str, box: str | None, force: bool,
     """
     from . import bench_file as bf
     resolved_box = _resolve_box(ctx, box)
-    _bench, wanted = _load_and_resolve(ctx, resolved_box, bench_file)
+    _bench, wanted, scan = _load_and_resolve(ctx, resolved_box, bench_file)
     saved = _fetch_saved_nets(ctx, resolved_box)
-    diff = bf.compare(wanted, saved)
+    diff = bf.compare(wanted, saved, scan)
 
     if diff.matches:
         click.secho(f"The nets on {resolved_box} already match {bench_file}.", fg="green")

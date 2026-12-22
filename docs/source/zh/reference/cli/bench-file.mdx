@@ -98,6 +98,8 @@ nets:
 
 UART 端口的设备路径（例如 `/dev/ttyUSB0`）在每台 Box 上都不同，所以测试台文件不写它。省略 `channel` 表示使用适配器的第一个端口，或者填写端口在适配器上的编号（`0` 为第一个，`1` 为第二个，依此类推）。
 
+`diff` 和 `apply` 按适配器和端口编号比较 UART Net，而不是按路径。重启或重新插拔后路径改变的 Net 仍然一致，因为 Box 会根据适配器的 USB 标识重新找到该端口。如果某个 UART Net 的保存记录无法说明它使用哪个端口，`export` 会略过它。
+
 ### YAML 与 `off`
 
 YAML 会把单独的 `off` 读作 false。Lager 把 `safe_state: off` 和 `safe_state: false` 视为相同，所以两种写法都可以。

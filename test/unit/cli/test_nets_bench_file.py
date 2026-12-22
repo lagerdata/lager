@@ -509,3 +509,100 @@ def test_safety_limit_keys_match_the_box():
     assert ceilings + ("allow_destructive",) == bf.SAFETY_LIMIT_KEYS
     assert "_SAFETY_CEILING_KEYS + ('allow_destructive',)" in \
         (REPO / path).read_text()
+
+
+# --------------------------------------------------------------------------- #
+# uart nets: compared and exported by adapter and port number, not path       #
+# --------------------------------------------------------------------------- #
+
+QUAD_ADDR = "USB0::0x0403::0x6011::FTQ::INSTR"
+
+
+def _quad_bench():
+    """The bench plus a two-port uart adapter (ports sorted by interface)."""
+    return _bench("1") + [_device(
+        "FTDI_FT4232H", QUAD_ADDR, {"uart": ["/dev/ttyUSB5", "/dev/ttyUSB6"]},
+        serial="FTQ", tty_paths=["/dev/ttyUSB5", "/dev/ttyUSB6"])]
+
+
+QUAD_YAML = """\
+nets:
+  - {name: dut_log, type: uart, instrument: FTDI_FT4232H, channel: 1}
+"""
+
+
+def _quad_box(boxes, tmp_path, record):
+    box = boxes.add("a", _quad_bench())
+    box.saved_nets.append({"name": "dut_log", "role": "uart",
+                           "instrument": "FTDI_FT4232H", "address": QUAD_ADDR,
+                           **record})
+    (tmp_path / "bench.yaml").write_text(QUAD_YAML)
+    return box
+
+
+def test_uart_port_number_picks_the_adapters_second_port(boxes, tmp_path):
+    box = boxes.add("a", _quad_bench())
+    (tmp_path / "bench.yaml").write_text(QUAD_YAML)
+    result, out = _invoke("apply", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    assert box.saved_nets[0]["pin"] == "/dev/ttyUSB6"
+
+
+def test_a_uart_path_that_moved_still_matches(boxes, tmp_path):
+    # After a reboot the port is /dev/ttyUSB6, but the net still holds the
+    # old path. The Box finds the port from usb_identity, so the net works,
+    # and the file matches it.
+    _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB2", "device_path": "/dev/ttyUSB2",
+                                "usb_identity": {"vid": "0403", "pid": "6011",
+                                                 "serial": "FTQ", "interface": 1}})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    result, out = _invoke("apply", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    assert "already match" in out
+
+
+def test_a_uart_net_saved_by_serial_matches_and_exports(boxes, tmp_path):
+    box = _quad_box(boxes, tmp_path, {"pin": "FTQ", "channel": "1"})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    result, _ = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == [
+        {"name": "dut_log", "type": "uart", "instrument": "FTDI_FT4232H", "channel": 1}]
+    assert len(box.saved_nets) == 1
+
+
+def test_add_alls_channel_0_does_not_hide_the_second_port(boxes, tmp_path):
+    # `add-all` stores channel "0" for every port; the path says port 1.
+    _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB6", "channel": "0"})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+
+
+def test_a_different_uart_port_is_a_difference(boxes, tmp_path):
+    _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB5"})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 1
+    assert "uart port: Box 0, file 1" in out
+
+
+def test_a_uart_port_that_cannot_be_told_is_reported_and_left_out(boxes, tmp_path):
+    # A stale path with no USB identity: nothing says which port it was.
+    _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB2"})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 1
+    assert "uart port: Box unknown, file 1" in out
+    result, out = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == []
+    assert "Left out 'dut_log'" in out
+
+
+def test_force_rewrites_a_uart_net_with_the_current_path(boxes, tmp_path):
+    box = _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB5",
+                                      "usb_identity": {"interface": 0}})
+    result, out = _invoke("apply", str(tmp_path / "bench.yaml"), "--box", "a",
+                          "--force", "--yes")
+    assert result.exit_code == 0, out
+    net = box.saved_nets[0]
+    assert net["pin"] == "/dev/ttyUSB6"
+    assert "usb_identity" not in net  # the Box takes the new one from the path
