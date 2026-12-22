@@ -83,11 +83,11 @@ lager id set [--bench UID] [--dut UID] [OPTIONS]
 添加 Box 的 ID Net。一台 Box 只有一个 ID Net；命令会拒绝添加第二个。
 
 ```bash
-lager id add --source virtual|eeprom [OPTIONS]
+lager id add --source virtual|eeprom|usb [OPTIONS]
 ```
 
 **选项：**
-- `--source [virtual|eeprom]` - UID 的保存位置。`virtual`：保存在 Box 上，不需要插入任何设备。`eeprom`：保存在测试台上的 I2C EEPROM 中
+- `--source [virtual|eeprom|usb]` - UID 的保存位置。`virtual`：保存在 Box 上，不需要插入任何设备。`eeprom`：保存在测试台上的 I2C EEPROM 中。`usb`：保存在 U 盘上的文件中
 - `--name TEXT` - ID Net 的名称（默认 `id`）
 - `--bench UID` - 测试台 UID
 - `--dut UID` - DUT UID
@@ -96,6 +96,8 @@ lager id add --source virtual|eeprom [OPTIONS]
 - `--sda TEXT`、`--scl TEXT` - LabJack 上的 eeprom：EEPROM 的 SDA 和 SCL 所接的引脚
 - `--interface [A|B]` - FT2232H 或 FT4232H 上的 eeprom：FTDI 通道
 - `--chip-address TEXT` - eeprom：芯片的 I2C 地址，`0x50` 到 `0x57`
+- `--vid-pid VID:PID` - usb：U 盘的 USB 厂商 ID 和产品 ID，例如 `0781:5567`
+- `--serial TEXT` - usb：当 Box 上有不止一个该型号的 U 盘时，填写 U 盘的 USB 序列号
 - `--box TEXT` - Lager Box 名称或 IP
 
 ```bash
@@ -133,6 +135,32 @@ EEPROM 与该适配器上的任何 `i2c` Net 共用适配器。Lager 会让它�
 - 在 SDA 和 SCL 上加上拉电阻。LabJack 和 FTDI 适配器都没有内置上拉。
 - 不要把 EEPROM 接在电路板自己的 I2C 总线上。
 - 如果芯片有写保护引脚，请在其上加跳线，使 ID 只能被有意改写。
+
+### U 盘 ID Net
+
+U 盘不需要接线：把它插到 Box 上，或插到测试夹具上的集线器中。Lager 通过 USB 厂商 ID 和产品 ID 找到它；当 Box 上有不止一个该型号的 U 盘时，还会用到序列号。
+
+UID 保存在 U 盘根目录下的 `LAGERID.TXT` 中，这是一个在任何电脑上都能读的纯文本文件：
+
+```
+lager-id 1
+bench 3f9a1c0b77e2
+dut 77aa01c3d2e4
+```
+
+`none` 表示未设置的 UID。以 `#` 开头的行会被忽略。Lager 不会改动 U 盘上的其他文件。
+
+```bash
+lager id add --source usb --vid-pid 0781:5567 --box my-lager-box
+lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+在 Linux Box 上：
+- U 盘必须格式化为 FAT32（FAT16 也可以）。Lager 不挂载 U 盘就能读取它，并会明确拒绝 exFAT 或 NTFS 格式的 U 盘。许多 64 GB 及以上的 U 盘出厂时为 exFAT 格式，请把它们重新格式化为 FAT32（MS-DOS FAT）。
+- 运行一次 `lager box-config udev add VID:PID --block`，再运行 `lager box-config apply`，让 Box 可以打开该 U 盘。在此之前，`lager id` 会说明这一点。
+- 不要在 Box 主机上挂载该 U 盘。Lager 拒绝写入它能看到已被挂载的 U 盘。
+
+在 Mac Box 上，macOS 会挂载 U 盘，Lager 在那里读取文件；见[设置 Mac Box](/source/getting-started/setting-up-a-mac-box)。
 
 ID Net 在 `lager nets` 中显示，类型为 `id`。用 `lager nets delete NAME id` 删除它。
 

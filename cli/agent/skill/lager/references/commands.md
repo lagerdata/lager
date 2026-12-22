@@ -160,7 +160,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager box-config sysctl list` · **read** · JSON -- List configured sysctl values. Options: `--box`.
 - `lager box-config sysctl set ENTRIES...` · **admin** -- Set one or more sysctl key=value pairs. Options: `--box`.
 - `lager box-config sysctl unset KEYS...` · **admin** -- Remove one or more sysctl keys from the box config. Options: `--box`.
-- `lager box-config udev add DEVICES...` · **admin** -- Grant USB device access by VID:PID (4 hex digits each), e.g. Options: `--box`, `--mode`, `--usbtmc`.
+- `lager box-config udev add DEVICES...` · **admin** -- Grant USB device access by VID:PID (4 hex digits each), e.g. Options: `--block`, `--box`, `--mode`, `--usbtmc`.
 - `lager box-config udev list` · **read** · JSON -- List configured udev rules. Options: `--box`.
 - `lager box-config udev remove DEVICES...` · **admin** -- Remove udev rules by VID:PID. Options: `--box`.
 - `lager box-config validate` · **read** -- Validate the current box_config.json. Options: `--box`.
@@ -331,7 +331,7 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 ## id
 
 - `lager id` · **read** · JSON -- Which bench and DUT a box is connected to. Options: `--box`.
-- `lager id add` · **admin** -- Add the box's ID net. Options: `--adapter`, `--adapter-address`, `--bench`, `--box`, `--chip-address`, `--dut`, `--interface`, `--name`, `--scl`, `--sda`, `--source`.
+- `lager id add` · **admin** -- Add the box's ID net. Options: `--adapter`, `--adapter-address`, `--bench`, `--box`, `--chip-address`, `--dut`, `--interface`, `--name`, `--scl`, `--sda`, `--serial`, `--source`, `--vid-pid`.
 - `lager id new` · **read** · JSON -- Make new random UIDs. Options: `--count`.
 - `lager id set` · **actuate** (writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net) · JSON -- Store a bench UID, a DUT UID or both on the box's ID net. Options: `--bench`, `--box`, `--dut`, `--force`.
 

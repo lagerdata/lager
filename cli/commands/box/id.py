@@ -22,7 +22,7 @@ from ...output import json_flag_default
 
 UID_BYTES = 6  # 12 hex characters; the Box checks the same length
 _UID_HEX = UID_BYTES * 2
-SOURCES = ("virtual", "eeprom")  # usb comes later
+SOURCES = ("virtual", "eeprom", "usb")
 # Adapters an EEPROM ID may use, and the wiring each must state. A copy of
 # box/lager/nets/id_net.py EEPROM_ADAPTERS (test_id_cli.py keeps them equal).
 EEPROM_ADAPTERS = {
@@ -191,7 +191,7 @@ def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, force: bool,
 
 @id_.command("add")
 @click.option("--source", type=click.Choice(SOURCES), required=True,
-              help="Where the UIDs are kept: virtual (on the net) or eeprom")
+              help="Where the UIDs are kept: virtual (on the box), eeprom or usb (a stick)")
 @click.option("--name", default="id", show_default=True, help="The ID net's name")
 @click.option("--bench", "bench", default=None, metavar="UID", help="The bench UID")
 @click.option("--dut", "dut", default=None, metavar="UID", help="The DUT UID")
@@ -207,12 +207,18 @@ def set_cmd(ctx: click.Context, bench: str | None, dut: str | None, force: bool,
               help="eeprom on an FT2232H or FT4232H: the FTDI channel")
 @click.option("--chip-address", default=None,
               help="eeprom: the chip's I2C address, 0x50-0x57")
+@click.option("--vid-pid", default=None, metavar="VID:PID",
+              help="usb: the stick's USB vendor and product IDs, e.g. 0781:5567")
+@click.option("--serial", default=None,
+              help="usb: the stick's USB serial number, when the box has several "
+                   "sticks of that model")
 @click.option("--box", help="Lager Box name or IP")
 @click.pass_context
 def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
             dut: str | None, adapter: str | None, adapter_address: str | None,
             sda: str | None, scl: str | None, interface: str | None,
-            chip_address: str | None, box: str | None) -> None:
+            chip_address: str | None, vid_pid: str | None, serial: str | None,
+            box: str | None) -> None:
     """
     Add the box's ID net. A box has one.
 
@@ -222,6 +228,10 @@ def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
     stated, never guessed: the adapter, the chip address, and the SDA and SCL
     pins on a LabJack or the channel on an FT2232H or FT4232H. The EEPROM
     needs no i2c net, so a new box is set up in one step.
+
+    A usb ID net keeps them in LAGERID.TXT on a FAT32 USB stick, found by its
+    VID:PID (and serial). On a Linux box, let the box open the stick with
+    `lager box-config udev add VID:PID --block` and `lager box-config apply`.
     """
     from ...errors import die
     from .nets import _fetch_saved_nets, _save_net_http
@@ -240,17 +250,23 @@ def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
     taken = [n for n in _fetch_saved_nets(ctx, resolved) if n.get("name") == name]
     if taken:
         die(f"A net named '{name}' already exists.", fixes=["Pick another --name."])
+    eeprom_opts = [opt for opt, value in (("--adapter", adapter),
+                                          ("--adapter-address", adapter_address),
+                                          ("--sda", sda), ("--scl", scl),
+                                          ("--interface", interface),
+                                          ("--chip-address", chip_address)) if value]
+    usb_opts = [opt for opt, value in (("--vid-pid", vid_pid), ("--serial", serial))
+                if value]
+    if source != "eeprom" and eeprom_opts:
+        raise click.UsageError(f"{', '.join(eeprom_opts)} only apply to --source eeprom.")
+    if source != "usb" and usb_opts:
+        raise click.UsageError(f"{', '.join(usb_opts)} only apply to --source usb.")
     if source == "eeprom":
         record = _eeprom_record(ctx, resolved, name, adapter, adapter_address, sda, scl,
                                 interface, chip_address)
+    elif source == "usb":
+        record = _usb_record(name, vid_pid, serial)
     else:
-        given = [opt for opt, value in (("--adapter", adapter),
-                                        ("--adapter-address", adapter_address),
-                                        ("--sda", sda), ("--scl", scl),
-                                        ("--interface", interface),
-                                        ("--chip-address", chip_address)) if value]
-        if given:
-            raise click.UsageError(f"{', '.join(given)} only apply to --source eeprom.")
         record = {"name": name, "role": "id", "instrument": "Virtual_ID",
                   "params": {"source": source}}
     _save_net_http(ctx, resolved, record)
@@ -258,6 +274,11 @@ def add_cmd(ctx: click.Context, source: str, name: str, bench: str | None,
     if body:
         _request(ctx, resolved, "PUT", "/id", body)
     click.secho(f"Added ID net '{name}' ({source}) on {resolved}.", fg="green")
+    if source == "usb":
+        vp = f"{record['params']['vid']}:{record['params']['pid']}"
+        click.echo(f"On a Linux box, let the box open the stick if you have not yet: "
+                   f"lager box-config udev add {vp} --block --box {resolved}, then "
+                   f"lager box-config apply --box {resolved}.")
 
 
 def _eeprom_record(ctx, box, name, adapter, adapter_address, sda, scl, interface,
@@ -332,3 +353,21 @@ def _eeprom_record(ctx, box, name, adapter, adapter_address, sda, scl, interface
             fixes=["Give --adapter-address to pick the one the EEPROM is wired to."])
     return {"name": name, "role": "id", "instrument": "EEPROM_24C02",
             "address": scan[0].get("address"), "params": params}
+
+
+def _usb_record(name, vid_pid, serial) -> dict:
+    """The record of a usb ID net."""
+    if not vid_pid:
+        raise click.UsageError("--source usb needs --vid-pid VID:PID (see `lsusb` on "
+                               "Linux or System Information on a Mac).")
+    parts = vid_pid.lower().replace("0x", "").split(":")
+    if (len(parts) != 2 or any(len(p) != 4 or any(c not in "0123456789abcdef" for c in p)
+                               for p in parts)):
+        raise click.BadParameter(f"'{vid_pid}' is not VID:PID (4 hex digits each, "
+                                 f"e.g. 0781:5567).", param_hint="--vid-pid")
+    params = {"source": "usb", "vid": parts[0], "pid": parts[1]}
+    if serial:
+        params["serial"] = serial.strip()
+    address = f"usb-stick:{parts[0]}:{parts[1]}" + (f":{params['serial']}" if serial else "")
+    return {"name": name, "role": "id", "instrument": "USB_Stick_ID", "address": address,
+            "params": params}

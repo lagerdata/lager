@@ -88,13 +88,12 @@ def test_a_stored_uid_that_is_malformed_is_not_read_as_one():
     assert err.value.code == 'invalid'
 
 
-@pytest.mark.parametrize('source', ['usb'])
-def test_sources_this_box_cannot_use_yet_say_so(source):
+def test_an_unknown_source_is_invalid():
     rec = _virtual()
-    rec['params']['source'] = source
+    rec['params']['source'] = 'floppy'
     with pytest.raises(id_net.IdError) as err:
         id_net.read(rec)
-    assert err.value.code == 'unsupported'
+    assert err.value.code == 'invalid'
 
 
 def test_a_record_with_no_source_is_invalid():
@@ -147,14 +146,18 @@ def test_get_with_two_id_nets_names_them(box):
     assert resp.get_json()['nets'] == ['id', 'id2']
 
 
-def test_get_reports_a_store_it_cannot_read(box):
+def test_get_reports_a_store_it_cannot_read(box, monkeypatch):
     client, store = box
     rec = _virtual()
-    rec['params']['source'] = 'usb'
+    rec['params'].update(source='usb', vid='0781', pid='5567')
     store['nets'] = [rec]
+
+    def unreachable(record, function, *args, timeout=None):
+        raise id_net.IdError('unreadable', 'the USB stick 0781:5567 is not plugged in')
+    monkeypatch.setattr(id_net, '_usb_call', unreachable)
     resp = client.get('/id')
-    assert resp.status_code == 501
-    assert resp.get_json()['code'] == 'unsupported'
+    assert resp.status_code == 502
+    assert resp.get_json()['code'] == 'unreadable'
 
 
 # --- PUT /id ---------------------------------------------------------------

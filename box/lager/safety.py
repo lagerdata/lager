@@ -832,7 +832,7 @@ _VALUE_STYLE = frozenset({
 
 # Driver calls that need the policy's ``flash`` action rather than ``set``:
 # rewriting an ID net's UIDs is as consequential as flashing firmware.
-_FLASH_FUNCTIONS = frozenset({"write_id_record"})
+_FLASH_FUNCTIONS = frozenset({"write_id_record", "write_id_file"})
 
 
 def invoke_action(function_name: str, args: Any = None, kwargs: Any = None) -> Optional[str]:

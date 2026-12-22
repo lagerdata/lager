@@ -155,6 +155,27 @@ class RenderUdevRulesFile(unittest.TestCase):
         self.assertIn("usbtmc/unbind", body)
         self.assertIn('DRIVER=="usbtmc"', body)
 
+    def test_block_grants_the_sticks_disk_node(self):
+        body = ops.render_udev_rules_file(
+            [{"vid": "0781", "pid": "5567", "mode": "0660", "block": True}]
+        )
+        self.assertIn('SUBSYSTEM=="block", ATTRS{idVendor}=="0781", '
+                      'ATTRS{idProduct}=="5567", MODE="0660", GROUP="lager"', body)
+
+    def test_no_block_line_unless_asked(self):
+        body = ops.render_udev_rules_file([{"vid": "0781", "pid": "5567"}])
+        self.assertNotIn('SUBSYSTEM=="block"', body)
+
+    def test_the_two_renderers_write_the_same_rules(self):
+        from lager.box_config import config as cfg
+        for rule in ({"vid": "0781", "pid": "5567", "mode": "0660", "block": True},
+                     {"vid": "1ab1", "pid": "0e11", "mode": "0660", "usbtmc": True},
+                     {"vid": "1209", "pid": "0001", "mode": "0660"}):
+            body = ops.render_udev_rules_file([rule])
+            box_lines = cfg.UdevRule(**rule).to_rule_lines()
+            rule_lines = [l for l in body.splitlines() if l and not l.startswith("# Managed")]
+            self.assertEqual(rule_lines, box_lines)
+
     def test_empty_is_header_only(self):
         body = ops.render_udev_rules_file([])
         self.assertEqual(body.strip(), "# Managed by `lager box-config udev`; manual edits are overwritten on apply.")

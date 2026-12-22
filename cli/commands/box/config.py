@@ -331,7 +331,8 @@ def _fmt_volume(v: dict) -> str:
 
 def _fmt_udev(u: dict) -> str:
     tmc = " (usbtmc)" if u.get("usbtmc") else ""
-    return f"{u.get('vid', '?')}:{u.get('pid', '?')} mode={u.get('mode', '0666')}{tmc}"
+    block = " (block device)" if u.get("block") else ""
+    return f"{u.get('vid', '?')}:{u.get('pid', '?')} mode={u.get('mode', '0666')}{tmc}{block}"
 
 
 # Fields grouped by where they take effect — host OS vs in-container.
@@ -2666,16 +2667,22 @@ def udev_list_cmd(ctx: click.Context, box: Optional[str], as_json: bool) -> None
 @click.argument("devices", nargs=-1, required=True)
 @click.option("--mode", default="0660", show_default=True, help="Octal device-node permission mode.")
 @click.option("--usbtmc", is_flag=True, help="Also emit the usbtmc driver-unbind rule (for PyVISA/SCPI).")
+@click.option("--block", is_flag=True,
+              help="Also grant the device's disk node: a USB stick holding an ID net's file.")
 @click.option("--box", help="Lager Box name or IP")
 @click.pass_context
 def udev_add_cmd(
-    ctx: click.Context, devices: tuple, mode: str, usbtmc: bool, box: Optional[str]
+    ctx: click.Context, devices: tuple, mode: str, usbtmc: bool, block: bool,
+    box: Optional[str]
 ) -> None:
     resolved = _resolve_box(ctx, box)
     rules = []
     for token in devices:
         vid, pid = _parse_vid_pid(ctx, token)
-        rules.append({"vid": vid, "pid": pid, "mode": mode, "usbtmc": usbtmc})
+        rule = {"vid": vid, "pid": pid, "mode": mode, "usbtmc": usbtmc}
+        if block:
+            rule["block"] = True
+        rules.append(rule)
     payload_json = json.dumps({"rules": rules})
     raw = _run_box_config_py(ctx, resolved, verbs.UDEV_ADD, payload_json)
     payload = _parse_response(raw, ctx)

@@ -322,3 +322,33 @@ def test_the_eeprom_adapter_table_matches_the_box():
     node = next(n.value for n in tree.body if isinstance(n, ast.Assign)
                 and any(getattr(t, "id", None) == "EEPROM_ADAPTERS" for t in n.targets))
     assert ast.literal_eval(node) == id_mod.EEPROM_ADAPTERS
+
+
+# --- lager id add --source usb ------------------------------------------------
+
+def test_add_a_usb_id_net(fake):
+    result, out = _invoke("add", "--source", "usb", "--vid-pid", "0x0781:5567",
+                          "--serial", "4C530001", "--box", "b")
+    assert result.exit_code == 0, out
+    assert fake.saved_nets[0] == {
+        "name": "id", "role": "id", "instrument": "USB_Stick_ID",
+        "address": "usb-stick:0781:5567:4C530001",
+        "params": {"source": "usb", "vid": "0781", "pid": "5567", "serial": "4C530001"}}
+    assert "lager box-config udev add 0781:5567 --block" in out
+
+
+@pytest.mark.parametrize("args, says", [
+    ([], "needs --vid-pid"),
+    (["--vid-pid", "781:5567"], "is not VID:PID"),
+    (["--vid-pid", "0781-5567"], "is not VID:PID"),
+])
+def test_usb_needs_a_vid_pid(fake, args, says):
+    result, out = _invoke("add", "--source", "usb", *args, "--box", "b")
+    assert result.exit_code == 2 and says in out
+    assert fake.saved_nets == []
+
+
+def test_usb_options_only_apply_to_usb(fake):
+    result, out = _invoke("add", "--source", "virtual", "--vid-pid", "0781:5567",
+                          "--box", "b")
+    assert result.exit_code == 2 and "only apply to --source usb" in out

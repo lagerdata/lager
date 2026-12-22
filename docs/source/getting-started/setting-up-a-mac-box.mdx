@@ -163,6 +163,10 @@ Instruments](/source/getting-started/setting-up-instruments)), with these differ
   `lager blufi` command runs, macOS asks if the Lager host agent can use Bluetooth.
   Click **Allow**, then run the command again. Pairing on request does not work on a
   Mac. macOS pairs a device itself when the device asks for encryption.
+- **A USB stick ID is read from the mounted stick.** For an [ID net](/source/reference/cli/id)
+  on a USB stick, macOS mounts the stick and the host agent reads `LAGERID.TXT` there. The
+  first time, macOS asks if the Lager host agent can access files on a removable volume.
+  Click **Allow**. A Mac Box needs no `lager box-config udev` rule for it.
 
 ---
 

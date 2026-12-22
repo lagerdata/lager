@@ -651,6 +651,12 @@ def render_udev_rules_file(rules: List[Dict[str, object]]) -> str:
             f'SUBSYSTEM=="usb", ATTRS{{idVendor}}=="{vid}", '
             f'ATTRS{{idProduct}}=="{pid}", MODE="{mode}", GROUP="lager"\n'
         )
+        if bool(r.get("block", False)):
+            # The disk node of a USB stick holding an ID net's file.
+            body += (
+                f'SUBSYSTEM=="block", ATTRS{{idVendor}}=="{vid}", '
+                f'ATTRS{{idProduct}}=="{pid}", MODE="{mode}", GROUP="lager"\n'
+            )
         if bool(r.get("usbtmc", False)):
             body += (
                 f'ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usbtmc", '

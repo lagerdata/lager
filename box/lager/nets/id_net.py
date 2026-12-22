@@ -14,7 +14,8 @@ The net's record says where the two UIDs are kept (``params.source``):
 * ``eeprom``: in a 24C02-class I2C EEPROM the net reaches through its own
   adapter and pins (``params.adapter``, ``sda_pin``/``scl_pin`` or
   ``interface``, ``chip_address``; the adapter's address on the record).
-* ``usb``: in a file on a USB stick (not yet supported here).
+* ``usb``: in ``LAGERID.TXT`` on a USB stick found by ``params.vid``/``pid``
+  (and ``serial``).
 
 Writes go through ``PUT /id`` on the Box, which checks the bench policy's
 ``flash`` permission on the ID net first. The object a script gets from
@@ -89,6 +90,12 @@ def read(record: dict, timeout: Optional[float] = None) -> Dict[str, Optional[st
                 'dut': normalize_uid(params.get('dut_uid'))}
     if source == 'eeprom':
         return decode_record(bytes(_eeprom_call(record, 'read_id_record', timeout=timeout)))
+    if source == 'usb':
+        text = _usb_call(record, 'read_id_file', timeout=timeout)
+        if text is None:
+            raise IdError('blank', 'the USB stick has no %s: no ID has been written to '
+                          'it' % USB_FILE_NAME)
+        return decode_text(text)
     if source in SOURCES:
         raise IdError('unsupported', "this Box cannot read a '%s' ID net yet; "
                       "update the Box" % source)
@@ -119,7 +126,7 @@ def write(record: dict, bench=..., dut=..., force: bool = False) -> dict:
         out = dict(record)
         out['params'] = params
         return out
-    if source == 'eeprom':
+    if source in ('eeprom', 'usb'):
         bench = bench if bench is ... else normalize_uid(bench)
         dut = dut if dut is ... else normalize_uid(dut)
         try:
@@ -136,13 +143,100 @@ def write(record: dict, bench=..., dut=..., force: bool = False) -> dict:
                 raise
         new = {'bench': current['bench'] if bench is ... else bench,
                'dut': current['dut'] if dut is ... else dut}
-        _eeprom_call(record, 'write_id_record',
-                     list(encode_record(new['bench'], new['dut'])))
+        if source == 'eeprom':
+            _eeprom_call(record, 'write_id_record',
+                         list(encode_record(new['bench'], new['dut'])))
+        else:
+            _usb_call(record, 'write_id_file', encode_text(new['bench'], new['dut']))
         return record
     if source in SOURCES:
         raise IdError('unsupported', "this Box cannot write a '%s' ID net yet; "
                       "update the Box" % source)
     raise IdError('invalid', "ID net '%s' has no known source" % record.get('name'))
+
+
+# --------------------------------------------------------------------------- #
+# The USB stick source                                                        #
+#                                                                             #
+# LAGERID.TXT at the top of the stick, plain text a person can read:          #
+#                                                                             #
+#   lager-id 1                                                                #
+#   bench 3f9a1c0b77e2                                                        #
+#   dut none                                                                  #
+#                                                                             #
+# Blank lines and lines starting with # are ignored.                          #
+# --------------------------------------------------------------------------- #
+
+USB_FILE_NAME = 'LAGERID.TXT'
+_VIDPID_RE = re.compile(r'^[0-9a-f]{4}$')
+
+
+def encode_text(bench: Optional[str], dut: Optional[str]) -> str:
+    bench, dut = normalize_uid(bench), normalize_uid(dut)
+    return 'lager-id %d\nbench %s\ndut %s\n' % (FORMAT_VERSION, bench or 'none', dut or 'none')
+
+
+def decode_text(text: str) -> Dict[str, Optional[str]]:
+    """Both UIDs from an ID file's text. Raises IdError, never guesses."""
+    lines = [ln.strip() for ln in str(text).splitlines()]
+    lines = [ln for ln in lines if ln and not ln.startswith('#')]
+    if not lines:
+        raise IdError('blank', 'the %s on the USB stick is empty' % USB_FILE_NAME)
+    head = lines[0].split()
+    if len(head) != 2 or head[0] != 'lager-id':
+        raise IdError('foreign', 'the %s on the USB stick is not a Lager ID file'
+                      % USB_FILE_NAME)
+    if head[1] != str(FORMAT_VERSION):
+        raise IdError('unsupported', 'the %s on the USB stick is format %s, which this '
+                      'Box cannot read; update the Box' % (USB_FILE_NAME, head[1]))
+    values = {}
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) != 2 or parts[0] not in ('bench', 'dut') or parts[0] in values:
+            raise IdError('corrupt', 'the %s on the USB stick has a line Lager does not '
+                          'understand: %r' % (USB_FILE_NAME, line))
+        values[parts[0]] = parts[1]
+    missing = [k for k in ('bench', 'dut') if k not in values]
+    if missing:
+        raise IdError('corrupt', 'the %s on the USB stick has no %s line'
+                      % (USB_FILE_NAME, ' or '.join(missing)))
+    out = {}
+    for key in ('bench', 'dut'):
+        value = values[key]
+        if value == 'none':
+            out[key] = None
+            continue
+        try:
+            out[key] = normalize_uid(value)
+        except IdError:
+            raise IdError('corrupt', 'the %s on the USB stick has %s %r, which is not a '
+                          'UID' % (USB_FILE_NAME, key, value))
+    return out
+
+
+def usb_net_info(record: dict) -> dict:
+    """What ``id_usb_hs`` needs, checked. Raises IdError."""
+    params = record.get('params') or {}
+    vid = str(params.get('vid') or '').lower()
+    pid = str(params.get('pid') or '').lower()
+    if not (_VIDPID_RE.match(vid) and _VIDPID_RE.match(pid)):
+        raise IdError('invalid', "ID net '%s' does not state its USB stick's VID:PID "
+                      "(4 hex digits each)" % record.get('name'))
+    serial = str(params.get('serial') or '')
+    return {'name': record.get('name'), 'instrument': 'USB_Stick_ID', 'vid': vid,
+            'pid': pid, 'serial': serial,
+            'device_id': 'usb-stick:%s:%s:%s' % (vid, pid, serial)}
+
+
+def _usb_call(record: dict, function: str, *args, timeout: Optional[float] = None):
+    """Run *function* of ``id_usb_hs`` in hardware_service. Raises IdError."""
+    from .device import ConnectionFailed, Device, DeviceError
+    net_info = usb_net_info(record)
+    try:
+        return Device('id_usb_hs', net_info, timeout=timeout).invoke(function, *args)
+    except (DeviceError, ConnectionFailed) as exc:
+        raise IdError('unreadable', 'could not reach the ID file on the USB stick '
+                      '%s:%s: %s' % (net_info['vid'], net_info['pid'], exc))
 
 
 # --------------------------------------------------------------------------- #

@@ -748,7 +748,8 @@ def _cmd_udev_add(payload: str) -> None:
         if not ok:
             _stdout_json({"ok": False, "errors": [f"{r.get('vid')}:{r.get('pid')}: {reason}"]})
             return
-        rule = cfg.UdevRule(vid=vid, pid=pid, mode=mode, usbtmc=bool(r.get("usbtmc", False)))
+        rule = cfg.UdevRule(vid=vid, pid=pid, mode=mode, usbtmc=bool(r.get("usbtmc", False)),
+                            block=bool(r.get("block", False)))
         key = (vid, pid)
         if key in seen:
             current.udev_rules[seen[key]] = rule

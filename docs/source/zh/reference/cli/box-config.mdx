@@ -74,7 +74,7 @@ lager box-config apply --box my-lager-box                # 2. apply
 按 USB 厂商/产品 ID，在容器内部授予某个 USB 设备的读写权限。当刚插上的设备属主是 `root`、而容器内的工具打不开它时，请使用它。例如 `dfu-util` 会失败并报出 *"No DFU capable USB device available"*。
 
 ```bash
-lager box-config udev add VID:PID [VID:PID ...] [--mode 0660] [--usbtmc]
+lager box-config udev add VID:PID [VID:PID ...] [--mode 0660] [--usbtmc] [--block]
 lager box-config udev list [--json]
 lager box-config udev remove VID:PID [VID:PID ...]
 ```
@@ -83,6 +83,7 @@ lager box-config udev remove VID:PID [VID:PID ...]
 |--------|-------------|
 | `--mode TEXT` | 设备节点权限模式，八进制（默认 `0660`） |
 | `--usbtmc` | 同时生成解绑 `usbtmc` 驱动的规则，通过 PyVISA/libusb 访问的 SCPI/USB-TMC 仪器需要它 |
+| `--block` | 同时授予设备的磁盘节点访问权限，用于保存 [ID Net](/source/zh/reference/cli/id) 文件的 U 盘。只影响该 VID:PID 的 U 盘 |
 
 VID 和 PID 各为 4 位十六进制。接受 `0x` 前缀和大写并会归一化（因此 `0x1AB1:0E11` 变成 `1ab1:0e11`）。重复添加同一个 vid:pid 会就地更新它。
 
@@ -93,6 +94,10 @@ lager box-config apply --box my-lager-box
 
 # A SCPI power supply that also needs the usbtmc driver unbound
 lager box-config udev add 1ab1:0e11 --usbtmc --box my-lager-box
+lager box-config apply --box my-lager-box
+
+# The USB stick that holds the box's ID
+lager box-config udev add 0781:5567 --block --box my-lager-box
 lager box-config apply --box my-lager-box
 ```
 

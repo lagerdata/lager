@@ -277,9 +277,15 @@ class UdevRule:
     pid: str
     mode: str = "0660"
     usbtmc: bool = False
+    #: Also grant the device's disk node (a USB stick holding an ID net's
+    #: file), matched by the same vid:pid, so the box can read it unmounted.
+    block: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"vid": self.vid, "pid": self.pid, "mode": self.mode, "usbtmc": self.usbtmc}
+        out = {"vid": self.vid, "pid": self.pid, "mode": self.mode, "usbtmc": self.usbtmc}
+        if self.block:
+            out["block"] = True
+        return out
 
     def to_rule_lines(self) -> List[str]:
         """Render the udev rule file lines for this device. The permission line
@@ -291,6 +297,11 @@ class UdevRule:
             f'SUBSYSTEM=="usb", ATTRS{{idVendor}}=="{self.vid}", '
             f'ATTRS{{idProduct}}=="{self.pid}", MODE="{self.mode}", GROUP="lager"',
         ]
+        if self.block:
+            lines.append(
+                f'SUBSYSTEM=="block", ATTRS{{idVendor}}=="{self.vid}", '
+                f'ATTRS{{idProduct}}=="{self.pid}", MODE="{self.mode}", GROUP="lager"'
+            )
         if self.usbtmc:
             lines.append(
                 f'ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usbtmc", '
@@ -391,6 +402,7 @@ class BoxConfig:
                 pid=normalize_udev_id(u.get("pid", "")),
                 mode=u.get("mode", "0660"),
                 usbtmc=bool(u.get("usbtmc", False)),
+                block=bool(u.get("block", False)),
             )
             for u in raw.get("udev_rules", [])
             if isinstance(u, dict)
@@ -876,6 +888,8 @@ def _validate_udev_rules(raw: Dict[str, Any]) -> List[str]:
             errors.append(f"udev_rules[{i}]: missing required key 'pid'.")
         if "usbtmc" in r and not isinstance(r["usbtmc"], bool):
             errors.append(f"udev_rules[{i}].usbtmc must be a boolean, got {_typename(r['usbtmc'])}.")
+        if "block" in r and not isinstance(r["block"], bool):
+            errors.append(f"udev_rules[{i}].block must be a boolean, got {_typename(r['block'])}.")
         if vid is None or pid is None:
             continue
         ok, reason = validate_udev_format(vid, pid, mode)

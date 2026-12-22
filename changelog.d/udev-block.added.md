@@ -1,0 +1,1 @@
+- `lager box-config udev add VID:PID --block` also grants the box access to that USB device's disk node, for a USB stick holding an ID net's file. Only devices with that VID:PID are affected.

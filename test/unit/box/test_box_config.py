@@ -540,6 +540,23 @@ class ValidateUdevRules(unittest.TestCase):
         self.assertIn('MODE="0660"', lines[1])
         self.assertIn('GROUP="lager"', lines[1])
 
+    def test_to_rule_lines_block_adds_the_disk_node(self):
+        lines = cfg.UdevRule(vid="0781", pid="5567", block=True).to_rule_lines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[2], 'SUBSYSTEM=="block", ATTRS{idVendor}=="0781", '
+                                   'ATTRS{idProduct}=="5567", MODE="0660", GROUP="lager"')
+
+    def test_block_round_trips_and_is_absent_when_off(self):
+        raw = _v({"udev_rules": [{"vid": "0781", "pid": "5567", "block": True},
+                                 {"vid": "1209", "pid": "0001"}]})
+        rules = cfg.BoxConfig.from_dict(raw).to_dict()["udev_rules"]
+        self.assertTrue(rules[0]["block"])
+        self.assertNotIn("block", rules[1])
+
+    def test_rejects_non_bool_block(self):
+        errors = cfg.validate(_v({"udev_rules": [{"vid": "0781", "pid": "5567", "block": "yes"}]}))
+        self.assertTrue(any("block must be a boolean" in e for e in errors))
+
     def test_to_rule_lines_usbtmc_adds_unbind(self):
         rule = cfg.UdevRule(vid="1ab1", pid="0e11", usbtmc=True)
         lines = rule.to_rule_lines()

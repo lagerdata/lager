@@ -73,7 +73,7 @@ lager box-config apply --box my-lager-box                # 2. apply
 Grant a USB device read/write access from inside the container, by USB vendor/product id. Use this when a freshly-plugged device is owned by `root` and a tool inside the container cannot open it. For example, `dfu-util` fails with *"No DFU capable USB device available"*.
 
 ```bash
-lager box-config udev add VID:PID [VID:PID ...] [--mode 0660] [--usbtmc]
+lager box-config udev add VID:PID [VID:PID ...] [--mode 0660] [--usbtmc] [--block]
 lager box-config udev list [--json]
 lager box-config udev remove VID:PID [VID:PID ...]
 ```
@@ -82,6 +82,7 @@ lager box-config udev remove VID:PID [VID:PID ...]
 |--------|-------------|
 | `--mode TEXT` | Octal device-node permission mode (default `0660`) |
 | `--usbtmc` | Also emit the `usbtmc` driver-unbind rule, required for SCPI/USB‑TMC instruments accessed via PyVISA/libusb |
+| `--block` | Also grant the device's disk node, for a USB stick that holds an [ID net](/source/reference/cli/id)'s file. Only the stick with this VID:PID is affected |
 
 VID and PID are 4 hex digits each. A `0x` prefix and uppercase are accepted and normalized (so `0x1AB1:0E11` becomes `1ab1:0e11`). Re-adding the same vid:pid updates it in place.
 
@@ -92,6 +93,10 @@ lager box-config apply --box my-lager-box
 
 # A SCPI power supply that also needs the usbtmc driver unbound
 lager box-config udev add 1ab1:0e11 --usbtmc --box my-lager-box
+lager box-config apply --box my-lager-box
+
+# The USB stick that holds the box's ID
+lager box-config udev add 0781:5567 --block --box my-lager-box
 lager box-config apply --box my-lager-box
 ```
 
