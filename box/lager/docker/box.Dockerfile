@@ -379,6 +379,9 @@ COPY *.py /app/lager/lager/
 # Copy core subpackages
 COPY binaries /app/lager/lager/binaries
 COPY box_config /app/lager/lager/box_config
+# console/ - shared DUT console captures (`lager console`). box_http_server
+# imports it at startup, so the :9000 API does not start without it.
+COPY console /app/lager/lager/console
 COPY debug /app/lager/lager/debug
 COPY dispatchers /app/lager/lager/dispatchers
 # drivers/ — custom-driver framework (`lager drivers`); the bundles themselves
@@ -392,6 +395,9 @@ COPY http_handlers /app/lager/lager/http_handlers
 COPY instrument_wrappers /app/lager/lager/instrument_wrappers
 COPY nets /app/lager/lager/nets
 COPY python /app/lager/lager/python
+# testing/ - measure()/check() for user scripts, and the pytest plugin that
+# `lager python --pytest` loads.
+COPY testing /app/lager/lager/testing
 # util/ — small helpers + cross-process device locks (0.20.0+).
 # Was a single util.py module pre-0.20; converted to a package so
 # lager.util.device_lock could live alongside the existing helpers.

@@ -1,0 +1,1 @@
+- The box image contains the `lager.console` and `lager.testing` packages. Without `lager.console`, the box HTTP server on port 9000 stopped at import and restarted in a loop. Without `lager.testing`, `lager python --pytest` could not load its pytest plugin.
