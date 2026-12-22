@@ -67,7 +67,8 @@ class IdBox(FakeBoxHTTP):
 
 
 @pytest.fixture
-def fake():
+def fake(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # outside any repository: no lager.yaml
     box = IdBox()
     with patch("requests.request", box.request), \
             patch.object(id_mod, "resolve_box_locked", lambda ctx, b, name: b or "b"), \
@@ -114,21 +115,24 @@ def test_show(fake):
     fake.saved_nets.append(_virtual())
     result, out = _invoke("--box", "b")
     assert result.exit_code == 0, out
-    assert f"Bench: {BENCH}" in out and f"DUT:   {DUT}" in out
+    assert f"Bench:    {BENCH}" in out and f"DUT:      {DUT}" in out
     assert "ID net 'id' (virtual)" in out
+    assert "No lager.yaml was found" in out
 
 
 def test_show_unset(fake):
     fake.saved_nets.append(_virtual(bench=None, dut=None))
     result, out = _invoke("--box", "b")
-    assert "Bench: (not set)" in out
+    assert "Bench:    (not set)" in out
 
 
 def test_show_json(fake):
     fake.saved_nets.append(_virtual())
     result, _ = _invoke("--box", "b", "--json")
-    assert json.loads(result.output) == {"net": "id", "source": "virtual",
-                                         "bench": BENCH, "dut": DUT}
+    body = json.loads(result.output)
+    assert {k: body[k] for k in ("net", "source", "bench", "dut")} == {
+        "net": "id", "source": "virtual", "bench": BENCH, "dut": DUT}
+    assert body["registry"] is None and body["bench_entry"] is None
 
 
 def test_show_with_no_id_net_says_how_to_add_one(fake):

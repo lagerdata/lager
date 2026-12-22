@@ -18,10 +18,12 @@ lager id COMMAND [OPTIONS]
 
 | 命令 | 说明 |
 |---------|-------------|
-| `lager id` | 显示 Box 的 ID Net 中保存的测试台 UID 和 DUT UID |
+| `lager id` | 显示 Box 的 ID Net 中保存的测试台 UID 和 DUT UID，以及它们代表什么 |
 | `lager id new` | 生成新的 UID。不会发送到任何 Box |
 | `lager id set` | 保存测试台 UID、DUT UID 或两者 |
 | `lager id add` | 添加 Box 的 ID Net |
+| `lager id check` | 检查项目的 [`lager.yaml`](/source/zh/reference/cli/lager-yaml)。不需要 Box |
+| `lager id export` | 把测试台和 DUT 的文件夹按其固定版本写出，供代理使用 |
 
 ---
 
@@ -33,17 +35,33 @@ lager id --box my-lager-box
 
 **选项：**
 - `--box TEXT` - Lager Box 名称或 IP
+- `--working-copy` - 读取磁盘上的 `lager.yaml`，而不是主分支上的
+- `--ref REF` - 从这个分支、标签或提交读取 `lager.yaml`
+- `--no-nets` - 不比较测试台文件中的 Net 与 Box 上的 Net
 - `--json` - 以 JSON 格式输出
 
+在项目仓库中运行时，`lager id` 会在 [`lager.yaml`](/source/zh/reference/cli/lager-yaml)（从上次获取的主分支读取）中查找这些 UID。它会显示每个 UID 的文件夹和固定版本、测试台的摘要，以及 Box 上的 Net 是否与固定版本的测试台文件一致：
+
 ```
-Bench: 3f9a1c0b77e2
-DUT:   77aa01c3d2e4
-From:  ID net 'id' (virtual)
+Bench:    3f9a1c0b77e2 -> benches/motor-bench @ 4f2a91c
+DUT:      77aa01c3d2e4 -> hardware/board-x @ 9e07d55
+Summary:  Dual-MCU motor drive bench. Never exceed 26 V on the motor rail.
+Registry: origin/main @ 61c0d2e
+Nets:     4 defined, 4 match the box
+From:     ID net 'id' (virtual)
 ```
 
-尚未设置的 UID 显示为 `(not set)`，在 JSON 中为 `null`。
+在仓库之外只显示 UID。尚未设置的 UID 显示为 `(not set)`，在 JSON 中为 `null`。
 
-如果 Box 没有 ID Net，命令会说明这一点，并给出添加方法。
+| 情况 | `lager id` 的提示 |
+|-----------|----------------------|
+| Box 没有 ID Net | 说明这一点，并给出添加方法 |
+| 某个 UID 不在 `lager.yaml` 中 | 该 UID，以及应把它加到 `benches:` 或 `duts:` 下 |
+| 某个 UID 在 `lager.yaml` 中出现两次 | 两处所在的行 |
+| 不在含有 `lager.yaml` 的仓库中运行 | 没有找到 `lager.yaml` |
+| 测试台文件中提到的仪器不在 Box 上 | 该 Net 和该仪器 |
+| Box 上有两台某个 Net 所用型号的仪器 | 为该 Net 填写 `address` |
+| Box 上的 Net 与测试台文件不同 | 哪些 Net 不同；`lager nets diff` 显示具体差异 |
 
 ## `new`
 
@@ -165,6 +183,43 @@ lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
 ID Net 在 `lager nets` 中显示，类型为 `id`。用 `lager nets delete NAME id` 删除它。
 
 [`lager nets apply`](/source/zh/reference/cli/nets#apply)、`diff` 和 `export` 不处理 ID Net，因此 `apply --force` 不会删除它。
+
+## `check`
+
+检查项目的 [`lager.yaml`](/source/zh/reference/cli/lager-yaml#检查注册表) 以及它指向的测试台文件。不需要 Box。
+
+```bash
+lager id check [--working-copy | --ref REF] [--json]
+```
+
+出现任何错误时以代码 1 退出，因此适合用于仓库的自动检查。
+
+## `export`
+
+把测试台和 DUT 的文件夹按其固定版本写入单独的文件夹。工作副本不会被改动。
+
+```bash
+lager id export [--uid UID ...] [--to DIR] [OPTIONS]
+```
+
+**选项：**
+- `--uid UID` - 导出这个 UID 的文件夹；可重复使用。不提供时，导出 Box 的测试台和 DUT
+- `--to DIR` - 写入的文件夹。默认：新建的临时文件夹
+- `--working-copy`、`--ref REF` - 读取哪个 `lager.yaml`，与 `lager id` 相同
+- `--box TEXT` - 未提供 `--uid` 时的 Lager Box 名称或 IP
+- `--json` - 以 JSON 格式输出
+
+## 从 Box 到它的 Net
+
+没有其他信息的代理如何在一台 Box 上开始工作：
+
+```bash
+lager id --box my-lager-box                  # which bench and DUT, and do the nets match
+lager id export --box my-lager-box           # the pinned bench and DUT folders
+lager nets apply <exported>/benches/motor-bench/bench.yaml --box my-lager-box
+```
+
+如果 Box 上的 Net 不同而导致 `apply` 拒绝执行，请先询问人工，再使用 `--force`。
 
 ## 在脚本中
 

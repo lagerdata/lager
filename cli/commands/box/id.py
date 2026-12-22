@@ -13,6 +13,7 @@ they mean is in the project's repository; the Box only keeps them.
 """
 from __future__ import annotations
 
+import os
 import secrets
 
 import click
@@ -114,24 +115,172 @@ def _result(data: dict) -> dict:
     return {k: data.get(k) for k in ("net", "source", "bench", "dut")}
 
 
+def _registry_options(f):
+    f = click.option("--ref", default=None, metavar="REF",
+                     help="Read lager.yaml from this branch, tag or commit instead of "
+                          "the main branch")(f)
+    f = click.option("--working-copy", is_flag=True,
+                     help="Read lager.yaml as it is on disk, not from the main branch")(f)
+    return f
+
+
+def _load_registry(working_copy: bool, ref: str | None):
+    """``(registry or None, note or None)``: never fails the command."""
+    from ... import registry
+    from ...errors import LagerError
+    try:
+        reg = registry.load(working_copy=working_copy, ref=ref)
+    except LagerError as exc:
+        return None, str(exc.problem)
+    if reg is None:
+        return None, ("No lager.yaml was found: run lager id inside the project's "
+                      "repository to see what these UIDs stand for.")
+    return reg, None
+
+
+def _entry_json(entry, summary=None):
+    if entry is None:
+        return None
+    out = {"uid": entry.uid, "path": entry.path, "rev": entry.rev}
+    if summary is not None:
+        out["summary"] = summary
+    return out
+
+
+def _explain(ctx, box: str, data: dict, reg, check_nets: bool) -> dict:
+    """What the box's UIDs stand for in *reg*, and how its nets compare."""
+    from ...errors import LagerError
+    from ... import registry
+    from . import bench_file as bf
+    from .nets import _fetch_instruments, _fetch_saved_nets
+    problems: list = []
+    out = {"bench_entry": None, "dut_entry": None, "nets": None, "problems": problems}
+
+    for uid, kind in ((data.get("bench"), "benches"), (data.get("dut"), "duts")):
+        if not uid:
+            continue
+        mentioned = [p for p in reg.problems if uid in p]
+        problems += mentioned
+        entry = reg.lookup(uid, kind)
+        if entry is not None or mentioned:
+            continue
+        other = reg.entries.get(uid)
+        what = "bench" if kind == "benches" else "DUT"
+        if other is not None:
+            problems.append(f"The {what} UID {uid} is listed under {other.kind} in "
+                            f"{reg.file}, not {kind}.")
+        else:
+            problems.append(f"The {what} UID {uid} is not in {reg.file} ({reg.source}). "
+                            f"Add it under {kind}: with its folder and revision.")
+
+    dut = reg.lookup(data.get("dut"), "duts")
+    if dut is not None:
+        if registry.commit_of(reg.root, dut.rev) is None:
+            problems.append(f"The DUT's revision {dut.rev} is not in this repository.")
+        out["dut_entry"] = _entry_json(dut)
+
+    bench = reg.lookup(data.get("bench"), "benches")
+    if bench is None:
+        return out
+    path = f"{bench.path}/bench.yaml"
+    try:
+        text = registry.read_at(reg.root, bench.rev, path).decode("utf-8")
+        parsed = bf.load_text(text, f"{path} @ {bench.rev}", folder=bench.path)
+    except FileNotFoundError:
+        problems.append(f"{path} does not exist at {bench.rev}.")
+        out["bench_entry"] = _entry_json(bench)
+        return out
+    except LagerError as exc:
+        problems.append(str(exc.problem))
+        out["bench_entry"] = _entry_json(bench)
+        return out
+    out["bench_entry"] = _entry_json(bench, parsed.summary)
+    if not check_nets:
+        return out
+
+    def read_script(p):
+        return registry.read_at(reg.root, bench.rev, p)
+    scan = _fetch_instruments(ctx, box)
+    resolved = bf.resolve(parsed, scan, read_file=read_script)
+    problems += resolved.problems
+    if resolved.problems:
+        out["nets"] = {"defined": len(parsed.entries), "match": None}
+        return out
+    diff = bf.compare(resolved.records, _fetch_saved_nets(ctx, box), scan)
+    out["nets"] = {
+        "defined": len(parsed.entries), "match": len(diff.same),
+        "missing": [r["name"] for r in diff.missing],
+        "extra": [r.get("name") for r in diff.extra],
+        "changed": [w["name"] for w, _h, _f in diff.changed],
+    }
+    return out
+
+
+def _show_full(d: dict) -> None:
+    bench, dut = d.get("bench_entry"), d.get("dut_entry")
+    line = f"Bench:    {d.get('bench') or '(not set)'}"
+    if bench:
+        line += f" -> {bench['path']} @ {bench['rev']}"
+    click.echo(line)
+    line = f"DUT:      {d.get('dut') or '(not set)'}"
+    if dut:
+        line += f" -> {dut['path']} @ {dut['rev']}"
+    click.echo(line)
+    if bench and bench.get("summary"):
+        click.echo(f"Summary:  {bench['summary']}")
+    if d.get("registry"):
+        click.echo(f"Registry: {d['registry']['source']}")
+    nets = d.get("nets")
+    if nets and nets.get("match") is not None:
+        line = f"Nets:     {nets['defined']} defined, {nets['match']} match the box"
+        click.echo(line)
+        for key, label in (("missing", "not on the box"), ("changed", "differ"),
+                           ("extra", "on the box, not in the bench file")):
+            if nets.get(key):
+                click.echo(f"          {label}: {', '.join(map(str, nets[key]))}")
+        if nets["match"] != nets["defined"] or nets.get("extra"):
+            click.echo("          `lager nets diff` shows the differences.")
+    click.echo(f"From:     ID net '{d.get('net')}' ({d.get('source')})")
+    if d.get("note"):
+        click.echo(d["note"])
+    for problem in d.get("problems") or []:
+        click.secho(problem, fg="yellow")
+
+
 @click.group(name="id", invoke_without_command=True)
 @click.option("--box", help="Lager Box name or IP")
+@_registry_options
+@click.option("--no-nets", is_flag=True,
+              help="Do not compare the bench file's nets with the box's")
 @click.option("--json", "as_json", is_flag=True, default=json_flag_default,
               help="Print as JSON")
 @click.pass_context
-def id_(ctx: click.Context, box: str | None, as_json: bool) -> None:
+def id_(ctx: click.Context, box: str | None, working_copy: bool, ref: str | None,
+        no_nets: bool, as_json: bool) -> None:
     """
     Which bench and DUT a box is connected to.
 
-    With no subcommand, shows the bench UID and DUT UID the box's ID net
-    holds.
+    With no subcommand, shows the bench UID and DUT UID on the box's ID net.
+    Run inside the project's repository, it also looks them up in lager.yaml,
+    read from the main branch as last fetched (or --working-copy, --ref),
+    and shows each one's folder and pinned revision, the bench's summary,
+    and whether the box's nets match the pinned bench file.
     """
     if ctx.invoked_subcommand is not None:
         return
     from ...output import emit
     resolved = resolve_box_locked(ctx, box, "id")
-    data = _request(ctx, resolved, "GET", "/id")
-    emit(_result(data), lambda d: _show(d), local_json=as_json)
+    data = _result(_request(ctx, resolved, "GET", "/id"))
+    reg, note = _load_registry(working_copy, ref)
+    data.update({"registry": None, "bench_entry": None, "dut_entry": None, "nets": None,
+                 "problems": []})
+    if note:
+        data["note"] = note
+    if reg is not None:
+        data["registry"] = {"file": reg.file, "source": reg.source, "ref": reg.ref,
+                            "commit": reg.commit}
+        data.update(_explain(ctx, resolved, data, reg, check_nets=not no_nets))
+    emit(data, _show_full, local_json=as_json)
 
 
 @id_.command("new")
@@ -371,3 +520,90 @@ def _usb_record(name, vid_pid, serial) -> dict:
     address = f"usb-stick:{parts[0]}:{parts[1]}" + (f":{params['serial']}" if serial else "")
     return {"name": name, "role": "id", "instrument": "USB_Stick_ID", "address": address,
             "params": params}
+
+
+@id_.command("check")
+@_registry_options
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help="Print as JSON")
+def check_cmd(working_copy: bool, ref: str | None, as_json: bool) -> None:
+    """
+    Check the project's lager.yaml and the bench files it points to.
+
+    For the repository's automated checks: every revision exists, every
+    folder exists at its revision, every bench file is valid and names only
+    scripts that exist, and no UID is listed twice. Altium files without a
+    PDF export beside them are warned about. Needs no box. Exits 1 on any
+    error.
+    """
+    from ... import registry
+    from ...errors import die
+    from ...output import emit, warn
+    reg = registry.load(working_copy=working_copy, ref=ref)
+    if reg is None:
+        die("Not inside a git repository, so there is no lager.yaml to check.")
+    result = registry.check(reg)
+    for message in result.warnings:
+        warn(message)
+    if result.errors:
+        die(f"{reg.file} ({reg.source}) has {len(result.errors)} problem(s):\n  "
+            + "\n  ".join(result.errors), details={"errors": result.errors})
+    emit({"file": reg.file, "source": reg.source, "entries": result.checked,
+          "warnings": result.warnings},
+         lambda d: click.secho(f"{d['file']} ({d['source']}): {d['entries']} entries "
+                               f"OK.", fg="green"), local_json=as_json)
+
+
+@id_.command("export")
+@click.option("--uid", "uids", multiple=True, metavar="UID",
+              help="Export this UID's folder; repeat for more. Default: the box's two")
+@click.option("--to", "dest", default=None, type=click.Path(file_okay=False),
+              help="Folder to write into (default: a new temporary folder)")
+@_registry_options
+@click.option("--box", help="Lager Box name or IP")
+@click.option("--json", "as_json", is_flag=True, default=json_flag_default,
+              help="Print as JSON")
+@click.pass_context
+def export_cmd(ctx: click.Context, uids: tuple, dest: str | None, working_copy: bool,
+               ref: str | None, box: str | None, as_json: bool) -> None:
+    """
+    Write the bench's and DUT's folders as they were at their pinned revisions.
+
+    For handing an agent the files that match the hardware: the bench file,
+    README and schematics, and the DUT's design files, at the revision
+    lager.yaml pins, whatever branch is checked out. The working copy is not
+    touched.
+    """
+    import tempfile
+    from ... import registry
+    from ...errors import die
+    from ...output import emit
+    reg = registry.load(working_copy=working_copy, ref=ref)
+    if reg is None:
+        die("No lager.yaml was found: run this inside the project's repository.")
+    wanted = [u.strip().lower() for u in uids]
+    if not wanted:
+        resolved = resolve_box_locked(ctx, box or ctx.parent.params.get("box"), "id export")
+        data = _request(ctx, resolved, "GET", "/id")
+        wanted = [u for u in (data.get("bench"), data.get("dut")) if u]
+        if not wanted:
+            die("The box's ID net holds no UIDs.",
+                fixes=["Store them with `lager id set`, or give --uid."])
+    missing = [u for u in wanted if u not in reg.entries]
+    if missing:
+        die(f"Not in {reg.file} ({reg.source}): {', '.join(missing)}.")
+    dest = dest or tempfile.mkdtemp(prefix="lager-id-")
+    os.makedirs(dest, exist_ok=True)
+    written = []
+    for uid in wanted:
+        entry = reg.entries[uid]
+        if registry.commit_of(reg.root, entry.rev) is None:
+            die(f"{entry.kind}.{uid}: revision {entry.rev} is not in this repository.",
+                fixes=["Fetch it: git fetch --all --tags"])
+        folder = registry.export_folder(reg.root, entry.rev, entry.path, dest)
+        written.append({"uid": uid, "kind": entry.kind, "path": entry.path,
+                        "rev": entry.rev, "folder": folder})
+    emit({"to": dest, "exported": written},
+         lambda d: [click.echo(f"{w['uid']} ({'bench' if w['kind'] == 'benches' else 'DUT'})"
+                               f" {w['path']} @ {w['rev']} -> {w['folder']}")
+                    for w in d["exported"]], local_json=as_json)

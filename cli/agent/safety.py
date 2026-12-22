@@ -124,6 +124,8 @@ _READ = _paths('''
     i2c read
     i2c scan
     id
+    id check
+    id export
     id new
     instruments
     logic
@@ -485,6 +487,7 @@ NOTES = {
     'uart': 'reads; `--send` writes to the device (actuate). A read holds the port for itself while it runs: another `uart` on that net, or a script that opens it, fails until it ends, and `--force` takes it over from the other session. Keep reads bounded. With no NET_NAME it lists the uart nets and scans the box USB devices, as `instruments` does. If `nets` shows no uart net, stop: do not run it to probe',
     'debug memrd': 'not a passive read: `--halt`, or a DA1469x QSPI address without `--no-halt`, halts the target, and on any DA1469x the box first resets and halts it, which reboots the DUT, unless `--no-reset`',
     'instruments': 'the USB scan can send a handshake to serial ports to find a robot arm; run it only when `nets` does not answer the question',
+    'id export': 'writes the bench and DUT folders, at the revisions lager.yaml pins, into a local folder (a new temporary one by default); the working copy is not touched',
     'id set': 'writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net',
     'nets apply': 'when the bench file links uart nets to USB hub ports and the box has two or more adapters of one model, it turns those hub ports off and on to tell the adapters apart, which cuts power to anything else on them; it asks first unless `--yes`',
     'nets diff': 'runs the same USB scan as `instruments`, which can send a handshake to serial ports',

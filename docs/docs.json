@@ -77,6 +77,7 @@
                   "source/reference/cli/nets",
                   "source/reference/cli/bench-file",
                   "source/reference/cli/id",
+                  "source/reference/cli/lager-yaml",
                   "source/reference/cli/bench",
                   "source/reference/cli/defaults"
                 ]
@@ -615,6 +616,7 @@
                   "source/zh/reference/cli/nets",
                   "source/zh/reference/cli/bench-file",
                   "source/zh/reference/cli/id",
+                  "source/zh/reference/cli/lager-yaml",
                   "source/zh/reference/cli/bench",
                   "source/zh/reference/cli/defaults"
                 ]

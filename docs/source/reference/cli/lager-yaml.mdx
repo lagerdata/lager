@@ -1,0 +1,77 @@
+---
+title: The Registry (lager.yaml)
+description: Reference for lager.yaml, which says what each bench UID and DUT UID stands for
+---
+
+`lager.yaml` is the catalog of your project's benches and DUTs. It lives at the top of the project's git repository. Each entry maps a UID to a folder in the repository and the revision that folder is pinned to:
+
+```yaml
+benches:
+  3f9a1c0b77e2: {path: benches/motor-bench, rev: 4f2a91c}
+  b7c8d9e0f1a2: {path: benches/motor-bench, rev: 8e12f00}   # a newer bench revision
+duts:
+  77aa01c3d2e4: {path: hardware/board-x, rev: 9e07d55}
+  77aa02b4c6d8: {path: hardware/board-x, rev: c31b8e2}      # a newer board revision
+```
+
+Each box's [ID net](/source/reference/cli/id) holds one bench UID and one DUT UID. [`lager id`](/source/reference/cli/id) reads them from the box and looks them up here.
+
+## Entries
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `benches` | No | Bench UIDs. Each one's folder holds the bench's [`bench.yaml`](/source/reference/cli/bench-file), a README and its design files |
+| `duts` | No | DUT UIDs. Each one's folder is the board's hardware project |
+| `path` | Yes | The folder, relative to the top of the repository |
+| `rev` | Yes | The commit (a hash, which may be shortened) or tag the folder is pinned to |
+
+Rules:
+- A UID is 12 hex characters, made by `lager id new`.
+- A UID appears once in the whole file. A UID listed twice is reported with both line numbers.
+- A UID stands for one bench or DUT type at one revision. A new revision of a bench or a board gets a new UID; the old entry stays, so the boxes still wired to the old revision keep working.
+- The folder is read as it was at `rev`. Renaming or moving it later does not break older entries.
+
+## Which version of lager.yaml is read
+
+`lager id` finds `lager.yaml` by looking from the current folder up to the top of the git repository. It never looks above the repository.
+
+By default it reads `lager.yaml` from the main branch as it was last fetched (`origin/HEAD`, else `origin/main`, `main` or `master`). An agent working on an old branch therefore still sees the current benches. Lager does not fetch by itself: run `git fetch` for the newest entries. Every command prints which version it read, such as `Registry: origin/main @ 61c0d2e`.
+
+| Option | Reads |
+|--------|-------|
+| (none) | The main branch as last fetched |
+| `--working-copy` | `lager.yaml` as it is on disk, including uncommitted changes |
+| `--ref REF` | `lager.yaml` at a branch, tag or commit |
+
+Files at a pinned revision are read straight from git. The working copy is never changed and nothing is checked out.
+
+## Checking it
+
+`lager id check` checks the registry for the repository's automated checks:
+
+- every revision exists in the repository
+- every folder exists at its revision
+- every bench folder has a valid `bench.yaml`, and the scripts it names exist
+- no UID is listed twice, or in both sections
+
+It warns when an Altium file (`.SchDoc`, `.PcbDoc`, `.PrjPcb`) has no PDF export beside it, because agents cannot read Altium files. It needs no box, and exits with code 1 on any error.
+
+```bash
+# In CI, after checking out the repository
+lager id check --working-copy
+```
+
+## Handing the files to an agent
+
+`lager id export` writes the bench's and the DUT's folders, as they were at their pinned revisions, into a folder of their own. An agent can read the bench file, README and design files that match the hardware, whatever branch is checked out:
+
+```bash
+lager id export --box my-lager-box           # the box's bench and DUT
+lager id export --uid 3f9a1c0b77e2 --to /tmp/bench   # any entry, no box needed
+```
+
+Then set up the box's nets from the pinned bench file:
+
+```bash
+lager nets apply /tmp/lager-id-XXXX/benches/motor-bench/bench.yaml --box my-lager-box
+```

@@ -1,0 +1,77 @@
+---
+title: 注册表（lager.yaml）
+description: lager.yaml 参考：每个测试台 UID 和 DUT UID 代表什么
+---
+
+`lager.yaml` 是项目中所有测试台和 DUT 的目录。它位于项目 git 仓库的顶层。每个条目把一个 UID 对应到仓库中的一个文件夹，以及该文件夹所固定的版本：
+
+```yaml
+benches:
+  3f9a1c0b77e2: {path: benches/motor-bench, rev: 4f2a91c}
+  b7c8d9e0f1a2: {path: benches/motor-bench, rev: 8e12f00}   # a newer bench revision
+duts:
+  77aa01c3d2e4: {path: hardware/board-x, rev: 9e07d55}
+  77aa02b4c6d8: {path: hardware/board-x, rev: c31b8e2}      # a newer board revision
+```
+
+每台 Box 的 [ID Net](/source/zh/reference/cli/id) 保存一个测试台 UID 和一个 DUT UID。[`lager id`](/source/zh/reference/cli/id) 从 Box 读取它们，并在这里查找。
+
+## 条目
+
+| 键 | 必需 | 说明 |
+|-----|----------|-------------|
+| `benches` | 否 | 测试台 UID。每个 UID 的文件夹中保存该测试台的 [`bench.yaml`](/source/zh/reference/cli/bench-file)、README 和设计文件 |
+| `duts` | 否 | DUT UID。每个 UID 的文件夹是该电路板的硬件项目 |
+| `path` | 是 | 文件夹，相对于仓库顶层 |
+| `rev` | 是 | 文件夹所固定的提交（哈希值，可以缩写）或标签 |
+
+规则：
+- UID 由 12 个十六进制字符组成，由 `lager id new` 生成。
+- 一个 UID 在整个文件中只能出现一次。重复出现的 UID 会连同两处行号一起报告。
+- 一个 UID 代表某一版本的一种测试台或 DUT。测试台或电路板的新版本使用新的 UID；旧条目保留，这样仍接着旧版本的 Box 可以继续工作。
+- 文件夹按其在 `rev` 时的样子读取。之后重命名或移动文件夹不会破坏旧条目。
+
+## 读取哪个版本的 lager.yaml
+
+`lager id` 从当前文件夹向上一直找到 git 仓库顶层来查找 `lager.yaml`，不会越过仓库。
+
+默认情况下，它从上次获取的主分支（`origin/HEAD`，否则依次为 `origin/main`、`main` 或 `master`）读取 `lager.yaml`。因此，在旧分支上工作的代理仍能看到最新的测试台。Lager 不会自行获取：要得到最新条目，请运行 `git fetch`。每个命令都会打印它读取的版本，例如 `Registry: origin/main @ 61c0d2e`。
+
+| 选项 | 读取的内容 |
+|--------|-------|
+| （无） | 上次获取的主分支 |
+| `--working-copy` | 磁盘上的 `lager.yaml`，包括未提交的更改 |
+| `--ref REF` | 某个分支、标签或提交上的 `lager.yaml` |
+
+固定版本中的文件直接从 git 读取。工作副本永远不会被更改，也不会检出任何内容。
+
+## 检查注册表
+
+`lager id check` 为仓库的自动检查而检查注册表：
+
+- 每个版本都存在于仓库中
+- 每个文件夹在其版本中都存在
+- 每个测试台文件夹都有有效的 `bench.yaml`，并且其中提到的脚本都存在
+- 没有 UID 重复出现，也没有 UID 同时出现在两个部分中
+
+当 Altium 文件（`.SchDoc`、`.PcbDoc`、`.PrjPcb`）旁边没有导出的 PDF 时，它会发出警告，因为代理无法读取 Altium 文件。它不需要 Box，出现任何错误时以代码 1 退出。
+
+```bash
+# In CI, after checking out the repository
+lager id check --working-copy
+```
+
+## 把文件交给代理
+
+`lager id export` 把测试台和 DUT 的文件夹按其固定版本写入单独的文件夹。无论检出的是哪个分支，代理都可以读取与硬件相符的测试台文件、README 和设计文件：
+
+```bash
+lager id export --box my-lager-box           # the box's bench and DUT
+lager id export --uid 3f9a1c0b77e2 --to /tmp/bench   # any entry, no box needed
+```
+
+然后用固定版本的测试台文件设置 Box 的 Net：
+
+```bash
+lager nets apply /tmp/lager-id-XXXX/benches/motor-bench/bench.yaml --box my-lager-box
+```

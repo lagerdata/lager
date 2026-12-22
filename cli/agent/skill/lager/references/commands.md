@@ -330,8 +330,10 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 
 ## id
 
-- `lager id` · **read** · JSON -- Which bench and DUT a box is connected to. Options: `--box`.
+- `lager id` · **read** · JSON -- Which bench and DUT a box is connected to. Options: `--box`, `--no-nets`, `--ref`, `--working-copy`.
 - `lager id add` · **admin** -- Add the box's ID net. Options: `--adapter`, `--adapter-address`, `--bench`, `--box`, `--chip-address`, `--dut`, `--interface`, `--name`, `--scl`, `--sda`, `--serial`, `--source`, `--vid-pid`.
+- `lager id check` · **read** · JSON -- Check the project's lager.yaml and the bench files it points to. Options: `--ref`, `--working-copy`.
+- `lager id export` · **read** (writes the bench and DUT folders, at the revisions lager.yaml pins, into a local folder (a new temporary one by default); the working copy is not touched) · JSON -- Write the bench's and DUT's folders as they were at their pinned revisions. Options: `--box`, `--ref`, `--to`, `--uid`, `--working-copy`.
 - `lager id new` · **read** · JSON -- Make new random UIDs. Options: `--count`.
 - `lager id set` · **actuate** (writes the bench and DUT UIDs into the ID net (an EEPROM or USB stick when the net uses one); under a bench policy it needs the flash permission on the ID net) · JSON -- Store a bench UID, a DUT UID or both on the box's ID net. Options: `--bench`, `--box`, `--dut`, `--force`.
 

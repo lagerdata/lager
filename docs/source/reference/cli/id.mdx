@@ -18,10 +18,12 @@ lager id COMMAND [OPTIONS]
 
 | Command | Description |
 |---------|-------------|
-| `lager id` | Show the bench UID and DUT UID the box's ID net holds |
+| `lager id` | Show the bench UID and DUT UID the box's ID net holds, and what they stand for |
 | `lager id new` | Make new UIDs. Nothing is sent to a box |
 | `lager id set` | Store a bench UID, a DUT UID or both |
 | `lager id add` | Add the box's ID net |
+| `lager id check` | Check the project's [`lager.yaml`](/source/reference/cli/lager-yaml). Needs no box |
+| `lager id export` | Write the bench's and DUT's folders, at their pinned revisions, for an agent |
 
 ---
 
@@ -33,17 +35,33 @@ lager id --box my-lager-box
 
 **Options:**
 - `--box TEXT` - Lager Box name or IP
+- `--working-copy` - Read `lager.yaml` as it is on disk, not from the main branch
+- `--ref REF` - Read `lager.yaml` from this branch, tag or commit
+- `--no-nets` - Do not compare the bench file's nets with the box's
 - `--json` - Print as JSON
 
+Run inside your project's repository, `lager id` looks the UIDs up in [`lager.yaml`](/source/reference/cli/lager-yaml), read from the main branch as last fetched. It shows each one's folder and pinned revision, the bench's summary, and whether the box's nets match the pinned bench file:
+
 ```
-Bench: 3f9a1c0b77e2
-DUT:   77aa01c3d2e4
-From:  ID net 'id' (virtual)
+Bench:    3f9a1c0b77e2 -> benches/motor-bench @ 4f2a91c
+DUT:      77aa01c3d2e4 -> hardware/board-x @ 9e07d55
+Summary:  Dual-MCU motor drive bench. Never exceed 26 V on the motor rail.
+Registry: origin/main @ 61c0d2e
+Nets:     4 defined, 4 match the box
+From:     ID net 'id' (virtual)
 ```
 
-A UID that has not been set shows as `(not set)`, and as `null` in JSON.
+Outside a repository it shows the UIDs only. A UID that has not been set shows as `(not set)`, and as `null` in JSON.
 
-If the box has no ID net, the command says so and shows how to add one.
+| Situation | What `lager id` says |
+|-----------|----------------------|
+| The box has no ID net | So, and how to add one |
+| A UID is not in `lager.yaml` | The UID, and to add it under `benches:` or `duts:` |
+| A UID is listed twice in `lager.yaml` | Both lines |
+| Not run inside a repository with a `lager.yaml` | That no `lager.yaml` was found |
+| An instrument the bench file names is not on the box | The net and the instrument |
+| The box has two of the instrument a net names | To give that net an `address` |
+| The box's nets differ from the bench file | Which nets; `lager nets diff` shows how |
 
 ## `new`
 
@@ -165,6 +183,43 @@ On a Mac box, macOS mounts the stick and Lager reads the file there; see [Settin
 The ID net appears in `lager nets` with the type `id`. Delete it with `lager nets delete NAME id`.
 
 [`lager nets apply`](/source/reference/cli/nets#apply), `diff` and `export` leave the ID net alone, so `apply --force` never removes it.
+
+## `check`
+
+Check the project's [`lager.yaml`](/source/reference/cli/lager-yaml#checking-it) and the bench files it points to. Needs no box.
+
+```bash
+lager id check [--working-copy | --ref REF] [--json]
+```
+
+Exits with code 1 on any error, so it fits a repository's automated checks.
+
+## `export`
+
+Write the bench's and the DUT's folders, as they were at their pinned revisions, into a folder of their own. The working copy is not touched.
+
+```bash
+lager id export [--uid UID ...] [--to DIR] [OPTIONS]
+```
+
+**Options:**
+- `--uid UID` - Export this UID's folder; repeat for more. Without it, the box's bench and DUT
+- `--to DIR` - The folder to write into. Default: a new temporary folder
+- `--working-copy`, `--ref REF` - Which `lager.yaml` to read, as for `lager id`
+- `--box TEXT` - Lager Box name or IP, when no `--uid` is given
+- `--json` - Print as JSON
+
+## From a box to its nets
+
+How an agent with no other information gets to work on a box:
+
+```bash
+lager id --box my-lager-box                  # which bench and DUT, and do the nets match
+lager id export --box my-lager-box           # the pinned bench and DUT folders
+lager nets apply <exported>/benches/motor-bench/bench.yaml --box my-lager-box
+```
+
+If `apply` refuses because the box's nets differ, ask a person before using `--force`.
 
 ## In a script
 

@@ -112,9 +112,14 @@ class BenchFile:
     summary: Optional[str]
     entries: list[dict]
     legacy: bool = False  # an add-batch JSON list
+    #: The folder its scripts are read from. None: the file's own folder on
+    #: disk. A file read from git at a revision sets the repo-relative folder.
+    folder: Optional[str] = None
 
     @property
     def base_dir(self) -> str:
+        if self.folder is not None:
+            return self.folder
         return os.path.dirname(os.path.abspath(self.path))
 
 
@@ -122,11 +127,22 @@ def load(path: str) -> BenchFile:
     """Parse *path*. Raises LagerError with every structural problem found."""
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh)
+            text = fh.read()
     except FileNotFoundError:
         raise LagerError(f"Bench file not found: {path}")
     except (OSError, UnicodeDecodeError) as exc:
         raise LagerError(f"Cannot read bench file {path}: {exc}")
+    return load_text(text, path)
+
+
+def load_text(text: str, path: str, folder: Optional[str] = None) -> BenchFile:
+    """Parse a bench file's *text*; *path* names it in messages.
+
+    *folder* is where its scripts are, for a file not read from disk (one
+    read from git at a revision). Raises LagerError like :func:`load`.
+    """
+    try:
+        doc = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise LagerError(f"{path} is not valid YAML or JSON: {exc}")
 
@@ -189,7 +205,8 @@ def load(path: str) -> BenchFile:
 
     if problems:
         raise LagerError(f"{path} has problems:\n  " + "\n  ".join(problems))
-    return BenchFile(path=path, summary=summary, entries=entries, legacy=legacy)
+    return BenchFile(path=path, summary=summary, entries=entries, legacy=legacy,
+                     folder=folder)
 
 
 # --------------------------------------------------------------------------- #
