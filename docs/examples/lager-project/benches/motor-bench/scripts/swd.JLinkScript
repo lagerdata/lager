@@ -1,0 +1,6 @@
+/* Reset sequence for board-x on the motor bench. */
+void ResetTarget(void) {
+  JLINK_TIF_ActivateTargetReset();
+  JLINK_SYS_Sleep(20);
+  JLINK_TIF_ReleaseTargetReset();
+}

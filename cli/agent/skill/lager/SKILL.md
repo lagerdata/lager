@@ -44,9 +44,9 @@ If it is absent or `supervised`, follow the rules below unchanged.
 
 | Class | What it does | What you do |
 |-------|--------------|-------------|
-| `read` | Changes nothing: `hello`, `boxes`, `nets`, `instruments` (see below), `dut show`, `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` (a read holds the port: a second reader on that net fails until it ends) | Run it |
-| `actuate` | Changes an instrument or the DUT: supply/battery/solar/eload settings and enable, `debug flash/erase/reset/memrd` (`memrd` can halt or reboot the target), `gpo`, `dac`, I2C/SPI writes, `uart --send`, `usb` power, `arm` moves, `python` scripts | Ask the human first |
-| `admin` | Changes the box or the configuration: `nets add/delete/describe`, `box-config` changes, `update`, `install`, `uninstall`, `boxes add/delete/lock`, `defaults` changes | Ask the human first |
+| `read` | Changes nothing: `hello`, `boxes`, `id`, `id export`, `nets`, `nets diff`, `instruments` (see below), `supply NET state`, `adc`, `gpi`, `debug NET status`, `uart` without `--send` (a read holds the port: a second reader on that net fails until it ends) | Run it |
+| `actuate` | Changes an instrument or the DUT: supply/battery/solar/eload settings and enable, `id set`, `debug flash/erase/reset/memrd` (`memrd` can halt or reboot the target), `gpo`, `dac`, I2C/SPI writes, `uart --send`, `usb` power, `arm` moves, `python` scripts | Ask the human first |
+| `admin` | Changes the box or the configuration: `nets add/delete/apply`, `id add`, `box-config` changes, `update`, `install`, `uninstall`, `boxes add/delete/lock`, `defaults` changes | Ask the human first |
 | `interactive` | Needs a human at a terminal: `tui`, `terminal`, `ssh`, `devenv terminal` | Do not run it |
 
 When you ask, give the exact command, the net, and the value: "May I run
@@ -114,7 +114,31 @@ mode the wait writes `{"progress": {"event": "lock_wait", ...}}` lines on
 stderr. Exit 6 after the wait means the other holder did not finish: tell the
 human.
 
-### 2. Discover the bench
+### 2. Find out which bench and DUT the box has
+
+Start here on a box you do not know. Run it inside the project's repository:
+
+```bash
+lager id --box BOX --json          # the bench and DUT UIDs, their folders and pinned revisions,
+                                   # the bench summary, and whether the box's nets match
+lager id export --box BOX --json   # writes the pinned bench and DUT folders to a new folder
+```
+
+`lager id` reads `lager.yaml` from the main branch as last fetched, so an old
+branch still gets the current bench. Read the exported folder: the bench's
+`bench.yaml` and `README.md` (how the bench works, its safety rules), and the
+DUT's design files. Never check out a pinned revision to read them: the human's
+working copy must not change. Use `lager id export`.
+
+If `lager id` says the nets do not match, the bench file can create them:
+`lager nets apply <exported>/benches/<bench>/bench.yaml --box BOX`. It changes
+nothing when a net on the box differs from the file, and lists the differences.
+Never add `--force` without asking the human: it replaces and deletes nets.
+
+If the box has no ID net, or the project has no `lager.yaml`, say so and go on
+with step 3.
+
+### 3. Discover the bench
 
 ```bash
 lager nets --box BOX --json        # every net: type, instrument, channel, limits
@@ -122,21 +146,23 @@ lager instruments --box BOX --json # only if nets do not answer: the scan can wr
 lager defaults --json              # default box and nets, and LAGER_BOX
 ```
 
-### 3. Read the nets you will use
+### 4. Read the nets you will use
 
 ```bash
 lager nets show NET --box BOX --json
 ```
 
-A net's record says how it is wired, not what it does on the DUT. If you
-cannot tell what a net is for, or what is safe to do with it, ask the human.
+A net's record says how it is wired, not what it does on the DUT. The
+bench's README and the DUT's schematic, from `lager id export`, say what it is
+for. If you still cannot tell, or cannot tell what is safe to do with it, ask
+the human.
 
-### 4. Plan
+### 5. Plan
 
 Match the test to the nets. Say which nets the test uses, which values it
 sets, and which checks it makes. Get approval for every `actuate` step.
 
-### 5. Write and run the test
+### 6. Write and run the test
 
 Write a Python script that runs **on the box**:
 
@@ -168,7 +194,7 @@ lager python test.py --box BOX --timeout 300
   `lager.output_dir()`.
 - `lager agent guide --topic python-api` has the API for each net type.
 
-### 6. Iterate
+### 7. Iterate
 
 Read the output, fix the script, and run it again. For a quick single step,
 use the CLI command instead of a script:

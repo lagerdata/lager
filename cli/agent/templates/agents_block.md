@@ -12,7 +12,7 @@ run any `lager` command, read the full guide: the `lager` skill, or
   `--duration`/`--until`, and `lager python` with `--timeout`. Never run
   `tui`, `terminal`, `ssh`, or `--interactive`.
 - Each command's `--help` ends with its safety class. `read` runs freely:
-  `lager boxes`, `hello`, `nets`, `dut show`, `supply NET state`, `adc`,
+  `lager boxes`, `hello`, `id`, `nets`, `supply NET state`, `adc`,
   `debug NET status`.
 - Ask the human before anything `actuate` or `admin`: power, flash, erase,
   reset, `debug memrd` (it can halt or reboot the target), bus writes, `uart --send`, USB power, scope start, arm moves,
@@ -37,7 +37,13 @@ run any `lager` command, read the full guide: the `lager` skill, or
   fault (an instrument or probe failed, not the firmware; report it).
 - With `LAGER_AGENT_ID` set, each agent session holds the box under its own
   name and waits up to 600 s for another holder instead of exiting 6.
-- Workflow: `lager boxes --json`, `lager nets --box BOX --json`, then
-  write a script and run `lager python test.py --box BOX --timeout 300`.
+- Start on an unknown box with `lager id --box BOX --json` inside the
+  project's repository: it names the bench and DUT and says if the nets match.
+  `lager id export --box BOX` writes their pinned folders; read those, and never
+  check out a pinned revision. Never add `--force` to `lager nets apply`
+  without asking: it replaces and deletes nets.
+- Workflow: `lager boxes --json`, `lager id --box BOX --json`, `lager nets
+  --box BOX --json`, then write a script and run `lager python test.py --box
+  BOX --timeout 300`.
 
 Every command and its safety class: `lager agent guide --topic commands`.

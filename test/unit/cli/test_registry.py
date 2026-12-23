@@ -361,3 +361,35 @@ def test_lager_id_export_by_uid_needs_no_box(project, monkeypatch, tmp_path):
         result, out = _invoke("export", "--uid", DUT, "--to", str(tmp_path / "x"))
     assert result.exit_code == 0, out
     assert os.path.exists(tmp_path / "x" / "hardware" / "board-x" / "board-x.SchDoc")
+
+
+# --- the example project in the docs ------------------------------------------
+
+EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "docs", "examples",
+                       "lager-project")
+
+
+def test_the_docs_example_registry_is_valid():
+    with open(os.path.join(EXAMPLE, "lager.yaml")) as f:
+        entries, problems = registry.parse(f.read())
+    assert problems == []
+    for entry in entries.values():
+        assert os.path.isdir(os.path.join(EXAMPLE, entry.path)), entry.path
+
+
+def test_the_docs_example_bench_file_applies_to_a_box_with_its_instruments():
+    from cli.commands.box import bench_file as bf
+    bench = bf.load(os.path.join(EXAMPLE, "benches", "motor-bench", "bench.yaml"))
+    scan = [
+        {"name": "Rigol_DP832", "address": "USB0::0x1AB1::0x0E11::DP1::INSTR",
+         "channels": {"power-supply": ["1", "2", "3"]}},
+        {"name": "LabJack_T7", "address": "USB0::0x0CD5::0x0007::470012345::INSTR",
+         "channels": {"gpio": ["FIO4"], "i2c": ["FIO4-FIO5"]}},
+        {"name": "FTDI_FT232R", "address": "USB0::0x0403::0x6001::FT1::INSTR",
+         "channels": {"uart": ["/dev/ttyUSB0"]}, "tty_paths": ["/dev/ttyUSB0"]},
+        {"name": "J-Link", "address": "USB0::0x1366::0x0101::JL1::INSTR",
+         "channels": {"debug": ["DEVICE_TYPE"]}},
+    ]
+    resolved = bf.resolve(bench, scan)
+    assert resolved.problems == []
+    assert len(resolved.records) == 6

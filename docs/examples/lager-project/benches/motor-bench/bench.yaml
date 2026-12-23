@@ -1,0 +1,44 @@
+summary: Motor controller bench with a DP832 supply, LabJack T7, J-Link and USB-serial console
+nets:
+  - name: motor-supply
+    type: power-supply
+    instrument: Rigol_DP832
+    channel: 1
+    attaches_to: [VMOTOR]
+    safety_limits: {max_voltage: 26.0, max_current: 3.0}
+    safe_state: off
+
+  - name: logic-supply
+    type: power-supply
+    instrument: Rigol_DP832
+    channel: 2
+    attaches_to: [VDD_3V3]
+    safety_limits: {max_voltage: 3.6, max_current: 0.5}
+    safe_state: off
+
+  - name: reset
+    type: gpio
+    instrument: LabJack_T7
+    channel: FIO4
+    attaches_to: [NRST]
+    power_up: high
+
+  - name: sensor-bus
+    type: i2c
+    instrument: LabJack_T7
+    attaches_to: [I2C1_SDA, I2C1_SCL]
+    params: {sda_pin: EIO0, scl_pin: EIO1, frequency_hz: 400000}
+
+  - name: console
+    type: uart
+    instrument: FTDI_FT232R
+    attaches_to: [USART2_TX, USART2_RX]
+    params: {baudrate: 115200}
+
+  - name: swd
+    type: debug
+    instrument: J-Link
+    channel: STM32F407VG
+    attaches_to: [SWDIO, SWCLK]
+    script: scripts/swd.JLinkScript
+    console: console

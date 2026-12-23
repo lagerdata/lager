@@ -1,0 +1,117 @@
+---
+title: Setting Up a Project Repository
+description: Keep your benches, boards and firmware in one repository, so that people and agents know what each Lager Box is connected to
+---
+
+Lager works best when one git repository holds everything about a product. That includes the firmware, the board designs and the test benches. A Lager Box then needs to hold only two short IDs. Your repository says what those IDs mean.
+
+This guide sets up that repository. [Giving a Bench an ID](/source/getting-started/giving-a-bench-an-id) puts the IDs on a box.
+
+## How the pieces fit
+
+- Each box has an **ID net**. It holds a **bench UID** and a **DUT UID**.
+- The repository has a **registry**, `lager.yaml`. It maps each UID to a folder and a git revision.
+- A **bench folder** holds the bench's net list, its README and its schematics.
+- A **DUT folder** holds the board's hardware project.
+
+`lager id` reads the two UIDs from a box and looks them up in the registry. It shows which bench and board the box has.
+
+## Lay out the repository
+
+```
+lager.yaml                     the registry
+benches/
+  motor-bench/
+    bench.yaml                 the bench's nets: a one-line summary and a net list
+    README.md                  how the bench works, a diagram, safety rules
+    schematic/                 the bench's design files, in any format
+    scripts/                   debug scripts that bench.yaml names
+hardware/
+  board-x/                     a normal hardware project
+firmware/                      your firmware, as you keep it now
+```
+
+There is one folder for each bench type and one for each board type. A new revision of a bench or a board is a new git commit, not a new folder.
+
+A complete example is in the Lager repository, at [`docs/examples/lager-project`](https://github.com/lagerdata/lager/tree/main/docs/examples/lager-project).
+
+## Describe each bench
+
+Each bench folder has two files that people and agents read.
+
+`bench.yaml` lists the bench's nets. Each net names its instrument, not the instrument's address. One file therefore sets up every box built to that design. The format is in [The Bench File](/source/reference/cli/bench-file).
+
+To make the first bench file, set up the nets on one box, then export them:
+
+```bash
+lager nets export -o benches/motor-bench/bench.yaml --summary "Motor controller bench" --box my-lager-box
+```
+
+`README.md` is free text. Tell the reader how the bench works and what it connects to. Put the safety rules here, such as the highest voltage the motor rail takes.
+
+## Write the registry
+
+Make a UID for each bench and each board:
+
+```bash
+lager id new --count 2
+```
+
+Commit the bench and board folders. Then write `lager.yaml` at the top of the repository, with the commit that each folder is pinned to:
+
+```yaml
+benches:
+  3f9a1c0b77e2: {path: benches/motor-bench, rev: 4f2a91c}
+duts:
+  77aa01c3d2e4: {path: hardware/board-x, rev: 9e07d55}
+```
+
+Commit `lager.yaml` too. The format and its rules are in [The Registry](/source/reference/cli/lager-yaml).
+
+A UID stands for one revision. When you change a bench or a board, make a new UID for the new revision. Keep the old entry. A box that still has the old hardware then still finds its own files.
+
+## Check the registry in CI
+
+Add `lager id check` to your repository's checks. It needs no box:
+
+```bash
+lager id check --working-copy
+```
+
+It finds missing revisions and missing folders. It also finds bench files that are not valid, and UIDs that appear twice. It exits with code 1 on any error.
+
+## Schematics from Altium
+
+Agents cannot read Altium files. Commit a PDF export of each schematic beside its design files:
+
+```
+hardware/board-x/
+  board-x.SchDoc
+  board-x.pdf                  the PDF export of board-x.SchDoc
+```
+
+Use the same name as the design file. `lager id check` warns about each `.SchDoc`, `.PcbDoc` or `.PrjPcb` file that has no PDF beside it. Export a new PDF each time that you change the schematic.
+
+## How an agent uses it
+
+An agent with no other information starts with `lager id`. It runs these steps:
+
+```bash
+lager id --box my-lager-box                  # which bench and board, and do the nets match
+lager id export --box my-lager-box           # the bench and board folders at their pinned revisions
+lager nets apply <exported>/benches/motor-bench/bench.yaml --box my-lager-box
+```
+
+`lager id` reads the registry from your main branch, as last fetched. An agent on an old branch therefore still sees the current benches. `lager id export` writes the pinned folders to a new folder, and the working copy does not change.
+
+If `apply` refuses because the box's nets differ from the file, the agent asks a person before it uses `--force`.
+
+## Moving from add-batch
+
+`lager nets add-batch` still works. To move a box to a bench file, export its nets:
+
+```bash
+lager nets export -o benches/my-bench/bench.yaml --box my-lager-box
+```
+
+`lager nets apply` also reads an `add-batch` JSON file directly.

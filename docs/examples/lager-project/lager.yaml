@@ -1,0 +1,7 @@
+# The registry: each UID is one bench or board type at one revision.
+# Replace the revisions with the commits your folders are pinned to,
+# and the UIDs with your own from `lager id new`.
+benches:
+  3f9a1c0b77e2: {path: benches/motor-bench, rev: 4f2a91c}
+duts:
+  77aa01c3d2e4: {path: hardware/board-x, rev: 9e07d55}

@@ -28,6 +28,8 @@
                   "source/getting-started/setting-up-a-mac-box",
                   "source/getting-started/adding-first-lager-box",
                   "source/getting-started/setting-up-instruments",
+                  "source/getting-started/setting-up-a-project-repo",
+                  "source/getting-started/giving-a-bench-an-id",
                   "source/getting-started/interacting-with-nets",
                   "source/getting-started/first-test",
                   "source/getting-started/using-lager-in-ci"
@@ -567,6 +569,8 @@
                   "source/zh/getting-started/setting-up-a-lager-box",
                   "source/zh/getting-started/adding-first-lager-box",
                   "source/zh/getting-started/setting-up-instruments",
+                  "source/zh/getting-started/setting-up-a-project-repo",
+                  "source/zh/getting-started/giving-a-bench-an-id",
                   "source/zh/getting-started/interacting-with-nets",
                   "source/zh/getting-started/first-test",
                   "source/zh/getting-started/using-lager-in-ci"

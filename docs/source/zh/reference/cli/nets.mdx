@@ -387,6 +387,10 @@ Create all 7 nets on box <BOX_IP>? [y/N]:
 
 从 JSON 文件创建多个 Net，便于高效批量配置。
 
+<Note>
+对于新的测试台，请使用[测试台文件](/source/zh/reference/cli/bench-file)和 [`apply`](#apply)。测试台文件写的是仪器名称而不是地址，因此一个文件可以设置所有拥有相同仪器的 Box。它还包含安全限值、安全状态和调试脚本。`apply` 也能读取 `add-batch` 的 JSON 文件。要把一台 Box 迁移到测试台文件，请运行 `lager nets export -o bench.yaml`。
+</Note>
+
 ```bash
 lager nets add-batch JSON_FILE [OPTIONS]
 ```

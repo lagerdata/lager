@@ -383,6 +383,10 @@ Each new net is named after its role, followed by the lowest index that no net o
 
 Create multiple nets from a JSON file for efficient bulk setup.
 
+<Note>
+For a new bench, use a [bench file](/source/reference/cli/bench-file) with [`apply`](#apply). A bench file names instruments, not addresses, so one file sets up every box with the same instruments. It also carries safety limits, safe states and debug scripts. `apply` reads an `add-batch` JSON file too. To move a box to a bench file, run `lager nets export -o bench.yaml`.
+</Note>
+
 ```bash
 lager nets add-batch JSON_FILE [OPTIONS]
 ```

@@ -19,3 +19,7 @@
 /STYLE.md
 /TRANSLATION.md
 /reference/
+
+# An example product repository for the project-repository guide. Its README
+# files are part of the example, not pages of the site.
+/examples/lager-project/

@@ -1,0 +1,117 @@
+---
+title: 设置项目仓库
+description: 把测试台、电路板和固件放在同一个仓库中，让人和代理都知道每台 Lager Box 连接的是什么
+---
+
+当一个 git 仓库保存某个产品的全部内容时，Lager 的效果最好。其中包括固件、电路板设计和测试台。这样，一台 Lager Box 只需要保存两个简短的 ID。你的仓库说明这些 ID 的含义。
+
+本指南介绍如何设置这样的仓库。[为测试台设置 ID](/source/zh/getting-started/giving-a-bench-an-id) 介绍如何把 ID 放到 Box 上。
+
+## 各部分如何配合
+
+- 每台 Box 有一个 **ID Net**。它保存一个**测试台 UID** 和一个 **DUT UID**。
+- 仓库中有一个**注册表** `lager.yaml`。它把每个 UID 对应到一个文件夹和一个 git 版本。
+- **测试台文件夹**保存测试台的 Net 列表、README 和原理图。
+- **DUT 文件夹**保存电路板的硬件项目。
+
+`lager id` 从 Box 读取这两个 UID，并在注册表中查找它们。它会显示这台 Box 接的是哪个测试台和哪块电路板。
+
+## 规划仓库结构
+
+```
+lager.yaml                     the registry
+benches/
+  motor-bench/
+    bench.yaml                 the bench's nets: a one-line summary and a net list
+    README.md                  how the bench works, a diagram, safety rules
+    schematic/                 the bench's design files, in any format
+    scripts/                   debug scripts that bench.yaml names
+hardware/
+  board-x/                     a normal hardware project
+firmware/                      your firmware, as you keep it now
+```
+
+每种测试台和每种电路板各有一个文件夹。测试台或电路板的新版本是一个新的 git 提交，而不是一个新文件夹。
+
+Lager 仓库中有一个完整的示例，位于 [`docs/examples/lager-project`](https://github.com/lagerdata/lager/tree/main/docs/examples/lager-project)。
+
+## 描述每个测试台
+
+每个测试台文件夹中有两个供人和代理阅读的文件。
+
+`bench.yaml` 列出测试台的 Net。每个 Net 写的是仪器名称，而不是仪器地址。因此，一个文件可以设置所有按该设计搭建的 Box。格式见[测试台文件](/source/zh/reference/cli/bench-file)。
+
+要生成第一个测试台文件，先在一台 Box 上设置好 Net，然后导出：
+
+```bash
+lager nets export -o benches/motor-bench/bench.yaml --summary "Motor controller bench" --box my-lager-box
+```
+
+`README.md` 是自由文本。告诉读者测试台如何工作，以及它连接什么。把安全规则写在这里，例如电机电源轨能承受的最高电压。
+
+## 编写注册表
+
+为每个测试台和每块电路板生成一个 UID：
+
+```bash
+lager id new --count 2
+```
+
+提交测试台和电路板文件夹。然后在仓库顶层编写 `lager.yaml`，写明每个文件夹所固定的提交：
+
+```yaml
+benches:
+  3f9a1c0b77e2: {path: benches/motor-bench, rev: 4f2a91c}
+duts:
+  77aa01c3d2e4: {path: hardware/board-x, rev: 9e07d55}
+```
+
+同样提交 `lager.yaml`。格式及其规则见[注册表](/source/zh/reference/cli/lager-yaml)。
+
+一个 UID 代表一个版本。修改测试台或电路板时，请为新版本生成新的 UID。保留旧条目。这样，仍接着旧硬件的 Box 依然能找到自己的文件。
+
+## 在 CI 中检查注册表
+
+把 `lager id check` 加入仓库的检查。它不需要 Box：
+
+```bash
+lager id check --working-copy
+```
+
+它会发现缺失的版本和缺失的文件夹。它也会发现无效的测试台文件，以及出现两次的 UID。出现任何错误时以代码 1 退出。
+
+## 来自 Altium 的原理图
+
+代理无法读取 Altium 文件。请在设计文件旁边提交每个原理图导出的 PDF：
+
+```
+hardware/board-x/
+  board-x.SchDoc
+  board-x.pdf                  the PDF export of board-x.SchDoc
+```
+
+使用与设计文件相同的名称。对于旁边没有 PDF 的每个 `.SchDoc`、`.PcbDoc` 或 `.PrjPcb` 文件，`lager id check` 都会发出警告。每次修改原理图后，请重新导出 PDF。
+
+## 代理如何使用
+
+没有其他信息的代理从 `lager id` 开始。它依次运行以下步骤：
+
+```bash
+lager id --box my-lager-box                  # which bench and board, and do the nets match
+lager id export --box my-lager-box           # the bench and board folders at their pinned revisions
+lager nets apply <exported>/benches/motor-bench/bench.yaml --box my-lager-box
+```
+
+`lager id` 从上次获取的主分支读取注册表。因此，在旧分支上工作的代理仍能看到最新的测试台。`lager id export` 把固定版本的文件夹写入一个新文件夹，工作副本不会改变。
+
+如果 Box 上的 Net 与文件不同而导致 `apply` 拒绝执行，代理会先询问人工，再使用 `--force`。
+
+## 从 add-batch 迁移
+
+`lager nets add-batch` 仍然可用。要把一台 Box 迁移到测试台文件，请导出它的 Net：
+
+```bash
+lager nets export -o benches/my-bench/bench.yaml --box my-lager-box
+```
+
+`lager nets apply` 也能直接读取 `add-batch` 的 JSON 文件。

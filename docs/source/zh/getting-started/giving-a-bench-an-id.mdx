@@ -1,0 +1,116 @@
+---
+title: 为测试台设置 ID
+description: 把测试台 UID 和 DUT UID 保存在 Lager Box 上：虚拟 ID Net、U 盘或 EEPROM
+---
+
+每台 Lager Box 可以有一个 ID Net。它保存两个 UID：一个代表测试台，一个代表被测电路板（DUT）。项目的注册表说明每个 UID 代表什么。[设置项目仓库](/source/zh/getting-started/setting-up-a-project-repo) 介绍了注册表。
+
+本指南介绍如何把这两个 UID 放到 Box 上。命令见 [`lager id`](/source/zh/reference/cli/id) 参考。
+
+## 选择 UID 的保存位置
+
+| 方式 | 所需物品 | ID 随测试夹具移动 | 需要改电路板 |
+|-----|----------|-------------------------------|---------------|
+| 虚拟 | 无 | 否 | 否 |
+| U 盘 | 一个 FAT32 U 盘 | 是 | 否 |
+| 扩展模块 | 一个 24C02 EEPROM 模块，接到 Box 的 I2C 适配器 | 是 | 否 |
+| 板载 EEPROM | 电路板或测试夹具上的一个 24C02 EEPROM | 是 | 是 |
+
+虚拟 ID 是最快的起步方式。固定在测试夹具上的 U 盘或 EEPROM 让 ID 随硬件一起走。把测试夹具移到另一台 Box 上，ID 也随之移动。
+
+如果注册表中还没有 UID，请先生成：
+
+```bash
+lager id new --count 2
+```
+
+## 虚拟
+
+UID 保存在 Box 本身上：
+
+```bash
+lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+## U 盘
+
+UID 保存在 U 盘根目录下的 `LAGERID.TXT` 中。你可以在任何电脑上读取这个文件。
+
+1. 把 U 盘格式化为 FAT32（MS-DOS FAT）。许多 64 GB 及以上的 U 盘出厂时为 exFAT 格式，Lager 无法读取。
+2. 查找 U 盘的厂商 ID 和产品 ID。在 Linux 上，`lsusb` 以 `VID:PID` 的形式显示它们。在 Mac 上，打开“系统信息”并选择 USB。
+3. 把 U 盘插到 Box 上，或插到测试夹具上的集线器中。
+4. 在 Linux Box 上，让 Box 可以打开该 U 盘：
+
+   ```bash
+   lager box-config udev add 0781:5567 --block --box my-lager-box
+   lager box-config apply --box my-lager-box
+   ```
+
+5. 添加 ID Net 并写入 UID：
+
+   ```bash
+   lager id add --source usb --vid-pid 0781:5567 --box my-lager-box
+   lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+   ```
+
+不要在 Box 主机上挂载该 U 盘。在 Mac Box 上，macOS 会自行挂载 U 盘。第一次时，macOS 会询问 Lager 主机代理是否可以访问可移除宗卷。请点击**允许**。
+
+如果 Box 上有两个同型号的 U 盘，请用 `--serial` 提供该 U 盘的 USB 序列号。
+
+## 扩展模块
+
+接在 Box 的 I2C 适配器上的小型 24C02 EEPROM 模块不需要改电路板。Lager 支持 LabJack T7 和 U3 适配器、FTDI FT232H、FT2232H 和 FT4232H 适配器，以及 Aardvark 适配器。
+
+把模块接到适配器：
+
+- 从适配器引出电源和地。这样电路板断电时也能读取 ID。
+- 确认模块数据手册中的电压范围包含适配器的 I/O 电压。
+- 连接 SDA 和 SCL。除非模块自带上拉电阻，否则在两者上都加上拉电阻。LabJack 和 FTDI 适配器都没有内置上拉。
+- 不要把模块接在电路板自己的 I2C 总线上。
+
+然后添加 ID Net。请给出确切的引脚和芯片地址。Lager 从不猜测它们：
+
+```bash
+lager id add --source eeprom --adapter LabJack_T7 --sda FIO5 --scl FIO4 \
+    --chip-address 0x50 --box my-lager-box
+lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+在 FTDI FT2232H 或 FT4232H 上，用 `--interface A` 或 `B` 代替引脚。在 FT232H 或 Aardvark 上，只需给出适配器和芯片地址。
+
+ID Net 自带接线信息。它不需要 `i2c` Net，因此新的 Box 一步即可完成设置。
+
+## 板载 EEPROM
+
+对于新的电路板或测试夹具，请在设计中加入兼容 24C02 的 EEPROM。多家厂商生产引脚相同的此类器件。Lager 只使用芯片的前 20 个字节。
+
+设计说明：
+
+- 把电源、地、SDA 和 SCL 引到一个 4 针连接器上，供 Box 的 I2C 适配器使用。
+- 由该连接器为 EEPROM 供电，这样电路板断电时也能读取 ID。
+- 不要把 EEPROM 接在电路板自己的 I2C 总线上。
+- 在 SDA 和 SCL 上加上拉电阻。
+- 连接地址引脚以设置芯片地址，`0x50` 到 `0x57`。
+- 把写保护引脚接到一个跳线上。这样只有装上跳线时 ID 才能改变。
+
+请在厂商数据手册中核对电压范围和地址引脚的行为。
+
+按扩展模块的方式添加 ID Net。
+
+## 更换电路板之后
+
+Lager 无法得知电路板已被更换。在测试台上更换电路板后，请写入新的 DUT UID：
+
+```bash
+lager id set --dut 77aa02b4c6d8 --box my-lager-box
+```
+
+## 检查结果
+
+在项目仓库中运行 `lager id`：
+
+```bash
+lager id --box my-lager-box
+```
+
+它会显示这两个 UID 所代表的测试台和电路板。它还会显示 Box 上的 Net 是否与测试台文件一致。每次 `lager python` 运行也会记录这两个 UID。

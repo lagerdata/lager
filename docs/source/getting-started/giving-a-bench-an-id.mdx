@@ -1,0 +1,116 @@
+---
+title: Giving a Bench an ID
+description: Store the bench UID and DUT UID on a Lager Box, in a virtual ID net, on a USB stick or in an EEPROM
+---
+
+Each Lager Box can have one ID net. It holds two UIDs: one for the test bench and one for the board under test (DUT). Your project's registry says what each UID stands for. [Setting Up a Project Repository](/source/getting-started/setting-up-a-project-repo) explains the registry.
+
+This guide puts the two UIDs on a box. The commands are in the [`lager id`](/source/reference/cli/id) reference.
+
+## Choose where the UIDs live
+
+| Way | You need | The IDs move with the fixture | Board changes |
+|-----|----------|-------------------------------|---------------|
+| Virtual | Nothing | No | None |
+| USB stick | A FAT32 USB stick | Yes | None |
+| Breakout module | A 24C02 EEPROM module, wired to the box's I2C adapter | Yes | None |
+| On-board EEPROM | A 24C02 EEPROM on the board or the fixture | Yes | Yes |
+
+A virtual ID is the fastest way to start. A USB stick or an EEPROM fixed to the fixture keeps the IDs with the hardware. Move the fixture to another box, and the IDs go with it.
+
+First make the UIDs, if your registry does not have them yet:
+
+```bash
+lager id new --count 2
+```
+
+## Virtual
+
+The UIDs are kept on the box itself:
+
+```bash
+lager id add --source virtual --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+## USB stick
+
+The UIDs are kept in `LAGERID.TXT` at the top of the stick. You can read the file on any computer.
+
+1. Format the stick as FAT32 (MS-DOS FAT). Many sticks of 64 GB and more come as exFAT, which Lager does not read.
+2. Find the stick's vendor and product IDs. On Linux, `lsusb` shows them as `VID:PID`. On a Mac, open System Information and select USB.
+3. Plug the stick into the box, or into a hub on the fixture.
+4. On a Linux box, let the box open the stick:
+
+   ```bash
+   lager box-config udev add 0781:5567 --block --box my-lager-box
+   lager box-config apply --box my-lager-box
+   ```
+
+5. Add the ID net and write the UIDs:
+
+   ```bash
+   lager id add --source usb --vid-pid 0781:5567 --box my-lager-box
+   lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+   ```
+
+Do not mount the stick on the box host. On a Mac box, macOS mounts the stick itself. The first time, macOS asks if the Lager host agent can access a removable volume. Click **Allow**.
+
+If the box has two sticks of the same model, give `--serial` with the stick's USB serial number.
+
+## Breakout module
+
+A small 24C02 EEPROM module on the box's I2C adapter needs no board changes. Lager supports LabJack T7 and U3 adapters, FTDI FT232H, FT2232H and FT4232H adapters, and Aardvark adapters.
+
+Wire the module to the adapter:
+
+- Connect power and ground from the adapter. The IDs then read while the board is off.
+- Check that the module's voltage range in its datasheet includes the adapter's I/O voltage.
+- Connect SDA and SCL. Fit pull-up resistors on both, unless the module has them. LabJack and FTDI adapters have none.
+- Keep the module off the board's own I2C bus.
+
+Then add the ID net. Give the exact pins and the chip address. Lager never guesses them:
+
+```bash
+lager id add --source eeprom --adapter LabJack_T7 --sda FIO5 --scl FIO4 \
+    --chip-address 0x50 --box my-lager-box
+lager id set --bench 3f9a1c0b77e2 --dut 77aa01c3d2e4 --box my-lager-box
+```
+
+On an FTDI FT2232H or FT4232H, give `--interface A` or `B` in place of the pins. On an FT232H or an Aardvark, give only the adapter and the chip address.
+
+The ID net carries its own wiring. It needs no `i2c` net, so a new box is set up in one step.
+
+## On-board EEPROM
+
+For a new board or fixture, design a 24C02-compatible EEPROM into it. Several vendors make these parts with the same pinout. Lager uses only the first 20 bytes of the chip.
+
+Design notes:
+
+- Bring power, ground, SDA and SCL to a 4-pin connector for the box's I2C adapter.
+- Power the EEPROM from that connector, so that the IDs read while the board is off.
+- Keep the EEPROM off the board's own I2C bus.
+- Fit pull-up resistors on SDA and SCL.
+- Tie the address pins to set the chip address, `0x50` to `0x57`.
+- Connect the write-protect pin to a jumper. The IDs can then change only when you fit the jumper.
+
+Check the voltage ranges and the address-pin behavior in the vendor's datasheet.
+
+Add the ID net as for a breakout module.
+
+## After a board swap
+
+Lager cannot tell that a board was swapped. After you swap the board on a bench, write the new DUT UID:
+
+```bash
+lager id set --dut 77aa02b4c6d8 --box my-lager-box
+```
+
+## Check the result
+
+Run `lager id` inside your project's repository:
+
+```bash
+lager id --box my-lager-box
+```
+
+It shows the bench and the board that the UIDs stand for. It also shows if the box's nets match the bench file. Every `lager python` run also records the two UIDs.
