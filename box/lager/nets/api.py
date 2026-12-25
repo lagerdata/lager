@@ -769,6 +769,16 @@ class AudioNet(Protocol):
         """Listen until the level drops to the threshold; return when, or None."""
         ...
 
+    def spectrum(self, duration: float = 3.0, band: Optional[Tuple[float, float]] = None,
+                 peaks: int = 10) -> Dict[str, Any]:
+        """Listen for ``duration`` seconds and return the strongest tones."""
+        ...
+
+    def spectrogram(self, duration: float = 3.0, band: Optional[Tuple[float, float]] = None,
+                    path: Optional[str] = None) -> str:
+        """Record ``duration`` seconds, save a spectrogram PNG and return its path."""
+        ...
+
     def record(self, duration: float = 3.0, path: Optional[str] = None) -> str:
         """Record ``duration`` seconds to a WAV file and return its path."""
         ...

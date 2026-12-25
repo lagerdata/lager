@@ -98,6 +98,22 @@ def test_the_start_up_transient_is_not_part_of_the_capture(hear):
     assert not samples.any()
 
 
+def test_a_microphone_that_settles_slowly_has_more_discarded(hear, monkeypatch):
+    calls = hear(None)
+    ipevo = dict(CARD, id="I120", vid="1778", pid="d00e")
+    monkeypatch.setattr(service, "resolve_audio_card", lambda address, saved: ipevo)
+    pcm = np.concatenate([tone(500, 0.9, 0.5), silence(2.0)]).tobytes()
+
+    def spawn(argv):
+        calls.append(argv)
+        return FakeProc(pcm)
+
+    monkeypatch.setattr(capture, "_spawn", spawn)
+    result = service.level(NET, duration=1.0)
+    assert result["peak_dbfs"] < -90
+    assert calls[0][calls[0].index("-d") + 1] == "2"
+
+
 def test_a_fractional_duration_rounds_the_arecord_time_up_and_trims_the_samples(hear):
     calls = hear(silence(1.0))
     samples = capture.capture(3, "BRIO", 0.5)
@@ -122,7 +138,7 @@ def test_closing_the_stream_early_kills_arecord(monkeypatch):
 
 @pytest.mark.parametrize("stderr, expected", [
     (b"audio open error: Device or resource busy", "busy"),
-    (b"audio open error: No such file or directory", "gone"),
+    (b"audio open error: No such file or directory", "udev rule"),
     (b"audio open error: Permission denied", "udev rule"),
     (b"arecord: set_params:1352: Sample format non available", "48 kHz mono"),
 ])
@@ -242,6 +258,40 @@ def test_wrapper_returns_plain_values(hear):
     assert mic.wait_for_sound(timeout=2.0, band=(150, 250), threshold_dbfs=-40.0) == pytest.approx(0.5, abs=0.01)
     hear(silence(2.0))
     assert mic.wait_for_sound(timeout=2.0, threshold_dbfs=-40.0) is None
+
+
+def test_spectrum_lists_the_tones_and_what_was_measured(hear):
+    hear(tone(1000, 0.1, 2.0))
+    result = service.spectrum(NET, duration=2.0, band=(500, 1500), peaks=1)
+    (peak,) = result["peaks"]
+    assert peak["hz"] == pytest.approx(1000, abs=0.1)
+    assert peak["dbfs"] == pytest.approx(-23.01, abs=0.1)
+    assert result["resolution_hz"] == 1.0 and result["band_hz"] == [500.0, 1500.0]
+    assert result["duration_s"] == 2.0 and result["card"] == "BRIO"
+
+
+@pytest.mark.parametrize("peaks", [0, 101, 2.5, "3", True, None])
+def test_spectrum_refuses_a_bad_peak_count(hear, peaks):
+    calls = hear(silence(1.0))
+    with pytest.raises(ValueError, match="peaks"):
+        service.spectrum(NET, peaks=peaks)
+    assert calls == []
+
+
+def test_spectrogram_is_capped_at_30_seconds(hear):
+    calls = hear(silence(1.0))
+    with pytest.raises(ValueError, match="30"):
+        service.spectrogram(NET, duration=31)
+    assert calls == []
+
+
+def test_wrapper_spectrogram_writes_a_png_into_the_output_dir(hear, tmp_path, monkeypatch):
+    import lager
+    monkeypatch.setattr(lager, "output_dir", lambda: str(tmp_path), raising=False)
+    hear(tone(1000, 0.1, 1.0))
+    path = AudioNetWrapper("mic1", NET).spectrogram(duration=1.0)
+    assert path == str(tmp_path / "mic1.png")
+    assert (tmp_path / "mic1.png").read_bytes().startswith(b"\x89PNG")
 
 
 def test_wrapper_record_writes_into_the_output_dir(hear, tmp_path, monkeypatch):

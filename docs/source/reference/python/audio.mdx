@@ -21,6 +21,8 @@ from lager import Net, NetType
 | `detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Like `is_sound_present`, with the measurement |
 | `wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Seconds until the level goes over the threshold |
 | `wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | Seconds until the level drops to the threshold or below |
+| `spectrum(duration=3.0, band=None, peaks=10)` | The strongest tones, with the frequency and level of each |
+| `spectrogram(duration=3.0, band=None, path=None)` | Save a PNG picture of frequency over time |
 | `record(duration=3.0, path=None)` | Record a mono 48 kHz WAV file |
 
 ### `Net.get(name, type=NetType.Audio)`
@@ -75,6 +77,31 @@ Listen in quarter-second windows until one is over (or at or under) the threshol
 
 **Returns:** `float`, the seconds from the start of listening to the start of the first matching window, or `None` if the timeout passes first. A timeout is not an error.
 
+### `spectrum(duration=3.0, band=None, peaks=10)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Seconds to listen, 0.1 to 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`, or `None` |
+| `peaks` | `int` | The most tones to return, 1 to 100 |
+
+**Returns:** `dict` with `peaks`, a list with the strongest tone first. Each tone has `hz`, `dbfs` and `over_noise_db`, its level over the noise at nearby frequencies. The list is empty when no tone is clearly over the noise. The `dict` also has `rms_dbfs`, `band_hz`, `duration_s`, `sample_rate`, `card` and `resolution_hz`. Two tones closer than a few times `resolution_hz` can merge into one. It is 1 Hz for a clip of one second or more.
+
+```python
+tones = mic.spectrum(duration=3.0, band=(1000, 6000))['peaks']
+assert tones and abs(tones[0]['hz'] - 4000) < 50, f"wrong buzzer pitch: {tones}"
+```
+
+### `spectrogram(duration=3.0, band=None, path=None)`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `duration` | `float` | Seconds to record, 0.1 to 30 |
+| `band` | `tuple` | `(low_hz, high_hz)`, or `None` |
+| `path` | `str` | File to write. Default `<net name>.png` in `lager.output_dir()` |
+
+**Returns:** `str`, the path of the PNG file. [`lager audio`](/source/reference/cli/audio#spectrum-and-spectrogram) explains how to read the picture.
+
 ### `record(duration=3.0, path=None)`
 
 | Parameter | Type | Description |
@@ -86,7 +113,7 @@ Listen in quarter-second windows until one is over (or at or under) the threshol
 
 ## Errors
 
-- `ValueError`: a bad duration, a bad band, or no threshold.
+- `ValueError`: a bad duration, band or number of peaks, or no threshold.
 - `AudioBackendError` (from `lager.exceptions`): the sound card is absent or busy, or it refuses 48 kHz mono capture. The message names the cause.
 
 ## Example

@@ -418,13 +418,13 @@ echo 1-1.4.4:1.0 | sudo tee /sys/bus/usb/drivers/hub/bind
 
 ## 摄像头
 
-任何 USB 视频类（UVC）摄像头都可以使用 `lager webcam`，包括 Box 的内置摄像头。不在下表中的型号会列为 `UVC_Camera`，并在 `lager instruments` 中显示其产品名称。HDMI 采集卡也属于 UVC 设备，但它们用于示波器的实时画面，不会列为摄像头。
+任何 USB 视频类（UVC）摄像头都可以使用 `lager webcam`，包括 Box 的内置摄像头。不在下表中的型号会列为 `UVC_Camera`，并在 `lager instruments` 中显示其产品名称。HDMI 采集卡也属于 UVC 设备，但它们用于示波器的实时画面，不会列为摄像头。摄像头的麦克风可以使用 `lager audio`。
 
 | 厂商 | 型号 | 控制命令 |
 |---|---|---|
-| Logitech | BRIO HD | `lager webcam`、`lager audio`（麦克风） |
-| Logitech | BRIO | `lager webcam`、`lager audio`（麦克风） |
-| Logitech | BRIO 4K Stream Edition | `lager webcam`、`lager audio`（麦克风） |
+| Logitech | BRIO HD | `lager webcam`、`lager audio` |
+| Logitech | BRIO | `lager webcam`、`lager audio` |
+| Logitech | BRIO 4K Stream Edition | `lager webcam`、`lager audio` |
 | Logitech | 4K Pro（Logi 4K Pro） | `lager webcam` |
 | Logitech | C930e | `lager webcam` |
 | Logitech | C925e | `lager webcam` |
@@ -433,12 +433,20 @@ echo 1-1.4.4:1.0 | sudo tee /sys/bus/usb/drivers/hub/bind
 | Logitech | C615 | `lager webcam` |
 | Logitech | C270 | `lager webcam` |
 | Logitech | StreamCam | `lager webcam` |
-| IPEVO | V4K PRO（文档摄像头） | `lager webcam` |
+| IPEVO | V4K PRO（文档摄像头） | `lager webcam`、`lager audio` |
 | ELP | Global Shutter AR0234 | `lager webcam` |
 
 **可以实现：**
 - 对被测设备做目视检查
 - 自动化的视觉验证
+
+## 麦克风
+
+任何 USB 音频类麦克风或音频接口都可以使用 `lager audio`。它会列为 `USB_Microphone`，并在 `lager instruments` 中显示其产品名称。miniDSP UMIK-1 测量麦克风就是其中之一。
+
+**可以实现：**
+- 检查蜂鸣器、振动马达或风扇是否发出声音，或是否停止发声
+- 录制设备的声音以供分析
 
 ## 机器人自动化
 

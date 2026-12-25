@@ -51,6 +51,8 @@ Global options go before the command: `--output [text|json]`, `--debug`,
 - `lager audio [NET_NAME] level` · **read** · JSON -- Listen and report RMS, peak, band level and dominant frequency. Options: `--band`, `--box`, `--duration`.
 - `lager audio [NET_NAME] noise-floor` · **read** · JSON -- Measure the idle level (device off) to use as --baseline-dbfs. Options: `--band`, `--box`, `--duration`.
 - `lager audio [NET_NAME] record` · **read** · JSON -- Record a mono 48 kHz WAV file (up to 30 seconds). Options: `--box`, `--duration`, `--out`.
+- `lager audio [NET_NAME] spectrogram` · **read** · JSON -- Save a PNG of frequency over time (up to 30 seconds). Options: `--band`, `--box`, `--duration`, `--out`.
+- `lager audio [NET_NAME] spectrum` · **read** · JSON -- List the strongest tones and their levels. Options: `--band`, `--box`, `--duration`, `--peaks`.
 - `lager audio [NET_NAME] wait-for-silence` · **read** · JSON -- Listen until it goes quiet, exit 1 if the timeout passes first. Options: `--band`, `--baseline-dbfs`, `--box`, `--margin-db`, `--threshold-dbfs`, `--timeout`.
 - `lager audio [NET_NAME] wait-for-sound` · **read** · JSON -- Listen until sound is heard, exit 1 if the timeout passes first. Options: `--band`, `--baseline-dbfs`, `--box`, `--margin-db`, `--threshold-dbfs`, `--timeout`.
 

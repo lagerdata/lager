@@ -1240,6 +1240,21 @@ def _audio(netname, role, action, params):
             return _ok("Heard %s after %.2f s" % (what, result["after_s"]), result)
         return _ok("No %s within the timeout" % what, result)
 
+    if action == "spectrum":
+        result = service.spectrum(rec, pick("duration", 3.0), band, pick("peaks", 10))
+        lines = ["%10.1f Hz %7.1f dBFS %6.1f dB over noise"
+                 % (p["hz"], p["dbfs"], p["over_noise_db"]) for p in result["peaks"]]
+        return _ok("\n".join(lines) or "No tone stands out of the noise", result)
+
+    if action == "spectrogram":
+        result = service.spectrogram(rec, pick("duration", 3.0), band)
+        png = result.pop("png")
+        return _ok("Recorded %.1f s" % result["duration_s"], {
+            "png_base64": base64.b64encode(png).decode(),
+            "bytes": len(png),
+            **result,
+        })
+
     if action == "record":
         result = service.record(rec, pick("duration", 3.0))
         out = io.BytesIO()

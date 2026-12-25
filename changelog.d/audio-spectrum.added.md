@@ -1,0 +1,1 @@
+- `lager audio NET spectrum` lists the strongest tones a microphone net hears, with the frequency, the level and the height over the noise of each. `lager audio NET spectrogram` saves a PNG picture of frequency over time. `Net.get(name, type=NetType.Audio)` has `spectrum()` and `spectrogram()` too.

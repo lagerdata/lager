@@ -1142,7 +1142,7 @@ lager nets show battery1 --box my-lager-box
 | `uart` | 串口 | FTDI、Prolific USB、SiLabs CP210x、ESP32 JTAG 串口 |
 | `usb` | USB 端口控制 | Acroname 集线器、YKUSH、YKUSH3、Plugable 集线器 |
 | `webcam` | 视频采集 | 任何 USB UVC 摄像头。具有唯一序列号的摄像头以序列号寻址；没有序列号或与其他摄像头共用序列号的摄像头以其 USB 端口寻址，写作 `usb-port:1-1.4`，其 Net 跟随该端口 |
-| `audio` | 麦克风 | Logitech BRIO HD、BRIO 和 BRIO 4K Stream Edition。通道是声卡，写作 `hw:CARD=<id>`，地址是摄像头的地址，因此同一个 BRIO 可以同时支持一个 `webcam` Net 和一个 `audio` Net |
+| `audio` | 麦克风 | 任何 USB 音频类麦克风或音频接口，以及 USB 摄像头里的麦克风。通道是声卡，写作 `hw:CARD=<id>`。摄像头麦克风的地址就是摄像头的地址，因此同一个摄像头可以同时支持一个 `webcam` Net 和一个 `audio` Net |
 | `arm` | 机械臂 | Rotrics Dexarm |
 | `watt-meter` | 功率测量 | Yocto Watt、Joulescope JS220、Nordic PPK2 |
 | `energy-analyzer` | 能量与电荷积分 | Joulescope JS220、Nordic PPK2 |

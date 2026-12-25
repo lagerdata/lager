@@ -184,14 +184,12 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0856", MODE="0660"
 # Logitech C930e Webcam: VID=0x046d, PID=0x0843
 SUBSYSTEM=="usb", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0843", MODE="0660", GROUP="lager"
 
-# BRIO microphones (audio nets): the BRIO's microphone is a USB audio card on
-# the same device, and `arecord` in the container opens its /dev/snd nodes as
-# a member of the lager group. ATTRS matches the USB device above the sound
-# card, so only these cameras' cards change group and the box's own audio
-# stays as the distro has it. PIDs: BRIO HD 085e, BRIO 0856, BRIO 4K Stream 086b.
-SUBSYSTEM=="sound", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="085e", MODE="0660", GROUP="lager"
-SUBSYSTEM=="sound", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0856", MODE="0660", GROUP="lager"
-SUBSYSTEM=="sound", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="086b", MODE="0660", GROUP="lager"
+# USB microphones and audio interfaces (audio nets), a camera's microphone
+# included: `arecord` in the container opens a card's control node and its
+# capture node as a member of the lager group. SUBSYSTEMS and ATTRS match the
+# USB audio class interface above the card, so the box's own audio stays as the
+# distro has it, and so do playback nodes.
+SUBSYSTEM=="sound", KERNEL=="controlC*|pcmC*D*c", SUBSYSTEMS=="usb", ATTRS{bInterfaceClass}=="01", MODE="0660", GROUP="lager"
 
 # ============================================================================
 # POWER METERS

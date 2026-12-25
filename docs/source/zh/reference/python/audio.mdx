@@ -21,6 +21,8 @@ from lager import Net, NetType
 | `detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 与 `is_sound_present` 相同，并附带测量值 |
 | `wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 电平超过阈值所需的秒数 |
 | `wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None)` | 电平降到阈值或以下所需的秒数 |
+| `spectrum(duration=3.0, band=None, peaks=10)` | 最强的单音，以及每个单音的频率和电平 |
+| `spectrogram(duration=3.0, band=None, path=None)` | 保存频率随时间变化的 PNG 图片 |
 | `record(duration=3.0, path=None)` | 录制单声道 48 kHz 的 WAV 文件 |
 
 ### `Net.get(name, type=NetType.Audio)`
@@ -75,6 +77,31 @@ mic = Net.get('brio-mic', type=NetType.Audio)
 
 **返回：** `float`，从开始监听到第一个符合条件的窗口开始所经过的秒数；若先超时则返回 `None`。超时不是错误。
 
+### `spectrum(duration=3.0, band=None, peaks=10)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 监听秒数，0.1 到 60 |
+| `band` | `tuple` | `(low_hz, high_hz)`，或 `None` |
+| `peaks` | `int` | 最多返回多少个单音，1 到 100 |
+
+**返回：** `dict`，其中 `peaks` 是一个列表，最强的单音在最前。每个单音包含 `hz`、`dbfs` 和 `over_noise_db`（高出邻近频率噪声多少 dB）。没有单音明显高于噪声时，列表为空。该 `dict` 还包含 `rms_dbfs`、`band_hz`、`duration_s`、`sample_rate`、`card` 和 `resolution_hz`。间隔小于 `resolution_hz` 数倍的两个单音可能合并为一个。录音达到一秒或更长时，它为 1 Hz。
+
+```python
+tones = mic.spectrum(duration=3.0, band=(1000, 6000))['peaks']
+assert tones and abs(tones[0]['hz'] - 4000) < 50, f"wrong buzzer pitch: {tones}"
+```
+
+### `spectrogram(duration=3.0, band=None, path=None)`
+
+| 参数 | 类型 | 说明 |
+|-----------|------|-------------|
+| `duration` | `float` | 录制秒数，0.1 到 30 |
+| `band` | `tuple` | `(low_hz, high_hz)`，或 `None` |
+| `path` | `str` | 要写入的文件。默认是 `lager.output_dir()` 中的 `<Net 名称>.png` |
+
+**返回：** `str`，即 PNG 文件的路径。[`lager audio`](/source/zh/reference/cli/audio#频谱与频谱图) 说明了如何阅读该图片。
+
 ### `record(duration=3.0, path=None)`
 
 | 参数 | 类型 | 说明 |
@@ -86,7 +113,7 @@ mic = Net.get('brio-mic', type=NetType.Audio)
 
 ## 错误
 
-- `ValueError`：时长无效、频段无效，或没有给出阈值。
+- `ValueError`：时长、频段或单音数量无效，或没有给出阈值。
 - `AudioBackendError`（来自 `lager.exceptions`）：声卡不存在、被占用，或不支持 48 kHz 单声道采集。错误信息会指出原因。
 
 ## 示例

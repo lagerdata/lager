@@ -78,3 +78,48 @@ def test_dc_offset_is_not_a_frequency():
 def test_a_bad_band_is_refused(lo, hi):
     with pytest.raises(ValueError):
         analysis.band_dbfs(_sine(200), RATE, lo, hi)
+
+
+# ---- spectrum peaks ------------------------------------------------------
+
+def _noise(seconds, sigma=0.002, seed=1):
+    return np.random.default_rng(seed).normal(0, sigma, int(RATE * seconds))
+
+
+def _tone(freq, amplitude, seconds):
+    return amplitude * np.sin(2 * np.pi * freq * np.arange(int(RATE * seconds)) / RATE)
+
+
+def test_peaks_are_the_tones_with_their_rms_levels_strongest_first():
+    clip = _noise(3) + _tone(120, 0.02, 3) + _tone(1000.4, 0.1, 3) + _tone(2300, 0.01, 3)
+    peaks, width = analysis.spectrum_peaks(clip, RATE)
+    assert width == 1.0
+    assert [p["hz"] for p in peaks] == pytest.approx([1000.4, 120, 2300], abs=0.1)
+    # A sine of amplitude a has an RMS of a / sqrt(2).
+    assert [p["dbfs"] for p in peaks] == pytest.approx([-23.01, -36.99, -43.01], abs=0.3)
+    assert all(p["over_noise_db"] > 30 for p in peaks)
+
+
+def test_peaks_keep_to_the_band_and_the_count():
+    clip = _noise(3) + _tone(120, 0.02, 3) + _tone(1000, 0.1, 3) + _tone(2300, 0.01, 3)
+    in_band, _ = analysis.spectrum_peaks(clip, RATE, band=(50, 500))
+    assert [p["hz"] for p in in_band] == pytest.approx([120], abs=0.1)
+    one, _ = analysis.spectrum_peaks(clip, RATE, count=1)
+    assert [p["hz"] for p in one] == pytest.approx([1000], abs=0.1)
+
+
+@pytest.mark.parametrize("seconds", [0.1, 1.0, 2.0, 5.0])
+def test_noise_alone_has_no_peaks(seconds):
+    for seed in range(5):
+        assert analysis.spectrum_peaks(_noise(seconds, seed=seed), RATE)[0] == []
+
+
+def test_a_quiet_tone_is_found_beside_loud_low_frequency_rumble():
+    rumble = np.cumsum(_noise(3, sigma=1e-4))
+    peaks, _ = analysis.spectrum_peaks(rumble + _tone(4000, 0.0005, 3), RATE, band=(1000, 8000))
+    assert [p["hz"] for p in peaks] == pytest.approx([4000], abs=0.1)
+
+
+def test_silence_and_a_clip_too_short_have_no_peaks():
+    assert analysis.spectrum_peaks(np.zeros(RATE, dtype=np.int16), RATE) == ([], 1.0)
+    assert analysis.spectrum_peaks(np.zeros(3, dtype=np.int16), RATE) == ([], None)

@@ -1804,6 +1804,30 @@ class TestAudioNetCommand(unittest.TestCase):
             self.assertEqual((clip.getnchannels(), clip.getframerate()), (1, 48000))
             self.assertEqual(clip.getnframes(), 48000)
 
+    def test_spectrum_lists_the_tones(self):
+        r = self._post("spectrum", {"duration": 2.0, "peaks": 1},
+                       signal=self._tone(1000, 0.1, 2.0))
+        data = r.get_json()
+        self.assertEqual(r.status_code, 200)
+        self.assertAlmostEqual(data["value"]["peaks"][0]["hz"], 1000, delta=0.1)
+        self.assertIn("1000.0 Hz", data["message"])
+
+    def test_spectrum_of_silence_says_there_is_no_tone(self):
+        data = self._post("spectrum", {"duration": 1.0}).get_json()
+        self.assertEqual(data["value"]["peaks"], [])
+        self.assertIn("No tone", data["message"])
+
+    def test_spectrogram_returns_a_png(self):
+        import base64
+        r = self._post("spectrogram", {"duration": 1.0, "band": [500, 1500]},
+                       signal=self._tone(1000, 0.1, 1.0))
+        value = r.get_json()["value"]
+        self.assertEqual(r.status_code, 200)
+        png = base64.b64decode(value["png_base64"])
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertEqual(value["bytes"], len(png))
+        self.assertEqual(value["band_hz"], [500, 1500])
+
     def test_a_missing_sound_card_is_a_502(self):
         from lager.automation.audio import audio_id, service
 

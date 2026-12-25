@@ -8,8 +8,9 @@ enumerates devices. An audio net therefore finds its card again from the net's
 address on each use, and the card id saved with the net is only a fallback for
 an address that cannot name one device.
 
-Addresses are the camera schemes (see ``lager.devices.video_id``), because the
-microphone this feature targets sits on the same USB device as a camera:
+Addresses are the camera schemes (see ``lager.devices.video_id``), because a
+camera's microphone sits on the same USB device as the camera. A microphone or
+an audio interface with no camera uses the same two:
 
     USB0::0x<vid>::0x<pid>::<serial>::INSTR
     usb-port:<sysfs-port-path>
@@ -27,6 +28,10 @@ from typing import List, Optional
 from ...devices.video_id import PORT_ADDRESS_PREFIX, _VISA_ADDRESS
 
 SOUND_ROOT = Path("/sys/class/sound")
+
+# What a USB sound card that is not on a camera is listed as. The CLI's
+# INSTRUMENT_NET_MAP has to carry this name too.
+GENERIC_MICROPHONE_NAME = "USB_Microphone"
 
 _CARD_NAME = re.compile(r"card(\d+)")
 
@@ -79,6 +84,14 @@ def usb_audio_cards(sound_root: Path = SOUND_ROOT) -> List[dict]:
     return found
 
 
+def can_record(card: dict, sound_root: Path = SOUND_ROOT) -> bool:
+    """Whether *card* has the capture device ``arecord`` opens, device 0.
+
+    A headphone adapter or a USB speaker is a sound card with playback only.
+    """
+    return (sound_root / ("pcmC%dD0c" % card["card"])).exists()
+
+
 def alsa_channel(card: dict) -> str:
     """The channel string a net saves for *card*: ``hw:CARD=<id>``."""
     return "hw:CARD=%s" % card["id"]
@@ -109,9 +122,10 @@ def resolve_audio_card(address: Optional[str], saved: str,
 
     if address.startswith(PORT_ADDRESS_PREFIX):
         port = address[len(PORT_ADDRESS_PREFIX):]
-        for card in cards:
-            if card["port_path"] == port:
-                return card
+        on_port = [card for card in cards if card["port_path"] == port]
+        if on_port:
+            # One USB device can register several cards.
+            return _card_for_channel(on_port, saved) or on_port[0]
         ports = sorted({card["port_path"] for card in cards})
         elsewhere = ("sound cards are on USB ports %s" % ", ".join(ports)
                      if ports else "no sound card is on any USB port")

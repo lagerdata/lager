@@ -21,7 +21,7 @@ import os
 import time
 from typing import Optional, Tuple
 
-from . import analysis, capture
+from . import analysis, capture, spectrogram as spectrogram_image
 from .audio_id import AudioDeviceNotFound, resolve_audio_card
 
 MIN_DURATION_S = 0.1
@@ -29,6 +29,7 @@ MAX_LEVEL_S = 60.0
 MAX_RECORD_S = 30.0
 DEFAULT_MARGIN_DB = 10.0
 DEFAULT_WINDOW_S = 0.25
+MAX_PEAKS = 100
 
 Band = Optional[Tuple[float, float]]
 
@@ -112,7 +113,7 @@ def level(net_config: dict, duration=1.0, band=None) -> dict:
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     result = measure(samples, band)
     result.update({
         "duration_s": round(len(samples) / capture.RATE, 3),
@@ -127,7 +128,7 @@ def noise_floor(net_config: dict, duration=1.0, band=None) -> dict:
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     return {
         "level_dbfs": _r(detection_level(samples, band)),
         "band_hz": list(band) if band else None,
@@ -143,7 +144,7 @@ def detect(net_config: dict, duration=1.0, band=None, threshold_dbfs=None,
     seconds = _duration(duration, MAX_LEVEL_S)
     band = _band(band)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     measured = detection_level(samples, band)
     return {
         "present": bool(measured > threshold),
@@ -164,7 +165,8 @@ def _wait(net_config: dict, timeout, band, threshold: float, want_sound: bool,
     started = time.monotonic()
     elapsed = 0.0
     last = None
-    stream = capture.windows(card["card"], card["id"], seconds, window_s)
+    stream = capture.windows(card["card"], card["id"], seconds, window_s,
+                             capture.settle_s(card))
     try:
         for window in stream:
             measured = detection_level(window, band)
@@ -206,6 +208,41 @@ def wait_for_silence(net_config: dict, timeout=5.0, band=None, threshold_dbfs=No
     return _wait(net_config, timeout, band, threshold, False, window_s)
 
 
+def spectrum(net_config: dict, duration=3.0, band=None, peaks=10) -> dict:
+    """The strongest tones in *duration* seconds, strongest first."""
+    seconds = _duration(duration, MAX_LEVEL_S)
+    band = _band(band)
+    if isinstance(peaks, bool) or not isinstance(peaks, int) or not 1 <= peaks <= MAX_PEAKS:
+        raise ValueError("peaks must be a whole number from 1 to %d, got %r" % (MAX_PEAKS, peaks))
+    card = _card(net_config)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
+    found, resolution = analysis.spectrum_peaks(samples, capture.RATE, band, peaks)
+    return {
+        "peaks": [{key: _r(value) for key, value in peak.items()} for peak in found],
+        "rms_dbfs": _r(analysis.rms_dbfs(samples)),
+        "band_hz": list(band) if band else None,
+        "resolution_hz": _r(resolution),
+        "duration_s": round(len(samples) / capture.RATE, 3),
+        "sample_rate": capture.RATE,
+        "card": card["id"],
+    }
+
+
+def spectrogram(net_config: dict, duration=3.0, band=None) -> dict:
+    """Capture *duration* seconds and draw them. ``png`` holds the image's bytes."""
+    seconds = _duration(duration, MAX_RECORD_S)
+    band = _band(band)
+    card = _card(net_config)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
+    png, axes = spectrogram_image.render(samples, capture.RATE, band)
+    return {
+        "png": png,
+        **axes,
+        "duration_s": round(len(samples) / capture.RATE, 3),
+        "card": card["id"],
+    }
+
+
 def record(net_config: dict, duration=3.0, path: Optional[str] = None) -> dict:
     """Capture *duration* seconds to a WAV file.
 
@@ -215,7 +252,7 @@ def record(net_config: dict, duration=3.0, path: Optional[str] = None) -> dict:
     """
     seconds = _duration(duration, MAX_RECORD_S)
     card = _card(net_config)
-    samples = capture.capture(card["card"], card["id"], seconds)
+    samples = capture.capture(card["card"], card["id"], seconds, capture.settle_s(card))
     if path:
         capture.write_wav(path, samples)
     return {
