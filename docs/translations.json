@@ -13,7 +13,7 @@
     "reference/cli/adc.mdx": "53d732fdde87d10c1a7f7fc265f83c07c9a666d9041a8242182e1a2e1f647374",
     "reference/cli/agent.mdx": "a5c663ce94286c9f56aaf1c46f6ba060b9bce8790b26885b4adf4aa3e2afeb36",
     "reference/cli/arm.mdx": "d5a2b2290c0d89cd7134e55e89317f5efac5cc7eb08b61092bda31998666a27d",
-    "reference/cli/audio.mdx": "ec8b1d0acd74766e30b63f0e461c1e88fa3f81553fda0bae6561010f4e61d099",
+    "reference/cli/audio.mdx": "e83c370c7b0c9ca74ddb5d2ae06c65b9b795dea5a91c783050dacc91531ab888",
     "reference/cli/battery.mdx": "472a7ed82e6b3cd6a9959478ec9d1d4b3e2d1dae7c86be80950cf6a1cc2283fd",
     "reference/cli/bench.mdx": "0e774f9169619cf482315cb1e9ef584c79d6fca58a2524a014fdf356b6dfa0dd",
     "reference/cli/binaries.mdx": "0e36b7bada2d78a13f20c09de02493b24d928e2bae9f904672f057e848954850",
@@ -73,7 +73,7 @@
     "reference/mcp/overview.mdx": "3a9c5c7db6dc3533ed12c771f3cefc0a0f37247bf9d4beb24edacf246ba571ed",
     "reference/python/adc.mdx": "3577c99611e2892ef35d22add1ba54c91ad3f804f2314ff5c93b07a72cc449fb",
     "reference/python/arm.mdx": "a63adc4074d6a1f7cc05b1e62824aa864a08c4fb8eb95b9025572725b2f21491",
-    "reference/python/audio.mdx": "8034b99c7a4e51ed93ac859afb4ad095572ddd53ad742215990f28a4b6657376",
+    "reference/python/audio.mdx": "8845bbb381de7a353dc7f5145038a38ba884ef5da435736f9910111b5b0a7edf",
     "reference/python/battery.mdx": "af89cc71a170731a49955a73e06ac5bb2342c4ed5fbfcc864b3e2cc454c9fe32",
     "reference/python/binaries.mdx": "c1677dff5075d5405e1e68a7bfea14a20c1ec53e35ecbb0f02b0c92ffce41c62",
     "reference/python/ble-sniffer.mdx": "9d5c455b069b9b9928aa0a81c13ffac0435a995f8a7874de86587bb474921c5b",
@@ -141,6 +141,6 @@
     "reference/rust/watt.mdx": "e16f8048a2fcfa6d65d6b58eb45d31b86c2aa5e0c2692f15ac28e4083b6b2afe",
     "reference/rust/webcam.mdx": "8e15d91d23e354b12638906915bd88d63ad0e58eff38d36a27c1413a87eb2969",
     "reference/rust/wifi.mdx": "6f39fab94744eca7517ce7d3e1fb2395ca03d163c60cd4236064a06979c90616",
-    "supported-instruments/supported-instruments.mdx": "42af5080917f409524fe7b37ffffebf924901a013f2820daf2c30e77ee917973"
+    "supported-instruments/supported-instruments.mdx": "47486b50227139acb351894decb1745619b397b23a45c3fba140f8ee61cf500e"
   }
 }

@@ -117,6 +117,32 @@ class AudioNetWrapper:
                                           baseline_dbfs, margin_db)
         return result["after_s"] if result["met"] else None
 
+    def spectrum(self, duration: float = 3.0, band: Band = None, peaks: int = 10) -> Dict:
+        """The strongest tones heard in ``duration`` seconds (at most 60).
+
+        Returns a dict with ``peaks``, at most ``peaks`` of them and the
+        strongest first. Each has ``hz``, ``dbfs`` and ``over_noise_db``, how
+        far it stands over the noise at nearby frequencies. A sound with no
+        clear tone gives an empty list. ``resolution_hz`` is how close two
+        tones can be before they merge, roughly: 1 Hz from one second up.
+        """
+        return service.spectrum(self._config, duration, band, peaks)
+
+    def spectrogram(self, duration: float = 3.0, band: Band = None,
+                    path: Optional[str] = None) -> str:
+        """Record ``duration`` seconds (at most 30) and save a spectrogram PNG.
+
+        Without ``path`` the file is ``<net name>.png`` in the run's output
+        folder (``lager.output_dir()``). Returns the path written.
+        """
+        if path is None:
+            from ... import output_dir
+            path = os.path.join(output_dir(), "%s.png" % self.name)
+        result = service.spectrogram(self._config, duration, band)
+        with open(path, "wb") as f:
+            f.write(result["png"])
+        return path
+
     def record(self, duration: float = 3.0, path: Optional[str] = None) -> str:
         """Record ``duration`` seconds (at most 30) to a mono 48 kHz WAV file.
 

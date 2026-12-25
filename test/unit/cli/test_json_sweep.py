@@ -358,6 +358,8 @@ ANSWERS: dict = {
     ('audio', 'detect'): {'present': True, 'level_dbfs': -40.0, 'threshold_dbfs': -60.0},
     ('audio', 'wait-for-sound'): {'met': True, 'after_s': 0.25},
     ('audio', 'wait-for-silence'): {'met': True, 'after_s': 0.25},
+    ('audio', 'spectrum'): {'peaks': [], 'rms_dbfs': -40.0},
+    ('audio', 'spectrogram'): {'png_base64': 'iVBORw==', 'duration_s': 1.0},
     ('audio', 'record'): {'wav_base64': 'UklGRg==', 'duration_s': 1.0, 'sample_rate': 48000},
     ('hsm', 'info'): {'serial': '1', 'version': '2.4.0'},
     ('i2c', 'scan'): [],

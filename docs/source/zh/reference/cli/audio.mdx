@@ -24,19 +24,22 @@ lager audio [NETNAME] SUBCOMMAND [OPTIONS]
 | `detect` | 电平高于阈值时退出码为 0，否则为 1 |
 | `wait-for-sound` | 监听直到电平超过阈值；若先超时则退出码为 1 |
 | `wait-for-silence` | 监听直到电平降到阈值或以下；若先超时则退出码为 1 |
+| `spectrum` | 列出最强的单音，以及每个单音的频率和电平 |
+| `spectrogram` | 保存频率随时间变化的 PNG 图片，最长 30 秒 |
 | `record` | 录制单声道 48 kHz 的 WAV 文件，最长 30 秒 |
 
 ## 选项
 
 | 选项 | 子命令 | 说明 |
 |--------|-------------|-------------|
-| `--duration SECONDS` | `level`、`noise-floor`、`detect`、`record` | 监听时长。0.1 到 60 秒（`record` 为 30 秒）。默认 1（`record` 为 3） |
+| `--duration SECONDS` | 除 `wait-for-*` 外的全部子命令 | 监听时长。0.1 到 60 秒（`spectrogram` 和 `record` 为 30 秒）。默认 1（`spectrum`、`spectrogram` 和 `record` 为 3） |
 | `--timeout SECONDS` | `wait-for-sound`、`wait-for-silence` | 等待时长。0.1 到 60 秒。默认 5 |
 | `--band LOW-HIGH` | 除 `record` 外的全部子命令 | 只看一个频率范围，单位 Hz，例如 `150-300` |
 | `--threshold-dbfs DB` | `detect`、`wait-for-*` | 以 dBFS 表示的绝对阈值 |
 | `--baseline-dbfs DB` | `detect`、`wait-for-*` | 来自 `noise-floor` 的空闲电平。阈值等于该值加上 `--margin-db` |
 | `--margin-db DB` | `detect`、`wait-for-*` | 高出 `--baseline-dbfs` 多少算作有声音。默认 10 |
-| `--out FILE` | `record` | 要写入的文件。默认为当前目录下的 `NETNAME.wav` |
+| `--peaks N` | `spectrum` | 最多列出多少个单音，1 到 100。默认 10 |
+| `--out FILE` | `spectrogram`、`record` | 要写入的文件。默认为当前目录下的 `NETNAME.png` 或 `NETNAME.wav` |
 | `--box TEXT` | 全部 | Lager Box 名称或 IP 地址 |
 | `--json` | 全部 | 输出 JSON 对象，而不是格式化文本 |
 
@@ -44,7 +47,9 @@ lager audio [NETNAME] SUBCOMMAND [OPTIONS]
 
 ## 电平与频段
 
-电平以 dBFS 表示，以 16 位满量程为基准。满量程正弦波的读数约为 -3 dBFS RMS。空闲电平取决于房间和声卡的麦克风增益。请在您的实验台上实际测量。
+电平以 dBFS 表示，以 16 位满量程为基准。满量程正弦波的读数约为 -3 dBFS RMS。空闲电平取决于房间和声卡的麦克风增益。请在您的实验台上实际测量，更换麦克风后要重新测量：对于同一个声音，放在同一位置的两个麦克风，读数可能相差 20 dB。
+
+测量麦克风（例如 miniDSP UMIK-1）还会拾取 20 Hz 以下的气流和振动。它们可能比您要测试的声音更响，此时 `dominant_hz` 显示的就是它们。使用 `--band 20-20000` 可以将其排除。
 
 振动马达会在一个频率及其谐波上发出嗡鸣。在整体电平变化之前，嗡鸣就已经能在它自己的频段内清楚地看到。把马达频率附近的范围交给 `--band`，并且在 `noise-floor` 和与之比较的检查中使用同一个频段。马达开启时运行 `level`，即可读出它的 `dominant_hz`。
 
@@ -63,7 +68,28 @@ $ echo $?
 0
 ```
 
-使用 `--json` 时，除 `record` 外，每个命令输出一个对象，包含 `netname`、`action`，以及 Box 返回的 `message` 和 `value`。`record` 会写入 WAV 文件，并输出 `netname`、`action`、`path`、`bytes`、`duration_s` 和 `sample_rate`。
+使用 `--json` 时，除 `spectrogram` 和 `record` 外，每个命令输出一个对象，包含 `netname`、`action`，以及 Box 返回的 `message` 和 `value`。`record` 会写入 WAV 文件，并输出 `netname`、`action`、`path`、`bytes`、`duration_s` 和 `sample_rate`。`spectrogram` 会写入 PNG 文件，并输出 `netname`、`action`、`path`、`bytes`、`duration_s`、`band_hz` 和 `scale_dbfs`。
+
+## 频谱与频谱图
+
+`spectrum` 找出声音中的单音，例如风扇的叶片通过频率或蜂鸣器的音高：
+
+```bash
+$ lager audio brio-mic spectrum --peaks 3 --box my-lager-box
+     212.4 Hz   -43.0 dBFS   38.2 dB over noise
+     424.8 Hz   -55.7 dBFS   27.9 dB over noise
+    3150.0 Hz   -71.4 dBFS   16.3 dB over noise
+```
+
+最后一列是该单音与邻近频率噪声的比较。单音高出该噪声 10 dB 或以上时才会列出；录音短于 2 秒时，这一要求为 15 dB。没有明显单音的声音（例如气流声）得到空列表。在录音过程中频率发生变化的单音可能显示为多个单音。请用 `spectrogram` 查看。较弱的单音可能来自噪声。请再次运行该命令，两次都出现的单音才可信。
+
+`spectrogram` 从左到右表示时间，从下到上表示频率。颜色表示电平，右侧有色标。色标从录音中最响的部分向下覆盖 80 dB，因此同一种颜色在两张图片中可能表示不同的电平。使用 `--band` 可以更细致地查看一个较窄的范围：
+
+```bash
+lager audio brio-mic spectrogram --duration 10 --band 50-2000 --out fan.png --box my-lager-box
+```
+
+这两个命令需要支持它们的 Lager Box。如果 Lager Box 版本较旧，命令会以退出码 9 退出，并提示您更新。
 
 ## 测试振动马达
 
@@ -99,7 +125,7 @@ lager nets add bench-mic audio hw:CARD=Device usb-port:1-1.4 --box my-lager-box
 | 带输入的 USB 音频接口，例如用于连接接触式麦克风 | `USB_Microphone` |
 | USB 摄像头里的麦克风 | 该摄像头，例如 `Logitech_BRIO_HD` 或 `IPEVO_V4K_PRO` |
 
-设备必须属于 USB 音频类。Box 以 48 kHz 录制一个单声道通道，由 ALSA 从设备自身的格式转换。对于立体声设备，ALSA 取两个通道的平均值，因此接在双输入接口其中一个输入上的传感器，读数会低 6 dB。频率范围取决于麦克风本身：例如 IPEVO V4K PRO 听不到约 8 kHz 以上的声音。
+设备必须属于 USB 音频类。Box 以 48 kHz 录制一个单声道通道，由 ALSA 从设备自身的格式转换。对于立体声设备，ALSA 取两个通道的平均值，因此接在双输入接口其中一个输入上的传感器，读数会低 6 dB。频率范围取决于麦克风本身：例如 IPEVO V4K PRO 听不到约 8 kHz 以上的声音。对于频率更高的声音（例如轴承噪声），请使用测量麦克风，例如 miniDSP UMIK-1。
 
 HDMI 采集卡的声音不能作为音频 Net 使用。没有输入的 USB 扬声器或耳机适配器不会列出。
 

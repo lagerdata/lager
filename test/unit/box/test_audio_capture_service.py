@@ -260,6 +260,40 @@ def test_wrapper_returns_plain_values(hear):
     assert mic.wait_for_sound(timeout=2.0, threshold_dbfs=-40.0) is None
 
 
+def test_spectrum_lists_the_tones_and_what_was_measured(hear):
+    hear(tone(1000, 0.1, 2.0))
+    result = service.spectrum(NET, duration=2.0, band=(500, 1500), peaks=1)
+    (peak,) = result["peaks"]
+    assert peak["hz"] == pytest.approx(1000, abs=0.1)
+    assert peak["dbfs"] == pytest.approx(-23.01, abs=0.1)
+    assert result["resolution_hz"] == 1.0 and result["band_hz"] == [500.0, 1500.0]
+    assert result["duration_s"] == 2.0 and result["card"] == "BRIO"
+
+
+@pytest.mark.parametrize("peaks", [0, 101, 2.5, "3", True, None])
+def test_spectrum_refuses_a_bad_peak_count(hear, peaks):
+    calls = hear(silence(1.0))
+    with pytest.raises(ValueError, match="peaks"):
+        service.spectrum(NET, peaks=peaks)
+    assert calls == []
+
+
+def test_spectrogram_is_capped_at_30_seconds(hear):
+    calls = hear(silence(1.0))
+    with pytest.raises(ValueError, match="30"):
+        service.spectrogram(NET, duration=31)
+    assert calls == []
+
+
+def test_wrapper_spectrogram_writes_a_png_into_the_output_dir(hear, tmp_path, monkeypatch):
+    import lager
+    monkeypatch.setattr(lager, "output_dir", lambda: str(tmp_path), raising=False)
+    hear(tone(1000, 0.1, 1.0))
+    path = AudioNetWrapper("mic1", NET).spectrogram(duration=1.0)
+    assert path == str(tmp_path / "mic1.png")
+    assert (tmp_path / "mic1.png").read_bytes().startswith(b"\x89PNG")
+
+
 def test_wrapper_record_writes_into_the_output_dir(hear, tmp_path, monkeypatch):
     monkeypatch.setenv("LAGER_OUTPUT_DIR", str(tmp_path))
     import lager.run_assertions as run_assertions

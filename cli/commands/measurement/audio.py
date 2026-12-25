@@ -11,6 +11,8 @@ Usage:
     lager audio NET detect --baseline-dbfs -70    -> exit 0 if sound is present, 1 if not
     lager audio NET wait-for-sound --threshold-dbfs -50
     lager audio NET wait-for-silence --threshold-dbfs -50
+    lager audio NET spectrum --duration 3         -> the strongest tones and their levels
+    lager audio NET spectrogram --out clip.png    -> a picture of frequency over time
     lager audio NET record --duration 5 --out clip.wav
 
 Levels are dBFS against 16-bit full scale. A vibration motor's hum shows in a
@@ -84,7 +86,7 @@ def _common(f):
     return f
 
 
-def _run(ctx, box, action, as_json, http_timeout, **params):
+def _run(ctx, box, action, as_json, http_timeout, unknown_means_old_box=False, **params):
     """Send *action* for the group's net and return the box's reply."""
     netname = getattr(ctx.obj, "netname", None)
     if not netname:
@@ -96,7 +98,7 @@ def _run(ctx, box, action, as_json, http_timeout, **params):
     params = {k: v for k, v in params.items() if v is not None}
     return netname, post_net_command(
         ctx, resolved_box, netname, action, role=AUDIO_ROLE, quiet=True,
-        http_timeout=http_timeout, **params)
+        http_timeout=http_timeout, unknown_means_old_box=unknown_means_old_box, **params)
 
 
 def _emit(netname, action, result, as_json, color="green"):
@@ -138,6 +140,8 @@ audio.net_examples = [
     "lager audio mic1 level --band 150-300 --box <BOX>",
     "lager audio mic1 noise-floor --band 150-300 --box <BOX>",
     "lager audio mic1 detect --band 150-300 --baseline-dbfs -70 --box <BOX>",
+    "lager audio mic1 spectrum --band 50-5000 --box <BOX>",
+    "lager audio mic1 spectrogram --out fan.png --box <BOX>",
     "lager audio mic1 record --duration 5 --out clip.wav --box <BOX>",
     "lager audio --box <BOX>                (list audio nets)",
 ]
@@ -208,6 +212,50 @@ def _wait_command(name, action, what):
 
 wait_for_sound_cmd = _wait_command("wait-for-sound", "wait-for-sound", "sound is heard")
 wait_for_silence_cmd = _wait_command("wait-for-silence", "wait-for-silence", "it goes quiet")
+
+
+@audio.command("spectrum", help="List the strongest tones and their levels")
+@click.option("--duration", type=FiniteFloatRange(0.1, 60), default=3.0, show_default=True,
+              help="Seconds to listen (0.1 to 60)")
+@click.option("--peaks", type=click.IntRange(1, 100), default=10, show_default=True,
+              help="Most tones to list (1 to 100)")
+@_band_option
+@_common
+@click.pass_context
+def spectrum_cmd(ctx, duration, peaks, band, box, as_json):
+    netname, result = _run(ctx, box, "spectrum", as_json, duration + HTTP_MARGIN_S,
+                           unknown_means_old_box=True, duration=duration, peaks=peaks, band=band)
+    _emit(netname, "spectrum", result, as_json)
+
+
+@audio.command("spectrogram",
+               help="Save a PNG of frequency over time (up to 30 seconds)")
+@click.option("--duration", type=FiniteFloatRange(0.1, 30), default=3.0, show_default=True,
+              help="Seconds to record (0.1 to 30)")
+@click.option("--out", "out_path", type=click.Path(dir_okay=False, writable=True),
+              help="File to write [default: NET_NAME.png]")
+@_band_option
+@_common
+@click.pass_context
+def spectrogram_cmd(ctx, duration, out_path, band, box, as_json):
+    netname, result = _run(ctx, box, "spectrogram", as_json, duration + HTTP_MARGIN_S,
+                           unknown_means_old_box=True, duration=duration, band=band)
+    value = reply_object(result, "spectrogram", netname)
+    png = base64.b64decode(value.get("png_base64", ""))
+    if not png:
+        raise click.ClickException("The box returned no image.")
+    out_path = out_path or "%s.png" % netname
+    with open(out_path, "wb") as f:
+        f.write(png)
+    if as_json:
+        click.echo(json.dumps({
+            "netname": netname, "action": "spectrogram", "path": out_path, "bytes": len(png),
+            "duration_s": value.get("duration_s"), "band_hz": value.get("band_hz"),
+            "scale_dbfs": value.get("scale_dbfs"),
+        }))
+    else:
+        click.secho("Saved a spectrogram of %.1f s to %s (%d bytes)"
+                    % (value.get("duration_s") or 0.0, out_path, len(png)), fg="green")
 
 
 @audio.command("record", help="Record a mono 48 kHz WAV file (up to 30 seconds)")

@@ -721,6 +721,8 @@ API_REFERENCE: dict[str, dict] = {
             {"name": "detect", "sig": "detect(duration=1.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> dict", "desc": "Like is_sound_present but returns present, level_dbfs, threshold_dbfs and dominant_hz"},
             {"name": "wait_for_sound", "sig": "wait_for_sound(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> float | None", "desc": "Seconds until the level first beats the threshold, or None on timeout"},
             {"name": "wait_for_silence", "sig": "wait_for_silence(timeout=5.0, band=None, threshold_dbfs=None, baseline_dbfs=None, margin_db=None) -> float | None", "desc": "Seconds until the level first drops to the threshold or below, or None on timeout"},
+            {"name": "spectrum", "sig": "spectrum(duration: float = 3.0, band: tuple | None = None, peaks: int = 10) -> dict", "desc": "The strongest tones: peaks is a list of hz, dbfs and over_noise_db, strongest first, empty when no tone stands out"},
+            {"name": "spectrogram", "sig": "spectrogram(duration: float = 3.0, band: tuple | None = None, path: str | None = None) -> str", "desc": "Record up to 30 s and save a spectrogram PNG; defaults to the run's output folder"},
             {"name": "record", "sig": "record(duration: float = 3.0, path: str | None = None) -> str", "desc": "Record up to 30 s to a mono 48 kHz WAV; defaults to the run's output folder"},
         ],
         "gotchas": [
@@ -728,7 +730,7 @@ API_REFERENCE: dict[str, dict] = {
             "Levels are dBFS against 16-bit full scale; a full-scale sine reads about -3 dBFS RMS. The idle level depends on the room and the sound card's mic gain, so measure noise_floor() on the bench.",
             "A vibration motor shows in a narrow band long before it moves the overall level: pass band=(lo_hz, hi_hz) and use the same band for noise_floor() and the check.",
             "A capture holds the sound card; a second call at the same time fails with a 'busy' error rather than waiting.",
-            "level, detect and the wait_* calls accept 0.1 to 60 s; record() accepts 0.1 to 30 s.",
+            "level, detect, spectrum and the wait_* calls accept 0.1 to 60 s; record() and spectrogram() accept 0.1 to 30 s.",
             "Mic gain differs between a Mac box and a Linux box: measure thresholds on the box that runs the test.",
         ],
         "example_snippet": (

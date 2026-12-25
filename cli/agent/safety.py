@@ -54,6 +54,8 @@ _READ = _paths('''
     audio level
     audio noise-floor
     audio record
+    audio spectrogram
+    audio spectrum
     audio wait-for-silence
     audio wait-for-sound
     battery

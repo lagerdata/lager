@@ -24,19 +24,22 @@ With no arguments, the command lists the audio nets on the box.
 | `detect` | Exit 0 if the level is over a threshold, 1 if it is not |
 | `wait-for-sound` | Listen until the level goes over a threshold; exit 1 if the timeout passes first |
 | `wait-for-silence` | Listen until the level drops to the threshold or below; exit 1 if the timeout passes first |
+| `spectrum` | List the strongest tones, with the frequency and level of each |
+| `spectrogram` | Save a PNG picture of frequency over time, up to 30 seconds |
 | `record` | Record a mono 48 kHz WAV file, up to 30 seconds |
 
 ## Options
 
 | Option | Subcommands | Description |
 |--------|-------------|-------------|
-| `--duration SECONDS` | `level`, `noise-floor`, `detect`, `record` | How long to listen. 0.1 to 60 seconds (30 for `record`). Default 1 (3 for `record`) |
+| `--duration SECONDS` | all but `wait-for-*` | How long to listen. 0.1 to 60 seconds (30 for `spectrogram` and `record`). Default 1 (3 for `spectrum`, `spectrogram` and `record`) |
 | `--timeout SECONDS` | `wait-for-sound`, `wait-for-silence` | How long to wait. 0.1 to 60 seconds. Default 5 |
 | `--band LOW-HIGH` | all but `record` | Look at one frequency range in Hz, for example `150-300` |
 | `--threshold-dbfs DB` | `detect`, `wait-for-*` | Absolute threshold in dBFS |
 | `--baseline-dbfs DB` | `detect`, `wait-for-*` | Idle level from `noise-floor`. The threshold is this plus `--margin-db` |
 | `--margin-db DB` | `detect`, `wait-for-*` | How far over `--baseline-dbfs` counts as sound. Default 10 |
-| `--out FILE` | `record` | File to write. Default `NETNAME.wav` in the current directory |
+| `--peaks N` | `spectrum` | The most tones to list, 1 to 100. Default 10 |
+| `--out FILE` | `spectrogram`, `record` | File to write. Default `NETNAME.png` or `NETNAME.wav` in the current directory |
 | `--box TEXT` | all | Lager Box name or IP address |
 | `--json` | all | Emit a JSON object instead of formatted text |
 
@@ -44,7 +47,9 @@ Give a threshold one way: `--threshold-dbfs`, or `--baseline-dbfs` with an optio
 
 ## Levels and bands
 
-Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS. The idle level depends on the room and on the microphone gain of the sound card. Measure it on your bench.
+Levels are in dBFS, measured against 16-bit full scale. A full-scale sine wave reads about -3 dBFS RMS. The idle level depends on the room and on the microphone gain of the sound card. Measure it on your bench, and measure it again if you change the microphone. Two microphones in the same place can read 20 dB apart for the same sound.
+
+A measurement microphone, such as the miniDSP UMIK-1, also picks up air movement and vibration below 20 Hz. These can be louder than the sound that you test for, and `dominant_hz` then shows them. Give `--band 20-20000` to leave them out.
 
 A vibration motor makes a hum at one frequency and its harmonics. The hum is easy to see in its own band long before it changes the room's overall level. Give `--band` the range around the motor's frequency, and use the same band for `noise-floor` and for the check that compares against it. Run `level` with the motor on to read its `dominant_hz`.
 
@@ -63,7 +68,28 @@ $ echo $?
 0
 ```
 
-With `--json`, each command except `record` prints one object with `netname`, `action`, and the box's `message` and `value`. `record` writes the WAV file and prints `netname`, `action`, `path`, `bytes`, `duration_s` and `sample_rate`.
+With `--json`, each command except `spectrogram` and `record` prints one object with `netname`, `action`, and the box's `message` and `value`. `record` writes the WAV file and prints `netname`, `action`, `path`, `bytes`, `duration_s` and `sample_rate`. `spectrogram` writes the PNG file and prints `netname`, `action`, `path`, `bytes`, `duration_s`, `band_hz` and `scale_dbfs`.
+
+## Spectrum and spectrogram
+
+`spectrum` finds the tones in a sound, such as the blade pass frequency of a fan or the pitch of a buzzer:
+
+```bash
+$ lager audio brio-mic spectrum --peaks 3 --box my-lager-box
+     212.4 Hz   -43.0 dBFS   38.2 dB over noise
+     424.8 Hz   -55.7 dBFS   27.9 dB over noise
+    3150.0 Hz   -71.4 dBFS   16.3 dB over noise
+```
+
+The last column compares the tone with the noise at nearby frequencies. A tone is listed when it is 10 dB or more over that noise, or 15 dB for a clip shorter than 2 seconds. A sound with no clear tone, such as air flow, gives an empty list. A tone that changes its frequency during the clip can appear as several tones. Use `spectrogram` to see it. A weak tone can come from the noise. Run the command again, and trust the tone if it is there both times.
+
+`spectrogram` draws time from left to right and frequency from bottom to top. The color shows the level, with a scale on the right side. The scale covers 80 dB, down from the loudest part of the clip, so the same color can mean a different level in two pictures. Give `--band` to see a narrow range in more detail:
+
+```bash
+lager audio brio-mic spectrogram --duration 10 --band 50-2000 --out fan.png --box my-lager-box
+```
+
+Both commands require a Lager Box that has them. With an older Lager Box, they exit with code 9 and tell you to update.
 
 ## Test a vibration motor
 
@@ -99,7 +125,7 @@ A microphone with a unique serial number is addressed by it. One with no serial 
 | USB audio interface with an input, for example for a contact microphone | `USB_Microphone` |
 | Microphone in a USB camera | The camera, for example `Logitech_BRIO_HD` or `IPEVO_V4K_PRO` |
 
-The device must have the USB audio class. The box records one mono channel at 48 kHz, and ALSA converts from the format of the device. It averages the two channels of a stereo device, so a sensor on one input of a two-input interface reads 6 dB low. The frequency range is that of the microphone: the IPEVO V4K PRO, for example, hears nothing above approximately 8 kHz.
+The device must have the USB audio class. The box records one mono channel at 48 kHz, and ALSA converts from the format of the device. It averages the two channels of a stereo device, so a sensor on one input of a two-input interface reads 6 dB low. The frequency range is that of the microphone: the IPEVO V4K PRO, for example, hears nothing above approximately 8 kHz. For a higher sound, such as bearing noise, use a measurement microphone such as the miniDSP UMIK-1.
 
 The sound of an HDMI capture card is not an audio net. A USB speaker or headphone adapter with no input is not listed.
 

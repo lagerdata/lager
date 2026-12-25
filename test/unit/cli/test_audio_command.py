@@ -35,9 +35,10 @@ def box(monkeypatch):
     reply = {'value': {}, 'message': 'ok'}
 
     def post(ctx, box_addr, netname, action, role=None, quiet=False,
-             http_timeout=None, **params):
+             http_timeout=None, unknown_means_old_box=False, **params):
         sent.append({'netname': netname, 'action': action, 'role': role,
-                     'http_timeout': http_timeout, 'params': params})
+                     'http_timeout': http_timeout, 'params': params,
+                     'unknown_means_old_box': unknown_means_old_box})
         return dict(reply)
 
     monkeypatch.setattr(audio_mod, 'post_net_command', post)
@@ -148,6 +149,53 @@ class TestRecord:
                                     obj=SimpleNamespace())
         assert result.exit_code != 0
         assert 'no audio' in result.output.lower()
+
+
+class TestSpectrum:
+    def test_sends_the_options_and_prints_the_tones(self, box):
+        box.reply['message'] = '120.0 Hz'
+        result = invoke(['mic1', 'spectrum', '--peaks', '3', '--band', '50-500'])
+        assert result.exit_code == 0 and '120.0 Hz' in result.output
+        assert box[0]['action'] == 'spectrum'
+        assert box[0]['params'] == {'duration': 3.0, 'peaks': 3, 'band': [50.0, 500.0]}
+        assert box[0]['http_timeout'] == 3.0 + audio_mod.HTTP_MARGIN_S
+
+    @pytest.mark.parametrize('action', ['spectrum', 'spectrogram'])
+    def test_a_box_without_the_action_is_reported_as_old(self, box, action):
+        box.reply['value'] = {'png_base64': 'iVBORw=='}
+        with CliRunner().isolated_filesystem():
+            invoke(['mic1', action])
+        assert box[0]['unknown_means_old_box'] is True
+
+    @pytest.mark.parametrize('peaks', ['0', '101'])
+    def test_a_bad_peak_count_is_a_usage_error(self, box, peaks):
+        assert invoke(['mic1', 'spectrum', '--peaks', peaks]).exit_code == 2
+        assert not box
+
+
+class TestSpectrogram:
+    def test_writes_the_decoded_png(self, box, tmp_path):
+        box.reply['value'] = {'png_base64': base64.b64encode(b'PNG').decode(),
+                              'duration_s': 2.0, 'band_hz': [50, 500],
+                              'scale_dbfs': [-100, -20]}
+        out = tmp_path / 'fan.png'
+        result = invoke(['mic1', 'spectrogram', '--duration', '2', '--band', '50-500',
+                         '--out', str(out), '--json'])
+        assert result.exit_code == 0 and out.read_bytes() == b'PNG'
+        assert box[0]['params'] == {'duration': 2.0, 'band': [50.0, 500.0]}
+        assert json.loads(result.output) == {
+            'netname': 'mic1', 'action': 'spectrogram', 'path': str(out), 'bytes': 3,
+            'duration_s': 2.0, 'band_hz': [50, 500], 'scale_dbfs': [-100, -20]}
+
+    def test_defaults_the_file_name_to_the_net(self, box):
+        box.reply['value'] = {'png_base64': base64.b64encode(b'PNG').decode()}
+        with CliRunner().isolated_filesystem():
+            assert invoke(['mic1', 'spectrogram']).exit_code == 0
+            with open('mic1.png', 'rb') as f:
+                assert f.read() == b'PNG'
+
+    def test_no_image_in_the_reply_fails(self, box):
+        assert invoke(['mic1', 'spectrogram']).exit_code == 1
 
 
 class TestNonObjectValue:
