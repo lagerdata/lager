@@ -415,6 +415,8 @@ COPY blufi /app/lager/lager/blufi
 COPY automation /app/lager/lager/automation
 # Security group: hsm
 COPY security /app/lager/lager/security
+# Console capture: box_http_server imports lager.console when it starts
+COPY console /app/lager/lager/console
 # Scope UI assets, served by box_http_server at GET /scope on :9000
 COPY static /app/lager/lager/static
 
