@@ -82,6 +82,53 @@ def live_uart_path(record: dict) -> Optional[str]:
     return None
 
 
+def live_uart_identity(path: str) -> Optional[dict]:
+    """The USB device that owns *path* right now, or None. Never raises."""
+    try:
+        from lager.devices import serial_id
+        return serial_id.identity_for_tty(path)
+    except Exception:
+        return None
+
+
+def _is_raw_tty(path) -> bool:
+    return (isinstance(path, str) and path.startswith('/dev/')
+            and not path.startswith(_STABLE_PIN_PREFIX))
+
+
+def listed_with_live_path(record: dict) -> dict:
+    """A listed uart record (already carrying ``live_path``) as clients see it.
+
+    Linux numbers /dev/ttyUSB* and /dev/ttyACM* in the order devices appear,
+    so a stored number goes stale after a reboot or a replug, and can then be
+    the number of a different port. The Box opens a net by its USB identity,
+    so the net still works, but a client that reads the stored path sees the
+    wrong port: it shows it, exports it, and takes the wrong port for used.
+
+    So when the net has a USB identity that resolves now, a raw tty path in
+    ``pin`` or ``device_path`` is reported as the live one. Left as stored:
+    a ``/dev/serial/by-*`` name (udev keeps it true), a pin that is a USB
+    serial number, and any net whose device is not attached (``live_path``
+    None). Returns a copy when it changes anything; never raises.
+
+    A net saved by a ``/dev/serial/by-*`` name has no USB identity; it gets
+    ``live_identity``, the USB device that name is on now, so that
+    ``lager nets export`` can name the device in a bench file.
+    """
+    try:
+        live = record.get('live_path')
+        if not live:
+            return record
+        if record.get('usb_identity'):
+            stale = {key: live for key in ('pin', 'device_path')
+                     if _is_raw_tty(record.get(key)) and record[key] != live}
+            return {**record, **stale} if stale else record
+        ident = live_uart_identity(live)
+        return {**record, 'live_identity': ident} if ident else record
+    except Exception:
+        return record
+
+
 class UARTNet:
     """
     Represents a UART net configuration.

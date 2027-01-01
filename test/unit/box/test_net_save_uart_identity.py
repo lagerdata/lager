@@ -219,6 +219,61 @@ class LiveUartPathTests(unittest.TestCase):
             {"role": "uart", "pin": "/dev/ttyUSB4", "usb_identity": {"vid": "x"}}))
         self.assertIsNone(uart_net.live_uart_path({}))
 
+    # --- listed_with_live_path: what /nets/list shows for a uart net ---
+
+    IDENT = {"vid": "0403", "pid": "6011", "serial": None,
+             "port_path": "1-2.4.1.1", "interface": 2}
+
+    def test_a_stale_stored_path_is_listed_as_the_live_one(self):
+        # Seen on a real Box: saved as ttyUSB2, now ttyUSB3, and ttyUSB2 is
+        # another port of the same adapter.
+        rec = {"role": "uart", "pin": "/dev/ttyUSB2", "usb_identity": self.IDENT,
+               "live_path": "/dev/ttyUSB3"}
+        out = uart_net.listed_with_live_path(rec)
+        self.assertEqual(out["pin"], "/dev/ttyUSB3")
+        self.assertEqual(out["usb_identity"], self.IDENT)
+        self.assertEqual(rec["pin"], "/dev/ttyUSB2")  # the cached record is not touched
+        with_path = uart_net.listed_with_live_path({**rec, "device_path": "/dev/ttyUSB2"})
+        self.assertEqual((with_path["pin"], with_path["device_path"]),
+                         ("/dev/ttyUSB3", "/dev/ttyUSB3"))
+
+    def test_a_true_stored_path_is_returned_as_it_is(self):
+        rec = {"role": "uart", "pin": "/dev/ttyUSB3", "usb_identity": self.IDENT,
+               "live_path": "/dev/ttyUSB3"}
+        self.assertIs(uart_net.listed_with_live_path(rec), rec)
+
+    def test_an_unplugged_net_keeps_its_stored_path(self):
+        rec = {"role": "uart", "pin": "/dev/ttyUSB2", "usb_identity": self.IDENT,
+               "live_path": None}
+        self.assertIs(uart_net.listed_with_live_path(rec), rec)
+
+    def test_a_serial_number_pin_is_left_alone(self):
+        rec = {"role": "uart", "pin": "FTQ123", "channel": "1",
+               "usb_identity": self.IDENT, "live_path": "/dev/ttyUSB3"}
+        self.assertIs(uart_net.listed_with_live_path(rec), rec)
+
+    def test_a_by_id_name_is_left_alone_and_gets_live_identity(self):
+        by_id = "/dev/serial/by-id/usb-ACME_DUT_CLI-if00"
+        seen = {"vid": "c0ca", "pid": "c01a", "serial": "A1", "port_path": "1-2",
+                "interface": 0}
+        self.fake.identity_for_tty = lambda tty: seen if tty == "/dev/ttyACM0" else None
+        rec = {"role": "uart", "pin": by_id, "device_path": by_id,
+               "live_path": "/dev/ttyACM0"}
+        out = uart_net.listed_with_live_path(rec)
+        self.assertEqual((out["pin"], out["device_path"]), (by_id, by_id))
+        self.assertEqual(out["live_identity"], seen)
+        self.assertNotIn("live_identity", rec)
+        # A by-id name beside a USB identity: still not replaced.
+        both = {**rec, "usb_identity": self.IDENT}
+        self.assertIs(uart_net.listed_with_live_path(both), both)
+
+    def test_listing_never_raises(self):
+        def boom(*a, **kw):
+            raise RuntimeError("sysfs exploded")
+        self.fake.identity_for_tty = boom
+        rec = {"role": "uart", "pin": "/dev/serial/by-id/x", "live_path": "/dev/ttyACM0"}
+        self.assertIs(uart_net.listed_with_live_path(rec), rec)
+
 
 class SaveLocalNetWiringTests(unittest.TestCase):
     """Structural check that Net.save_local_net (box/lager/nets/net.py) is
@@ -262,6 +317,16 @@ class SaveLocalNetWiringTests(unittest.TestCase):
         # live_path is display-only (added by list_saved); a client
         # round-tripping a listed record must not persist it.
         self.assertIn("data.pop('live_path', None)", self.save_src)
+
+    def test_live_identity_is_listed_and_never_saved(self):
+        # A net saved by a /dev/serial/by-* path has no usb_identity; the
+        # listing says which USB device the path is on now, so that
+        # `lager nets export` can name it. Display-only, like live_path.
+        import ast
+        self.assertIn("data.pop('live_identity', None)", self.save_src)
+        list_src = next(ast.unparse(n) for n in ast.walk(self.tree)
+                        if isinstance(n, ast.FunctionDef) and n.name == "list_saved")
+        self.assertIn("listed_with_live_path", list_src)
 
     def test_list_saved_annotates_live_path(self):
         import ast

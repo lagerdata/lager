@@ -118,6 +118,7 @@ from ..protocols.uart.uart_net import (
     UARTNet,
     usb_identity_for_net_record,
     live_uart_path,
+    listed_with_live_path,
     has_durable_identity,
 )
 from ..protocols.spi.spi_net import SPINet
@@ -420,6 +421,7 @@ class Net:
         # persist it (a client round-tripping a listed record would otherwise
         # freeze a point-in-time tty number into the config).
         data.pop("live_path", None)
+        data.pop("live_identity", None)
 
         # normalize minimal mapping info expected elsewhere
         pin = data.get("pin", 0)
@@ -472,12 +474,19 @@ class Net:
         # Annotate uart nets that carry a durable identity (usb_identity or a
         # /dev/serial/by-* pin) with the node their device owns right now, so
         # displays show reality after a re-enumeration shuffles tty numbers.
+        # A stored raw /dev/tty* path is also reported as that live node:
+        # after a re-enumeration the stored number can belong to another
+        # port, and clients compare it with the scan to tell which ports are
+        # taken. The file is not rewritten here.
         # live_path=None means the device is currently absent. Copies, not
         # in-place: get_local_nets() returns the cached records.
         out: List[Dict[str, Any]] = []
         for n in nets:
             if n.get("role") == "uart" and has_durable_identity(n):
                 n = {**n, "live_path": live_uart_path(n)}
+                # The listing is what every client reads: show the path the
+                # net's device has now, not a stored one that went stale.
+                n = listed_with_live_path(n)
             out.append(n)
         return out
 
