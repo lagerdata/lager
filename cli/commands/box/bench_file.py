@@ -275,8 +275,11 @@ def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
     again from the net's USB identity. So a uart net is compared, and
     exported, by adapter and port number, never by path. In order:
 
-    1. the saved path, when the adapter reports it right now;
-    2. the USB identity the Box stored with the net;
+    1. the USB identity the Box stored with the net. The Box itself opens
+       the port this names, whatever the saved path says: after the ports
+       are numbered again, the saved path can be a different port of the
+       same adapter;
+    2. the saved path, when the adapter reports it right now;
     3. ``channel``, only for a net saved by the adapter's USB serial, where
        the Box itself reads ``channel`` as the interface. (`add-all` stores
        ``channel: "0"`` for every port, so it is not trusted otherwise.)
@@ -294,9 +297,6 @@ def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
     ports = _uart_ports(device)
     if not ports:
         return None
-    path = record.get("device_path") or record.get("pin")
-    if path in ports:
-        return ports.index(path)
     if isinstance(identity, dict) and identity.get("interface") is not None:
         port = _as_port(identity["interface"], ports)
         if port is not None:
@@ -348,6 +348,9 @@ def resolve(bench: BenchFile, scan: list[dict],
         wanted = entry.get("instrument")
         usb = entry.get("usb")
         if usb is not None:
+    path = record.get("device_path") or record.get("pin")
+    if path in ports:
+        return ports.index(path)
             if role != "uart":
                 problems.append(f"{label}: only uart nets take 'usb'.")
             elif usb not in usb_names:

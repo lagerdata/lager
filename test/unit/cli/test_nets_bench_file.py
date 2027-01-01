@@ -562,6 +562,20 @@ def test_a_uart_path_that_moved_still_matches(boxes, tmp_path):
     assert "already match" in out
 
 
+def test_a_stale_uart_path_that_is_now_another_port_does_not_win(boxes, tmp_path):
+    # Seen on a real Box: the ports were numbered again, and the saved path
+    # (/dev/ttyUSB5) is now the adapter's first port, while the net's USB
+    # identity, which the Box opens, says its second. Port 1, not 0.
+    _quad_box(boxes, tmp_path, {"pin": "/dev/ttyUSB5",
+                                "usb_identity": {"vid": "0403", "pid": "6011",
+                                                 "serial": "FTQ", "interface": 1}})
+    result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+    result, _ = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == [
+        {"name": "dut_log", "type": "uart", "instrument": "FTDI_FT4232H", "channel": 1}]
+
+
 def test_a_uart_net_saved_by_serial_matches_and_exports(boxes, tmp_path):
     box = _quad_box(boxes, tmp_path, {"pin": "FTQ", "channel": "1"})
     result, out = _invoke("diff", str(tmp_path / "bench.yaml"), "--box", "a")
