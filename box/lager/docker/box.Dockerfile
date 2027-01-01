@@ -3,7 +3,7 @@
 # tag regularly, and a moved base gives every layer above it a new digest -- a
 # full ~1 GB download for every box, from a release that may have changed
 # nothing. Dependabot moves the pin as a reviewable PR (.github/dependabot.yml).
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
