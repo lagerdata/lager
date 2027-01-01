@@ -114,9 +114,27 @@ class UARTBridge:
         }.get(line_ending, b'\n')
 
         # Find device path
+        self._refused_path = None
         self.device_path = self._resolve_device_path_initial()
 
+        if not self.device_path and self._refused_path:
+            ident = usb_identity if isinstance(usb_identity, dict) else {}
+            raise FileNotFoundError(
+                f"The USB serial adapter this net was saved on "
+                f"({ident.get('vid')}:{ident.get('pid')}) is not at the USB port it "
+                f"was saved at, and {self._refused_path} is not that adapter's port "
+                f"now. Check that the adapter is connected. If it moved to another "
+                f"USB port, add the net again."
+            )
         if not self.device_path:
+            # A model identity (serial_id.model_identity): the DUT's own USB
+            # serial port, found by vendor and product ID.
+            if isinstance(usb_identity, dict) and usb_identity.get("match") == "model":
+                raise FileNotFoundError(
+                    f"No USB device {usb_identity.get('vid')}:{usb_identity.get('pid')} "
+                    f"with a serial port is connected to the Box, or more than one "
+                    f"is. Check that the DUT is plugged in and powered."
+                )
             raise FileNotFoundError(
                 f"UART bridge "
                 f"{'with serial ' + bridge_serial if bridge_serial else 'by device path'} not found. "
@@ -172,25 +190,68 @@ class UARTBridge:
 
         Preference order: durable usb_identity snapshot (survives USB
         re-enumeration), explicit device-path override, a /dev/* path stored
-        in the pin field, then sysfs lookup by USB serial. An unresolvable
-        identity falls through to the legacy order so a net that the old
-        logic could still open keeps working.
+        in the pin field, then sysfs lookup by USB serial.
+
+        An unresolvable identity falls through to the stored path only while
+        that path is still a port of the adapter the identity describes (see
+        _stored_path_fits_identity). A serial-less adapter moved to another
+        USB socket therefore still opens. A stored /dev/tty* number that now
+        belongs to something else is refused: opening it would read and
+        write a different wire without any error.
         """
         if self.usb_identity:
             path = self._resolve_identity_path()
             if path:
                 return path
         if self.device_path_override:
-            return self.device_path_override
-        if (self.bridge_serial and isinstance(self.bridge_serial, str)
+            if self._stored_path_fits_identity(self.device_path_override):
+                return self.device_path_override
+            self._refused_path = self.device_path_override
+        elif (self.bridge_serial and isinstance(self.bridge_serial, str)
                 and self.bridge_serial.startswith("/dev/")):
             # The "serial" is a direct device path; treat it as such.
             path = self.bridge_serial
             self.bridge_serial = ""
-            return path
-        if self.bridge_serial:
+            if self._stored_path_fits_identity(path):
+                return path
+            self._refused_path = path
+        if self.bridge_serial and not self.bridge_serial.startswith("/dev/"):
             return self._find_device_by_serial(self.bridge_serial)
         return None
+
+    def _stored_path_fits_identity(self, path: str) -> bool:
+        """May *path*, as stored with the net, be opened in place of an
+        identity that did not resolve? Never raises.
+
+        Yes with no identity (the path is all the net has), and for a
+        ``/dev/serial/by-*`` name, which udev keeps pointing at its own
+        device. Otherwise only when the device on *path* now has the
+        identity's vendor and product ID, the same interface number when both
+        are known, and the same USB serial when the identity holds one.
+        """
+        ident = self.usb_identity
+        if not ident:
+            return True
+        if not isinstance(path, str) or path.startswith("/dev/serial/"):
+            return isinstance(path, str)
+        if not isinstance(ident, dict):
+            return False
+        try:
+            from lager.devices import serial_id
+            now = serial_id.identity_for_tty(path)
+        except Exception:
+            return False
+        if not isinstance(now, dict):
+            return False
+        for key in ("vid", "pid"):
+            if str(now.get(key) or "").lower() != str(ident.get(key) or "").lower():
+                return False
+        want, have = ident.get("interface"), now.get("interface")
+        if want is not None and have is not None and want != have:
+            return False
+        if ident.get("serial") and now.get("serial") != ident.get("serial"):
+            return False
+        return True
 
     def _resolve_identity_path(self) -> Optional[str]:
         """Live tty for the usb_identity snapshot, or None. Never raises."""

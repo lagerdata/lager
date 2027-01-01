@@ -20,6 +20,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 BOX_DIR = os.path.join(REPO_ROOT, "box")
@@ -182,11 +183,63 @@ class InitResolutionTests(UARTBridgeReconnectBase):
                             usb_identity={"vid": "0403", "pid": "6011"})
         self.assertEqual(bridge.device_path, "/dev/ttyUSB7")
 
-    def test_unresolvable_identity_falls_back_to_stored_path(self):
-        self.fake_serial_id.resolve_identity = lambda ident: None
-        bridge = UARTBridge("", "0", device_path="/dev/ttyUSB0",
-                            usb_identity={"vid": "0403", "pid": "6011"})
-        self.assertEqual(bridge.device_path, "/dev/ttyUSB0")
+    # An identity that does not resolve: the stored path is used only while
+    # it is still a port of the adapter the identity describes.
+    QUAD = {"vid": "0403", "pid": "6011", "serial": None,
+            "port_path": "1-2.4.1.1", "interface": 2}
+
+    def _stored_path_is_now(self, ident):
+        self.fake_serial_id.resolve_identity = lambda _ident: None
+        self.fake_serial_id.identity_for_tty = lambda tty: ident
+
+    def test_a_moved_adapter_still_opens_by_its_stored_path(self):
+        # A serial-less adapter moved to another USB socket: the identity's
+        # port no longer matches, but the path is the same port of it.
+        self._stored_path_is_now({**self.QUAD, "port_path": "1-7"})
+        bridge = UARTBridge("", "0", device_path="/dev/ttyUSB2", usb_identity=self.QUAD)
+        self.assertEqual(bridge.device_path, "/dev/ttyUSB2")
+        bridge = UARTBridge("/dev/ttyUSB2", "0", usb_identity=self.QUAD)
+        self.assertEqual(bridge.device_path, "/dev/ttyUSB2")
+
+    def test_a_stored_path_that_is_now_another_port_is_refused(self):
+        # Seen on a real Box: the stored number is now the adapter's port 1.
+        self._stored_path_is_now({**self.QUAD, "interface": 1})
+        for args, kwargs in ((("", "0"), {"device_path": "/dev/ttyUSB2"}),
+                             (("/dev/ttyUSB2", "0"), {})):
+            with self.assertRaises(FileNotFoundError) as caught:
+                UARTBridge(*args, usb_identity=self.QUAD, **kwargs)
+            self.assertIn("/dev/ttyUSB2 is not that adapter's port now",
+                          str(caught.exception))
+            self.assertIn("add the net again", str(caught.exception))
+
+    def test_a_stored_path_on_another_device_is_refused(self):
+        for now in ({**self.QUAD, "pid": "6001"},      # another model
+                    None):                             # nothing there
+            self._stored_path_is_now(now)
+            with self.assertRaises(FileNotFoundError):
+                UARTBridge("", "0", device_path="/dev/ttyUSB2", usb_identity=self.QUAD)
+
+    def test_a_stored_path_on_another_unit_is_refused_by_serial(self):
+        ident = {**self.QUAD, "serial": "A1"}
+        self._stored_path_is_now({**ident, "serial": "B2"})
+        with self.assertRaises(FileNotFoundError):
+            UARTBridge("", "0", device_path="/dev/ttyUSB2", usb_identity=ident)
+        self._stored_path_is_now({**ident, "port_path": "1-9"})
+        bridge = UARTBridge("", "0", device_path="/dev/ttyUSB2", usb_identity=ident)
+        self.assertEqual(bridge.device_path, "/dev/ttyUSB2")
+
+    def test_a_by_id_name_is_used_without_a_check(self):
+        self._stored_path_is_now(None)
+        by_id = "/dev/serial/by-id/usb-ACME-if00"
+        bridge = UARTBridge("", "0", device_path=by_id, usb_identity=self.QUAD)
+        self.assertEqual(bridge.device_path, by_id)
+
+    def test_a_serial_number_pin_is_still_looked_up(self):
+        self._stored_path_is_now(None)
+        with patch.object(UARTBridge, "_find_device_by_serial",
+                          return_value="/dev/ttyUSB9"):
+            bridge = UARTBridge("FTQ123", "0", usb_identity=self.QUAD)
+        self.assertEqual(bridge.device_path, "/dev/ttyUSB9")
 
     def test_pin_as_device_path_still_works(self):
         bridge = UARTBridge("/dev/ttyUSB2", "0")
