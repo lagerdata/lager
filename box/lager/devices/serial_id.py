@@ -283,8 +283,37 @@ def identity_for_tty(tty: str) -> Optional[Dict[str, Optional[str]]]:
     }
 
 
+#: ``match`` value of an identity that names a device model, not one unit.
+MATCH_MODEL = "model"
+
+
+def model_identity(vid: str, pid: str, interface: Optional[int] = None) -> Dict[str, Any]:
+    """The identity of "the USB device with this vendor and product ID".
+
+    For a serial port that belongs to the DUT itself (its own USB CDC port),
+    not to an adapter on the bench. Every unit of the product has the same
+    IDs, so the identity holds no serial and no physical port: a swapped
+    board, or the same bench built on another Box, still resolves.
+    ``interface`` picks one port of a device that has several; None is the
+    first.
+    """
+    return {"vid": (vid or "").lower(), "pid": (pid or "").lower(), "serial": None,
+            "port_path": None, "interface": interface, "match": MATCH_MODEL}
+
+
+def is_model_identity(ident) -> bool:
+    return isinstance(ident, dict) and ident.get("match") == MATCH_MODEL
+
+
 def resolve_identity(ident) -> Optional[str]:
     """Resolve an ``identity_for_tty`` snapshot back to the live tty node.
+
+    A :func:`model_identity` resolves to the one attached device with its
+    vendor and product ID: its first port, or the port on the interface it
+    names. With no such device attached, or with two, it resolves to None,
+    so a net never opens a look-alike.
+
+    The rules below are for a snapshot of one unit.
 
     Match rules: vid/pid always; interface when both sides know it; then USB
     serial when the snapshot has one. A serial that several live devices
@@ -322,13 +351,19 @@ def resolve_identity(ident) -> Optional[str]:
             continue
         if (_read_sysfs_text(usb_dir / "idProduct") or "").lower() != pid:
             continue
+        iface = _interface_for_tty(tty_dev)
         if want_iface is not None:
-            iface = _interface_for_tty(tty_dev)
             if iface is not None and iface != want_iface:
                 continue
         candidates.append(
-            (tty_dev.name, usb_dir.name, _read_sysfs_text(usb_dir / "serial"))
+            (tty_dev.name, usb_dir.name, _read_sysfs_text(usb_dir / "serial"), iface)
         )
+
+    if is_model_identity(ident):
+        if len({c[1] for c in candidates}) != 1:
+            return None
+        first = min(candidates, key=lambda c: (c[3] if c[3] is not None else 0, c[0]))
+        return f"/dev/{first[0]}"
 
     if serial:
         matches = [c for c in candidates if c[2] == serial]

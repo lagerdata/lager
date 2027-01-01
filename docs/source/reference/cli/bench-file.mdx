@@ -63,7 +63,7 @@ nets:
 |-----|----------|-------------|
 | `name` | Yes | The net name. Must be unique in the file |
 | `type` | Yes | The net type, as in the Net Type column of `lager nets`: `power-supply`, `gpio`, `i2c`, `debug` and so on. The older word `role` is accepted instead |
-| `instrument` | Yes | The instrument name, as `lager instruments` shows it. Capitalization is not significant |
+| `instrument` | Yes, unless `usb_device` is given | The instrument name, as `lager instruments` shows it. Capitalization is not significant |
 | `channel` | Depends on the type | The channel on the instrument, as for [`lager nets add`](/source/reference/cli/nets#add). Leave it out when `params` gives the pins. For `uart`, see [UART nets](#uart-nets) |
 | `address` | No | Picks one unit when the Box has two of the same instrument. Leave it out otherwise |
 | `params` | No | Pins and settings; see [params](#params) |
@@ -74,6 +74,7 @@ nets:
 | `script` | No | A debug net's J-Link script (`.JLinkScript`) or OpenOCD config (`.cfg`, `.tcl`), as a path inside the bench folder |
 | `console` | No | On a debug net, the name of the `uart` net in this file that carries the DUT's console, as for [`set-console`](/source/reference/cli/nets#set-console) |
 | `usb` | No | On a `uart` net, the name of the `usb` net in this file (a hub port) that powers its adapter. Needed when the Box has two or more adapters of the same model; see [Identical UART adapters](#identical-uart-adapters) |
+| `usb_device` | No | On a `uart` net, the USB vendor and product ID of a serial port on the DUT's own USB connection, such as `"1915:520f"`. It replaces `instrument`; see [A serial port on the DUT](#a-serial-port-on-the-dut) |
 
 Any other key is refused, so a misspelled key is caught instead of being ignored.
 
@@ -124,6 +125,26 @@ nets:
 The Box records the physical USB socket of each adapter. It finds the right adapter from then on, while the cables stay where they are. Applying the file again switches nothing when the nets already match. `diff` never switches ports.
 
 Lager switches ports only when the Box has more than one adapter of the model. It also switches them when the file links two or more nets of that model to hub ports. With a single adapter, `usb` is just recorded. Without `usb`, two adapters of one model need `address` on each net. That ties the file to one Box.
+
+### A serial port on the DUT
+
+Some DUTs have a serial port on their own USB connection, such as a firmware command line over USB. That port is not on a bench instrument. It is there only while the DUT is plugged in and its firmware runs. `lager instruments` does not list it.
+
+Name such a port by the device's USB vendor and product ID, in quotes:
+
+```yaml
+nets:
+  - {name: dut_cli, type: uart, usb_device: "1915:520f", params: {baudrate: 115200}}
+```
+
+On Linux, `lsusb` shows the IDs as `VID:PID`. Give `usb_device` in place of `instrument`, not with it.
+
+- The DUT can be unplugged or off when you apply the file. The Box looks for the device each time the net is used.
+- Every unit of the product has the same IDs. The net therefore still works after a board swap, and the same file fits every Box.
+- If the device has more than one serial port, `channel` gives the USB interface number of the port. Leave it out to use the device's first port.
+- The Box uses the net only while exactly one device with those IDs is connected. With none or with two, the net reports that it cannot find the device.
+
+`export` writes `usb_device` for a net that was added by hand with a `/dev/serial/by-id/...` path, when its device is connected. The file then matches that net, and `apply` leaves the net as it is. If the device is not connected, `export` cannot read its IDs. It leaves the net out and says so. Connect the device and export again, or add the entry to the file yourself.
 
 ### YAML and `off`
 

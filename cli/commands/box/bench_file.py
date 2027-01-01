@@ -28,6 +28,7 @@ import base64
 import binascii
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -45,7 +46,7 @@ _nets = import_module(".nets", __package__)
 # ``type`` (saved nets and add-batch files use it).
 ENTRY_KEYS = ("name", "type", "role", "instrument", "channel", "address", "params",
               "attaches_to", "safety_limits", "safe_state", "power_up", "script",
-              "console", "usb")
+              "console", "usb", "usb_device")
 TOP_KEYS = ("summary", "nets")
 
 # ``params`` keys that pick pins or an FTDI interface: they decide what the
@@ -81,6 +82,42 @@ MANAGED_KEYS = ("role", "instrument", "address", "pin", "channel", "device_path"
 # Keys that describe one Box's hardware (a USB port, a capture card, a uart's
 # USB identity). Kept on a re-written record only while its address is unchanged.
 PER_BOX_KEYS = ("usb_identity", "capture", "unique_id", "serial", "port", "location")
+
+# A uart net on a USB device that is not a bench instrument: the DUT's own
+# USB serial port. The file names it by vendor and product ID ('usb_device'),
+# and the Box saves it under this instrument name with a model identity
+# (box/lager/devices/serial_id.py model_identity), which finds whichever unit
+# of that product is plugged in.
+USB_DEVICE_INSTRUMENT = "USB_Serial_Device"
+_MATCH_MODEL = "model"  # serial_id.MATCH_MODEL (a test keeps the two in step)
+_VID_PID_RE = re.compile(r"^([0-9a-fA-F]{4}):([0-9a-fA-F]{4})$")
+
+
+def usb_device_of(record: dict, scan: list[dict]) -> Optional[tuple]:
+    """``(vid:pid, interface)`` for a saved uart net on a USB device that is
+    not a bench instrument, else None.
+
+    Two kinds of record count. One saved from a bench file holds a model
+    identity. One saved by hand, with a device path on no scanned instrument
+    and no USB identity, is known only by the device on that path now, which
+    the Box reports as ``live_identity``; while the device is unplugged the
+    result is ``(None, None)``.
+    """
+    if _nets._canonical_role(str(record.get("role") or "")) != "uart":
+        return None
+    ident = record.get("usb_identity")
+    if isinstance(ident, dict) and ident.get("match") == _MATCH_MODEL:
+        return f"{ident.get('vid')}:{ident.get('pid')}", ident.get("interface")
+    path = str(record.get("device_path") or record.get("pin") or "")
+    if ident or not path.startswith("/dev/") or record.get("_pending"):
+        return None
+    if any(d.get("address") == record.get("address") for d in scan):
+        return None
+    live = record.get("live_identity")
+    if isinstance(live, dict) and live.get("vid") and live.get("pid"):
+        return f"{live['vid']}:{live['pid']}", live.get("interface")
+    return None, None
+
 
 _SCRIPT_FIELDS = ("jlink_script", "openocd_config")
 
@@ -193,8 +230,18 @@ def load_text(text: str, path: str, folder: Optional[str] = None) -> BenchFile:
             continue
         entry["type"] = _nets._canonical_role(kind.strip())
         entry.pop("role", None)
-        if not entry.get("instrument") and not entry.get("address"):
-            problems.append(f"{where}: 'instrument' is required.")
+        if entry.get("usb_device") is not None:
+            if entry["type"] != "uart":
+                problems.append(f"{where}: only uart nets take 'usb_device'.")
+            for key in ("instrument", "address", "usb"):
+                if entry.get(key):
+                    problems.append(f"{where}: give 'usb_device' or '{key}', not both. "
+                                    f"'usb_device' is for a serial port on the DUT's "
+                                    f"own USB connection, which is on no instrument.")
+        elif not entry.get("instrument") and not entry.get("address"):
+            problems.append(f"{where}: 'instrument' is required"
+                            + (", or 'usb_device' for the DUT's own USB serial port."
+                               if entry["type"] == "uart" else "."))
         if name in seen:
             problems.append(f"{where}: the name is already used by net {seen[name]}. "
                             f"Net names must be unique in the file.")
@@ -301,6 +348,9 @@ def uart_port(record: dict, device: Optional[dict]) -> Optional[int]:
         port = _as_port(identity["interface"], ports)
         if port is not None:
             return port
+    path = record.get("device_path") or record.get("pin")
+    if path in ports:
+        return ports.index(path)
     pin = str(record.get("pin") or "")
     if pin and not pin.startswith("/dev/") and pin == str(device.get("serial") or ""):
         return _as_port(record.get("channel") or 0, ports)
@@ -341,6 +391,13 @@ def resolve(bench: BenchFile, scan: list[dict],
         role = entry["type"]
         problems: list[str] = []
 
+        if entry.get("usb_device") is not None:
+            record, problems = _usb_device_uart(entry, label, bench, read_file,
+                                                file_names, uart_names)
+            out.problems.extend(problems)
+            out.records.append(record)
+            continue
+
         # The instrument this net is on.
         device = None
         pending = False
@@ -348,9 +405,6 @@ def resolve(bench: BenchFile, scan: list[dict],
         wanted = entry.get("instrument")
         usb = entry.get("usb")
         if usb is not None:
-    path = record.get("device_path") or record.get("pin")
-    if path in ports:
-        return ports.index(path)
             if role != "uart":
                 problems.append(f"{label}: only uart nets take 'usb'.")
             elif usb not in usb_names:
@@ -462,6 +516,57 @@ def resolve(bench: BenchFile, scan: list[dict],
         out.problems.extend(problems)
         out.records.append(record)
     return out
+
+
+def _uart_config_params(entry: dict, label: str, record: dict) -> list[str]:
+    """Store a uart entry's port settings on *record*; returns the problems."""
+    params = entry.get("params")
+    if params is None:
+        return []
+    if not isinstance(params, dict):
+        return [f"{label}: 'params' must be a mapping."]
+    allowed = CONFIG_PARAM_KEYS["uart"]
+    unknown = sorted(set(params) - set(allowed))
+    if unknown:
+        return [f"{label}: unknown params key(s) {', '.join(unknown)}. "
+                f"Accepted for uart: {', '.join(allowed)}."]
+    if params:
+        record["params"] = dict(params)
+    return []
+
+
+def _usb_device_uart(entry, label, bench, read_file, file_names,
+                     uart_names) -> tuple[dict, list]:
+    """A uart net on the DUT's own USB serial port, named by vendor and
+    product ID. Nothing is looked up in the scan: the DUT need not be plugged
+    in, or powered, when the file is applied."""
+    problems: list[str] = []
+    text = str(entry["usb_device"]).strip()
+    match = _VID_PID_RE.match(text)
+    if not match:
+        problems.append(f"{label}: usb_device is the device's USB vendor and product "
+                        f"ID, such as '1915:520f' (in quotes), not '{text}'.")
+    vid_pid = f"{match.group(1)}:{match.group(2)}".lower() if match else text
+    interface = entry.get("channel")
+    if interface is not None and (isinstance(interface, bool)
+                                  or not isinstance(interface, int) or interface < 0):
+        problems.append(f"{label}: with usb_device, 'channel' is the USB interface "
+                        f"number of the port (leave it out for the device's first "
+                        f"port), not '{interface}'.")
+        interface = None
+    vid, _, pid = vid_pid.partition(":")
+    record: dict = {
+        "name": entry["name"], "role": "uart", "instrument": USB_DEVICE_INSTRUMENT,
+        "address": f"usb:{vid_pid}", "pin": f"usb:{vid_pid}",
+        "usb_identity": {"vid": vid, "pid": pid, "serial": None, "port_path": None,
+                         "interface": interface, "match": _MATCH_MODEL},
+    }
+    problems.extend(_uart_config_params(entry, label, record))
+    if entry.get("power_up") is not None:
+        problems.append(f"{label}: power_up is for gpio nets.")
+    problems.extend(_finish_record(entry, label, "uart", record, bench, read_file,
+                                   file_names, uart_names))
+    return record, problems
 
 
 def _pending_uart(entry: dict, label: str, wanted: str, usb: str) -> tuple[dict, list]:
@@ -615,6 +720,21 @@ class Diff:
 def _managed(record: dict, scan: list[dict]) -> dict:
     out = {}
     uart = _nets._canonical_role(str(record.get("role") or "")) == "uart"
+    usb_device = usb_device_of(record, scan)
+    if usb_device:
+        # On the DUT's own USB port: compared by the device's IDs, whether the
+        # net was saved from a bench file or by hand with a by-id path. A
+        # by-path net whose device is unplugged cannot be compared.
+        out["usb device"] = usb_device[0] or "unknown (not connected)"
+        out["usb interface"] = usb_device[1]
+        for key in MANAGED_KEYS:
+            if key in ("instrument", "address", "pin", "channel", "device_path"):
+                continue
+            value = record.get(key)
+            if value in (None, "", [], {}):
+                continue
+            out[key] = _nets._canonical_role(str(value)) if key == "role" else value
+        return out
     if uart:
         # Compared by port number on the adapter (see uart_port), not by the
         # tty path, which differs between Boxes and can change on one.
@@ -660,6 +780,11 @@ def compare(wanted: list[dict], saved: list[dict], scan: list[dict]) -> Diff:
             diff.missing.append(rec)
             continue
         a, b = _managed(rec, scan), _managed(have, scan)
+        if "usb interface" in a and a["usb interface"] is None:
+            # The file names no interface: the device's first port. A net
+            # saved by hand records whichever interface it was on.
+            a.pop("usb interface")
+            b.pop("usb interface", None)
         if rec.get("_pending"):
             # Which adapter it is was settled by switching its hub port when
             # the net was saved; the Box finds it again from its USB identity.
@@ -701,7 +826,7 @@ def merge_for_replace(wanted: dict, have: dict) -> dict:
         same_hw = False
     for key, value in have.items():
         if key in MANAGED_KEYS or key in out or key in ("mappings", "scope_points",
-                                                         "live_path"):
+                                                         "live_path", "live_identity"):
             continue
         if key in PER_BOX_KEYS and not same_hw:
             continue
@@ -742,6 +867,25 @@ def export(saved: list[dict], scan: list[dict], summary: Optional[str] = None) -
             continue
         role = rec.get("role")
         instrument = rec.get("instrument")
+        usb_device = usb_device_of(rec, scan)
+        if usb_device:
+            if usb_device[0] is None:
+                skipped.append((name, "it is a serial port on a USB device that is not "
+                                      "connected now, so its vendor and product ID "
+                                      "cannot be read. Connect the device and export "
+                                      "again, or add the net to the file yourself with "
+                                      "'usb_device: VID:PID'"))
+                continue
+            entry = {"name": name, "type": "uart", "usb_device": usb_device[0]}
+            if usb_device[1] not in (None, 0):
+                entry["channel"] = usb_device[1]
+            if rec.get("params"):
+                entry["params"] = dict(rec["params"])
+            for key in ("attaches_to", "safety_limits", "safe_state"):
+                if rec.get(key) not in (None, "", [], {}):
+                    entry[key] = rec[key]
+            nets_out.append(entry)
+            continue
         entry: dict = {"name": name, "type": role, "instrument": instrument}
         address = rec.get("address")
         device = device_for(rec, scan)

@@ -63,7 +63,7 @@ nets:
 |-----|----------|-------------|
 | `name` | 是 | Net 名称。在文件中必须唯一 |
 | `type` | 是 | Net 类型，与 `lager nets` 的 Net Type 列相同：`power-supply`、`gpio`、`i2c`、`debug` 等。也接受旧的写法 `role` |
-| `instrument` | 是 | 仪器名称，与 `lager instruments` 显示的一致。不区分大小写 |
+| `instrument` | 是，除非填写了 `usb_device` | 仪器名称，与 `lager instruments` 显示的一致。不区分大小写 |
 | `channel` | 取决于类型 | 仪器上的通道，与 [`lager nets add`](/source/zh/reference/cli/nets#add) 相同。由 `params` 指定引脚时省略。`uart` 见 [UART Net](#uart-net) |
 | `address` | 否 | 当 Box 上有两台同型号仪器时，用它选择其中一台。其他情况下省略 |
 | `params` | 否 | 引脚和设置，见 [params](#params) |
@@ -74,6 +74,7 @@ nets:
 | `script` | 否 | debug Net 的 J-Link 脚本（`.JLinkScript`）或 OpenOCD 配置（`.cfg`、`.tcl`），写成测试台文件夹内的路径 |
 | `console` | 否 | 在 debug Net 上，填写本文件中承载 DUT 控制台的 `uart` Net 名称，与 [`set-console`](/source/zh/reference/cli/nets#set-console) 相同 |
 | `usb` | 否 | 在 `uart` Net 上，填写本文件中为其适配器供电的 `usb` Net（一个集线器端口）名称。当 Box 上有两个或更多同型号适配器时需要它，见[相同的 UART 适配器](#相同的-uart-适配器) |
+| `usb_device` | 否 | 在 `uart` Net 上，填写 DUT 自身 USB 连接上的串口所属设备的 USB 厂商 ID 和产品 ID，例如 `"1915:520f"`。它代替 `instrument`，见 [DUT 上的串口](#dut-上的串口) |
 
 其他键都会被拒绝，因此拼错的键会被发现，而不会被忽略。
 
@@ -124,6 +125,26 @@ nets:
 Box 会记录每个适配器插在哪个物理 USB 插口上，因此只要线缆不动，之后它就能找到正确的适配器。当 Net 已经一致时，再次应用文件不会切换任何端口，`diff` 也从不切换端口。
 
 只有当 Box 上有不止一个该型号的适配器，或文件中有不止一个该型号的 Net 关联到集线器端口时，Lager 才会切换端口。只有一个适配器时，`usb` 只会被记录下来。没有 `usb` 时，同型号的两个适配器需要在每个 Net 上填写 `address`，这会让文件只适用于一台 Box。
+
+### DUT 上的串口
+
+有些 DUT 在自身的 USB 连接上带有串口，例如通过 USB 提供的固件命令行。这个端口不在测试台的任何仪器上。只有 DUT 已插入且固件在运行时它才存在。`lager instruments` 不会列出它。
+
+用设备的 USB 厂商 ID 和产品 ID 来指定这样的端口，并加上引号：
+
+```yaml
+nets:
+  - {name: dut_cli, type: uart, usb_device: "1915:520f", params: {baudrate: 115200}}
+```
+
+在 Linux 上，`lsusb` 以 `VID:PID` 的形式显示这两个 ID。用 `usb_device` 代替 `instrument`，两者不能同时填写。
+
+- 应用文件时 DUT 可以未插入或未上电。每次使用该 Net 时，Box 都会查找这个设备。
+- 同一产品的每个个体都有相同的 ID。因此更换电路板后 Net 仍然可用，同一个文件也适用于每一台 Box。
+- 如果设备有不止一个串口，用 `channel` 填写该端口的 USB 接口编号。省略时使用设备的第一个端口。
+- 只有在恰好连接了一个具有这些 ID 的设备时，Box 才会使用该 Net。没有或有两个时，Net 会报告找不到设备。
+
+对于用 `/dev/serial/by-id/...` 路径手动添加的 Net，只要其设备已连接，`export` 就会写出 `usb_device`。这样文件与该 Net 一致，`apply` 会保持该 Net 不变。如果设备未连接，`export` 无法读取它的 ID，会略过该 Net 并说明原因。请连接设备后重新导出，或自行在文件中添加该条目。
 
 ### YAML 与 `off`
 

@@ -388,6 +388,48 @@ class SerialIdCablesTests(unittest.TestCase):
         self._reenumerate("ttyUSB2", "ttyUSB7", "1-1.3", serial=None, iface=2)
         self.assertEqual(serial_id.resolve_identity(ident), "/dev/ttyUSB7")
 
+    # --- model identities: "the device with this vendor and product ID" ---
+
+    def test_model_identity_finds_the_device_on_any_port_with_any_serial(self):
+        ident = serial_id.model_identity(VID.upper(), PID)
+        self.assertTrue(serial_id.is_model_identity(ident))
+        self.assertIsNone(serial_id.resolve_identity(ident))  # not plugged in
+        self._add_cable("ttyACM0", "1-2.4", serial="BOARD-A")
+        self.assertEqual(serial_id.resolve_identity(ident), "/dev/ttyACM0")
+        # A swapped board: another serial, another socket, another tty number.
+        self._reenumerate("ttyACM0", "ttyACM3", "1-7", serial="BOARD-B")
+        self.assertEqual(serial_id.resolve_identity(ident), "/dev/ttyACM3")
+
+    def test_model_identity_with_two_devices_resolves_to_neither(self):
+        self._add_cable("ttyACM0", "1-2.4", serial="BOARD-A")
+        self._add_cable("ttyACM1", "1-2.5", serial="BOARD-B")
+        self.assertIsNone(serial_id.resolve_identity(serial_id.model_identity(VID, PID)))
+
+    def test_model_identity_ignores_other_products(self):
+        self._add_cable("ttyUSB0", "1-1.1", pid="ffff")
+        self._add_cable("ttyACM0", "1-2.4")
+        self.assertEqual(serial_id.resolve_identity(serial_id.model_identity(VID, PID)),
+                         "/dev/ttyACM0")
+
+    def test_model_identity_picks_the_first_port_or_the_named_interface(self):
+        # One device with two serial ports, on interfaces 0 and 2; the tty
+        # numbers are in the other order.
+        self._add_cable("ttyACM5", "1-2.4", iface=0)
+        self._add_cable("ttyACM1", "1-2.4", iface=2)
+        self.assertEqual(serial_id.resolve_identity(serial_id.model_identity(VID, PID)),
+                         "/dev/ttyACM5")
+        self.assertEqual(
+            serial_id.resolve_identity(serial_id.model_identity(VID, PID, interface=2)),
+            "/dev/ttyACM1")
+        self.assertIsNone(
+            serial_id.resolve_identity(serial_id.model_identity(VID, PID, interface=1)))
+
+    def test_a_snapshot_with_no_serial_and_no_port_is_not_a_model_identity(self):
+        # Only the explicit marker asks for match-by-model.
+        self._add_cable("ttyACM0", "1-2.4")
+        self.assertIsNone(serial_id.resolve_identity(
+            {"vid": VID, "pid": PID, "serial": None, "port_path": None}))
+
     def test_resolve_identity_serialless_requires_port_match(self):
         self._add_cable("ttyUSB0", "1-1.4", serial=None)
         ident = serial_id.identity_for_tty("/dev/ttyUSB0")

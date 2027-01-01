@@ -855,3 +855,142 @@ def test_the_id_net_is_left_alone_by_apply_force_and_export(boxes, bench_dir):
         n.pop("jlink_script", None)
     result, out = _invoke("export", "--box", "a")
     assert all(n["name"] != "id" for n in yaml.safe_load(result.output)["nets"])
+
+
+# --------------------------------------------------------------------------- #
+# usb_device: a serial port on the DUT's own USB connection                    #
+# --------------------------------------------------------------------------- #
+
+DUT_YAML = """\
+nets:
+  - {name: dut_cli, type: uart, usb_device: "1915:520F", params: {baudrate: 115200}}
+"""
+
+# As `lager nets add NAME uart /dev/serial/by-id/... ADDR` saves it by hand.
+BY_ID = "/dev/serial/by-id/usb-ACME_DUT_CLI-if00"
+BY_HAND = {"name": "dut_cli", "role": "uart", "instrument": "Unknown_UART_Device",
+           "address": "ACME DUT CLI", "pin": BY_ID, "device_path": BY_ID,
+           "params": {"baudrate": 115200}}
+LIVE = {"vid": "1915", "pid": "520f", "serial": "A1", "port_path": "1-2.4",
+        "interface": 0}
+
+
+def _dut_file(tmp_path, text=DUT_YAML):
+    (tmp_path / "bench.yaml").write_text(text)
+    return str(tmp_path / "bench.yaml")
+
+
+def test_usb_device_is_saved_by_model_with_no_device_connected(boxes, tmp_path):
+    # The scan has no such device: the DUT can be off when the file is applied.
+    box = boxes.add("a", _bench("1"))
+    result, out = _invoke("apply", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 0, out
+    net = box.saved_nets[0]
+    assert net["instrument"] == bf.USB_DEVICE_INSTRUMENT
+    assert net["usb_identity"] == {"vid": "1915", "pid": "520f", "serial": None,
+                                   "port_path": None, "interface": None,
+                                   "match": "model"}
+    assert net["params"] == {"baudrate": 115200}
+    # Applying again, and on a Box with other instruments, changes nothing.
+    result, out = _invoke("apply", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 0 and "already match" in out, out
+    result, out = _invoke("diff", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 0, out
+
+
+def test_usb_device_exports_and_applies_back_with_no_change(boxes, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    _invoke("apply", _dut_file(tmp_path, DUT_YAML.replace(
+        'params:', 'channel: 2, params:')), "--box", "a")
+    assert box.saved_nets[0]["usb_identity"]["interface"] == 2
+    result, _ = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == [
+        {"name": "dut_cli", "type": "uart", "usb_device": "1915:520f", "channel": 2,
+         "params": {"baudrate": 115200}}]
+    (tmp_path / "again.yaml").write_text(result.output)
+    result, out = _invoke("diff", str(tmp_path / "again.yaml"), "--box", "a")
+    assert result.exit_code == 0, out
+
+
+def test_a_net_saved_by_hand_with_a_by_id_path_exports_as_usb_device(boxes, tmp_path):
+    # The Box says which USB device the path is on now (live_identity).
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({**BY_HAND, "live_path": "/dev/ttyACM0",
+                           "live_identity": LIVE})
+    result, out = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == [
+        {"name": "dut_cli", "type": "uart", "usb_device": "1915:520f",
+         "params": {"baudrate": 115200}}]
+    assert "Left out" not in out
+    # The file matches the net as it is: nothing to change, nothing replaced.
+    result, out = _invoke("apply", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 0 and "already match" in out, out
+    assert box.saved_nets[0]["pin"] == BY_ID
+
+
+def test_a_by_hand_net_whose_device_is_unplugged_cannot_be_exported(boxes, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({**BY_HAND, "live_path": None})
+    result, out = _invoke("export", "--box", "a")
+    assert "name: dut_cli" not in out
+    assert "Left out 'dut_cli'" in out and "usb_device: VID:PID" in out
+    assert "not connected now" in out
+    result, out = _invoke("diff", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 1
+    assert "usb device: Box unknown (not connected), file 1915:520f" in out
+
+
+def test_force_replaces_a_by_hand_net_with_the_model_identity(boxes, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({**BY_HAND, "live_path": None})
+    result, out = _invoke("apply", _dut_file(tmp_path), "--box", "a", "--force", "--yes")
+    assert result.exit_code == 0, out
+    net = box.saved_nets[0]
+    assert net["usb_identity"]["match"] == "model"
+    assert net["pin"] == "usb:1915:520f" and "device_path" not in net
+    assert "live_path" not in net and "live_identity" not in net
+
+
+def test_a_different_usb_device_is_a_difference(boxes, tmp_path):
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({**BY_HAND, "live_identity": {**LIVE, "pid": "0001"}})
+    result, out = _invoke("diff", _dut_file(tmp_path), "--box", "a")
+    assert result.exit_code == 1
+    assert "usb device: Box 1915:0001, file 1915:520f" in out
+
+
+def test_a_by_id_path_on_a_scanned_adapter_is_not_a_usb_device(boxes, tmp_path):
+    # An adapter the Box knows stays an instrument net, whatever its path.
+    box = boxes.add("a", _bench("1"))
+    box.saved_nets.append({"name": "console", "role": "uart",
+                           "instrument": "FTDI_FT232R",
+                           "address": "USB0::0x0403::0x6001::FT1::INSTR",
+                           "pin": "/dev/ttyUSB-1", "live_identity": LIVE})
+    result, _ = _invoke("export", "--box", "a")
+    assert yaml.safe_load(result.output)["nets"] == [
+        {"name": "console", "type": "uart", "instrument": "FTDI_FT232R"}]
+
+
+@pytest.mark.parametrize("entry, message", [
+    ('{name: n, type: uart, usb_device: "JUUL SD4"}', "vendor and product ID"),
+    ('{name: n, type: uart, usb_device: 1915}', "vendor and product ID"),
+    ('{name: n, type: uart, usb_device: "1915:520f", instrument: FTDI_FT232R}',
+     "give 'usb_device' or 'instrument', not both"),
+    ('{name: n, type: gpio, usb_device: "1915:520f"}', "only uart nets take 'usb_device'"),
+    ('{name: n, type: uart, usb_device: "1915:520f", channel: A}', "USB interface number"),
+    ('{name: n, type: uart, usb_device: "1915:520f", params: {sda_pin: FIO0}}',
+     "unknown params key(s) sda_pin"),
+    ('{name: n, type: uart}', "or 'usb_device' for the DUT's own USB serial port"),
+])
+def test_usb_device_mistakes_are_refused(boxes, tmp_path, entry, message):
+    box = boxes.add("a", _bench("1"))
+    result, out = _invoke("apply", _dut_file(tmp_path, f"nets:\n  - {entry}\n"),
+                          "--box", "a")
+    assert result.exit_code != 0
+    assert message in out, out
+    assert box.saved_nets == []
+
+
+def test_model_identity_marker_matches_the_box():
+    text = (REPO / "box/lager/devices/serial_id.py").read_text()
+    assert f'MATCH_MODEL = "{bf._MATCH_MODEL}"' in text
